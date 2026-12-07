@@ -2,6 +2,9 @@ package com.chaos.tenant;
 
 /**
  * 租户生命周期状态。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum TenantStatus {
 

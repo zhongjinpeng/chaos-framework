@@ -87,6 +87,25 @@ API 兼容检查使用 `japicmp-maven-plugin`，绑定在 `chaos-release` profil
 - pom 打包模块（聚合 pom、starter）自动跳过（`skipPomModules=true`）。
 - `-Dchaos.api.check.skip=true` 仍可临时跳过检查，但只应用于排查插件问题，不作为大版本发布的常规手段。
 
+### 首版 API（`@Beta`）
+
+`com.chaos.core.annotation.Beta` 标记首版、仍可能调整的公开类型。japicmp 通过 `<exclude>@com.chaos.core.annotation.Beta</exclude>` 不检查这些类型，
+因此它们可以在 MINOR 版本中做不兼容修改；业务可以使用，升级时需阅读 CHANGELOG 中对应能力的说明。能力经过生产验证、接口稳定后移除注解，从此纳入兼容检查。
+
+1.0.0 中标注 `@Beta` 的能力：
+
+| 能力 | 标注的类型 |
+| --- | --- |
+| 流程引擎 / Saga | `ProcessEngine`、`DefaultProcessEngine`、`ProcessStore`、`ProcessDefinition`、`ProcessNode`、`ProcessTransition`、`MultiInstance`、`ProcessCondition`、`ProcessServiceTask`、`ProcessTaskQuery`、`ProcessTaskTransferCommand`、`ProcessInstanceOperation`、`SagaDefinition`、`SagaStateRepository`、`SagaInstance` |
+| 开放接口签名 | `ApiSignatureVerifier`、`ApiSignatures`、`ApiCredential`、`ApiCredentialProvider`、`NonceStore`、`ApiSignatureProperties` |
+| 字段加密 | `FieldEncryptor`、`EncryptedStringTypeHandler` |
+| 业务单号 | `BusinessNumberGenerator`、`BusinessNumberRule`、`SequenceStore` |
+| 字典 / 特性开关 / 推送 / 数据变更 | `Dict`、`DictionaryProvider`、`DictEnum`、`FeatureFlags`、`FeatureRule`、`PushRelay`、`PushMessage`、`PushService`、`TrackChanges`、`DataChange` |
+| 文件任务 / 通知 | `FileTaskService`、`FileTaskJob`、`FileTaskContext`、`FileTaskRepository`、`NotificationService`、`NotificationChannel`、`Notification` |
+| 操作日志 / 审计查询 / 消费端幂等 | `OperationLog`、`JdbcAuditEventRepository`、`ReliableMessageConsumerFactory` |
+
+注解只约束 Java API；配置属性（`chaos.*`）的改名或删除仍按 CHANGELOG 的“迁移”小节说明。
+
 ### 防止门禁空转
 
 japicmp 被跳过时**不输出任何内容**，发布日志和真跑过一遍长得一模一样。发布到 Maven Central 不可撤销，

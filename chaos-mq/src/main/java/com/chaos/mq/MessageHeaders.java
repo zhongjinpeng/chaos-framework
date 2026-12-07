@@ -4,6 +4,9 @@ package com.chaos.mq;
  * 框架统一的消息头名称。
  *
  * <p>Kafka、RocketMQ 等适配器必须使用同一套消息头，消费端才能用一致的方式还原消息 ID、标签和上下文。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class MessageHeaders {
 
@@ -16,6 +19,11 @@ public final class MessageHeaders {
      * 消息标签。
      */
     public static final String MESSAGE_TAG = "message-tag";
+
+    /**
+     * 消息载荷的原始 Java 类型全限定名，供 Outbox 出库或下游按需还原强类型对象。
+     */
+    public static final String PAYLOAD_TYPE = "chaos-payload-type";
 
     private MessageHeaders() {
     }

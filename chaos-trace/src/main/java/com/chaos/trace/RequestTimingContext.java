@@ -12,6 +12,9 @@ import java.util.Optional;
  *
  * <p>The current accumulator participates in Chaos context propagation. Nested scopes using the
  * same stage name are collapsed so wrapper layers do not double count the same dependency call.</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class RequestTimingContext {
 

@@ -10,6 +10,8 @@ import java.time.Instant;
  * @param aggregateId 待办 ID
  * @param tenantId 租户 ID
  * @param occurredAt 发生时间
+ * @author Michael
+ * @since 1.0.0
  */
 public record TodoCreatedEvent(String eventId, String aggregateId, String tenantId, Instant occurredAt)
         implements DomainEvent {

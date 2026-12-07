@@ -11,6 +11,9 @@ import java.util.Set;
  *
  * <p>业务代码只需要访问登录用户时使用本类，不要直接操作 {@code SecurityContextHolder}。
  * 认证主体统一由 {@link SecurityUtils} 解析，兼容 JWT 和 opaque token 两种资源服务器模式。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class LoginUserUtils {
 

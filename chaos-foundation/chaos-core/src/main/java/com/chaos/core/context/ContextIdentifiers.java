@@ -12,6 +12,9 @@ import java.util.regex.Pattern;
  *
  * <p>白名单刻意不做成可配置项：放宽规则（例如允许引号）会直接重新打开 SQL 注入入口，
  * 业务如确有特殊格式，应在认证层把外部标识映射为内部 ID 后再写入上下文。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ContextIdentifiers {
 

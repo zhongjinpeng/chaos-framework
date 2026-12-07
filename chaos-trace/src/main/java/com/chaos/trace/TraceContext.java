@@ -17,6 +17,9 @@ import org.slf4j.MDC;
  * Trace 上下文入口。
  *
  * <p>负责创建 traceId/spanId，维护 {@link RequestContext}，并同步写入 MDC。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class TraceContext {
 
@@ -208,12 +211,20 @@ public final class TraceContext {
      */
     private static void bind(RequestContextSnapshot snapshot, TracePropagationContext propagationContext) {
         RequestContext.set(snapshot);
-        MdcSupport.putIfNotBlank(MdcKeys.TRACE_ID, snapshot.traceId());
-        MdcSupport.putIfNotBlank(MdcKeys.SPAN_ID, snapshot.spanId());
-        MdcSupport.putIfNotBlank(MdcKeys.TENANT_ID, snapshot.tenantId());
-        MdcSupport.putIfNotBlank(MdcKeys.USER_ID, snapshot.userId());
-        MdcSupport.putIfNotBlank(MdcKeys.APP_NAME, snapshot.appName());
+        syncMdcKey(MdcKeys.TRACE_ID, snapshot.traceId());
+        syncMdcKey(MdcKeys.SPAN_ID, snapshot.spanId());
+        syncMdcKey(MdcKeys.TENANT_ID, snapshot.tenantId());
+        syncMdcKey(MdcKeys.USER_ID, snapshot.userId());
+        syncMdcKey(MdcKeys.APP_NAME, snapshot.appName());
         PROPAGATION_CONTEXT.set(propagationContext);
+    }
+
+    private static void syncMdcKey(String key, String value) {
+        if (value == null || value.isBlank()) {
+            MDC.remove(key);
+        } else {
+            MdcSupport.putIfNotBlank(key, value);
+        }
     }
 
     /**
@@ -322,7 +333,10 @@ public final class TraceContext {
      */
     static TracePropagationContext nextOutgoingPropagationContext(String outgoingSpanId) {
         TracePropagationContext current = propagationContext();
-        W3cTraceContext outgoingW3cContext = W3cTraceContext.from(traceId(), outgoingSpanId)
+        String flags = current.w3cTraceContext() == null
+                ? W3cTraceContext.SAMPLED_FLAGS
+                : current.w3cTraceContext().traceFlags();
+        W3cTraceContext outgoingW3cContext = W3cTraceContext.from(traceId(), outgoingSpanId, flags)
                 .orElse(null);
         return current.withW3cTraceContext(outgoingW3cContext);
     }

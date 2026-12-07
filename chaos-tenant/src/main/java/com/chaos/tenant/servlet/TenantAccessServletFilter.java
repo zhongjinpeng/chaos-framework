@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import org.springframework.util.AntPathMatcher;
+import org.springframework.web.util.UrlPathHelper;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
@@ -30,10 +31,15 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * 校验通过后写入 {@link TenantContext}，并在请求结束时清理，避免线程复用导致串租户。</p>
  *
  * <p>租户 ID 只来自认证结果或可信代理透传，本过滤器不读取任何客户端请求头。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class TenantAccessServletFilter extends OncePerRequestFilter {
 
     private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
+
+    private static final UrlPathHelper PATH_HELPER = new UrlPathHelper();
 
     private final TenantAccessValidator validator;
 
@@ -63,10 +69,39 @@ public class TenantAccessServletFilter extends OncePerRequestFilter {
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
     }
 
+    /**
+     * 排除路径按应用内路径匹配（去掉 context-path、解码、移除 {@code ;} 参数）。
+     *
+     * <p>包含 {@code .}/{@code ..} 段、空段或反斜杠的歧义路径一律不排除、照常校验租户：
+     * 否则 {@code /actuator/health/..;/../api/orders} 这类写法可能命中排除规则，跳过租户校验。</p>
+     */
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = request.getRequestURI();
+        if (excludePaths.isEmpty()) {
+            return false;
+        }
+        String rawUri = request.getRequestURI();
+        if (rawUri == null || rawUri.indexOf(';') >= 0 || rawUri.indexOf('\\') >= 0 || rawUri.contains("%2e")
+                || rawUri.contains("%2E") || rawUri.contains("%2f") || rawUri.contains("%2F")) {
+            return false;
+        }
+        String path = PATH_HELPER.getPathWithinApplication(request);
+        if (isAmbiguous(path)) {
+            return false;
+        }
         return excludePaths.stream().anyMatch(pattern -> PATH_MATCHER.match(pattern, path));
+    }
+
+    private static boolean isAmbiguous(String path) {
+        if (path == null || path.isEmpty() || path.contains("//")) {
+            return true;
+        }
+        for (String segment : path.split("/", -1)) {
+            if (segment.equals(".") || segment.equals("..")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

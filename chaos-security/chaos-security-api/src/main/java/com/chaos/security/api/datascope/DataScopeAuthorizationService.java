@@ -9,6 +9,9 @@ import java.util.Objects;
  *
  * <p>该服务只负责把数据权限请求转换为通用 RBAC/ABAC 授权请求；SQL 条件仍由
  * MyBatis 侧 DataScopeProvider 生成。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class DataScopeAuthorizationService {
 

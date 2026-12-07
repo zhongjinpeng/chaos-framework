@@ -12,6 +12,9 @@ import org.apache.ibatis.reflection.MetaObject;
  * MyBatis Plus 审计字段自动填充处理器。
  *
  * <p>时间字段和逻辑删除标记总是填充；操作人来自 {@link AuditorProvider}，取不到时保持为空。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosMetaObjectHandler implements MetaObjectHandler {
 
@@ -61,7 +64,34 @@ public class ChaosMetaObjectHandler implements MetaObjectHandler {
         strictInsertFill(metaObject, "updatedAt", LocalDateTime.class, now);
         strictInsertFill(metaObject, "createdBy", String.class, auditor);
         strictInsertFill(metaObject, "updatedBy", String.class, auditor);
+        fillInitialVersion(metaObject);
         fillLogicNotDeleted(metaObject);
+    }
+
+    /**
+     * 为带有 {@code @Version} 乐观锁注解且初始值为空的实体自动填充初始版本号 {@code 0}，
+     * 避免插入 {@code NULL} 导致后续 {@code WHERE version = ?} 更新恒不命中。
+     */
+    private void fillInitialVersion(MetaObject metaObject) {
+        TableInfo tableInfo = findTableInfo(metaObject);
+        if (tableInfo != null && tableInfo.isWithVersion() && tableInfo.getVersionFieldInfo() != null) {
+            TableFieldInfo versionField = tableInfo.getVersionFieldInfo();
+            String prop = versionField.getProperty();
+            if (metaObject.hasSetter(prop) && metaObject.getValue(prop) == null) {
+                Object zero = convert("0", versionField.getPropertyType());
+                if (zero != null) {
+                    metaObject.setValue(prop, zero);
+                }
+            }
+            return;
+        }
+        if (metaObject.hasSetter("version") && metaObject.getValue("version") == null) {
+            Class<?> setterType = metaObject.getSetterType("version");
+            Object zero = convert("0", setterType);
+            if (zero != null) {
+                metaObject.setValue("version", zero);
+            }
+        }
     }
 
     /**

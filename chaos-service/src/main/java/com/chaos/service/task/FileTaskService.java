@@ -1,0 +1,528 @@
+package com.chaos.service.task;
+
+import com.chaos.core.annotation.Beta;
+import com.chaos.core.context.RequestContext;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.core.exception.BizException;
+import com.chaos.core.metrics.ChaosMeterNames;
+import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.core.metrics.NoopChaosMetrics;
+import com.chaos.core.result.PageQuery;
+import com.chaos.core.result.PageResult;
+import com.chaos.service.context.TraceContextTaskDecorator;
+import com.chaos.storage.ObjectStorageClient;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.net.URL;
+import java.net.URLConnection;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * 异步文件任务（大批量导入、导出）：请求线程提交后立即返回任务 ID，后台线程执行，结果文件上传到对象存储，
+ * 用户轮询任务状态并下载结果。
+ *
+ * <p>提交时捕获当前租户、用户与 trace 上下文，在后台线程中恢复，业务代码照常使用租户隔离与数据权限。
+ * 只有提交人可以查询和下载自己的任务。线程池有界，排队已满时拒绝提交（{@link FileTaskErrorCode#FILE_TASK_RATE_LIMITED}）。</p>
+ *
+ * <p>导入任务的上传文件在提交时先复制到临时文件：Servlet 的 multipart 临时文件在请求结束后会被删除。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
+@Beta
+public class FileTaskService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(FileTaskService.class);
+
+    private static final Duration HEARTBEAT = Duration.ofMinutes(1);
+
+    private static final String GENERIC_FAILURE = "任务执行失败，请稍后重试或联系管理员";
+
+    private static final String INTERRUPTED_FAILURE = "服务重启导致任务中断，请重新提交";
+
+    private static final DateTimeFormatter DATE_PATH = DateTimeFormatter.ofPattern("yyyy/MM/dd").withZone(ZoneOffset.UTC);
+
+    private final FileTaskRepository repository;
+
+    private final ObjectStorageClient storage;
+
+    private final String bucket;
+
+    private final Clock clock;
+
+    private final ThreadPoolExecutor executor;
+
+    private final ChaosMetrics metrics;
+
+    private final String instanceId;
+
+    /**
+     * 创建文件任务服务。
+     *
+     * @param repository 任务存储
+     * @param storage 对象存储
+     * @param bucket 结果文件所在 bucket
+     * @param concurrency 同时执行的任务数
+     * @param queueCapacity 排队任务上限
+     * @param clock 时钟
+     */
+    public FileTaskService(FileTaskRepository repository, ObjectStorageClient storage, String bucket, int concurrency,
+            int queueCapacity, Clock clock) {
+        this(repository, storage, bucket, concurrency, queueCapacity, clock, null, null);
+    }
+
+    /**
+     * 创建带指标的文件任务服务。
+     *
+     * @param repository 任务存储
+     * @param storage 对象存储
+     * @param bucket 结果文件所在 bucket
+     * @param concurrency 同时执行的任务数
+     * @param queueCapacity 排队任务上限
+     * @param clock 时钟
+     * @param metrics 治理指标，可为 {@code null}
+     */
+    public FileTaskService(FileTaskRepository repository, ObjectStorageClient storage, String bucket, int concurrency,
+            int queueCapacity, Clock clock, ChaosMetrics metrics) {
+        this(repository, storage, bucket, concurrency, queueCapacity, clock, metrics, null);
+    }
+
+    /**
+     * 创建带指标和节点实例标识的文件任务服务。
+     *
+     * @param repository 任务存储
+     * @param storage 对象存储
+     * @param bucket 结果文件所在 bucket
+     * @param concurrency 同时执行的任务数
+     * @param queueCapacity 排队任务上限
+     * @param clock 时钟
+     * @param metrics 治理指标，可为 {@code null}
+     * @param instanceId 当前服务实例标识；为空时自动生成进程内唯一标识
+     */
+    public FileTaskService(FileTaskRepository repository, ObjectStorageClient storage, String bucket, int concurrency,
+            int queueCapacity, Clock clock, ChaosMetrics metrics, String instanceId) {
+        this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
+        this.repository = Objects.requireNonNull(repository, "repository must not be null");
+        this.storage = Objects.requireNonNull(storage, "storage must not be null");
+        this.bucket = Objects.requireNonNull(bucket, "bucket must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.instanceId = (instanceId == null || instanceId.isBlank())
+                ? UUID.randomUUID().toString().replace("-", "")
+                : instanceId.trim();
+        AtomicInteger threadNumber = new AtomicInteger();
+        int threads = Math.max(concurrency, 1);
+        this.executor = new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(Math.max(queueCapacity, 1)), runnable -> {
+                    Thread thread = new Thread(runnable, "chaos-file-task-" + threadNumber.incrementAndGet());
+                    thread.setDaemon(true);
+                    return thread;
+                });
+    }
+
+    /**
+     * 返回当前服务实例标识。
+     *
+     * @return 实例标识
+     */
+    public String instanceId() {
+        return instanceId;
+    }
+
+    /**
+     * 提交导出任务。
+     *
+     * @param taskType 业务类型，如 {@code order-export}
+     * @param fileName 结果文件名，如 {@code 订单.xlsx}
+     * @param job 写出结果文件的业务逻辑
+     * @return 已提交的任务
+     */
+    public FileTask submitExport(String taskType, String fileName, FileTaskJob job) {
+        return submit(taskType, fileName, null, job);
+    }
+
+    /**
+     * 提交导入任务。上传文件在本方法内复制到临时文件，调用方可以在返回后关闭 {@code upload}。
+     *
+     * @param taskType 业务类型，如 {@code customer-import}
+     * @param upload 上传文件内容
+     * @param resultFileName 错误报告等结果文件名；任务不写结果时不会产生文件
+     * @param job 导入逻辑
+     * @return 已提交的任务
+     */
+    public FileTask submitImport(String taskType, InputStream upload, String resultFileName, FileTaskJob job) {
+        Path inputFile;
+        try {
+            inputFile = Files.createTempFile("chaos-file-task-input-", ".tmp");
+            try (OutputStream output = Files.newOutputStream(inputFile)) {
+                upload.transferTo(output);
+            }
+        } catch (IOException ex) {
+            throw new UncheckedIOException("failed to buffer uploaded file for import task", ex);
+        }
+        return submit(taskType, resultFileName, inputFile, job);
+    }
+
+    /**
+     * 查询当前用户的任务。
+     *
+     * @param taskId 任务 ID
+     * @return 任务
+     * @throws BizException 任务不存在或不属于当前用户（{@link FileTaskErrorCode#FILE_TASK_NOT_FOUND}）
+     */
+    public FileTask find(String taskId) {
+        return repository.findById(taskId)
+                .filter(task -> Objects.equals(task.ownerId(), RequestContext.userId())
+                        && Objects.equals(task.tenantId(), RequestContext.tenantId()))
+                .orElseThrow(() -> new BizException(FileTaskErrorCode.FILE_TASK_NOT_FOUND));
+    }
+
+    /**
+     * 分页查询当前登录用户的异步文件任务列表。
+     *
+     * @param page 分页参数
+     * @return 分页结果
+     */
+    public PageResult<FileTask> findMyTasks(PageQuery page) {
+        return findBySubmitter(RequestContext.tenantId(), RequestContext.userId(), page);
+    }
+
+    /**
+     * 按提交人租户与用户 ID 分页查询异步文件任务列表。
+     *
+     * @param tenantId 租户标识
+     * @param userId 提交人用户 ID
+     * @param page 分页参数
+     * @return 分页结果
+     */
+    public PageResult<FileTask> findBySubmitter(String tenantId, String userId, PageQuery page) {
+        return repository.findBySubmitter(tenantId, userId, page == null ? new PageQuery(1, 20) : page);
+    }
+
+    /**
+     * 按任务状态分页查询（供运维排查使用）。
+     *
+     * @param status 任务状态，为 {@code null} 时查询全部状态
+     * @param page 分页参数
+     * @return 分页结果
+     */
+    public PageResult<FileTask> findByStatus(FileTaskStatus status, PageQuery page) {
+        return repository.findByStatus(status, page == null ? new PageQuery(1, 20) : page);
+    }
+
+    /**
+     * 生成结果文件的临时下载地址。
+     *
+     * <p>若底层对象存储（如 {@code LocalObjectStorageClient}）不支持预签名 URL，则抛出带明确修复指引的
+     * {@link ChaosDiagnosticException}，引导调用方改用 {@link #openResult(String)} 流式响应或切换为 MinIO / OSS。</p>
+     *
+     * @param taskId 任务 ID
+     * @param ttl 地址有效期
+     * @return 下载地址
+     */
+    public URL downloadUrl(String taskId, Duration ttl) {
+        FileTask task = resultTask(taskId);
+        try {
+            return storage.presignedGetUrl(bucket, task.objectKey(), ttl);
+        } catch (UnsupportedOperationException ex) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "当前对象存储不支持生成预签名下载 URL（taskId=" + taskId + "）",
+                    "当前配置的 ObjectStorageClient（" + storage.getClass().getSimpleName()
+                            + "）不支持直链签名（例如本地卷存储 LocalObjectStorageClient）",
+                    "在应用受保护的下载接口中改用 FileTaskService#openResult(taskId) 流式传输结果文件，"
+                            + "或将 chaos.storage.provider 切换为 minio / oss"), ex);
+        }
+    }
+
+    /**
+     * 打开结果文件，适合由应用自己的接口转发下载（对象存储不对外暴露时）。
+     *
+     * @param taskId 任务 ID
+     * @return 结果文件内容，调用方负责关闭
+     */
+    public InputStream openResult(String taskId) {
+        FileTask task = resultTask(taskId);
+        return storage.get(bucket, task.objectKey());
+    }
+
+    /**
+     * 把长时间未更新的任务标记为失败。
+     *
+     * @param staleAfter 多久未更新视为已中断
+     * @return 标记的任务数
+     */
+    public int failInterrupted(Duration staleAfter) {
+        return failInterrupted(staleAfter, staleAfter);
+    }
+
+    /**
+     * 按执行中与排队中不同阈值把长时间未更新的任务标记为失败，防止多实例滚动重启误杀其他节点刚入队的 {@link FileTaskStatus#PENDING} 任务。
+     *
+     * @param runningStaleAfter {@link FileTaskStatus#RUNNING} 多久未更新视为已中断
+     * @param pendingStaleAfter {@link FileTaskStatus#PENDING} 多久未开始执行视为排队超时中断
+     * @return 标记的任务数
+     */
+    public int failInterrupted(Duration runningStaleAfter, Duration pendingStaleAfter) {
+        Objects.requireNonNull(runningStaleAfter, "runningStaleAfter must not be null");
+        Objects.requireNonNull(pendingStaleAfter, "pendingStaleAfter must not be null");
+        Instant now = clock.instant();
+        return repository.failStale(
+                now.minus(runningStaleAfter),
+                now.minus(pendingStaleAfter),
+                INTERRUPTED_FAILURE,
+                now);
+    }
+
+    /**
+     * 将指定实例名下遗留的未完成任务立即标记为失败（适合配置了稳定节点 {@code instance-id} 的原地重启场景）。
+     *
+     * @param targetInstanceId 实例标识
+     * @return 标记的任务数
+     */
+    public int failInterruptedForInstance(String targetInstanceId) {
+        if (targetInstanceId == null || targetInstanceId.isBlank()) {
+            return 0;
+        }
+        return repository.failActiveByInstance(targetInstanceId.trim(), INTERRUPTED_FAILURE, clock.instant());
+    }
+
+    /**
+     * 清理超过保留期的终态任务及其关联的对象存储结果文件。
+     *
+     * @param retention 终态任务保留时长
+     * @param limit 单次最大清理条数
+     * @return 实际清理的任务条数
+     */
+    public int purgeExpired(Duration retention, int limit) {
+        Objects.requireNonNull(retention, "retention must not be null");
+        if (limit <= 0) {
+            return 0;
+        }
+        Instant cutoff = clock.instant().minus(retention);
+        List<FileTask> expired = repository.findExpiredBefore(cutoff, limit);
+        int purged = 0;
+        for (FileTask task : expired) {
+            if (task.objectKey() != null && !task.objectKey().isBlank()) {
+                try {
+                    storage.delete(bucket, task.objectKey());
+                } catch (RuntimeException ex) {
+                    LOGGER.warn("Failed to delete expired file task object {}/{} for task {}, skipping row purge",
+                            bucket, task.objectKey(), task.taskId(), ex);
+                    continue;
+                }
+            }
+            purged += repository.deleteById(task.taskId());
+        }
+        return purged;
+    }
+
+    /**
+     * 停止接收新任务并等待执行中的任务结束（最多 30 秒）。
+     */
+    public void shutdown() {
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private FileTask submit(String taskType, String fileName, Path inputFile, FileTaskJob job) {
+        Objects.requireNonNull(job, "job must not be null");
+        Instant now = clock.instant();
+        FileTask task = new FileTask(UUID.randomUUID().toString().replace("-", ""), taskType, RequestContext.tenantId(),
+                RequestContext.userId(), FileTaskStatus.PENDING, 0, fileName, null, null, instanceId, now, now);
+        repository.save(task);
+        try {
+            executor.execute(new TraceContextTaskDecorator().decorate(() -> run(task, inputFile, job)));
+        } catch (RejectedExecutionException ex) {
+            repository.save(task.with(FileTaskStatus.FAILED, 0, FileTaskErrorCode.FILE_TASK_RATE_LIMITED.message(),
+                    clock.instant()));
+            deleteQuietly(inputFile);
+            record(taskType, "rejected");
+            throw new BizException(FileTaskErrorCode.FILE_TASK_RATE_LIMITED);
+        }
+        return task;
+    }
+
+    private void record(String taskType, String outcome) {
+        metrics.increment(ChaosMeterNames.FILE_TASKS, "type", taskType, ChaosMeterNames.TAG_OUTCOME, outcome);
+    }
+
+    private void run(FileTask submitted, Path inputFile, FileTaskJob job) {
+        Path outputFile = null;
+        ExecutionContext context = new ExecutionContext(submitted.with(FileTaskStatus.RUNNING, 0, null, clock.instant()),
+                inputFile);
+        repository.save(context.task);
+        try {
+            outputFile = Files.createTempFile("chaos-file-task-output-", ".tmp");
+            try (OutputStream output = Files.newOutputStream(outputFile)) {
+                context.output = output;
+                job.run(context);
+            } finally {
+                context.closeInput();
+            }
+            long size = Files.size(outputFile);
+            String objectKey = null;
+            if (size > 0 && submitted.fileName() != null) {
+                // 文件名只作为展示名保存在任务里，不放进对象 key；加入安全清洗后的租户目录前缀实现对象存储物理路径隔离。
+                objectKey = "file-tasks/" + sanitizeTenantSegment(submitted.tenantId()) + "/"
+                        + DATE_PATH.format(submitted.createdAt()) + "/" + submitted.taskId()
+                        + "/result" + extension(submitted.fileName());
+                try (InputStream result = Files.newInputStream(outputFile)) {
+                    storage.put(bucket, objectKey, result, size, contentType(submitted.fileName()));
+                }
+            }
+            repository.save(context.task.succeeded(objectKey == null ? null : submitted.fileName(), objectKey,
+                    context.message, clock.instant()));
+            record(submitted.taskType(), "succeeded");
+        } catch (BizException ex) {
+            repository.save(context.task.with(FileTaskStatus.FAILED, context.task.progress(), ex.getMessage(),
+                    clock.instant()));
+            record(submitted.taskType(), "failed");
+        } catch (Exception ex) {
+            record(submitted.taskType(), "error");
+            LOGGER.error("File task {} ({}) failed", submitted.taskId(), submitted.taskType(), ex);
+            repository.save(context.task.with(FileTaskStatus.FAILED, context.task.progress(), GENERIC_FAILURE,
+                    clock.instant()));
+        } finally {
+            deleteQuietly(inputFile);
+            deleteQuietly(outputFile);
+        }
+    }
+
+    private FileTask resultTask(String taskId) {
+        FileTask task = find(taskId);
+        if (task.status() != FileTaskStatus.SUCCEEDED || task.objectKey() == null) {
+            throw new BizException(FileTaskErrorCode.FILE_TASK_RESULT_CONFLICT);
+        }
+        return task;
+    }
+
+    static String sanitizeTenantSegment(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return "global";
+        }
+        String sanitized = tenantId.trim().replaceAll("[^A-Za-z0-9._-]", "_");
+        if (sanitized.isEmpty() || ".".equals(sanitized) || "..".equals(sanitized)) {
+            return "global";
+        }
+        return sanitized;
+    }
+
+    private static String extension(String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        String extension = dot < 0 ? "" : fileName.substring(dot + 1);
+        return extension.matches("[A-Za-z0-9]{1,10}") ? "." + extension.toLowerCase(Locale.ROOT) : "";
+    }
+
+    private static String contentType(String fileName) {
+        if (fileName.endsWith(".xlsx")) {
+            return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        }
+        String guessed = URLConnection.guessContentTypeFromName(fileName);
+        return guessed == null ? "application/octet-stream" : guessed;
+    }
+
+    private static void deleteQuietly(Path file) {
+        if (file == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException ex) {
+            LOGGER.warn("Failed to delete file task temp file {}", file, ex);
+        }
+    }
+
+    /**
+     * 单次执行的上下文；只在任务线程内使用。
+     */
+    private final class ExecutionContext implements FileTaskContext {
+
+        private FileTask task;
+
+        private final Path inputFile;
+
+        private InputStream input;
+
+        private OutputStream output;
+
+        private String message;
+
+        ExecutionContext(FileTask task, Path inputFile) {
+            this.task = task;
+            this.inputFile = inputFile;
+        }
+
+        @Override
+        public String taskId() {
+            return task.taskId();
+        }
+
+        @Override
+        public InputStream input() {
+            if (inputFile == null) {
+                throw new IllegalStateException("export task has no input file");
+            }
+            if (input == null) {
+                try {
+                    input = Files.newInputStream(inputFile);
+                } catch (IOException ex) {
+                    throw new UncheckedIOException(ex);
+                }
+            }
+            return input;
+        }
+
+        @Override
+        public OutputStream output() {
+            return output;
+        }
+
+        @Override
+        public void progress(int percent) {
+            int bounded = Math.max(0, Math.min(99, percent));
+            Instant now = clock.instant();
+            // 进度变化或距上次保存超过 1 分钟时保存：后者刷新最近更新时间，避免长任务被判为中断。
+            if (bounded != task.progress() || task.updatedAt().plus(HEARTBEAT).isBefore(now)) {
+                task = task.with(FileTaskStatus.RUNNING, bounded, task.message(), now);
+                repository.save(task);
+            }
+        }
+
+        @Override
+        public void message(String message) {
+            this.message = message;
+        }
+
+        void closeInput() throws IOException {
+            if (input != null) {
+                input.close();
+            }
+        }
+    }
+}

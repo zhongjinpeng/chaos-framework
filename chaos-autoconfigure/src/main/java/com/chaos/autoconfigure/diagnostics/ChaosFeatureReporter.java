@@ -25,6 +25,9 @@ import org.springframework.core.env.Environment;
  *
  * <p>功能是否启用以"自动装配类是否注册为 Bean 定义"为准；未启用的原因取自 Spring Boot 的
  * {@link ConditionEvaluationReport}（与 {@code --debug} 输出同源），避免自己重复实现条件判断而产生偏差。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosFeatureReporter {
 

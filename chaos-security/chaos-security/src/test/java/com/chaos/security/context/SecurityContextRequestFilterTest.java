@@ -59,4 +59,34 @@ class SecurityContextRequestFilterTest {
         assertThat(MDC.get("userId")).isNull();
         assertThat(MDC.get("tenantId")).isNull();
     }
+
+    /**
+     * 当登录用户未绑定租户（如跨租户管理员通过可信网关指定 X-Tenant-Id）时，不得覆盖清空已有的 RequestContext.tenantId()。
+     */
+    @Test
+    void shouldPreserveTrustedProxyTenantWhenUserHasBlankTenantId() throws Exception {
+        SecurityContextRequestFilter filter = new SecurityContextRequestFilter();
+        RequestContext.set(new com.chaos.core.context.RequestContextSnapshot("trace-1", "", "tenant-from-gateway", "", ""));
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(RequestContextAttributes.TENANT_ID, "tenant-from-gateway");
+
+        LoginUser platformAdmin = new LoginUser("admin-1", "root", "", Set.of("admin"), Set.of());
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(platformAdmin, null, java.util.List.of()));
+
+        String[] seenTenant = new String[1];
+        String[] seenUser = new String[1];
+        filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
+            seenTenant[0] = RequestContext.tenantId();
+            seenUser[0] = RequestContext.userId();
+            assertThat(req.getAttribute(RequestContextAttributes.TENANT_ID)).isEqualTo("tenant-from-gateway");
+            assertThat(req.getAttribute(RequestContextAttributes.USER_ID)).isEqualTo("admin-1");
+        });
+
+        assertThat(seenTenant[0]).isEqualTo("tenant-from-gateway");
+        assertThat(seenUser[0]).isEqualTo("admin-1");
+        // 请求结束后恢复进入过滤器前的快照（不泄漏 userId）
+        assertThat(RequestContext.tenantId()).isEqualTo("tenant-from-gateway");
+        assertThat(RequestContext.userId()).isEmpty();
+    }
 }

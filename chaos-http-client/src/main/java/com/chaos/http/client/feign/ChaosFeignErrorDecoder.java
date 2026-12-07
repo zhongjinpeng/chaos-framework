@@ -13,6 +13,9 @@ import java.util.Objects;
  * OpenFeign {@link ErrorDecoder}：从下游统一错误响应 {@code {"code":..., "message":...}} 还原业务异常。
  *
  * <p>无法解析出语义错误码时回退到 Feign 默认异常解码器，保留原始 HTTP 状态与响应信息。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosFeignErrorDecoder implements ErrorDecoder {
 
@@ -39,7 +42,7 @@ public class ChaosFeignErrorDecoder implements ErrorDecoder {
     public Exception decode(String methodKey, Response response) {
         if (response.body() != null) {
             try (InputStream in = response.body().asInputStream()) {
-                byte[] bytes = in.readAllBytes();
+                byte[] bytes = in.readNBytes(64 * 1024);
                 if (bytes.length > 0) {
                     JsonNode tree = objectMapper.readTree(bytes);
                     if (tree != null && tree.isObject() && tree.hasNonNull("code")) {

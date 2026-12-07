@@ -5,6 +5,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * 非阻塞响应式幂等防重仓储端口。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ReactiveIdempotentRepository {
 

@@ -10,8 +10,16 @@ import java.util.function.LongSupplier;
  *
  * <p>内部仅使用极短临界区的 {@link ReentrantLock} 更新窗口环形数组与状态枚举，
  * 不在临界区内执行任何下游 I/O，兼容 JDK 21 虚拟线程调度。</p>
+ *
+ * <p>半开态防死锁保护：支持通过 {@link #releasePermission()} 归还因客户端中途取消而未产生调用结果的探测许可，
+ * 并维护 {@code halfOpenDeadlineNanos} 最大停留时限，防止在途探测挂起导致半开配额永久耗尽。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class SlidingWindowCircuitBreaker {
+
+    private static final long MIN_HALF_OPEN_LEASE_NANOS = 30_000_000_000L;
 
     private final String resourceName;
     private final ResiliencePolicy policy;
@@ -26,6 +34,7 @@ public class SlidingWindowCircuitBreaker {
 
     private CircuitState state = CircuitState.CLOSED;
     private long openUntilNanos;
+    private long halfOpenDeadlineNanos;
     private int halfOpenAcquired;
     private int halfOpenCompleted;
     private int halfOpenFailures;
@@ -72,12 +81,16 @@ public class SlidingWindowCircuitBreaker {
                     return false;
                 }
                 previous = state;
-                transitionToHalfOpen();
+                transitionToHalfOpen(now);
                 next = state;
             }
             if (state == CircuitState.HALF_OPEN) {
                 if (halfOpenAcquired >= policy.permittedNumberOfCallsInHalfOpenState()) {
-                    return false;
+                    if (now - halfOpenDeadlineNanos >= 0 && halfOpenCompleted < halfOpenAcquired) {
+                        transitionToHalfOpen(now);
+                    } else {
+                        return false;
+                    }
                 }
                 halfOpenAcquired++;
                 permitted = true;
@@ -105,6 +118,20 @@ public class SlidingWindowCircuitBreaker {
      */
     public void onFailure() {
         recordOutcome(true);
+    }
+
+    /**
+     * 归还一次因调用方主动取消或中断而尚未产生业务结果的探测许可，防止 {@code HALF_OPEN} 配额泄漏死锁。
+     */
+    public void releasePermission() {
+        lock.lock();
+        try {
+            if (state == CircuitState.HALF_OPEN && halfOpenAcquired > halfOpenCompleted) {
+                halfOpenAcquired--;
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**
@@ -172,7 +199,8 @@ public class SlidingWindowCircuitBreaker {
             }
             cursor = (cursor + 1) % window.length;
 
-            if (recordedCount >= policy.minimumNumberOfCalls()) {
+            int effectiveMinCalls = Math.min(policy.minimumNumberOfCalls(), window.length);
+            if (recordedCount >= effectiveMinCalls) {
                 double failureRatePct = failureCount * 100.0 / recordedCount;
                 if (failureRatePct >= policy.failureRateThresholdPct()) {
                     previous = state;
@@ -194,8 +222,10 @@ public class SlidingWindowCircuitBreaker {
         resetWindow();
     }
 
-    private void transitionToHalfOpen() {
+    private void transitionToHalfOpen(long nowNanos) {
         state = CircuitState.HALF_OPEN;
+        long leaseNanos = Math.max(policy.waitDurationInOpenState().toNanos(), MIN_HALF_OPEN_LEASE_NANOS);
+        halfOpenDeadlineNanos = nowNanos + leaseNanos;
         halfOpenAcquired = 0;
         halfOpenCompleted = 0;
         halfOpenFailures = 0;

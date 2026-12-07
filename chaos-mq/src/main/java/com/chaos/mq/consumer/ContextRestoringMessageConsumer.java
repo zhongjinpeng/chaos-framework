@@ -1,9 +1,12 @@
 package com.chaos.mq.consumer;
 
 import com.chaos.core.constant.ChaosHeaders;
+import com.chaos.core.context.RequestContext;
 import com.chaos.mq.MessageEnvelope;
 import com.chaos.trace.TraceContext;
 import com.chaos.trace.TraceContextSnapshot;
+import com.chaos.trace.log.MdcKeys;
+import com.chaos.trace.log.MdcSupport;
 import java.util.Map;
 import java.util.Objects;
 
@@ -18,6 +21,8 @@ import java.util.Objects;
  * 消费结束后恢复进入前的上下文，避免 listener 线程复用时串用上一条消息的租户。</p>
  *
  * @param <T> 消息体类型
+ * @author Michael
+ * @since 1.0.0
  */
 public class ContextRestoringMessageConsumer<T> implements MessageConsumer<T> {
 
@@ -53,6 +58,11 @@ public class ContextRestoringMessageConsumer<T> implements MessageConsumer<T> {
                     headers.get(ChaosHeaders.USER_ID),
                     appName
             );
+            String grayTag = headers.get(ChaosHeaders.GRAY_TAG);
+            if (grayTag != null && !grayTag.isBlank()) {
+                RequestContext.setGrayTag(grayTag);
+                MdcSupport.putIfNotBlank(MdcKeys.GRAY_TAG, RequestContext.grayTag());
+            }
             delegate.consume(message);
         } finally {
             // restore 会把线程恢复为进入前的状态；返回的 scope 指向消息上下文，不需要关闭。

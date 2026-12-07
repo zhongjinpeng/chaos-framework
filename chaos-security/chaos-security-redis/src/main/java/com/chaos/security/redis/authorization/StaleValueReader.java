@@ -17,7 +17,8 @@ import org.springframework.data.redis.serializer.SerializationException;
  * 用户重新登录一次即可，坏数据被读到的那一刻自愈。若放任异常上抛，一条读不动的旧记录会把请求
  * 打成 500，而且只能靠人工清 Redis 才能恢复——这正是框架升级后"全员掉线还伴随 500"的由来。</p>
  *
- * @author michael
+ * @author Michael
+ * @since 1.0.0
  */
 final class StaleValueReader {
 

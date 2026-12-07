@@ -5,6 +5,9 @@ import org.slf4j.MDC;
 
 /**
  * MDC 操作辅助类。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class MdcSupport {
 
@@ -46,6 +49,7 @@ public final class MdcSupport {
         MDC.remove(MdcKeys.SPAN_ID);
         MDC.remove(MdcKeys.USER_ID);
         MDC.remove(MdcKeys.TENANT_ID);
+        MDC.remove(MdcKeys.GRAY_TAG);
         MDC.remove(MdcKeys.APP_NAME);
         MDC.remove(MdcKeys.URI);
         MDC.remove(MdcKeys.IP);

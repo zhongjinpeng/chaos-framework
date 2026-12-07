@@ -16,6 +16,9 @@ import java.util.regex.Pattern;
  *
  * <p>支持 IPv4、IPv6 单地址及 CIDR 表示法，例如 {@code 10.0.0.0/8}、{@code 192.168.1.10}、
  * {@code fd00::/8}。解析时只接受字面量 IP，不做 DNS 解析，避免配置项触发网络请求。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class CidrMatcher {
 

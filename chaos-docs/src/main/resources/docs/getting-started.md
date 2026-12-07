@@ -99,10 +99,10 @@ curl -u chaos-client:chaos-secret \
 用返回的 `access_token` 调用业务服务：
 
 ```bash
-curl -X POST http://localhost:8080/api/todos \
+curl -X POST http://localhost:8080/api/todos/create \
      -H "Authorization: Bearer <access_token>" -H "Idempotency-Key: first" \
      -H "Content-Type: application/json" -d '{"title":"hello chaos"}'
-curl http://localhost:8080/api/todos -H "Authorization: Bearer <access_token>"
+curl http://localhost:8080/api/todos/list -H "Authorization: Bearer <access_token>"
 ```
 
 响应被统一包装为 `{"code":"0","message":"success","data":...,"traceId":"..."}`。

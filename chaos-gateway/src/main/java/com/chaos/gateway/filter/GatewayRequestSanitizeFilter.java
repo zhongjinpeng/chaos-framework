@@ -21,6 +21,9 @@ import reactor.core.publisher.Mono;
  *     如果只在认证成功且 claim 非空时覆盖，白名单路径、关闭鉴权或 token 缺少 claim 时客户端伪造的值会原样透传；</li>
  *     <li>按可信代理列表解析客户端 IP 并缓存，供黑名单、限流和审计统一使用。</li>
  * </ol>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class GatewayRequestSanitizeFilter implements GlobalFilter, Ordered {
 

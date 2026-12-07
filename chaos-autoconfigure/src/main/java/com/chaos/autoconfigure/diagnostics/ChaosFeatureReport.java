@@ -19,6 +19,8 @@ import java.util.Map;
  * @param features 各功能状态
  * @param findings 诊断提示
  * @param runtime 运行环境、访问地址与配置明细（已脱敏）
+ * @author Michael
+ * @since 1.0.0
  */
 public record ChaosFeatureReport(
         String application,

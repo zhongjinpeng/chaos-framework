@@ -8,6 +8,9 @@ package com.chaos.redis.key;
  *
  * <p>默认前缀为空，与旧版本 key 保持一致：修改前缀相当于切换到一批新 key，滚动发布期间新旧实例的锁不会互斥，
  * 延迟队列和布隆过滤器的存量数据也不会自动迁移，因此需要显式开启。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class RedisKeyPrefix {
 

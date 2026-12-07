@@ -33,6 +33,8 @@ class ServiceHttpClientTest {
         MockRestServiceServer server = MockRestServiceServer.bindTo(rest).build();
         server.expect(requestTo("http://foundation/internal/x"))
                 .andExpect(header("Idempotency-Key", "key-1"))
+                .andExpect(header(ChaosHeaders.TENANT_ID, "tenant-1"))
+                .andExpect(header(ChaosHeaders.USER_ID, "alice"))
                 .andRespond(withSuccess("{\"code\":\"0\",\"data\":{\"id\":7}}", MediaType.APPLICATION_JSON));
 
         Map<String, Object> data = new TestClient(rest, fixedToken())

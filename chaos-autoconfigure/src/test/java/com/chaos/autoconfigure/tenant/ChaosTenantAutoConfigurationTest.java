@@ -1,8 +1,12 @@
 package com.chaos.autoconfigure.tenant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chaos.core.context.RequestContext;
+import com.chaos.core.exception.BizException;
+import com.chaos.core.metrics.ChaosMeterNames;
+import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.tenant.NoopTenantStatusProvider;
 import com.chaos.tenant.TenantAccessValidator;
 import com.chaos.tenant.TenantContext;
@@ -11,18 +15,29 @@ import com.chaos.tenant.TenantIsolationMode;
 import com.chaos.tenant.TenantPlan;
 import com.chaos.tenant.TenantStatus;
 import com.chaos.tenant.TenantStatusProvider;
+import com.chaos.tenant.access.RequireTenantAccess;
+import com.chaos.tenant.access.TenantAccessAuthorizer;
+import com.chaos.tenant.reactive.ReactiveTenantAccessWebFilter;
 import com.chaos.tenant.servlet.TenantAccessServletFilter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistration;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * 租户治理自动装配测试。
@@ -38,9 +53,6 @@ class ChaosTenantAutoConfigurationTest {
         TenantContext.clear();
     }
 
-    /**
-     * 默认应注册租户状态端口和访问校验器。
-     */
     @Test
     void shouldRegisterDefaultTenantBeans() {
         contextRunner.run(context -> {
@@ -50,18 +62,12 @@ class ChaosTenantAutoConfigurationTest {
         });
     }
 
-    /**
-     * 业务自定义租户状态提供者时，默认实现应让位。
-     */
     @Test
     void shouldBackOffWhenCustomTenantStatusProviderProvided() {
         contextRunner.withUserConfiguration(CustomTenantConfiguration.class)
                 .run(context -> assertThat(context).hasSingleBean(TenantStatusProvider.class));
     }
 
-    /**
-     * 关闭租户治理时不注册默认 Bean。
-     */
     @Test
     void shouldDisableTenantAutoConfiguration() {
         contextRunner.withPropertyValues("chaos.tenant.enabled=false")
@@ -71,9 +77,6 @@ class ChaosTenantAutoConfigurationTest {
                 });
     }
 
-    /**
-     * 生产模式发现空租户状态提供者时默认阻断启动。
-     */
     @Test
     void shouldRejectNoopTenantStatusProviderInProduction() {
         contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
@@ -81,9 +84,6 @@ class ChaosTenantAutoConfigurationTest {
                         .getFailure().hasStackTraceContaining("NoopTenantStatusProvider"));
     }
 
-    /**
-     * 迁移期可以显式放行。
-     */
     @Test
     void shouldAllowNoopTenantStatusProviderWithMigrationOverride() {
         contextRunner.withPropertyValues(
@@ -96,9 +96,6 @@ class ChaosTenantAutoConfigurationTest {
                 });
     }
 
-    /**
-     * Servlet 租户校验过滤器默认关闭，显式开启后注册。
-     */
     @Test
     void shouldRegisterServletFilterOnlyWhenEnabled() {
         WebApplicationContextRunner webRunner = new WebApplicationContextRunner()
@@ -108,9 +105,59 @@ class ChaosTenantAutoConfigurationTest {
                 .run(context -> assertThat(context).hasBean("tenantAccessServletFilter"));
     }
 
-    /**
-     * 冻结租户被拒绝；正常租户写入 TenantContext 并在请求结束后清理。
-     */
+    @Test
+    void shouldRegisterReactiveFilterOnlyWhenEnabledAndOutsideGateway() {
+        ReactiveWebApplicationContextRunner reactiveRunner = new ReactiveWebApplicationContextRunner()
+                .withClassLoader(new FilteredClassLoader(org.springframework.cloud.gateway.filter.GlobalFilter.class))
+                .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class));
+
+        reactiveRunner.run(context -> assertThat(context).doesNotHaveBean(ReactiveTenantAccessWebFilter.class));
+        reactiveRunner.withPropertyValues("chaos.tenant.reactive-filter.enabled=true")
+                .run(context -> assertThat(context).hasSingleBean(ReactiveTenantAccessWebFilter.class));
+
+        // 存在网关 GlobalFilter 时不注册 ReactiveTenantAccessWebFilter
+        new ReactiveWebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class))
+                .withPropertyValues("chaos.tenant.reactive-filter.enabled=true")
+                .run(context -> assertThat(context).doesNotHaveBean(ReactiveTenantAccessWebFilter.class));
+    }
+
+    @Test
+    void shouldInjectChaosMetricsIntoTenantPolicyAccessInterceptor() {
+        List<String> recorded = new ArrayList<>();
+        ChaosMetrics metrics = (name, tags) -> recorded.add(name + "{" + String.join(",", tags) + "}");
+        WebApplicationContextRunner webRunner = new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class))
+                .withBean(ChaosMetrics.class, () -> metrics)
+                .withBean(TenantAccessAuthorizer.class, () -> (policy, tenantId) -> false);
+
+        webRunner.run(context -> {
+            WebMvcConfigurer configurer = context.getBean("chaosTenantPolicyWebMvcConfigurer", WebMvcConfigurer.class);
+            List<HandlerInterceptor> registered = new ArrayList<>();
+            InterceptorRegistry registry = new InterceptorRegistry() {
+                @Override
+                public InterceptorRegistration addInterceptor(HandlerInterceptor interceptor) {
+                    registered.add(interceptor);
+                    return super.addInterceptor(interceptor);
+                }
+            };
+            configurer.addInterceptors(registry);
+            assertThat(registered).hasSize(1);
+
+            RequestContext.setTenantId("tenant-denied");
+            HandlerMethod hm = new HandlerMethod(
+                    new PolicyGuardedController(),
+                    PolicyGuardedController.class.getDeclaredMethod("exportReport"));
+            assertThatThrownBy(() -> registered.get(0).preHandle(
+                    new MockHttpServletRequest("GET", "/reports"),
+                    new MockHttpServletResponse(),
+                    hm))
+                    .isInstanceOf(BizException.class);
+            assertThat(recorded)
+                    .containsExactly(ChaosMeterNames.TENANT_DENIED + "{source,policy,reason,policy}");
+        });
+    }
+
     @Test
     void servletFilterShouldValidateTenantStatusAndClearContext() throws Exception {
         TenantStatusProvider provider = tenantId -> "frozen".equals(tenantId)
@@ -132,12 +179,17 @@ class ChaosTenantAutoConfigurationTest {
         assertThat(TenantContext.current()).isEmpty();
     }
 
+    static class PolicyGuardedController {
+
+        @RequireTenantAccess("enterprise-export")
+        public String exportReport() {
+            return "ok";
+        }
+    }
+
     @Configuration(proxyBeanMethods = false)
     static class CustomTenantConfiguration {
 
-        /**
-         * 业务自定义租户状态提供者。
-         */
         @Bean
         TenantStatusProvider tenantStatusProvider() {
             return tenantId -> null;

@@ -10,6 +10,9 @@ import java.util.Set;
  * 由 {@link DefaultAuthorizationManager} 在全部策略都未放行时统一拒绝。</p>
  *
  * <p>可选能力：{@link RoleHierarchy} 展开继承角色；权限编码通配匹配见 {@link PermissionPatterns}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RbacAuthorizationPolicy implements AuthorizationPolicy {
 

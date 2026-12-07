@@ -3,23 +3,28 @@ package com.chaos.autoconfigure.cloud;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.resilience.ResilienceRegistry;
+import com.chaos.http.client.RequestBearerTokenProvider;
 import com.chaos.http.client.ServiceErrorTranslator;
 import com.chaos.http.client.ServiceHttpClients;
+import com.chaos.http.client.ServiceRestClients;
+import com.chaos.http.client.ServiceTokenProvider;
 import com.chaos.http.client.feign.ChaosFeignErrorDecoder;
 import com.chaos.http.client.feign.ChaosFeignResultDecoder;
 import com.chaos.http.client.feign.ChaosResilientFeignClient;
 import com.chaos.http.client.feign.RemoteServiceErrorCode;
+import com.chaos.http.client.feign.ServiceTokenFeignInterceptor;
 import com.chaos.trace.feign.TraceFeignRequestInterceptor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import feign.Client;
 import feign.RequestInterceptor;
 import feign.codec.Decoder;
 import feign.codec.ErrorDecoder;
-import java.util.Map;
 import org.springframework.beans.factory.ObjectFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -36,6 +41,9 @@ import org.springframework.context.annotation.Configuration;
  *
  * <p>不在自动装配类上声明无参 {@code @EnableFeignClients}（该注解会错误扫描自动装配包路径），
  * 业务应用应在自身启动类显式标注 {@code @EnableFeignClients}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration(
         afterName = "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration",
@@ -44,15 +52,19 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties(ChaosCloudProperties.class)
 public class ChaosCloudAutoConfiguration {
 
+    static {
+        RequestBearerTokenProvider.registerContextPropagation();
+    }
+
     /**
-     * 服务间受限 HTTP 客户端与弹性策略装配。
+     * 服务间受限 HTTP 客户端、{@link ServiceRestClients} 与弹性策略装配。
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass({ServiceHttpClients.class, RestTemplateBuilder.class})
     static class HttpClientConfiguration {
 
         /**
-         * 注册服务间调用弹性策略注册中心（供 OpenFeign 与 {@link ServiceHttpClients} 共用）。
+         * 注册 OpenFeign 调用专用弹性策略注册中心（{@code source="feign"}）。
          */
         @Bean(name = "chaosCloudResilienceRegistry")
         @ConditionalOnProperty(prefix = "chaos.cloud.resilience", name = "enabled", havingValue = "true", matchIfMissing = true)
@@ -63,8 +75,34 @@ public class ChaosCloudAutoConfiguration {
             return new ResilienceRegistry(
                     "feign",
                     properties.getResilience().toPolicy(),
-                    Map.of(),
+                    properties.getResilience().toPolicyOverrides(),
                     metricsProvider.getIfAvailable());
+        }
+
+        /**
+         * 注册 {@link ServiceHttpClients} 与 {@link ServiceRestClients} 专用弹性策略注册中心（{@code source="http-client"}），
+         * 与 OpenFeign 隔离熔断器、舱壁状态及指标标签。
+         */
+        @Bean(name = "chaosHttpClientResilienceRegistry")
+        @ConditionalOnProperty(prefix = "chaos.cloud.resilience", name = "enabled", havingValue = "true", matchIfMissing = true)
+        @ConditionalOnMissingBean(name = "chaosHttpClientResilienceRegistry")
+        public ResilienceRegistry chaosHttpClientResilienceRegistry(
+                ChaosCloudProperties properties,
+                ObjectProvider<ChaosMetrics> metricsProvider) {
+            return new ResilienceRegistry(
+                    "http-client",
+                    properties.getResilience().toPolicy(),
+                    properties.getResilience().toPolicyOverrides(),
+                    metricsProvider.getIfAvailable());
+        }
+
+        /**
+         * 注册默认下游错误码翻译器，将其转换为 {@link BizException}（供 {@link ServiceRestClients} 与 OpenFeign 共用）。
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        public ServiceErrorTranslator chaosServiceErrorTranslator() {
+            return (code, message) -> new BizException(new RemoteServiceErrorCode(code, message), message);
         }
 
         /**
@@ -74,11 +112,30 @@ public class ChaosCloudAutoConfiguration {
         @ConditionalOnMissingBean
         public ServiceHttpClients serviceHttpClients(
                 ObjectProvider<RestTemplateBuilder> builderProvider,
-                @org.springframework.beans.factory.annotation.Qualifier("chaosCloudResilienceRegistry")
+                @Qualifier("chaosHttpClientResilienceRegistry")
                 ObjectProvider<ResilienceRegistry> resilienceRegistryProvider) {
             return new ServiceHttpClients(
                     builderProvider.getIfAvailable(RestTemplateBuilder::new),
                     resilienceRegistryProvider.getIfAvailable());
+        }
+
+        /**
+         * 注册受治理 {@link RestClient} 与 {@code @HttpExchange} 声明式代理工厂。
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        public ServiceRestClients serviceRestClients(
+                ServiceHttpClients serviceHttpClients,
+                ObjectProvider<ServiceTokenProvider> tokenProvider,
+                ObjectProvider<ObjectMapper> objectMapperProvider,
+                ServiceErrorTranslator errorTranslator,
+                ChaosCloudProperties properties) {
+            return new ServiceRestClients(
+                    serviceHttpClients,
+                    tokenProvider.getIfAvailable(),
+                    objectMapperProvider.getIfAvailable(ObjectMapper::new),
+                    errorTranslator,
+                    properties.getFeign().isUnwrapResult());
         }
     }
 
@@ -100,6 +157,24 @@ public class ChaosCloudAutoConfiguration {
     }
 
     /**
+     * OpenFeign 服务间 Bearer 令牌透传/申请拦截器装配。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({RequestInterceptor.class, ServiceTokenFeignInterceptor.class})
+    static class FeignTokenConfiguration {
+
+        /**
+         * 当容器中存在 {@link ServiceTokenProvider} 时自动注册 OpenFeign 服务令牌拦截器。
+         */
+        @Bean
+        @ConditionalOnBean(ServiceTokenProvider.class)
+        @ConditionalOnMissingBean(ServiceTokenFeignInterceptor.class)
+        public ServiceTokenFeignInterceptor serviceTokenFeignInterceptor(ServiceTokenProvider serviceTokenProvider) {
+            return new ServiceTokenFeignInterceptor(serviceTokenProvider);
+        }
+    }
+
+    /**
      * OpenFeign 统一响应解包与错误码翻译装配。
      */
     @Configuration(proxyBeanMethods = false)
@@ -113,15 +188,6 @@ public class ChaosCloudAutoConfiguration {
             ObjectMapper.class
     })
     static class FeignCodecConfiguration {
-
-        /**
-         * 注册默认下游错误码翻译器，将其转换为 {@link BizException}。
-         */
-        @Bean
-        @ConditionalOnMissingBean
-        public ServiceErrorTranslator chaosServiceErrorTranslator() {
-            return (code, message) -> new BizException(new RemoteServiceErrorCode(code, message), message);
-        }
 
         /**
          * 注册 OpenFeign 错误响应解码器。
@@ -163,7 +229,7 @@ public class ChaosCloudAutoConfiguration {
         @Bean(name = "chaosResilientFeignClientPostProcessor")
         @ConditionalOnMissingBean(name = "chaosResilientFeignClientPostProcessor")
         static BeanPostProcessor chaosResilientFeignClientPostProcessor(
-                @org.springframework.beans.factory.annotation.Qualifier("chaosCloudResilienceRegistry")
+                @Qualifier("chaosCloudResilienceRegistry")
                 ObjectProvider<ResilienceRegistry> registryProvider) {
             return new BeanPostProcessor() {
                 @Override

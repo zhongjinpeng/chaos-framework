@@ -16,6 +16,9 @@ import org.springframework.messaging.support.MessageBuilder;
  *
  * <p>使用 {@code syncSend} 并校验 {@link SendStatus#SEND_OK}。旧实现调用 {@code send} 不检查结果；
  * 刷盘超时、从节点不可用等非 OK 状态也按失败处理，由 outbox 重试（消费端幂等保证重复无害）。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RocketMqMessagePublisher implements MessagePublisher {
 

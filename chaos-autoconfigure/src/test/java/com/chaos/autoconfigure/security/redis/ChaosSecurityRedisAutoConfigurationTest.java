@@ -111,6 +111,25 @@ class ChaosSecurityRedisAutoConfigurationTest {
                 });
     }
 
+    @Test
+    void shouldRegisterGatewayRedisPolicySourceAndRedisApiCredentialProvider() {
+        contextRunner
+                .withPropertyValues(
+                        "chaos.gateway.access.policy-source=redis",
+                        "chaos.gateway.access.policy-redis-key=chaos:test:gw-policies")
+                .withBean(StringRedisTemplate.class, () -> stringRedisTemplate("[]"))
+                .run(context -> {
+                    assertThat(context).hasSingleBean(CachingAuthorizationPolicySource.class);
+                    assertThat(context.getBean(CachingAuthorizationPolicySource.class).policies()).isEmpty();
+                });
+
+        contextRunner
+                .withPropertyValues("chaos.security.api-signature.credential-source=redis")
+                .withBean(StringRedisTemplate.class, () -> stringRedisTemplate("[]"))
+                .run(context -> assertThat(context).hasSingleBean(
+                        com.chaos.security.redis.signature.RedisApiCredentialProvider.class));
+    }
+
     @SuppressWarnings("unchecked")
     private StringRedisTemplate stringRedisTemplate(String policiesJson) {
         StringRedisTemplate template = mock(StringRedisTemplate.class);

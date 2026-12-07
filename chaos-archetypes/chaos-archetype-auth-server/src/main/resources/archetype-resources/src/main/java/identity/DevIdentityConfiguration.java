@@ -14,6 +14,9 @@ import org.springframework.security.authentication.BadCredentialsException;
  *
  * <p>正式接入时请删除本类，改为实现 {@link ChaosAuthorizationUserService} 对接用户中心（密码校验、账号状态、租户、权限）。
  * 本类在生产 profile 下不加载；未提供实现时框架默认拒绝所有登录，不会出现万能口令。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Configuration(proxyBeanMethods = false)
 @Profile("!prod & !production & !prd")

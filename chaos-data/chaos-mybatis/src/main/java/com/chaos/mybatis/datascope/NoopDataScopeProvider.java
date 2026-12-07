@@ -4,6 +4,9 @@ import java.util.Optional;
 
 /**
  * 默认空数据权限提供者。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class NoopDataScopeProvider implements DataScopeProvider {
 

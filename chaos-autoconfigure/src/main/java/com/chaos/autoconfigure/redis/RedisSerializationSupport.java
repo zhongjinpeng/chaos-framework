@@ -1,34 +1,113 @@
-
 package com.chaos.autoconfigure.redis;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InvalidClassException;
+import java.io.ObjectInputFilter;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.nio.charset.StandardCharsets;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer;
 import org.springframework.data.redis.serializer.RedisSerializer;
+import org.springframework.data.redis.serializer.SerializationException;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
+import org.springframework.util.ClassUtils;
 
 /**
- * Applies the framework Redis serialization contract to ordinary Redis templates.
+ * 统一 Redis 序列化安全策略支持工具。
  *
- * <p>{@link StringRedisTemplate} already uses string serializers and is intentionally left
- * unchanged. Ordinary templates use readable UTF-8 keys while retaining JDK value serialization
- * because authorization-server values include immutable Spring Authorization Server types that
- * cannot be round-tripped by a generic JSON serializer.</p>
+ * <p>核心安全治理规则：</p>
+ * <ul>
+ *     <li>{@link StringRedisTemplate} 保持原生 UTF-8 字符串序列化不变；</li>
+ *     <li>业务应用的普通 {@link RedisTemplate} 默认切换为支持 Java {@code record} 与 JSR-310 时间类型的
+ *     {@code SafeJacksonRedisSerializer}（带反序列化黑名单防护），彻底淘汰无过滤的 {@code JdkSerializationRedisSerializer}；</li>
+ *     <li>OAuth2 授权服务器内部会话存储（含不可变的 Spring Authorization Server 领域对象）使用独立隔离的
+ *     {@link ObjectInputFilter} 强白名单二进制序列化器，阻断未知 Gadget 反序列化攻击。</li>
+ * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class RedisSerializationSupport {
+
+    /**
+     * OAuth2 授权服务器专属 {@link ObjectInputFilter} 严格类型白名单。
+     */
+    public static final String AUTHORIZATION_FILTER_PATTERN =
+            "maxdepth=32;maxarray=100000;maxrefs=50000;"
+                    + "java.**;javax.security.**;org.springframework.security.**;com.nimbusds.**;com.chaos.**;!*";
+
+    private static final boolean SAFE_JACKSON_PRESENT =
+            ClassUtils.isPresent("com.chaos.redis.serializer.SafeJacksonRedisSerializer",
+                    RedisSerializationSupport.class.getClassLoader())
+                    && ClassUtils.isPresent("com.fasterxml.jackson.databind.ObjectMapper",
+                            RedisSerializationSupport.class.getClassLoader());
 
     private RedisSerializationSupport() {
     }
 
     /**
-     * Creates the post processor used by Redis-related auto-configurations.
+     * 创建业务 {@link RedisTemplate} 统一序列化后置处理器。
      *
-     * @return serialization post processor
+     * @return {@link BeanPostProcessor} 实例
      */
     public static BeanPostProcessor postProcessor() {
         return new RedisTemplateSerializationPostProcessor();
+    }
+
+    /**
+     * 返回默认的安全业务 Value 序列化器（优先 {@code SafeJacksonRedisSerializer}，缺失 Jackson 时回退至白名单受限 JDK 序列化器）。
+     *
+     * @return 安全 {@link RedisSerializer}
+     */
+    public static RedisSerializer<Object> defaultBusinessValueSerializer() {
+        if (SAFE_JACKSON_PRESENT) {
+            return SafeJacksonHolder.create();
+        }
+        return authorizationJdkSerializer();
+    }
+
+    /**
+     * 创建供 OAuth2 授权服务器会话存储使用的白名单受限 JDK 序列化器。
+     *
+     * @return 带 {@link ObjectInputFilter} 白名单的 {@link RedisSerializer}
+     */
+    public static RedisSerializer<Object> authorizationJdkSerializer() {
+        return new AllowlistJdkRedisSerializer(AUTHORIZATION_FILTER_PATTERN);
+    }
+
+    /**
+     * 基于现有连接工厂构造专供 OAuth2 授权服务器使用的受限 {@link RedisTemplate}，不污染业务全局 JSON {@code RedisTemplate}。
+     *
+     * @param connectionFactory Redis 连接工厂
+     * @return 独立隔离的授权会话 {@link RedisTemplate}
+     */
+    public static RedisTemplate<Object, Object> createAuthorizationRedisTemplate(
+            RedisConnectionFactory connectionFactory) {
+        RedisTemplate<Object, Object> template = new RedisTemplate<>();
+        template.setConnectionFactory(connectionFactory);
+        StringRedisSerializer keySerializer = new StringRedisSerializer(StandardCharsets.UTF_8);
+        RedisSerializer<Object> valueSerializer = authorizationJdkSerializer();
+        template.setKeySerializer(keySerializer);
+        template.setHashKeySerializer(keySerializer);
+        template.setValueSerializer(valueSerializer);
+        template.setHashValueSerializer(valueSerializer);
+        template.setDefaultSerializer(valueSerializer);
+        template.afterPropertiesSet();
+        return template;
+    }
+
+    private static final class SafeJacksonHolder {
+        private SafeJacksonHolder() {
+        }
+
+        static RedisSerializer<Object> create() {
+            return new com.chaos.redis.serializer.SafeJacksonRedisSerializer();
+        }
     }
 
     private static final class RedisTemplateSerializationPostProcessor implements BeanPostProcessor {
@@ -44,15 +123,57 @@ public final class RedisSerializationSupport {
             template.setHashKeySerializer(keySerializer);
 
             RedisSerializer<?> valueSerializer = template.getValueSerializer();
-            if (valueSerializer == null) {
-                JdkSerializationRedisSerializer jdkSerializer = new JdkSerializationRedisSerializer();
-                template.setValueSerializer(jdkSerializer);
-                template.setHashValueSerializer(jdkSerializer);
-                template.setDefaultSerializer(jdkSerializer);
+            if (valueSerializer == null
+                    || "org.springframework.data.redis.serializer.JdkSerializationRedisSerializer"
+                            .equals(valueSerializer.getClass().getName())) {
+                RedisSerializer<Object> safeSerializer = defaultBusinessValueSerializer();
+                template.setValueSerializer(safeSerializer);
+                template.setHashValueSerializer(safeSerializer);
+                template.setDefaultSerializer(safeSerializer);
             } else if (template.getHashValueSerializer() == null) {
                 template.setHashValueSerializer(valueSerializer);
             }
             return bean;
+        }
+    }
+
+    static final class AllowlistJdkRedisSerializer implements RedisSerializer<Object> {
+
+        private final ObjectInputFilter filter;
+
+        AllowlistJdkRedisSerializer(String pattern) {
+            this.filter = ObjectInputFilter.Config.createFilter(pattern);
+        }
+
+        @Override
+        public byte[] serialize(Object value) throws SerializationException {
+            if (value == null) {
+                return new byte[0];
+            }
+            try (ByteArrayOutputStream bos = new ByteArrayOutputStream(256);
+                    ObjectOutputStream oos = new ObjectOutputStream(bos)) {
+                oos.writeObject(value);
+                oos.flush();
+                return bos.toByteArray();
+            } catch (IOException ex) {
+                throw new SerializationException("Failed to serialize value", ex);
+            }
+        }
+
+        @Override
+        public Object deserialize(byte[] bytes) throws SerializationException {
+            if (bytes == null || bytes.length == 0) {
+                return null;
+            }
+            try (ByteArrayInputStream bis = new ByteArrayInputStream(bytes);
+                    ObjectInputStream ois = new ObjectInputStream(bis)) {
+                ois.setObjectInputFilter(filter);
+                return ois.readObject();
+            } catch (InvalidClassException ex) {
+                throw new SerializationException("Blocked unauthorized class during Redis JDK deserialization", ex);
+            } catch (IOException | ClassNotFoundException ex) {
+                throw new SerializationException("Failed to deserialize Redis value", ex);
+            }
         }
     }
 }

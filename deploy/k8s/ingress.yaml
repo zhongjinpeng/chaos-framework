@@ -1,0 +1,38 @@
+# Chaos 平台统一外部流量入口 Ingress（TLS 终止与安全响应头加固）
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: chaos-gateway-ingress
+  namespace: chaos-system
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "20m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - api.chaos.internal
+        - auth.chaos.internal
+      secretName: chaos-gateway-tls
+  rules:
+    - host: api.chaos.internal
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: example-gateway
+                port:
+                  number: 8080
+    - host: auth.chaos.internal
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: example-auth-server
+                port:
+                  number: 9000

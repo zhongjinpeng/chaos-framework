@@ -11,3 +11,8 @@ chaos:
         batch-size: 100
       cleanup:
         retention: 7d
+    consumer:
+      # 参与幂等键；为空时取 spring.application.name。多个服务消费同一 topic 时必须不同。
+      group: ""
+      # 幂等窗口，应大于 MQ 最长重投间隔；幂等存储由 chaos-redis-starter 提供。
+      idempotent-ttl: 1d

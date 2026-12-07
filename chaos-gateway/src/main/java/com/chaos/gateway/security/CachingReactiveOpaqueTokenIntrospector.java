@@ -1,5 +1,6 @@
 package com.chaos.gateway.security;
 
+import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.security.api.token.TokenIntrospectionCache;
 import java.time.Clock;
 import java.time.Duration;
@@ -22,6 +23,9 @@ import reactor.core.publisher.Mono;
  * </ul>
  *
  * <p>一致性说明：token 被撤销后，最多在 {@code cacheTtl} 时间内仍可能通过网关校验。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class CachingReactiveOpaqueTokenIntrospector implements ReactiveOpaqueTokenIntrospector {
 
@@ -44,7 +48,25 @@ public class CachingReactiveOpaqueTokenIntrospector implements ReactiveOpaqueTok
             Duration cacheTtl,
             int maxSize,
             Duration timeout) {
-        this(delegate, cacheTtl, maxSize, timeout, Clock.systemUTC());
+        this(delegate, cacheTtl, maxSize, timeout, Clock.systemUTC(), null);
+    }
+
+    /**
+     * 创建带缓存、超时和指标上报的 introspector。
+     *
+     * @param delegate 实际执行远程 introspection 的实现
+     * @param cacheTtl 缓存时长，0 或负数表示不缓存
+     * @param maxSize 缓存最大条目数
+     * @param timeout 远程调用超时
+     * @param metrics 治理指标端口，可为 {@code null}
+     */
+    public CachingReactiveOpaqueTokenIntrospector(
+            ReactiveOpaqueTokenIntrospector delegate,
+            Duration cacheTtl,
+            int maxSize,
+            Duration timeout,
+            ChaosMetrics metrics) {
+        this(delegate, cacheTtl, maxSize, timeout, Clock.systemUTC(), metrics);
     }
 
     CachingReactiveOpaqueTokenIntrospector(
@@ -53,9 +75,19 @@ public class CachingReactiveOpaqueTokenIntrospector implements ReactiveOpaqueTok
             int maxSize,
             Duration timeout,
             Clock clock) {
+        this(delegate, cacheTtl, maxSize, timeout, clock, null);
+    }
+
+    CachingReactiveOpaqueTokenIntrospector(
+            ReactiveOpaqueTokenIntrospector delegate,
+            Duration cacheTtl,
+            int maxSize,
+            Duration timeout,
+            Clock clock,
+            ChaosMetrics metrics) {
         this.delegate = Objects.requireNonNull(delegate);
         this.timeout = timeout;
-        this.cache = new TokenIntrospectionCache<>(cacheTtl, maxSize, clock);
+        this.cache = new TokenIntrospectionCache<>(cacheTtl, maxSize, clock, metrics);
     }
 
     @Override
@@ -72,6 +104,22 @@ public class CachingReactiveOpaqueTokenIntrospector implements ReactiveOpaqueTok
             return result;
         }
         return result.doOnNext(principal -> cache.put(token, principal, expiresAt(principal)));
+    }
+
+    /**
+     * 主动剔除指定令牌缓存。
+     *
+     * @param token 原始令牌
+     */
+    public void evict(String token) {
+        cache.evict(token);
+    }
+
+    /**
+     * 清空全部令牌缓存。
+     */
+    public void clear() {
+        cache.clear();
     }
 
     /**

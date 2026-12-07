@@ -7,6 +7,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * Gateway Nacos 动态路由配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.gateway.nacos-routes")

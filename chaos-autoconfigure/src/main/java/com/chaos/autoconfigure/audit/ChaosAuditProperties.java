@@ -8,6 +8,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * 审计模块配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.audit")
@@ -19,6 +22,19 @@ public class ChaosAuditProperties {
     @Valid
     @NotNull(message = "chaos.audit.async must not be null")
     private Async async = new Async();
+
+    /**
+     * 是否拦截 @OperationLog 方法记录操作日志。
+     */
+    private boolean operationLogEnabled = true;
+
+    public boolean isOperationLogEnabled() {
+        return operationLogEnabled;
+    }
+
+    public void setOperationLogEnabled(boolean operationLogEnabled) {
+        this.operationLogEnabled = operationLogEnabled;
+    }
 
     public Async getAsync() {
         return async;

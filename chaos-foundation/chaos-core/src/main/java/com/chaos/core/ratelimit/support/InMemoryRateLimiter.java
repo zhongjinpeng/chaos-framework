@@ -17,6 +17,9 @@ import java.util.Map;
  * LRU 淘汰最坏情况下只会让被淘汰 key 的计数重置，影响限流精度但不会造成全站拒绝服务。</p>
  *
  * <p>仅适用于开发和测试环境。生产环境应使用 Redis 限流实现。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class InMemoryRateLimiter implements RateLimiter {
 

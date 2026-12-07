@@ -2,6 +2,9 @@ package com.chaos.authorization.session;
 
 /**
  * 授权 token 请求扩展参数名。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class AuthorizationSessionParameterNames {
 

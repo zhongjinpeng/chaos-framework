@@ -18,6 +18,9 @@ import java.util.regex.PatternSyntaxException;
 
 /**
  * ABAC 属性值比较与正则匹配工具。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class AttributeValues {
 

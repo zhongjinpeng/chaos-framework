@@ -14,6 +14,9 @@ import java.util.Set;
  * }</pre>
  *
  * <p>只依赖 chaos-security-api，不需要 Spring Security。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class TestLoginUsers {
 

@@ -6,6 +6,9 @@ import java.time.Duration;
 
 /**
  * 调用超过配置超时预算时抛出的异常。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class CallTimeoutExceededException extends ChaosException {
 

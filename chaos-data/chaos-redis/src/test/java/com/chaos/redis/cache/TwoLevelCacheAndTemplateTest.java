@@ -3,10 +3,13 @@ package com.chaos.redis.cache;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.chaos.core.context.RequestContext;
+import com.chaos.core.metrics.ChaosMetrics;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -15,16 +18,29 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.cache.Cache;
+import org.springframework.cache.concurrent.ConcurrentMapCache;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
 import org.springframework.data.redis.connection.DefaultMessage;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * {@link TwoLevelCache}、{@link TwoLevelCacheManager} 与 {@link CacheAsideTemplate} 单元测试。
  */
 class TwoLevelCacheAndTemplateTest {
+
+    @AfterEach
+    void tearDown() {
+        RequestContext.clear();
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
 
     @Test
     void shouldHitL1FallbackL2AndPropagateWritesAndEvictions() {
@@ -143,9 +159,9 @@ class TwoLevelCacheAndTemplateTest {
         List<TwoLevelCacheInvalidationMessage> bus = new ArrayList<>();
 
         TwoLevelCacheManager nodeA = new TwoLevelCacheManager(
-                sharedL2, 100, Duration.ofMinutes(5), true, true, "node-a", bus::add);
+                sharedL2, 100, Duration.ofMinutes(5), true, true, "node-a", bus::add, null);
         TwoLevelCacheManager nodeB = new TwoLevelCacheManager(
-                sharedL2, 100, Duration.ofMinutes(5), true, true, "node-b", TwoLevelCacheInvalidator.noop());
+                sharedL2, 100, Duration.ofMinutes(5), true, true, "node-b", TwoLevelCacheInvalidator.noop(), null);
 
         Cache cacheA = nodeA.getCache("orders");
         Cache cacheB = nodeB.getCache("orders");
@@ -187,6 +203,152 @@ class TwoLevelCacheAndTemplateTest {
         nodeB.handleInvalidation(clearMsg);
         assertThat(((TwoLevelCache) cacheB).getNativeCache()).isNotNull();
         assertThat(cacheB.get("k1")).isNull();
+    }
+
+    @Test
+    void shouldIsolateTenantsAcrossL1L2AndPubSubExceptGlobalWhitelist() {
+        ConcurrentMapCacheManager sharedL2 = new ConcurrentMapCacheManager("orders", "sys_dict");
+        List<TwoLevelCacheInvalidationMessage> bus = new ArrayList<>();
+
+        TwoLevelCacheManager nodeA = new TwoLevelCacheManager(
+                sharedL2,
+                100,
+                Duration.ofMinutes(5),
+                Duration.ofSeconds(30),
+                true,
+                true,
+                true,
+                Set.of("sys_dict"),
+                "node-a",
+                bus::add,
+                null);
+        TwoLevelCacheManager nodeB = new TwoLevelCacheManager(
+                sharedL2,
+                100,
+                Duration.ofMinutes(5),
+                Duration.ofSeconds(30),
+                true,
+                true,
+                true,
+                Set.of("sys_dict"),
+                "node-b",
+                TwoLevelCacheInvalidator.noop(),
+                null);
+
+        Cache ordersA = nodeA.getCache("orders");
+        Cache ordersB = nodeB.getCache("orders");
+        Cache dictA = nodeA.getCache("sys_dict");
+        Cache dictB = nodeB.getCache("sys_dict");
+
+        // 租户 A 与租户 B 使用同一业务 key "order-1"，L1 与 L2 数据严格隔离
+        RequestContext.setTenantId("tenant-a");
+        ordersA.put("order-1", "alice-order");
+        dictA.put("currency", "CNY");
+
+        RequestContext.setTenantId("tenant-b");
+        assertThat(ordersA.get("order-1")).isNull();
+        assertThat(ordersB.get("order-1")).isNull();
+        ordersA.put("order-1", "bob-order");
+        assertThat(ordersB.get("order-1", String.class)).isEqualTo("bob-order");
+        // 全局白名单缓存跨租户共享
+        assertThat(dictB.get("currency", String.class)).isEqualTo("CNY");
+
+        // 无租户调用无法伪造 "t:tenant-a:order-1" 越权读取租户 A 缓存
+        RequestContext.clear();
+        assertThat(ordersA.get("order-1")).isNull();
+        assertThat(ordersA.get("t:tenant-a:order-1")).isNull();
+
+        // 租户 A 预热 nodeB 的 L1，随后在 nodeA 淘汰租户 A 的 "order-1"，不应误伤租户 B 在 nodeB 的 L1
+        RequestContext.setTenantId("tenant-a");
+        assertThat(ordersB.get("order-1", String.class)).isEqualTo("alice-order");
+        bus.clear();
+        ordersA.evict("order-1");
+        assertThat(bus).singleElement();
+        bus.forEach(nodeB::handleInvalidation);
+        assertThat(ordersB.get("order-1")).isNull();
+
+        RequestContext.setTenantId("tenant-b");
+        assertThat(ordersB.get("order-1", String.class)).isEqualTo("bob-order");
+    }
+
+    @Test
+    void shouldDeferEvictAndPutUntilTransactionAfterCommitAndCleanDirtyPutOnRollback() {
+        ConcurrentMapCacheManager sharedL2 = new ConcurrentMapCacheManager("orders");
+        List<TwoLevelCacheInvalidationMessage> bus = new ArrayList<>();
+        TwoLevelCacheManager manager = new TwoLevelCacheManager(
+                sharedL2, 100, Duration.ofMinutes(5), true, true, "node-a", bus::add, null);
+        Cache twoLevel = manager.getCache("orders");
+        Cache rawL2 = sharedL2.getCache("orders");
+
+        twoLevel.put("k1", "committed-v1");
+        bus.clear();
+
+        // 场景 1：事务内 put 新值但随后回滚 -> L2 从未被脏写，本地 L1 也在回滚后自动清理恢复旧值
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            twoLevel.put("k1", "dirty-uncommitted");
+            assertThat(twoLevel.get("k1", String.class)).isEqualTo("dirty-uncommitted");
+            assertThat(rawL2.get("k1", String.class)).isEqualTo("committed-v1");
+            assertThat(bus).isEmpty();
+            for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+            }
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertThat(twoLevel.get("k1", String.class)).isEqualTo("committed-v1");
+        assertThat(bus).isEmpty();
+
+        // 场景 2：事务内 evict -> 本地 L1 立即失效，L2 删除与跨节点失效广播延迟到 afterCommit 执行
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            twoLevel.evict("k1");
+            // 提交前 L2 仍保留旧值，防止其他并发读线程在事务提交前把数据库旧值回填进缓存
+            assertThat(rawL2.get("k1", String.class)).isEqualTo("committed-v1");
+            assertThat(bus).isEmpty();
+            for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                sync.afterCommit();
+                sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED);
+            }
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertThat(rawL2.get("k1")).isNull();
+        assertThat(twoLevel.get("k1")).isNull();
+        assertThat(bus).hasSize(1);
+    }
+
+    @Test
+    void shouldExpireNullPlaceholderEarlierThanNormalEntriesUsingNullValueTtl() {
+        AtomicLong fakeNanos = new AtomicLong(1_000_000L);
+        ConcurrentMapCache l2 = new ConcurrentMapCache("users", true);
+        TwoLevelCache cache = new TwoLevelCache(
+                "users",
+                l2,
+                100,
+                Duration.ofMinutes(5),
+                Duration.ofSeconds(30),
+                true,
+                true,
+                true,
+                "node-a",
+                TwoLevelCacheInvalidator::noop,
+                null,
+                fakeNanos::get);
+
+        cache.put("missing", null);
+        cache.put("existing", "alice");
+        // 移除 L2 以便精确观测本地 L1 过期行为
+        l2.clear();
+
+        assertThat(cache.get("missing")).isNotNull();
+        assertThat(cache.get("missing").get()).isNull();
+        assertThat(cache.get("existing", String.class)).isEqualTo("alice");
+
+        // 推进 31 秒：空值占位（30s）必须过期，正常条目（5m）仍然命中
+        fakeNanos.addAndGet(Duration.ofSeconds(31).toNanos());
+        assertThat(cache.get("missing")).isNull();
+        assertThat(cache.get("existing", String.class)).isEqualTo("alice");
     }
 
     @Test
@@ -248,5 +410,24 @@ class TwoLevelCacheAndTemplateTest {
                     throw new IllegalStateException("consumer failed");
                 });
         failingConsumerBridge.onMessage(new DefaultMessage("topic-x".getBytes(StandardCharsets.UTF_8), bytes), null);
+    }
+
+    @Test
+    void shouldRecordL1HitL2HitAndMiss() {
+        List<String> outcomes = new ArrayList<>();
+        ChaosMetrics metrics = (name, tags) -> outcomes.add(name + ":" + tags[1] + ":" + tags[3]);
+        ConcurrentMapCache l2 = new ConcurrentMapCache("orders");
+        l2.put("from-l2", "v2");
+        TwoLevelCache cache = new TwoLevelCache("orders", l2, 100, Duration.ofMinutes(5), true, true,
+                "node-a", TwoLevelCacheInvalidator::noop, metrics);
+
+        cache.get("absent");
+        cache.get("from-l2");
+        cache.get("from-l2");
+
+        assertThat(outcomes).containsExactly(
+                "chaos.cache.gets:orders:miss",
+                "chaos.cache.gets:orders:l2_hit",
+                "chaos.cache.gets:orders:l1_hit");
     }
 }

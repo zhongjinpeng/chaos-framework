@@ -1,141 +1,83 @@
-# chaos-framework Documentation
+# Chaos Framework 文档
 
-## 我要……
+新成员从 [5 分钟上手](getting-started.md) 开始；业务项目编码与设计文档统一遵循 [开发规范](standards/development-standards.md) 与 [设计文档规范](standards/design-document-standards.md)。
 
-新同学先看 [5 分钟上手](getting-started.md)。按要搭建的服务选一行：
+## 一、按场景选型
 
-| 我要… | 引入（或用 archetype 生成） | 最小配置 | 生产检查清单 | 诊断 |
+| 业务场景 | Starter 与 CLI 模板 | 配置模板 | 生产检查清单 | 进一步阅读 |
 | --- | --- | --- | --- | --- |
-| 写一个 Servlet 业务服务 | `chaos-web-service-starter`（`chaos-archetype-web-service`） | [开发](templates/web-service/application.yml) / [生产](templates/web-service/application-prod.yml) | [业务服务](checklists/web-service.md) | [启动报告](diagnostics.md#1-启动报告) |
-| 搭 API 网关 | `chaos-gateway-starter`（`chaos-archetype-gateway`） | [开发](templates/gateway/application.yml) / [生产](templates/gateway/application-prod.yml) | [网关](checklists/gateway.md) | [错误提示目录](diagnostics.md#4-启动失败与配置错误提示目录) |
-| 搭 OAuth2 授权服务器 | `chaos-authorization-starter`（`chaos-archetype-auth-server`） | [开发](templates/auth-server/application.yml) / [生产](templates/auth-server/application-prod.yml) | [授权服务器](checklists/auth-server.md) | [启动报告](diagnostics.md#1-启动报告) |
-| 写非 Web 服务（MQ 消费者、批处理） | `chaos-application-starter` | 按需追加能力模板 | 参考[业务服务](checklists/web-service.md)中的数据、Redis 部分 | [启动报告](diagnostics.md#1-启动报告) |
-| 接数据库 / 多租户 | `+ chaos-mybatis-starter` | [addons/mybatis.yml](templates/addons/mybatis.yml) | [业务服务 §5](checklists/web-service.md#5-数据与多租户使用-chaos-mybatis-时) | 缺少租户上下文、租户 ID 非法的报错说明 |
-| 导入导出 Excel | `+ chaos-excel` | 无需配置 | [chaos-excel](modules/chaos-excel.md) | — |
-| 上线多实例 | `+ chaos-redis-starter` | [addons/redis.yml](templates/addons/redis.yml) | 各场景清单 §1 · [两级缓存](capabilities/cache-key.md) | 生产安全检查报错会列出缺少的实现 |
-| 跨服务 HTTP / Feign 调用 | `+ chaos-cloud-starter` | — | [chaos-http-client](modules/chaos-http-client.md) · [chaos-cloud](modules/chaos-cloud.md) | 需在业务启动类声明 `@EnableFeignClients`（内置熔断/舱壁/超时保护） |
-| 搭 WebFlux 响应式业务服务 | `chaos-cloud-reactive-starter` | — | [chaos-web-reactive](modules/chaos-web-reactive.md) | 不包含 Feign，生产环境需配 `spring-boot-starter-data-redis-reactive` |
-| 发可靠消息 | `+ chaos-mq-starter` + 建 outbox 表 | [addons/mq.yml](templates/addons/mq.yml) | [chaos-mq](modules/chaos-mq.md#jdbc-outbox-持久化适配) | outbox 表缺失时启动 WARN 给出建表脚本 |
-| 使用状态机 / 流程引擎 | `+ chaos-process-starter` | [addons/process.yml](templates/addons/process.yml) | [状态机与流程引擎](capabilities/process-engine.md) | 生产环境使用内存引擎时阻断启动 |
-| 存文件 | `+ chaos-storage-starter` | [addons/storage.yml](templates/addons/storage.yml) | [chaos-storage](modules/chaos-storage.md) | — |
+| DDD 业务服务 | `chaos-web-service-starter`（`--template ddd`） | [开发](templates/web-service/application.yml) / [生产](templates/web-service/application-prod.yml) | [业务服务](checklists/web-service.md) | [DDD 开发规范](guides/ddd-development-guide.md) |
+| 传统分层服务 | `chaos-web-service-starter`（`--template layered`） | 同上 | [业务服务](checklists/web-service.md) | [分层开发规范](guides/layered-development-guide.md) |
+| API 网关 | `chaos-gateway-starter`（`--template gateway`） | [开发](templates/gateway/application.yml) / [生产](templates/gateway/application-prod.yml) | [网关](checklists/gateway.md) | [chaos-gateway](modules/chaos-gateway.md) |
+| OAuth2 授权服务器 | `chaos-authorization-starter`（`--template auth-server`） | [开发](templates/auth-server/application.yml) / [生产](templates/auth-server/application-prod.yml) | [授权服务器](checklists/auth-server.md) | [chaos-authorization](modules/chaos-authorization.md) |
+| WebFlux 响应式服务 | `chaos-cloud-reactive-starter`（`--template reactive-service`） | — | — | [chaos-web-reactive](modules/chaos-web-reactive.md) |
+| MQ 消费 / 定时任务 | `chaos-web-service-starter` + `chaos-mq-starter`（`--template mq-consumer` / `job-worker`） | [addons/mq.yml](templates/addons/mq.yml) | [业务服务](checklists/web-service.md) | [chaos-mq](modules/chaos-mq.md) · [chaos-service](modules/chaos-service.md) |
+| 数据库与多租户 | `+ chaos-mybatis-starter` | [addons/mybatis.yml](templates/addons/mybatis.yml) | [业务服务 §5](checklists/web-service.md#5-数据与多租户使用-chaos-mybatis-时) | [多租户指南](guides/multi-tenant-guide.md) |
+| 缓存、分布式锁、集群限流 | `+ chaos-redis-starter` | [addons/redis.yml](templates/addons/redis.yml) | — | [缓存 key](capabilities/cache-key.md) · [分布式锁](capabilities/distributed-lock.md) |
+| 跨服务调用 | `+ chaos-cloud-starter` | — | — | [跨服务与模块协作](guides/service-and-module-communication.md) · [chaos-http-client](modules/chaos-http-client.md) |
+| 状态机、流程、Saga | `+ chaos-process-starter` | [addons/process.yml](templates/addons/process.yml) | — | [流程引擎](capabilities/process-engine.md) |
+| 对象存储、Excel | `+ chaos-storage-starter` / `+ chaos-excel-starter` | [addons/storage.yml](templates/addons/storage.yml) | — | [chaos-storage](modules/chaos-storage.md) · [chaos-excel](modules/chaos-excel.md) |
 
-## Start Here
+CLI 模板通过 `scripts/chaos create project <name> --template <模板>` 使用，见 [CLI 手册](guides/cli-guide.md)。
 
-**使用 chaos 搭建服务**
+## 二、业务项目规范（`standards/`）
+
+- [业务项目开发规范](standards/development-standards.md)：依赖、架构风格、包结构、命名、接口、错误码、跨服务调用、事件、事务、多租户、日志、配置、测试、注释、数据访问、魔法值与封装。
+- [设计文档规范](standards/design-document-standards.md)：文档类型、存放位置、统一格式、与代码同步及评审要点。
+- 设计文档模板（`chaos create project` 自动写入新工程 `docs/`）：[服务设计](standards/templates/service-design.md) · [领域模型](standards/templates/domain-model.md) · [接口](standards/templates/api-design.md) · [数据库](standards/templates/database-design.md) · [事件](standards/templates/event-design.md) · [ADR](standards/templates/adr.md)
+
+## 三、开发指南（`guides/`）
 
 - [5 分钟上手](getting-started.md)
-- [项目脚手架：archetype](modules/chaos-archetypes.md)
-- [Starter 选型：该依赖哪些模块](modules/chaos-starters.md)
-- [chaos-boot-parent：推荐的应用 parent](modules/chaos-boot-parent.md)
-- [配置模板：开发 / 生产最小配置](templates/README.md)
-- [生产检查清单：业务服务](checklists/web-service.md) · [网关](checklists/gateway.md) · [授权服务器](checklists/auth-server.md)
-- [Configuration Reference：全部配置项（自动生成）](configuration-reference.md)
-- [运行诊断：启动报告、Actuator Health 与错误提示](diagnostics.md)
+- [CLI 手册](guides/cli-guide.md) · [代码生成器手册](guides/codegen-guide.md)
+- [DDD 开发规范](guides/ddd-development-guide.md) · [传统分层开发规范](guides/layered-development-guide.md)
+- [跨服务调用与同服务模块协作](guides/service-and-module-communication.md)
+- [多租户与数据权限](guides/multi-tenant-guide.md)
 
-**框架设计与治理**
+## 四、配置、部署与运维
 
-- [Architecture](architecture.md)（含依赖方向规则）
-- [CI And Smoke](ci-and-smoke.md)
-- [Configuration Index](configuration-index.md)
-- [Integration Test](integration-test.md)
-- [Module Granularity](module-granularity.md)
-- [Optimization Roadmap](optimization-roadmap.md)
-- [Release Governance](release-governance.md)
-- [Module Manuals](#module-manuals)
-- [Cross-Module Capabilities](#cross-module-capabilities)
+- 配置：[配置模板](templates/README.md) · [配置前缀索引](configuration-index.md) · [配置参考（自动生成）](configuration-reference.md)
+- 部署：[Docker 与 Kubernetes 部署](deployment.md) · 生产检查清单：[业务服务](checklists/web-service.md) · [网关](checklists/gateway.md) · [授权服务器](checklists/auth-server.md)
+- 运行：[启动诊断、健康检查与常见问题](diagnostics.md) · [异常分层与错误码](exception-reliability.md)
 
-## Module Manuals
+## 五、横切能力（`capabilities/`）
 
-每个手册对应仓库中真实存在的 Maven 模块（或一组 starter），按目录结构分组。
+- [访问控制 RBAC + ABAC](capabilities/access-control.md)
+- [开放 API 签名与防重放](capabilities/api-signature.md)
+- [数据库字段加密](capabilities/field-encryption.md)
+- [字典与枚举翻译](capabilities/dictionary.md)
+- [异步导入导出任务](capabilities/file-task.md)
+- [功能开关与灰度](capabilities/feature-flags.md)
+- [消息通知](capabilities/notification.md)
+- [服务端推送（SSE）](capabilities/server-push.md)
+- [登录日志、操作日志与数据变更](capabilities/audit-log.md)
+- [业务单号](capabilities/business-number.md)
+- [分布式锁](capabilities/distributed-lock.md)
+- [幂等与响应回放](capabilities/idempotency.md)
+- [缓存 key 与两级缓存](capabilities/cache-key.md)
+- [日志约定](capabilities/logging.md)
+- [错误文案国际化](capabilities/i18n.md)
+- [治理指标与健康检查](capabilities/metrics.md)
+- [状态机、流程引擎与 Saga](capabilities/process-engine.md)
 
-**基础层（chaos-foundation）**
+## 六、模块手册（`modules/`）
 
-- [chaos-core](modules/chaos-core.md)
-- [chaos-domain](modules/chaos-domain.md)
+与仓库 Maven 模块一一对应；单个 starter 只做依赖聚合，统一见 [chaos-starters](modules/chaos-starters.md)。
 
-**可观测与审计**
+- 基础：[chaos-core](modules/chaos-core.md) · [chaos-domain](modules/chaos-domain.md)
+- 可观测与审计：[chaos-trace](modules/chaos-trace.md) · [chaos-audit](modules/chaos-audit.md)
+- Web 与应用：[chaos-web](modules/chaos-web.md) · [chaos-web-reactive](modules/chaos-web-reactive.md) · [chaos-http-client](modules/chaos-http-client.md) · [chaos-service](modules/chaos-service.md) · [chaos-tenant](modules/chaos-tenant.md) · [chaos-process](modules/chaos-process.md)
+- 安全：[chaos-security-api](modules/chaos-security-api.md) · [chaos-security](modules/chaos-security.md) · [chaos-authorization](modules/chaos-authorization.md) · [chaos-security-redis](modules/chaos-security-redis.md)
+- 网关与云：[chaos-gateway](modules/chaos-gateway.md) · [chaos-cloud](modules/chaos-cloud.md) · [chaos-cloud-nacos](modules/chaos-cloud-nacos.md)
+- 数据、消息与文件：[chaos-mybatis](modules/chaos-mybatis.md) · [chaos-redis](modules/chaos-redis.md) · [chaos-mq](modules/chaos-mq.md) · [chaos-storage](modules/chaos-storage.md) · [chaos-excel](modules/chaos-excel.md)
+- 装配与脚手架：[chaos-autoconfigure](modules/chaos-autoconfigure.md) · [chaos-starters](modules/chaos-starters.md) · [chaos-boot-parent](modules/chaos-boot-parent.md) · [chaos-archetypes](modules/chaos-archetypes.md) · [chaos-dependencies](modules/chaos-dependencies.md)
+- 工具与治理：[chaos-cli](modules/chaos-cli.md) · [chaos-codegen](modules/chaos-codegen.md) · [chaos-benchmarks](modules/chaos-benchmarks.md) · [chaos-test-support](modules/chaos-test-support.md) · [chaos-architecture-tests](modules/chaos-architecture-tests.md) · [chaos-examples](modules/chaos-examples.md) · [chaos-docs](modules/chaos-docs.md)
 
-- [chaos-trace](modules/chaos-trace.md)（含指标约定）
-- [chaos-audit](modules/chaos-audit.md)（审计事件、异步发布与可选 JDBC 落库）
+## 七、框架维护
 
-**Web 与应用层**
-
-- [chaos-web](modules/chaos-web.md)
-- [chaos-web-reactive](modules/chaos-web-reactive.md)（WebFlux 统一响应、全局异常、Trace、限流、幂等、XSS）
-- [chaos-http-client](modules/chaos-http-client.md)（服务间 HTTP 客户端、OpenFeign Result 解包与熔断舱壁）
-- [chaos-service](modules/chaos-service.md)（事务、提交后副作用、重试、领域事件、异步/虚拟线程上下文、分布式定时任务）
-- [chaos-tenant](modules/chaos-tenant.md)
-- [chaos-process](modules/chaos-process.md)（状态机内核、流程契约及 JDBC/Redis 持久化引擎）
-
-**安全（chaos-security）**
-
-- [chaos-security](modules/chaos-security.md)
-- [chaos-security-api](modules/chaos-security-api.md)（与 Spring Security 无关的安全契约）
-- [chaos-security-redis](modules/chaos-security-redis.md)（JWT 黑名单统一实现与授权服务器 Redis 存储）
-- [chaos-authorization](modules/chaos-authorization.md)
-
-**网关与云**
-
-- [chaos-gateway](modules/chaos-gateway.md)（含可选 Nacos 动态路由）
-- [chaos-cloud](modules/chaos-cloud.md)
-- [chaos-cloud-nacos](modules/chaos-cloud-nacos.md)
-
-**数据访问（chaos-data）**
-
-- [chaos-mybatis](modules/chaos-mybatis.md)
-- [chaos-redis](modules/chaos-redis.md)
-- [chaos-excel](modules/chaos-excel.md)
-
-**消息（chaos-mq）**
-
-- [chaos-mq](modules/chaos-mq.md)（消息契约、JDBC Outbox、Kafka 与 RocketMQ 适配）
-
-**对象存储（chaos-storage）**
-
-- [chaos-storage](modules/chaos-storage.md)（对象存储契约、本地存储及 MinIO / OSS 适配）
-
-**自动装配与 starter**
-
-- [chaos-autoconfigure](modules/chaos-autoconfigure.md)
-- [chaos-starters](modules/chaos-starters.md)（场景 starter 与能力 starter 选型）
-- [chaos-boot-parent](modules/chaos-boot-parent.md)
-- [chaos-archetypes](modules/chaos-archetypes.md)（web-service / gateway / auth-server 项目脚手架）
-
-> 单个 starter 没有独立文档页：starter 只聚合依赖，选型看 [chaos-starters](modules/chaos-starters.md)，
-> 配置与用法看对应的库模块文档（例如 `chaos-mq-starter` → [chaos-mq](modules/chaos-mq.md)）。
-
-**构建、治理与示例**
-
-- [chaos-dependencies](modules/chaos-dependencies.md)
-- [chaos-test-support](modules/chaos-test-support.md)（业务项目测试支持，test scope）
-- [chaos-architecture-tests](modules/chaos-architecture-tests.md)（含依赖方向规则）
-- [chaos-docs](modules/chaos-docs.md)
-- [chaos-examples](modules/chaos-examples.md)
-
-## Cross-Module Capabilities
-
-以下能力没有独立 Maven 模块，契约与实现分布在多个模块中：
-
-- [访问控制 RBAC + ABAC（chaos-security-api + chaos-security）](capabilities/access-control.md)
-- [分布式锁（chaos-core + chaos-redis）](capabilities/distributed-lock.md)
-- [幂等（chaos-core + chaos-web + chaos-mq + chaos-redis）](capabilities/idempotency.md)
-- [缓存 key 策略与两级缓存（chaos-domain + chaos-redis）](capabilities/cache-key.md)
-- [日志约定与模板（chaos-trace）](capabilities/logging.md)
-- [错误文案国际化（chaos-core + chaos-web）](capabilities/i18n.md)
-- [治理指标与健康检查（chaos-core + chaos-trace）](capabilities/metrics.md)
-- [状态机与流程引擎（chaos-core + chaos-process）](capabilities/process-engine.md)
-
-## Proposals
-
-尚未在本仓库落地的设计方案，仅供参考：
-
-- [chaos-iam](proposals/chaos-iam.md)
-- [chaos-excel 重构方案与技术选型（POI 主引擎）](proposals/chaos-excel-refactor.md)
-
-## Recommended Reading Order
-
-1. `architecture.md`
-2. `chaos-dependencies`
-3. one starter manual: `chaos-web`, `chaos-service`, `chaos-gateway`, or `chaos-authorization`
-4. the matching infrastructure modules, such as `chaos-redis` or `chaos-mybatis`
-5. `configuration-index.md` and `chaos-autoconfigure` (production safety) before going live
+- [架构与模块边界](architecture.md)：模块树、依赖方向规则、模块职责与粒度决策。
+- [测试与 CI](testing-and-ci.md)：测试分层、CI 流水线、集成测试、生成工程验证与示例冒烟。
+- [发布治理](release-governance.md)：版本、BOM、API 兼容检查与发布清单。
+- [优化路线](optimization-roadmap.md)：未闭环事项与已知设计边界。
+- 决策记录（`decisions/`）：[chaos-excel 采用 POI 单引擎](decisions/chaos-excel-poi-engine.md)。
+- 提案（`proposals/`，未落地）：[chaos-iam 统一权限中心](proposals/chaos-iam.md)。

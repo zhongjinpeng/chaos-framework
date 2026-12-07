@@ -5,6 +5,9 @@ import com.chaos.core.exception.CommonErrorCode;
 
 /**
  * 幂等校验拒绝异常。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class IdempotentRejectedException extends BizException {
 

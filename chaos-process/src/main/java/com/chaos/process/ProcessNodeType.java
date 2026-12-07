@@ -1,18 +1,20 @@
 package com.chaos.process;
 
 /**
- * 流程定义节点类型。
+ * 流程节点类型。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum ProcessNodeType {
-
-    /** 流程开始节点。 */
+    /** 开始节点，唯一，只有一条事件为 {@code START} 的出线。 */
     START,
-    /** 需要用户处理的待办节点。 */
+    /** 用户任务：单人任务（候选人领取）或会签（{@link MultiInstance}，每个审批人一条任务）。 */
     USER_TASK,
-    /** 由应用服务执行的业务动作节点。 */
+    /** 服务任务：到达时同步调用按名称注册的 {@link ProcessServiceTask}，然后沿唯一出线继续。 */
     SERVICE_TASK,
-    /** 根据变量选择一条后续路径的条件节点。 */
+    /** 排他网关：按出线条件依次求值，第一条成立的生效；无条件的出线为默认分支。 */
     EXCLUSIVE_GATEWAY,
-    /** 流程结束节点。 */
+    /** 结束节点，可以有多个（如 approved、rejected），流程结束事件中携带到达的结束节点。 */
     END
 }

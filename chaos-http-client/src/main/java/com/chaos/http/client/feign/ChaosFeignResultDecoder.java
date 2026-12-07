@@ -25,10 +25,18 @@ import java.util.Set;
  *     <li>接口声明显式返回 {@code Result<T>} / {@link ApiResult}、{@code ResponseEntity<T>} 或 {@code byte[]} 时，
  *     保持原样透传反序列化，兼容既有契约写法。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosFeignResultDecoder implements Decoder {
 
     private static final Set<String> SUCCESS_CODES = Set.of("0", "200", "SUCCESS");
+
+    /**
+     * 单次 Feign JSON 响应解码允许缓存的最大字节数（默认 16 MiB），防止上游返回异常超大流耗尽堆内存。
+     */
+    static final int MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
     private final Decoder delegate;
 
@@ -58,13 +66,13 @@ public class ChaosFeignResultDecoder implements Decoder {
         }
         byte[] bytes;
         try (InputStream in = response.body().asInputStream()) {
-            bytes = in.readAllBytes();
+            bytes = readBounded(in, MAX_RESPONSE_BYTES);
         }
         if (bytes.length == 0) {
             return null;
         }
         JsonNode tree = objectMapper.readTree(bytes);
-        if (tree != null && tree.isObject() && tree.has("code") && tree.has("data")) {
+        if (isResultEnvelope(tree)) {
             String code = tree.path("code").asText();
             if (!SUCCESS_CODES.contains(code)) {
                 throw errorTranslator.translate(code, tree.path("message").asText("服务调用失败"));
@@ -76,6 +84,21 @@ public class ChaosFeignResultDecoder implements Decoder {
             return objectMapper.convertValue(data, objectMapper.constructType(type));
         }
         return objectMapper.readValue(bytes, objectMapper.constructType(type));
+    }
+
+    static byte[] readBounded(InputStream in, int maxBytes) throws IOException {
+        byte[] chunk = in.readNBytes(maxBytes + 1);
+        if (chunk.length > maxBytes) {
+            throw new IOException("Feign response body exceeds maximum allowed size of " + maxBytes + " bytes");
+        }
+        return chunk;
+    }
+
+    private static boolean isResultEnvelope(JsonNode tree) {
+        if (tree == null || !tree.isObject() || !tree.hasNonNull("code")) {
+            return false;
+        }
+        return tree.has("data") || (tree.has("message") && tree.has("traceId"));
     }
 
     private Object decodeAsDefaultApiResult(Response response, Type type) throws IOException {

@@ -31,6 +31,9 @@ chaos:
   redis:
     # 多个服务共用一个 Redis 时，用应用名隔离幂等、锁、限流 key。
     key-prefix: ${spring.application.name}
+  tenant:
+    # 单租户业务默认关闭多租户状态拦截；多租户 SaaS 项目改为 true 并提供真实 TenantStatusProvider Bean。
+    enabled: false
   production-safety:
     # 默认就是 true。列在这里是为了提醒：不要为了“先上线”把它改成 false。
     fail-fast: true

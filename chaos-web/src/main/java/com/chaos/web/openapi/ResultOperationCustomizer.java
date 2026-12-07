@@ -19,6 +19,9 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 /**
  * Documents successful JSON responses wrapped by {@link ResultResponseBodyAdvice}.
  * Register as a bean in applications using the advice; applies to default and grouped documents.
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ResultOperationCustomizer implements GlobalOperationCustomizer {
 

@@ -18,6 +18,8 @@
 | `IdempotentMessageConsumer` | 两段式（PROCESSING/DONE）幂等消费包装 |
 | `ContextRestoringMessageConsumer` | 消费期间还原 trace、租户、用户上下文 |
 | `MessageRetryLaterException` | 并发重复投递时要求 MQ 稍后重投 |
+| `ReliableMessageConsumerFactory` | 按 `chaos.mq.consumer.*` 把业务消费逻辑包装为“上下文还原 + 幂等”的消费者 |
+| `KafkaMessageConsumerAdapter` / `RocketMqMessageConsumerAdapter` | 把 `ConsumerRecord` / `MessageExt` 还原为 `MessageEnvelope` 后交给消费者 |
 
 ## 依赖方式
 
@@ -43,27 +45,50 @@ OutboxDispatchScheduler（每个实例一个线程）       ▼
    └► purgeSentMessages：按保留期分批删除 SENT
 ```
 
-业务代码：
+业务代码有两种写法，**推荐写法 A**。
+
+**写法 A（推荐）：领域事件 + 转换器 + `OutboxIntegrationEventRelay`**。应用服务不拼装消息、不感知主题；
+对外集成事件放在服务的 `*-api` 模块，作为消费方依赖的契约。
 
 ```java
-@Service
-public class OrderApplicationService {
+// order-server：领域事件 → 对外集成事件的转换器（基础设施层）
+@Component
+public class OrderCreatedIntegrationEventConverter
+        implements IntegrationEventConverter<OrderCreatedEvent, OrderCreatedIntegrationEvent> {
 
-    private final OutboxPublisher outboxPublisher;
-    private final TransactionExecutor transactionExecutor;
+    @Override public Class<OrderCreatedEvent> domainEventType() { return OrderCreatedEvent.class; }
 
-    public void createOrder(CreateOrderCommand command) {
-        transactionExecutor.execute(() -> {
-            Order order = orderRepository.save(Order.create(...));
-            // 与业务数据同一个本地事务，要么一起提交，要么一起回滚
-            outboxPublisher.publish(new MessageEnvelope<>(
-                    event.eventId(), "order.created", "created", payload, Map.of(), event.occurredAt()));
-        });
+    @Override public String destination() { return OrderCreatedIntegrationEvent.TOPIC; }
+
+    @Override public OrderCreatedIntegrationEvent convert(OrderCreatedEvent e) {
+        return new OrderCreatedIntegrationEvent(
+                e.eventId(), e.aggregateId(), e.tenantId(), e.buyerId(), e.amount(), e.occurredAt());
     }
 }
+
+// 应用服务：与业务数据同一个本地事务写入 outbox
+transactionExecutor.execute(() -> {
+    Order saved = orderRepository.save(Order.create(...));
+    eventRelay.relay(saved);   // 进程内订阅者在提交后收到领域事件；集成事件在事务内写入 outbox
+    return OrderResult.from(saved);
+});
 ```
 
-完整示例见 `chaos-examples/example-order-service` 的 `OrderApplicationService`。
+`chaos-mq-starter` 与 `chaos-application-starter` 同时存在时，`IntegrationEventOutboxPort` 自动适配到 `OutboxPublisher`。
+注册了 `IntegrationEventConverter` 却没有 Outbox 端口时，`OutboxIntegrationEventRelay` 启动即抛出 `ChaosDiagnosticException`，
+不会静默丢弃事件。
+
+**写法 B：直接使用 `OutboxPublisher`**，适用于没有领域事件的场景（如传统分层服务直接发消息）：
+
+```java
+transactionExecutor.execute(() -> {
+    orderMapper.insert(entity);
+    outboxPublisher.publish(new MessageEnvelope<>(
+            messageId, "order.created", "created", payload, Map.of(), Instant.now()));
+});
+```
+
+完整示例见 `chaos-examples/example-order/order-server` 的 `OrderApplicationService` 与 `OrderOutboxWiringTest`。
 
 ## 自动装配
 
@@ -71,6 +96,7 @@ public class OrderApplicationService {
 | --- | --- | --- |
 | `ChaosMqAutoConfiguration` | classpath 有 Kafka / RocketMQ 且存在对应 Template Bean | `MessagePublisher`（`KafkaMessagePublisher` / `RocketMqMessagePublisher`） |
 | `ChaosMqAutoConfiguration` | 存在 `JdbcOperations`，`chaos.mq.outbox.enabled=true` | `OutboxMessageRepository`（JDBC） |
+| `ChaosMqAutoConfiguration` | 始终 | `ReliableMessageConsumerFactory` |
 | `ChaosMqOutboxAutoConfiguration` | 存在 `OutboxMessageRepository` | `OutboxPublisher`、`DeadLetterMessageHandler`（日志）、`RetryBackoffStrategy` |
 | `ChaosMqOutboxAutoConfiguration` | 同时存在仓储与 `MessagePublisher`，`chaos.mq.outbox.dispatcher.enabled=true` | `ReliableMessageDispatcher`、`OutboxDispatchLifecycle`（随容器启停的调度器） |
 | `ChaosMqOutboxAutoConfiguration` | 存在 `OutboxMessageRepository`，`chaos.mq.outbox.health.enabled=true` | `OutboxHealth`、`OutboxHealthIndicator`（有 Actuator 时）、待派发 gauge（有 Micrometer 时） |
@@ -103,26 +129,74 @@ chaos:
         retention: 7d            # SENT 消息保留时长
         interval: 1h
         batch-size: 500
+    consumer:
+      group: ""                  # 参与幂等键；为空时取 spring.application.name
+      idempotent-enabled: true   # 开启时必须有 IdempotentRepository（chaos-redis-starter 提供）
+      idempotent-ttl: 1d         # DONE 标记保留时长（幂等窗口），应大于 MQ 最长重投间隔
+      processing-ttl: 5m         # PROCESSING 标记 TTL，应大于单条消息最长处理耗时
 ```
 
 ## 消费端
 
+监听器把原生消息交给适配器，适配器还原 `MessageEnvelope` 后交给 `ReliableMessageConsumerFactory` 包装的消费者。
+消息头约定与发布端一致：消息 ID 取 `message-id`（缺失时 Kafka 取 record key、RocketMQ 取 broker 消息 ID），标签取 `message-tag` / RocketMQ tag。
+
+Kafka：
+
 ```java
-MessageConsumer<OrderCreated> business = message -> orderService.handle(message.payload());
+@Component
+public class OrderPaidConsumer {
 
-MessageConsumer<OrderCreated> consumer = new ContextRestoringMessageConsumer<>(
-        new IdempotentMessageConsumer<>(business, idempotentRepository,
-                Duration.ofDays(1),        // DONE 标记保留时长（幂等窗口）
-                Duration.ofMinutes(5),     // PROCESSING 标记 TTL，应大于单条最大处理耗时
-                "order-service"),          // 消费组，多个服务共用 Redis 时必须区分
-        "order-service");
+    private final KafkaMessageConsumerAdapter<OrderPaidEvent> adapter;
 
-// 在 Kafka/RocketMQ listener 中把原生消息转换为 MessageEnvelope 后调用
-consumer.consume(envelope);
+    public OrderPaidConsumer(ReliableMessageConsumerFactory reliableMessageConsumerFactory, PointsService pointsService) {
+        this.adapter = new KafkaMessageConsumerAdapter<>(reliableMessageConsumerFactory.wrap(
+                envelope -> pointsService.grant(envelope.payload())));
+    }
+
+    @KafkaListener(topics = "order-paid", groupId = "${spring.application.name}")
+    public void onMessage(ConsumerRecord<String, OrderPaidEvent> record) {
+        adapter.onMessage(record);
+    }
+}
 ```
 
-- `IdempotentMessageConsumer`：先写短 TTL 的 PROCESSING 标记；业务成功后才写 DONE。进程崩溃时 PROCESSING 很快过期，重投可以重新处理；并发重复投递抛 `MessageRetryLaterException`，listener 应让 MQ 稍后重投，而不是 ack。
+RocketMQ（消息体是字节数组，`RocketMQTemplate` 默认写成 JSON）：
+
+```java
+@Component
+@RocketMQMessageListener(topic = "order-paid", consumerGroup = "points-service")
+public class OrderPaidConsumer implements RocketMQListener<MessageExt> {
+
+    private final RocketMqMessageConsumerAdapter<OrderPaidEvent> adapter;
+
+    public OrderPaidConsumer(ReliableMessageConsumerFactory reliableMessageConsumerFactory,
+            PointsService pointsService, ObjectMapper objectMapper) {
+        this.adapter = new RocketMqMessageConsumerAdapter<>(
+                reliableMessageConsumerFactory.wrap(envelope -> pointsService.grant(envelope.payload())),
+                bytes -> readJson(objectMapper, bytes));
+    }
+
+    @Override
+    public void onMessage(MessageExt message) {
+        adapter.onMessage(message);
+    }
+
+    private static OrderPaidEvent readJson(ObjectMapper objectMapper, byte[] bytes) {
+        try {
+            return objectMapper.readValue(bytes, OrderPaidEvent.class);
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+    }
+}
+```
+
+- 消费失败必须抛出异常，由 Kafka 容器错误处理器 / RocketMQ 重投；吞掉异常会提交 offset，消息丢失。
+- `IdempotentMessageConsumer`：先写短 TTL 的 PROCESSING 标记；业务成功后才写 DONE。进程崩溃时 PROCESSING 很快过期，重投可以重新处理；并发重复投递抛 `MessageRetryLaterException`，让 MQ 稍后重投，而不是 ack。幂等 key 为 `mq:[{group}:]{topic}:{messageId}:processing|done`。
 - `ContextRestoringMessageConsumer`：从 `X-Trace-Id`、`traceparent`、`X-Tenant-Id`、`X-User-Id` 等消息头还原上下文，消费结束恢复原上下文。MyBatis 租户插件在 `missing-tenant-behavior=deny` 下依赖该上下文。
+- 开启幂等但没有 `IdempotentRepository` 时，`wrap` 抛出 `ChaosDiagnosticException`（通常在启动阶段）；只发送不消费的服务不受影响。
+- `scripts/chaos create project <name> --template mq-consumer` 生成的工程包含一个可运行的 Kafka 消费者示例。
 
 ## 扩展点
 
@@ -141,7 +215,6 @@ consumer.consume(envelope);
 - `ReliableMessagePublisher` 只实现 `OutboxPublisher`，不再实现 `MessagePublisher`。旧代码把它注入为 `MessagePublisher` 的地方需要改为注入 `OutboxPublisher`。
 - `ReliableMessage.lastError` 会截断到 1024 字符，与表字段一致。
 - 消息头默认视为可信（来自内部服务），不要把外部系统可直接投递的 topic 接到 `ContextRestoringMessageConsumer`。
-- 升级后幂等 key 格式从 `mq:{topic}:{id}` 变为 `mq:[{group}:]{topic}:{id}:processing|done`，升级窗口内已消费的消息如被重投会再处理一次。
 
 ## 积压可观测
 
@@ -182,5 +255,5 @@ chaos:
 
 ## Kafka 与 RocketMQ 适配
 
-- **Kafka（`com.chaos.mq.kafka.KafkaMessagePublisher`）**：引入 `spring-kafka` 并配置 `spring.kafka.*` 后自动注册。同步等待 `KafkaTemplate#send` future 完成，失败抛 `MessagePublishException` 触发 outbox 重试，自动补齐 W3C Trace 与 `message-id` / `message-tag` 请求头。Kafka Testcontainers 集成测试：`./mvnw -pl chaos-mq -am -Pchaos-integration-test verify`。
-- **RocketMQ（`com.chaos.mq.rocketmq.RocketMqMessagePublisher`）**：引入 `rocketmq-spring-boot-starter` 并配置 `rocketmq.*` 后自动注册。同步调用 `syncSend`，仅 `SendStatus.SEND_OK` 视为成功。
+- **Kafka（`com.chaos.mq.kafka.KafkaMessagePublisher`）**：引入 `spring-kafka` 并配置 `spring.kafka.*` 后自动注册。同步等待 `KafkaTemplate#send` future 完成，失败抛 `MessagePublishException` 触发 outbox 重试，自动补齐 W3C Trace 与 `message-id` / `message-tag` 请求头。消费端见 [消费端](#消费端)。
+- **RocketMQ（`com.chaos.mq.rocketmq.RocketMqMessagePublisher`）**：引入 `rocketmq-spring-boot-starter` 并配置 `rocketmq.*` 后自动注册。同步调用 `syncSend`，仅 `SendStatus.SEND_OK` 视为成功。消费端见 [消费端](#消费端)。

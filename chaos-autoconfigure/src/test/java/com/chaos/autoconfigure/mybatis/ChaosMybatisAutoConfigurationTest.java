@@ -15,20 +15,31 @@ import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
-import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.mybatis.audit.AuditorProvider;
 import com.chaos.mybatis.audit.LoginUserAuditorProvider;
 import com.chaos.mybatis.audit.RequestContextAuditorProvider;
-import com.chaos.mybatis.tenant.ChaosMybatisProperties;
+import com.chaos.mybatis.config.ChaosMybatisProperties;
+import com.chaos.mybatis.crypto.BlindIndexMybatisInterceptor;
+import com.chaos.mybatis.crypto.FieldEncryptor;
+import com.chaos.mybatis.crypto.FieldEncryptors;
+import com.chaos.mybatis.crypto.FieldReencryptionService;
+import com.chaos.mybatis.datascope.DataScopeProvider;
+import com.chaos.mybatis.datascope.StandardDataScopeProvider;
+import com.chaos.mybatis.datasource.ChaosDynamicRoutingDataSource;
+import com.chaos.mybatis.datasource.TenantDataSourceProvider;
 import com.chaos.mybatis.tenant.TenantIdProvider;
 import com.chaos.security.api.auth.LoginUserProvider;
+import java.util.Base64;
 import java.util.Optional;
+import java.util.UUID;
+import javax.sql.DataSource;
 import net.sf.jsqlparser.expression.StringValue;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /**
  * MyBatis 自动装配测试。
@@ -143,6 +154,7 @@ class ChaosMybatisAutoConfigurationTest {
         properties.setIdGenerator(null);
         properties.getTenant().setMissingTenantBehavior(null);
         properties.getDataScope().setEmptyConditionBehavior(null);
+        properties.getDataScope().setStandardProvider(null);
 
         assertThat(properties.getDbType()).isEqualTo(DbType.MYSQL);
         assertThat(properties.getTenant()).isNotNull();
@@ -151,6 +163,7 @@ class ChaosMybatisAutoConfigurationTest {
         assertThat(properties.getDataScope()).isNotNull();
         assertThat(properties.getDataScope().getEmptyConditionBehavior())
                 .isEqualTo(ChaosMybatisProperties.EmptyConditionBehavior.DENY);
+        assertThat(properties.getDataScope().getStandardProvider()).isNotNull();
         assertThat(properties.getIdGenerator()).isNotNull();
     }
 
@@ -261,6 +274,24 @@ class ChaosMybatisAutoConfigurationTest {
     }
 
     /**
+     * 开启内置 StandardDataScopeProvider 时应替代默认 NoopDataScopeProvider 并通过生产安全检查。
+     */
+    @Test
+    void shouldRegisterStandardDataScopeProviderWhenEnabledAndPassProductionMode() {
+        contextRunner.withPropertyValues(
+                        "chaos.production-safety.production-mode=true",
+                        "chaos.mybatis.data-scope.standard-provider.enabled=true",
+                        "chaos.mybatis.data-scope.standard-provider.self-column=owner_id",
+                        "chaos.mybatis.id-generator.worker-id=1",
+                        "chaos.mybatis.id-generator.datacenter-id=1")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(DataScopeProvider.class);
+                    assertThat(context.getBean(DataScopeProvider.class)).isInstanceOf(StandardDataScopeProvider.class);
+                });
+    }
+
+    /**
      * 关闭 fail-fast 后只告警，不阻断启动。
      */
     @Test
@@ -321,5 +352,54 @@ class ChaosMybatisAutoConfigurationTest {
         IdentifierGenerator customIdentifierGenerator() {
             return entity -> 42L;
         }
+    }
+
+    @Test
+    void fieldEncryptorBlindIndexInterceptorAndReencryptionServiceShouldBeInstalledWhenEnabled() {
+        String key = Base64.getEncoder().encodeToString(new byte[32]);
+        DataSource dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:auto_crypto_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
+        contextRunner
+                .withBean("dataSource", DataSource.class, () -> dataSource)
+                .withPropertyValues(
+                        "chaos.mybatis.encryption.enabled=true",
+                        "chaos.mybatis.encryption.primary-key-id=k1",
+                        "chaos.mybatis.encryption.keys.k1=" + key,
+                        "chaos.mybatis.encryption.blind-index-key=" + key)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    FieldEncryptor encryptor = context.getBean(FieldEncryptor.class);
+                    assertThat(FieldEncryptors.current()).isSameAs(encryptor);
+                    assertThat(encryptor.decrypt(encryptor.encrypt("x"))).isEqualTo("x");
+                    assertThat(context).hasSingleBean(BlindIndexMybatisInterceptor.class);
+                    assertThat(context).hasSingleBean(FieldReencryptionService.class);
+                });
+    }
+
+    @Test
+    void shouldWrapDataSourceWithDynamicTenantRouterWhenRoutingEnabled() {
+        DataSource primary = new DriverManagerDataSource(
+                "jdbc:h2:mem:auto_route_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
+        contextRunner
+                .withBean("dataSource", DataSource.class, () -> primary)
+                .withBean(TenantDataSourceProvider.class, () -> tenantId -> Optional.empty())
+                .withPropertyValues(
+                        "chaos.mybatis.tenant.routing-enabled=true",
+                        "chaos.mybatis.tenant.schema-prefix=tenant_")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean("dataSource", DataSource.class))
+                            .isInstanceOf(ChaosDynamicRoutingDataSource.class);
+                });
+    }
+
+    @Test
+    void invalidEncryptionKeyShouldFailStartupWithDiagnostic() {
+        contextRunner.withPropertyValues(
+                        "chaos.mybatis.encryption.enabled=true",
+                        "chaos.mybatis.encryption.primary-key-id=k1",
+                        "chaos.mybatis.encryption.keys.k1=dG9vLXNob3J0")
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("openssl rand -base64 32"));
     }
 }

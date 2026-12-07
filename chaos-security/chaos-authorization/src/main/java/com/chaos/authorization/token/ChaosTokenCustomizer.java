@@ -16,6 +16,9 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Toke
 
 /**
  * JWT claim 定制器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosTokenCustomizer implements OAuth2TokenCustomizer<JwtEncodingContext> {
 

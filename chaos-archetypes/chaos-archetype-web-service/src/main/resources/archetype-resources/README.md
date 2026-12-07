@@ -24,9 +24,9 @@ mvn spring-boot:run        # 启动在 8080，日志中会打印 Chaos 启动报
 可用 `chaos-archetype-auth-server` 生成一个授权服务器，登录用户需要 `todo:read` / `todo:write` 权限：
 
 ```bash
-curl -H "Authorization: Bearer <access_token>" http://localhost:8080/api/todos
+curl -H "Authorization: Bearer <access_token>" http://localhost:8080/api/todos/list
 curl -X POST -H "Authorization: Bearer <access_token>" -H "Idempotency-Key: $(uuidgen)" \
-     -H "Content-Type: application/json" -d '{"title":"hello"}' http://localhost:8080/api/todos
+     -H "Content-Type: application/json" -d '{"title":"hello"}' http://localhost:8080/api/todos/create
 ```
 
 ## 上线前

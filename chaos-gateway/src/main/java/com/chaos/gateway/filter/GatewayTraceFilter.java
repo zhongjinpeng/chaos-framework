@@ -15,6 +15,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * Gateway trace 请求头透传过滤器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class GatewayTraceFilter implements GlobalFilter, Ordered {
 

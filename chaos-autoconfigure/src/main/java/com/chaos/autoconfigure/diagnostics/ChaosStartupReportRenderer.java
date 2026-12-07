@@ -11,6 +11,9 @@ import java.util.stream.Collectors;
  *
  * <p>设计目标是"一屏看懂"：只展示应用身份、运行地址以及需要处理的诊断提示。完整功能状态、
  * 配置明细和无问题时的空诊断统一通过 Actuator Health 查询，避免启动日志被静态能力清单淹没。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosStartupReportRenderer {
 

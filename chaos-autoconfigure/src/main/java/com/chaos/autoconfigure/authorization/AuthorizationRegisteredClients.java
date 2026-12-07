@@ -13,7 +13,12 @@ import org.springframework.security.oauth2.server.authorization.settings.OAuth2T
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 import org.springframework.util.StringUtils;
 
-/** Builds registered clients from Chaos authorization properties. */
+/**
+ * Builds registered clients from Chaos authorization properties.
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
 final class AuthorizationRegisteredClients {
 
     private AuthorizationRegisteredClients() {

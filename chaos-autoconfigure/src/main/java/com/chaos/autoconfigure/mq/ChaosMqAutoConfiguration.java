@@ -1,9 +1,14 @@
 package com.chaos.autoconfigure.mq;
 
+import com.chaos.core.idempotent.IdempotentRepository;
+import com.chaos.mq.consumer.ReliableMessageConsumerFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessagePublisher;
 import com.chaos.mq.jdbc.JdbcOutboxMessageRepository;
 import com.chaos.mq.jdbc.OutboxSchemaVerifier;
+import com.chaos.mq.kafka.ChaosKafkaErrorHandlers;
+import com.chaos.mq.kafka.ChaosKafkaRecordInterceptor;
+import com.chaos.mq.kafka.KafkaContainerFactoryPostProcessor;
 import com.chaos.mq.kafka.KafkaMessagePublisher;
 import com.chaos.mq.reliable.OutboxMessageRepository;
 import com.chaos.mq.rocketmq.RocketMqMessagePublisher;
@@ -12,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -20,8 +26,13 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcOperations;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.KafkaOperations;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.CommonErrorHandler;
+import org.springframework.kafka.listener.RecordInterceptor;
 
 /**
  * MQ adapter 自动装配。
@@ -32,6 +43,9 @@ import org.springframework.kafka.core.KafkaTemplate;
  *
  * <p>可选中间件的 Bean 放在带 {@code @ConditionalOnClass} 的嵌套配置里：如果写在顶层方法上，
  * classpath 缺少 Kafka 或 RocketMQ 时，Spring 反射顶层配置类的方法签名会直接失败。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration(afterName = {
         "org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration",
@@ -44,6 +58,26 @@ import org.springframework.kafka.core.KafkaTemplate;
 public class ChaosMqAutoConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ChaosMqAutoConfiguration.class);
+
+    /**
+     * 注册可靠消费者工厂：Kafka / RocketMQ 监听适配器和业务消费者通过它获得上下文还原与幂等去重。
+     *
+     * <p>开启幂等（默认）但容器中没有 {@link IdempotentRepository} 时，第一次包装消费者就失败（通常在启动阶段），
+     * 避免误以为已经去重；只发送不消费的服务不受影响。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public ReliableMessageConsumerFactory reliableMessageConsumerFactory(
+            ChaosMqProperties properties,
+            ObjectProvider<IdempotentRepository> idempotentRepository,
+            Environment environment) {
+        ChaosMqProperties.Consumer consumer = properties.getConsumer();
+        String appName = environment.getProperty("spring.application.name", "");
+        String group = consumer.getGroup().isBlank() ? appName : consumer.getGroup();
+        IdempotentRepository repository = consumer.isIdempotentEnabled() ? idempotentRepository.getIfAvailable() : null;
+        return new ReliableMessageConsumerFactory(repository, consumer.isIdempotentEnabled(), group, appName,
+                consumer.getIdempotentTtl(), consumer.getProcessingTtl());
+    }
 
     /**
      * Kafka 发布器装配。
@@ -60,6 +94,71 @@ public class ChaosMqAutoConfiguration {
         @ConditionalOnMissingBean(MessagePublisher.class)
         public MessagePublisher kafkaMessagePublisher(KafkaTemplate<String, Object> kafkaTemplate, ChaosMqProperties properties) {
             return new KafkaMessagePublisher(kafkaTemplate, properties.getPublisher().getSendTimeout());
+        }
+    }
+
+    /**
+     * Kafka 消费端自动织入与重试/DLT 错误处理器装配。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({
+            ConcurrentKafkaListenerContainerFactory.class,
+            RecordInterceptor.class,
+            CommonErrorHandler.class,
+            ChaosKafkaRecordInterceptor.class
+    })
+    static class KafkaConsumerConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(RecordInterceptor.class)
+        @ConditionalOnProperty(prefix = "chaos.mq.consumer", name = "kafka-auto-wrap", havingValue = "true",
+                matchIfMissing = true)
+        public ChaosKafkaRecordInterceptor<Object, Object> chaosKafkaRecordInterceptor(
+                ChaosMqProperties properties,
+                ObjectProvider<IdempotentRepository> idempotentRepository,
+                Environment environment) {
+            ChaosMqProperties.Consumer consumer = properties.getConsumer();
+            String appName = environment.getProperty("spring.application.name", "");
+            String group = consumer.getGroup().isBlank() ? appName : consumer.getGroup();
+            IdempotentRepository repository = consumer.isIdempotentEnabled() ? idempotentRepository.getIfAvailable() : null;
+            return new ChaosKafkaRecordInterceptor<>(
+                    repository,
+                    consumer.isIdempotentEnabled(),
+                    group,
+                    appName,
+                    consumer.getIdempotentTtl(),
+                    consumer.getProcessingTtl());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(CommonErrorHandler.class)
+        @ConditionalOnProperty(prefix = "chaos.mq.consumer.kafka-error-handler", name = "enabled", havingValue = "true")
+        public CommonErrorHandler chaosKafkaCommonErrorHandler(
+                ChaosMqProperties properties,
+                ObjectProvider<KafkaOperations<?, ?>> kafkaOperationsProvider) {
+            ChaosMqProperties.KafkaErrorHandler errorHandler = properties.getConsumer().getKafkaErrorHandler();
+            return ChaosKafkaErrorHandlers.create(
+                    kafkaOperationsProvider.getIfAvailable(),
+                    errorHandler.getMaxRetries(),
+                    errorHandler.getBackoffInterval(),
+                    errorHandler.isDeadLetterEnabled(),
+                    errorHandler.getDeadLetterSuffix());
+        }
+
+        @Bean
+        public static BeanPostProcessor chaosKafkaContainerFactoryPostProcessor(
+                ObjectProvider<ChaosKafkaRecordInterceptor<Object, Object>> interceptorProvider,
+                ObjectProvider<CommonErrorHandler> errorHandlerProvider,
+                ObjectProvider<ChaosMqProperties> propertiesProvider) {
+            return new KafkaContainerFactoryPostProcessor(
+                    interceptorProvider::getIfAvailable,
+                    () -> {
+                        ChaosMqProperties props = propertiesProvider.getIfAvailable();
+                        if (props != null && props.getConsumer().getKafkaErrorHandler().isEnabled()) {
+                            return errorHandlerProvider.getIfAvailable();
+                        }
+                        return null;
+                    });
         }
     }
 

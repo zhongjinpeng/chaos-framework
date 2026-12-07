@@ -40,4 +40,15 @@ class PlatformTenantContextTest {
         assertThrows(IllegalStateException.class,
                 () -> context.requireOrganizationTenant(IllegalStateException::new));
     }
+
+    /**
+     * 回归：没有当前租户时曾原样返回空值，调用方可能据此发起不带租户条件的查询。
+     */
+    @Test
+    void shouldRejectMissingOrganizationTenant() {
+        assertThrows(IllegalStateException.class, () -> new PlatformTenantContext("platform", () -> null)
+                .requireOrganizationTenant(IllegalStateException::new));
+        assertThrows(IllegalStateException.class, () -> new PlatformTenantContext("platform", () -> " ")
+                .requireOrganizationTenant(IllegalStateException::new));
+    }
 }

@@ -6,6 +6,8 @@ package com.chaos.process.statemachine;
  * @param <S> 状态类型
  * @param <E> 事件类型
  * @param <C> 状态转换上下文类型
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface StateMachineAction<S, E, C> {

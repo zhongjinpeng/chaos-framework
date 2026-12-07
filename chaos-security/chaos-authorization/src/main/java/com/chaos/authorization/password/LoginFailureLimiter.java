@@ -5,6 +5,9 @@ package com.chaos.authorization.password;
  *
  * <p>用于在 token 端点防御暴力破解和撞库：连续失败达到阈值后在锁定期内直接拒绝，
  * 不再调用业务身份服务校验密码。实现必须是线程安全的，集群部署应使用共享存储（如 Redis）。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface LoginFailureLimiter {
 

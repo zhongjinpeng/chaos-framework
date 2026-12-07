@@ -13,6 +13,9 @@ import java.util.concurrent.atomic.LongAdder;
  *
  * <p>The accumulator is safe to share with asynchronous callbacks. Stage names are normalized so
  * callers cannot accidentally create unbounded or log-breaking keys.</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class RequestTiming {
 

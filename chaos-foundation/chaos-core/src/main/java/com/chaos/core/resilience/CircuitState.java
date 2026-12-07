@@ -2,6 +2,9 @@ package com.chaos.core.resilience;
 
 /**
  * 断路器状态机枚举。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum CircuitState {
     /**

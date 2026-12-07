@@ -18,16 +18,20 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * 将认证用户信息同步到框架请求上下文。
  *
- * <p>资源服务器完成 JWT 认证后，后续 MyBatis 多租户、审计字段、日志等能力可以统一从
- * {@link RequestContext} 或 {@link SecurityUtils} 读取用户与租户信息。</p>
+ * <p>资源服务器完成 JWT / Opaque 认证后，后续 MyBatis 多租户、审计字段、日志等能力可以统一从
+ * {@link RequestContext} 或 {@link SecurityUtils} 读取用户与租户信息。当认证用户未绑定租户（例如跨租户管理员通过可信网关指定
+ * {@code X-Tenant-Id}）或用户标识为空时，保留外层可信代理已写入的上下文值而不将其覆盖为空。</p>
  *
  * <p>请求结束后必须恢复进入过滤器前的上下文：Tomcat 线程会被复用，如果外层没有 {@code TraceFilter}
  * 负责清理（例如关闭了 {@code chaos.web.trace-enabled}），上一个用户的 userId/tenantId 会泄漏给下一个请求。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class SecurityContextRequestFilter extends OncePerRequestFilter {
 
     /**
-     * 当前过滤器只补充用户与租户信息，不负责认证。
+     * 当前过滤器只补充非空的用户与租户信息，不负责认证，也不清空前置可信过滤器已解析的租户或用户上下文。
      */
     @Override
     protected void doFilterInternal(
@@ -38,12 +42,16 @@ public class SecurityContextRequestFilter extends OncePerRequestFilter {
         Map<String, String> previousMdc = MDC.getCopyOfContextMap();
         try {
             SecurityUtils.currentUser().ifPresent(user -> {
-                RequestContext.setUserId(user.userId());
-                RequestContext.setTenantId(user.tenantId());
-                request.setAttribute(RequestContextAttributes.USER_ID, user.userId());
-                request.setAttribute(RequestContextAttributes.TENANT_ID, user.tenantId());
-                putIfNotBlank(ContextMdcKeys.USER_ID, user.userId());
-                putIfNotBlank(ContextMdcKeys.TENANT_ID, user.tenantId());
+                if (user.userId() != null && !user.userId().isBlank()) {
+                    RequestContext.setUserId(user.userId());
+                    request.setAttribute(RequestContextAttributes.USER_ID, user.userId());
+                    putIfNotBlank(ContextMdcKeys.USER_ID, user.userId());
+                }
+                if (user.tenantId() != null && !user.tenantId().isBlank()) {
+                    RequestContext.setTenantId(user.tenantId());
+                    request.setAttribute(RequestContextAttributes.TENANT_ID, user.tenantId());
+                    putIfNotBlank(ContextMdcKeys.TENANT_ID, user.tenantId());
+                }
             });
             filterChain.doFilter(request, response);
         } finally {

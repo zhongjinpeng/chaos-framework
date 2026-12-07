@@ -13,6 +13,9 @@ import org.junit.platform.commons.support.AnnotationSupport;
  * <p>每个测试方法执行前按“方法注解优先、类注解兜底”写入上下文，执行后无论成功失败都关闭作用域，
  * 恢复进入前的 RequestContext / TenantContext。也可以不写注解，直接用
  * {@code @ExtendWith(ChaosContextExtension.class)} 获得“每个测试结束都清空上下文”的兜底隔离。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosContextExtension implements BeforeEachCallback, AfterEachCallback {
 

@@ -15,6 +15,9 @@ import java.util.stream.Collectors;
  *
  * <p>转换期做全部校验，配置写错时抛 {@link ChaosDiagnosticException}，消息里直接给出出错的配置路径与改法，
  * 避免运行期出现"策略一直不命中却不知道为什么"。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class AccessPolicyFactory {
 

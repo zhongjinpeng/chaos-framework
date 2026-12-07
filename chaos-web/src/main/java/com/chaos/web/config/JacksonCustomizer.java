@@ -13,6 +13,9 @@ import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
  * 原实现使用 {@code builder.modules(...)}，该方法会<b>替换</b>全部已注册模块并关闭模块自动发现，
  * 导致 Boot 注册的 Jdk8Module、ParameterNamesModule、{@code @JsonComponent}、{@code @JsonMixin}
  * 以及用户自定义 Module Bean 全部静默失效。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class JacksonCustomizer implements Jackson2ObjectMapperBuilderCustomizer, Ordered {
 
@@ -21,7 +24,10 @@ public class JacksonCustomizer implements Jackson2ObjectMapperBuilderCustomizer,
      */
     @Override
     public void customize(Jackson2ObjectMapperBuilder builder) {
-        builder.modulesToInstall(JavaTimeModule.class);
+        builder.modulesToInstall(modules -> {
+            modules.add(new JavaTimeModule());
+            modules.add(SensitiveJacksonSerializer.module());
+        });
         builder.featuresToDisable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     }
 

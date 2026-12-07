@@ -2,6 +2,9 @@ package com.chaos.security.api.access;
 
 /**
  * 通用授权决策服务。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface AuthorizationManager {
 

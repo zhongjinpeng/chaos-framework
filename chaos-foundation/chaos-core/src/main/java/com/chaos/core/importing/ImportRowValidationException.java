@@ -7,6 +7,9 @@ import java.util.Objects;
  *
  * <p>该异常是应用层与文件解析实现之间的约定：应用层抛出后由基础设施适配器转换为文件框架的
  * 行级错误，最终进入错误文件。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ImportRowValidationException extends RuntimeException {
 

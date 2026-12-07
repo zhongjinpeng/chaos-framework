@@ -2,6 +2,9 @@ package com.chaos.redis.cache;
 
 /**
  * 两级缓存 L1 失效广播发布端口。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface TwoLevelCacheInvalidator {

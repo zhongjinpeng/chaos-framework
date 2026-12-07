@@ -2,6 +2,9 @@ package com.chaos.core.context;
 
 /**
  * 聚合所有已注册上下文访问器的快照。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ContextSnapshot {
 

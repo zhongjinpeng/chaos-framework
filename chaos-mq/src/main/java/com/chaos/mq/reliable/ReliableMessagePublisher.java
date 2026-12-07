@@ -10,6 +10,9 @@ import com.chaos.mq.MessageEnvelope;
  *
  * <p>该类只实现 {@link OutboxPublisher}，不再实现 {@code MessagePublisher}，
  * 避免它顶替真实 MQ 发布器导致派发器无法发送。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ReliableMessagePublisher implements OutboxPublisher {
 

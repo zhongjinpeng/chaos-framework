@@ -2,6 +2,9 @@ package com.chaos.web.idempotent;
 
 /**
  * 幂等 key 生成策略。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface IdempotentKeyGenerator {
 

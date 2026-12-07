@@ -10,6 +10,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * 基于本地内存的登录失败次数限制实现。
  *
  * <p>仅适合单实例或开发环境；多实例部署时每个实例单独计数，实际可尝试次数会放大为实例数倍。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class InMemoryLoginFailureLimiter implements LoginFailureLimiter {
 

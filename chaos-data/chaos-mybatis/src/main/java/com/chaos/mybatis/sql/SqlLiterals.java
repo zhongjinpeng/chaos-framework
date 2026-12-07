@@ -16,6 +16,9 @@ import net.sf.jsqlparser.expression.StringValue;
  *     这些数据库默认把反斜杠当转义符，只转义单引号时 {@code \'} 仍可闭合字符串；</li>
  *     <li>拒绝 NUL 等控制字符，它们在不同驱动下的截断行为不可预测。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class SqlLiterals {
 

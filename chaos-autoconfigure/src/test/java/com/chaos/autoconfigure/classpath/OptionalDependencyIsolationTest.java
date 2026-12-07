@@ -127,6 +127,9 @@ class OptionalDependencyIsolationTest {
         THIRD_PARTY_GROUPS.put("webmvc", "spring-webmvc|tomcat-embed-.*|springdoc-openapi-starter-webmvc.*");
         THIRD_PARTY_GROUPS.put("webflux", "spring-webflux|reactor-netty.*|spring-cloud-gateway.*|spring-cloud-starter-gateway.*");
         THIRD_PARTY_GROUPS.put("caffeine", "caffeine.*");
+        THIRD_PARTY_GROUPS.put("mail", "spring-context-support|jakarta.mail.*|angus-mail");
+        THIRD_PARTY_GROUPS.put("jackson-yaml", "jackson-dataformat-yaml");
+        THIRD_PARTY_GROUPS.put("spring-cloud-loadbalancer", "spring-cloud-loadbalancer|spring-cloud-starter-loadbalancer");
     }
 
     private static final List<ClasspathEntry> CLASSPATH = readClasspath();
@@ -246,7 +249,7 @@ class OptionalDependencyIsolationTest {
         }).collect(Collectors.joining(File.pathSeparator));
         List<String> command = new ArrayList<>(List.of(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-Xmx512m", "-XX:MaxMetaspaceSize=256m", "-cp", classpath,
+                "-XX:TieredStopAtLevel=1", "-Xmx512m", "-XX:MaxMetaspaceSize=256m", "-cp", classpath,
                 ClasspathIsolationProbe.class.getName(), webType));
         command.addAll(List.of(PROPERTIES));
         Path output = probeResources.resolve("probe.log");

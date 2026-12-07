@@ -13,6 +13,8 @@ import java.util.Objects;
  * @param permittedNumberOfCallsInHalfOpenState 半开态允许的探测请求数（>= 1）
  * @param maxConcurrentCalls 并发舱壁最大在途请求数；小于等于 0 表示不限制并发
  * @param callTimeout 单次调用超时预算；{@code null} 或非正数表示不额外覆盖底层客户端超时
+ * @author Michael
+ * @since 1.0.0
  */
 public record ResiliencePolicy(
         int failureRateThresholdPct,

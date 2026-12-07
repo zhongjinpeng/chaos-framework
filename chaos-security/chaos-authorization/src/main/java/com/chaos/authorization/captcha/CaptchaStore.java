@@ -4,6 +4,9 @@ import java.time.Duration;
 
 /**
  * 一次性验证码存储 SPI。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface CaptchaStore {
 

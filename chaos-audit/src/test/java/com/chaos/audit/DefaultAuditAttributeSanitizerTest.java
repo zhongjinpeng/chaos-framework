@@ -52,4 +52,33 @@ class DefaultAuditAttributeSanitizerTest {
 
         assertThat(result.values()).containsOnly("******");
     }
+
+    /**
+     * changes 等 JSON 结构字符串内部的敏感字段与 DataChange.FieldChange 差量值应递归脱敏且保持合法 JSON。
+     */
+    @Test
+    void shouldRecursivelyMaskSensitiveFieldsInsideChangesJson() {
+        String changesJson = """
+                [{"entity":"User","entityId":"1001","type":"UPDATE","fields":[
+                  {"field":"password","before":"oldPass123","after":"newPass456"},
+                  {"field":"orderCode","before":"SO-1","after":"SO-2"}
+                ]}]""";
+        String nestedJson = "{\"auth\":{\"client_secret\":\"topSecret\",\"note\":\"Bearer tok123\",\"count\":2,\"empty\":null}}";
+
+        Map<String, String> sanitized = sanitizer.sanitize(Map.of(
+                AuditAttributeKeys.CHANGES, changesJson,
+                "payload", nestedJson));
+
+        assertThat(sanitized.get(AuditAttributeKeys.CHANGES))
+                .contains("\"field\":\"password\",\"before\":\"******\",\"after\":\"******\"")
+                .contains("\"field\":\"orderCode\",\"before\":\"SO-1\",\"after\":\"SO-2\"")
+                .doesNotContain("oldPass123")
+                .doesNotContain("newPass456");
+        assertThat(sanitized.get("payload"))
+                .contains("\"client_secret\":\"******\"")
+                .contains("\"note\":\"******\"")
+                .contains("\"count\":2")
+                .contains("\"empty\":null")
+                .doesNotContain("topSecret");
+    }
 }

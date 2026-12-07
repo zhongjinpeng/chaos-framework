@@ -85,7 +85,7 @@ class ReactiveWebStackTest {
                 .httpMessageCodecs(config -> config.defaultCodecs())
                 .build();
 
-        // 验证 Mono 返回与 Trace / Security 头透传（含 W3C traceparent）
+        // 默认不信任任何外部身份请求头：防止客户端直连伪造 X-Tenant-Id / X-User-Id
         client.get().uri("/demo/ctx")
                 .header(ChaosHeaders.TRACEPARENT, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
                 .header(ChaosHeaders.TENANT_ID, "tenant-r")
@@ -97,8 +97,25 @@ class ReactiveWebStackTest {
                 .expectHeader().valueEquals("X-Frame-Options", "DENY")
                 .expectBody()
                 .jsonPath("$.traceId").isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736")
-                .jsonPath("$.tenantId").isEqualTo("tenant-r")
-                .jsonPath("$.userId").isEqualTo("user-r");
+                .jsonPath("$.tenantId").isEqualTo("")
+                .jsonPath("$.userId").isEqualTo("");
+
+        // 开启可信代理且连接来自受信任网关时，透传 X-Tenant-Id / X-User-Id
+        ReactiveTraceWebFilter trustedTraceFilter = new ReactiveTraceWebFilter(
+                "demo-reactive",
+                new com.chaos.core.net.ForwardedClientIpResolver(List.of("127.0.0.1")),
+                true);
+        MockServerWebExchange trustedEx = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/demo/ctx")
+                        .remoteAddress(new java.net.InetSocketAddress("127.0.0.1", 8080))
+                        .header(ChaosHeaders.TRACEPARENT, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+                        .header(ChaosHeaders.TENANT_ID, "tenant-r")
+                        .header(ChaosHeaders.USER_ID, "user-r")
+                        .build());
+        trustedTraceFilter.filter(trustedEx, ex -> ReactiveRequestContext.current().doOnNext(snap -> {
+            assertThat(snap.tenantId()).isEqualTo("tenant-r");
+            assertThat(snap.userId()).isEqualTo("user-r");
+        }).then()).block();
 
         // 直接通过 ReactiveResultHandler 验证 Mono/Flux/Empty/IgnoreReactiveWrap 包装行为
         MockServerWebExchange okExchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/items").build());
@@ -124,11 +141,12 @@ class ReactiveWebStackTest {
                 .jsonPath("$.code").isEqualTo("COMMON_BAD_REQUEST")
                 .jsonPath("$.message").isEqualTo("name must not be blank");
 
+        // 与 Servlet 栈一致：404 返回 COMMON_NOT_FOUND，而不是笼统的 COMMON_BAD_REQUEST
         client.get().uri("/demo/status-404")
                 .exchange()
                 .expectStatus().isNotFound()
                 .expectBody()
-                .jsonPath("$.code").isEqualTo("COMMON_BAD_REQUEST");
+                .jsonPath("$.code").isEqualTo("COMMON_NOT_FOUND");
 
         // 验证 XSS 查询参数拦截
         client.get().uri("/demo/ctx?q=<script>alert(1)</script>")

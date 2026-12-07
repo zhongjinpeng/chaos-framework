@@ -5,6 +5,9 @@ import com.chaos.core.exception.CommonErrorCode;
 
 /**
  * 并发舱壁已满（在途调用数达到上限）时抛出的异常。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class BulkheadFullException extends ChaosException {
 

@@ -20,6 +20,9 @@ import org.springframework.stereotype.Service;
  *
  * <p>接入数据库后，在写操作上加 {@code @Transactional}（或使用 chaos-service 的 {@code TransactionExecutor}），
  * {@link DomainEventPublisher} 会自动在事务提交后再发布事件。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Service
 public class TodoApplicationService {

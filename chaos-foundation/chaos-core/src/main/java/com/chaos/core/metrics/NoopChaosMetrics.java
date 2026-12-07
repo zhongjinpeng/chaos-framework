@@ -5,6 +5,9 @@ package com.chaos.core.metrics;
  *
  * <p>没有 Micrometer 时使用，让调用点无需对 {@link ChaosMetrics} 判空——
  * 请求路径上散落的 {@code if (metrics != null)} 既噪音大，又容易漏写导致某个分支没埋点。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class NoopChaosMetrics implements ChaosMetrics {
 

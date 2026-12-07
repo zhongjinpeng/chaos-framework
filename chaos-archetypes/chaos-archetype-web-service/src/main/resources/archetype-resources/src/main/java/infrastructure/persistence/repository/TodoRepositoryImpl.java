@@ -15,6 +15,9 @@ import org.springframework.stereotype.Repository;
  * <p>数据按租户分桶保存，演示多租户隔离。接入数据库时：追加 chaos-mybatis-starter，在
  * {@code infrastructure.persistence.{po,mapper,converter,repository}} 下实现持久化映射并替换本类
  * （chaos-mybatis 会自动为 SQL 追加租户条件）。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Repository
 public class TodoRepositoryImpl implements TodoRepository {

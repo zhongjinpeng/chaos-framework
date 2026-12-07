@@ -18,6 +18,9 @@ import java.util.Set;
  *
  * <p>局限：不处理 JSON/XML 请求体；输入端转义会改变入库数据（例如 {@code O'Brien}），
  * 因此默认关闭。推荐在输出端（模板引擎、前端框架）按上下文编码。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class XssRequestWrapper extends HttpServletRequestWrapper {
 
@@ -25,7 +28,10 @@ public class XssRequestWrapper extends HttpServletRequestWrapper {
      * 这些请求头承载协议语义或认证凭据，转义会破坏其含义，保持原值。
      */
     private static final Set<String> RAW_HEADERS = Set.of(
-            "authorization", "cookie", "content-type", "accept", "traceparent", "tracestate", "baggage"
+            "authorization", "cookie", "content-type", "accept",
+            "traceparent", "tracestate", "baggage",
+            "if-none-match", "if-match", "if-modified-since", "if-unmodified-since",
+            "origin", "referer", "user-agent"
     );
 
     /**

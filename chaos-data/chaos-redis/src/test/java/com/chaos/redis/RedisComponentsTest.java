@@ -13,7 +13,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.chaos.domain.cache.DefaultCacheKeyStrategy;
 import com.chaos.core.idempotent.IdempotentRecord;
 import com.chaos.core.idempotent.IdempotentRecordCodec;
 import com.chaos.core.lock.LockHandle;
@@ -22,6 +21,7 @@ import com.chaos.redis.bloom.BloomFilterTemplate;
 import com.chaos.redis.delay.DelayQueueTemplate;
 import com.chaos.redis.idempotent.RedissonIdempotentRecordStore;
 import com.chaos.redis.idempotent.RedissonIdempotentRepository;
+import com.chaos.redis.key.DefaultCacheKeyStrategy;
 import com.chaos.redis.key.PrefixedCacheKeyStrategy;
 import com.chaos.redis.key.RedisKeyPrefix;
 import com.chaos.redis.lock.RedissonDistributedLock;

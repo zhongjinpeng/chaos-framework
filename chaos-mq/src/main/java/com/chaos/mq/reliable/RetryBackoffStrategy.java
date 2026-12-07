@@ -4,6 +4,9 @@ import java.time.Duration;
 
 /**
  * 可靠消息重试退避策略。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface RetryBackoffStrategy {

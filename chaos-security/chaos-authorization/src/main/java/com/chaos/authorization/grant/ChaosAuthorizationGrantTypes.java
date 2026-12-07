@@ -4,6 +4,9 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
 
 /**
  * chaos 授权模块内置 grant_type 常量。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosAuthorizationGrantTypes {
 

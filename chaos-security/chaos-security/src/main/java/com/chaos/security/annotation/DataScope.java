@@ -9,6 +9,9 @@ import java.lang.annotation.Target;
  * 数据权限范围标记。
  *
  * <p>基础设施拦截器可以根据该注解决定是否追加部门、用户、租户等数据范围条件。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Target({ElementType.METHOD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)

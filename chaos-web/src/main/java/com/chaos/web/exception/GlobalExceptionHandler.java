@@ -1,9 +1,11 @@
 package com.chaos.web.exception;
 
-import com.chaos.core.exception.SafeExceptionDiagnostics;
+import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.ChaosException;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.exception.ErrorCode;
+import com.chaos.core.exception.ErrorCodeConventions;
+import com.chaos.core.exception.SafeExceptionDiagnostics;
 import com.chaos.web.i18n.ChaosMessageKeys;
 import com.chaos.web.i18n.ErrorMessageResolver;
 import com.chaos.web.i18n.MessageSourceErrorMessageResolver;
@@ -51,6 +53,9 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
  *     提示是硬编码中文，同一个服务的错误响应会中英混杂，且客户端语言完全无法影响文案；
  *     统一解析后 {@code Accept-Language} 对框架内置提示同样生效。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -114,12 +119,18 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(ChaosException.class)
     public ResponseEntity<Result<Void>> handleChaosException(ChaosException ex) {
-        HttpStatus status = resolveStatus(ex.errorCode());
+        HttpStatus status = resolveStatus(ex);
         if (status.is5xxServerError()) {
             log.error("Server error: code={} diagnostic={}", ex.errorCode().code(), SafeExceptionDiagnostics.describe(ex));
             return ResponseEntity.status(status).body(failure(ex.errorCode()));
         }
-        log.debug("Business rejected: code={}, message={}", ex.errorCode().code(), ex.getMessage());
+        if (ex.getCause() == null) {
+            log.debug("Business rejected: code={}, message={}", ex.errorCode().code(), ex.getMessage());
+        } else {
+            // 业务拒绝不记 ERROR；带根因时附上安全堆栈，开启 DEBUG 即可定位如“无法解析工作簿”背后的原始异常
+            log.debug("Business rejected: code={}, message={}, cause={}",
+                    ex.errorCode().code(), ex.getMessage(), SafeExceptionDiagnostics.describe(ex.getCause()));
+        }
         return ResponseEntity.status(status)
                 .body(Result.failure(ex.errorCode(), messageResolver.resolve(ex.errorCode(), ex.getMessage())));
     }
@@ -246,8 +257,8 @@ public class GlobalExceptionHandler {
     /** 未分类的参数异常可能来自内部数据损坏，不能当作客户端校验失败或回显原文。 */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Result<Void>> handleIllegalArgument(IllegalArgumentException ex) {
-        log.error("Unclassified argument failure, exceptionType={}, stack={}",
-                ex.getClass().getName(), java.util.Arrays.toString(ex.getStackTrace()));
+        // describe 包含整条 cause 链的类型与堆栈帧，不含消息原文（可能带入参与数据）
+        log.error("Unclassified argument failure: {}", SafeExceptionDiagnostics.describe(ex));
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(failure(CommonErrorCode.INTERNAL_ERROR));
     }
@@ -290,18 +301,9 @@ public class GlobalExceptionHandler {
     }
 
     private static ErrorCode errorCodeFor(HttpStatusCode statusCode) {
-        return switch (statusCode.value()) {
-            case 400 -> CommonErrorCode.BAD_REQUEST;
-            case 401 -> CommonErrorCode.UNAUTHORIZED;
-            case 403 -> CommonErrorCode.FORBIDDEN;
-            case 404 -> CommonErrorCode.NOT_FOUND;
-            case 405 -> CommonErrorCode.METHOD_NOT_ALLOWED;
-            case 409 -> CommonErrorCode.CONFLICT;
-            case 415 -> CommonErrorCode.UNSUPPORTED_MEDIA_TYPE;
-            case 429 -> CommonErrorCode.TOO_MANY_REQUESTS;
-            case 503 -> CommonErrorCode.SERVICE_UNAVAILABLE;
-            default -> statusCode.is5xxServerError() ? CommonErrorCode.INTERNAL_ERROR : new HttpStatusErrorCode(statusCode);
-        };
+        HttpStatus status = HttpStatus.resolve(statusCode.value());
+        return ErrorCodeConventions.forHttpStatus(statusCode.value(),
+                status == null ? null : status.name(), status == null ? null : status.getReasonPhrase());
     }
 
     /**
@@ -363,58 +365,18 @@ public class GlobalExceptionHandler {
     /**
      * 将业务错误码映射为 HTTP 状态码。
      */
-    private HttpStatus resolveStatus(ErrorCode errorCode) {
-        // 内置码不走业务后缀推断：限流、方法错误、内部故障等必须保持各自的 HTTP 语义。
-        if (errorCode instanceof CommonErrorCode common) {
-            return switch (common) {
-                case BAD_REQUEST -> HttpStatus.BAD_REQUEST;
-                case UNAUTHORIZED -> HttpStatus.UNAUTHORIZED;
-                case FORBIDDEN -> HttpStatus.FORBIDDEN;
-                case NOT_FOUND -> HttpStatus.NOT_FOUND;
-                case METHOD_NOT_ALLOWED -> HttpStatus.METHOD_NOT_ALLOWED;
-                case CONFLICT, IDEMPOTENT_REJECTED -> HttpStatus.CONFLICT;
-                case UNSUPPORTED_MEDIA_TYPE -> HttpStatus.UNSUPPORTED_MEDIA_TYPE;
-                case TOO_MANY_REQUESTS -> HttpStatus.TOO_MANY_REQUESTS;
-                case SERVICE_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
-                case INTERNAL_ERROR, SUCCESS -> HttpStatus.INTERNAL_SERVER_ERROR;
-            };
-        }
-        String code = errorCode.code();
-        if (statusMapper != null) {
+    private HttpStatus resolveStatus(ChaosException ex) {
+        ErrorCode errorCode = ex.errorCode();
+        String code = errorCode == null ? null : errorCode.code();
+        // 内置码不走业务映射：限流、方法错误、内部故障等必须保持各自的 HTTP 语义
+        if (!(errorCode instanceof CommonErrorCode) && statusMapper != null && code != null) {
             HttpStatus mapped = statusMapper.resolve(code);
             if (mapped != null) {
                 return mapped;
             }
         }
-        return switch (code) {
-            case "400" -> HttpStatus.BAD_REQUEST;
-            case "401" -> HttpStatus.UNAUTHORIZED;
-            case "403" -> HttpStatus.FORBIDDEN;
-            case "404" -> HttpStatus.NOT_FOUND;
-            case "405" -> HttpStatus.METHOD_NOT_ALLOWED;
-            case "409" -> HttpStatus.CONFLICT;
-            case "415" -> HttpStatus.UNSUPPORTED_MEDIA_TYPE;
-            case "429" -> HttpStatus.TOO_MANY_REQUESTS;
-            case "503" -> HttpStatus.SERVICE_UNAVAILABLE;
-            default -> HttpStatus.INTERNAL_SERVER_ERROR;
-        };
-    }
-
-    /**
-     * 其他标准 HTTP 状态使用枚举语义名；未命名状态共用兜底错误码，具体值由 HTTP 层表达。
-     */
-    private record HttpStatusErrorCode(HttpStatusCode statusCode) implements ErrorCode {
-
-        @Override
-        public String code() {
-            HttpStatus status = HttpStatus.resolve(statusCode.value());
-            return status == null ? "COMMON_HTTP_ERROR" : "COMMON_" + status.name();
-        }
-
-        @Override
-        public String message() {
-            HttpStatus status = HttpStatus.resolve(statusCode.value());
-            return status == null ? "error" : status.getReasonPhrase().toLowerCase();
-        }
+        // 与 WebFlux 栈共用同一约定：语义后缀决定状态，未匹配的业务拒绝为 400 而不是 500
+        HttpStatus status = HttpStatus.resolve(ErrorCodeConventions.httpStatus(code, ex instanceof BizException));
+        return status == null ? HttpStatus.INTERNAL_SERVER_ERROR : status;
     }
 }

@@ -4,12 +4,25 @@ package com.chaos.audit;
  * 框架内置审计动作编码。
  *
  * <p>动作编码保持稳定，方便 SIEM、日志平台和告警规则按精确值匹配。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class AuditAction {
 
     /**
      * 登录成功。
      */
+    /**
+     * 登录相关动作的公共前缀，查询登录日志时使用。
+     */
+    public static final String AUTH_LOGIN_PREFIX = "auth.login.";
+
+    /**
+     * 业务操作日志的动作前缀，{@code @OperationLog} 记录的动作为 {@code operation.<模块>.<操作>}。
+     */
+    public static final String OPERATION_PREFIX = "operation.";
+
     public static final String AUTH_LOGIN_SUCCESS = "auth.login.success";
 
     /**

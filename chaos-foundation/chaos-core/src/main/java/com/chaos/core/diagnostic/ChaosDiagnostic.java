@@ -14,6 +14,8 @@ import java.util.Objects;
  * @param problem 发生了什么（一句话）
  * @param causes 为什么会发生，可以有多条
  * @param fixes 怎么修，可以有多条，建议给出具体的 starter 或配置项
+ * @author Michael
+ * @since 1.0.0
  */
 public record ChaosDiagnostic(String problem, List<String> causes, List<String> fixes) {
 

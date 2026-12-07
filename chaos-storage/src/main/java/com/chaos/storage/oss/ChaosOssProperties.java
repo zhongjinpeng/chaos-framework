@@ -6,6 +6,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * 阿里云 OSS 配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.storage.oss")

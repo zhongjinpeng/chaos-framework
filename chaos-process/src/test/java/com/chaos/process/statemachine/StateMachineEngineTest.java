@@ -3,6 +3,7 @@ package com.chaos.process.statemachine;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.chaos.core.exception.ErrorCodeConventions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -38,7 +39,8 @@ class StateMachineEngineTest {
                 StateMachineException.class,
                 () -> engine.fire(definition, "PENDING", "SUBMIT", null));
 
-        assertEquals(StateMachineErrorCode.INVALID_TRANSITION, exception.errorCode());
+        assertEquals(StateMachineErrorCode.STATE_TRANSITION_CONFLICT, exception.errorCode());
+        assertEquals(409, ErrorCodeConventions.httpStatus(exception.errorCode().code(), true));
     }
 
     @Test
@@ -53,7 +55,8 @@ class StateMachineEngineTest {
                 StateMachineException.class,
                 () -> engine.fire(definition, "DRAFT", "SUBMIT", false));
 
-        assertEquals(StateMachineErrorCode.GUARD_REJECTED, exception.errorCode());
+        assertEquals(StateMachineErrorCode.STATE_GUARD_REJECTED, exception.errorCode());
+        assertEquals(400, ErrorCodeConventions.httpStatus(exception.errorCode().code(), true));
         assertEquals(false, actionCalled.get());
     }
 

@@ -2,10 +2,13 @@ package com.chaos.gateway.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.chaos.core.metrics.ChaosMeterNames;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -85,5 +88,33 @@ class CachingReactiveOpaqueTokenIntrospectorTest {
                 token -> Mono.never(), Duration.ZERO, 10, Duration.ofMillis(50));
 
         StepVerifier.create(introspector.introspect("token")).expectError(TimeoutException.class).verify();
+    }
+
+    @Test
+    void shouldReportIntrospectionCacheMetricsAndSupportEvictAndClear() {
+        List<String> recorded = new ArrayList<>();
+        AtomicInteger calls = new AtomicInteger();
+        ReactiveOpaqueTokenIntrospector delegate = token -> {
+            calls.incrementAndGet();
+            return Mono.just(new DefaultOAuth2AuthenticatedPrincipal(Map.of("sub", "1001"), null));
+        };
+        CachingReactiveOpaqueTokenIntrospector introspector = new CachingReactiveOpaqueTokenIntrospector(
+                delegate,
+                Duration.ofSeconds(30),
+                10,
+                Duration.ofSeconds(1),
+                (name, tags) -> recorded.add(name + ":" + String.join(",", tags)));
+
+        introspector.introspect("tok-1").block();
+        introspector.introspect("tok-1").block();
+        introspector.evict("tok-1");
+        introspector.introspect("tok-1").block();
+        introspector.clear();
+        assertThat(introspector.cacheSize()).isZero();
+        assertThat(calls).hasValue(2);
+        assertThat(recorded).containsExactly(
+                ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,miss",
+                ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,hit",
+                ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,miss");
     }
 }

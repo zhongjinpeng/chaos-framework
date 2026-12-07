@@ -6,10 +6,16 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * ABAC 属性引用。
+ * ABAC 属性引用值对象。
+ *
+ * <p>用于在策略条件中定位主体（{@code subject}）、资源（{@code resource}）或环境（{@code environment}）
+ * 命名空间下的动态属性。空白字符串统一归一为“属性缺失”（{@link Optional#empty()}），防止两侧同时为空串时
+ * 触发 {@code "" == ""} 的误放行风险。</p>
  *
  * @param namespace 属性命名空间
- * @param name 属性名
+ * @param name 属性名称
+ * @author Michael
+ * @since 1.0.0
  */
 public record AttributeReference(AttributeNamespace namespace, String name) {
 
@@ -114,6 +120,10 @@ public record AttributeReference(AttributeNamespace namespace, String name) {
         if (attributes == null || !attributes.containsKey(attributeName)) {
             return Optional.empty();
         }
-        return Optional.ofNullable(attributes.get(attributeName));
+        Object value = attributes.get(attributeName);
+        if (value instanceof String text) {
+            return optionalString(text);
+        }
+        return Optional.ofNullable(value);
     }
 }

@@ -5,6 +5,9 @@ import java.util.Collection;
 
 /**
  * 领域事件发布端口。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface DomainEventPublisher {
 

@@ -2,6 +2,8 @@
 
 ## 职责
 
+> 相关能力：[开放 API 签名与防重放](../capabilities/api-signature.md)（`ApiSignatureFilter`）
+
 安全能力域聚合目录，包含四个模块：
 
 | 目录 | artifactId | 职责 | 依赖约束 |
@@ -105,8 +107,8 @@ String tenantId = LoginUserUtils.tenantId();
 
 ```java
 @Permission("order:read")
-@GetMapping("/orders/{id}")
-public OrderVO detail(@PathVariable String id) {
+@GetMapping("/orders/detail")
+public OrderVO detail(@RequestParam String id) {
     return orderQueryService.detail(id);
 }
 

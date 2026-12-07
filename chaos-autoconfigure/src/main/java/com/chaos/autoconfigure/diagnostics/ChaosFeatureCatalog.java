@@ -10,7 +10,10 @@ import org.springframework.util.ClassUtils;
  * Chaos 功能目录：自动装配类与功能名、关键配置的对应关系。
  *
  * <p>功能名与 starter 名保持一致（{@code web} 对应 chaos-web-starter），使用方看到报告就知道该加哪个 starter。
- * 新增自动装配时需要在这里登记，{@code ChaosFeatureCatalogTest} 会校验 imports 清单中的每个自动装配都已登记。</p>
+ * 新增自动装配时需要在这里登记，{@code ChaosBuiltInDiagnosticRulesTest} 会校验 imports 清单中的每个自动装配都已登记。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosFeatureCatalog {
 
@@ -72,6 +75,8 @@ public final class ChaosFeatureCatalog {
                     "access.policies", indexedCount(context, "chaos.gateway.access.policies", "id"))),
             entry("gateway-nacos", "gateway.nacos.ChaosGatewayNacosAutoConfiguration", context -> Map.of()),
             entry("cloud", "cloud.ChaosCloudAutoConfiguration", context -> Map.of()),
+            entry("cloud-loadbalancer", "cloud.loadbalancer.ChaosLoadBalancerAutoConfiguration", context -> settings(
+                    "gray-enabled", value(context, "chaos.cloud.gray.enabled", "true"))),
             entry("cloud-nacos", "cloud.nacos.ChaosCloudNacosAutoConfiguration", context -> Map.of()),
             entry("mybatis", "mybatis.ChaosMybatisAutoConfiguration", context -> settings(
                     "tenant.enabled", value(context, "chaos.mybatis.tenant.enabled", "true"),
@@ -95,9 +100,18 @@ public final class ChaosFeatureCatalog {
                     "scheduling-enabled", value(context, "chaos.job.scheduling-enabled", "true"))),
             entry("process", "process.ChaosProcessAutoConfiguration", context -> settings(
                     "engine", value(context, "chaos.process.engine", "MEMORY"),
-                    "implementation", beanTypes(context, "com.chaos.process.ProcessEngine"))),
+                    "store", beanTypes(context, "com.chaos.process.ProcessStore"))),
             entry("storage", "storage.ChaosStorageAutoConfiguration", context -> settings(
-                    "provider", value(context, "chaos.storage.provider", "NONE")))
+                    "provider", value(context, "chaos.storage.provider", "NONE"))),
+            entry("feature", "feature.ChaosFeatureAutoConfiguration", context -> settings(
+                    "implementation", beanTypes(context, "com.chaos.core.feature.FeatureFlags"))),
+            entry("number", "number.ChaosNumberAutoConfiguration", context -> settings(
+                    "store", value(context, "chaos.number.store", "MEMORY"))),
+            entry("notify", "service.ChaosNotificationAutoConfiguration", context -> settings(
+                    "channels", beanTypes(context, "com.chaos.service.notify.NotificationChannel"))),
+            entry("file-task", "service.ChaosFileTaskAutoConfiguration", context -> settings(
+                    "bucket", value(context, "chaos.service.file-task.bucket", "（未配置）"),
+                    "store", value(context, "chaos.service.file-task.store", "memory")))
     );
 
     private ChaosFeatureCatalog() {

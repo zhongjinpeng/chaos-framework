@@ -5,10 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessageEnvelope;
+import com.chaos.mq.MessageHeaders;
 import com.chaos.mq.reliable.ReliableMessage;
 import com.chaos.mq.reliable.ReliableMessageStatus;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -244,6 +246,84 @@ class JdbcOutboxMessageRepositoryTest {
         assertThatThrownBy(() -> new JdbcOutboxMessageRepository(
                 new JdbcTemplate(database), new ObjectMapper(), "chaos_mq_outbox; drop table x"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * 强类型业务载荷入库时应记录 PAYLOAD_TYPE，出库时还原为原始类型；类不可加载或原始 String 时保留字符串。
+     */
+    @Test
+    void shouldRestoreTypedPayloadAndFallbackToJsonStringWhenClassMissingOrString() {
+        OrderPayload typedPayload = new OrderPayload(
+                "ORD-100", new BigDecimal("299.50"), Instant.parse("2026-05-25T08:30:00Z"));
+        repository.save(ReliableMessage.pending(new MessageEnvelope<>(
+                "typed-1", "order.created", "created", typedPayload, Map.of("X-Trace-Id", "t-1"),
+                Instant.parse("2026-05-25T08:30:00Z"))));
+
+        ReliableMessage restored = repository.findByMessageId("typed-1").orElseThrow();
+        assertThat(restored.message().headers())
+                .containsEntry(MessageHeaders.PAYLOAD_TYPE, OrderPayload.class.getName());
+        assertThat(restored.message().payload()).isEqualTo(typedPayload);
+
+        repository.save(ReliableMessage.pending(new MessageEnvelope<>(
+                "unknown-type-1",
+                "order.created",
+                "created",
+                Map.of("orderNo", "ORD-200"),
+                Map.of(MessageHeaders.PAYLOAD_TYPE, "com.chaos.nonexistent.DeletedPayload"),
+                Instant.parse("2026-05-25T08:30:00Z"))));
+        ReliableMessage unknownRestored = repository.findByMessageId("unknown-type-1").orElseThrow();
+        assertThat(unknownRestored.message().payload())
+                .isInstanceOf(String.class)
+                .asString()
+                .contains("\"orderNo\":\"ORD-200\"");
+
+        repository.save(ReliableMessage.pending(new MessageEnvelope<>(
+                "str-1", "order.created", "created", "{\"raw\":true}", Map.of(),
+                Instant.parse("2026-05-25T08:30:00Z"))));
+        ReliableMessage stringRestored = repository.findByMessageId("str-1").orElseThrow();
+        assertThat(stringRestored.message().headers()).doesNotContainKey(MessageHeaders.PAYLOAD_TYPE);
+        assertThat(stringRestored.message().payload()).isEqualTo("{\"raw\":true}");
+    }
+
+    /**
+     * 死信消息应支持按状态分页查询、单条重放、批量重放与过期清理。
+     */
+    @Test
+    void shouldQueryReplayAndDeleteDeadLetterMessages() {
+        Instant baseTime = Instant.parse("2026-05-25T00:00:00Z");
+        for (int i = 1; i <= 3; i++) {
+            repository.save(new ReliableMessage(
+                    envelope("dlq-" + i),
+                    ReliableMessageStatus.DEAD_LETTER,
+                    5,
+                    baseTime,
+                    "broker timeout",
+                    baseTime,
+                    baseTime.plusSeconds(i * 60L)));
+        }
+
+        List<ReliableMessage> page = repository.findByStatus(ReliableMessageStatus.DEAD_LETTER, 0, 2);
+        assertThat(page).extracting(m -> m.message().messageId()).containsExactly("dlq-3", "dlq-2");
+        assertThat(repository.countByStatus(ReliableMessageStatus.DEAD_LETTER)).isEqualTo(3L);
+
+        assertThat(repository.replayDeadLetter("dlq-1")).isTrue();
+        assertThat(repository.replayDeadLetter("dlq-1")).isFalse();
+        assertThat(repository.replayDeadLetter("  ")).isFalse();
+        ReliableMessage replayedOne = repository.findByMessageId("dlq-1").orElseThrow();
+        assertThat(replayedOne.status()).isEqualTo(ReliableMessageStatus.PENDING);
+        assertThat(replayedOne.retryTimes()).isZero();
+        assertThat(replayedOne.lastError()).isEmpty();
+
+        assertThat(repository.deleteDeadLettersBefore(baseTime.plusSeconds(150L), 10)).isEqualTo(1);
+        assertThat(repository.findByMessageId("dlq-2")).isEmpty();
+
+        assertThat(repository.replayDeadLetters(10)).isEqualTo(1);
+        assertThat(repository.findByMessageId("dlq-3").orElseThrow().status())
+                .isEqualTo(ReliableMessageStatus.PENDING);
+        assertThat(repository.countByStatus(ReliableMessageStatus.DEAD_LETTER)).isZero();
+    }
+
+    public record OrderPayload(String orderNo, BigDecimal amount, Instant createdAt) {
     }
 
     private MessageEnvelope<Map<String, Object>> envelope(String messageId) {

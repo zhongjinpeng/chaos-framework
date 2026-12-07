@@ -1,0 +1,30 @@
+# 能力：链路与指标导出到 OpenTelemetry Collector（OTLP）—— 追加到任意服务配置中
+#
+# 前置依赖（版本由 Spring Boot BOM 管理，不写 <version>）：
+#   链路：io.micrometer:micrometer-tracing-bridge-otel + io.opentelemetry:opentelemetry-exporter-otlp
+#   指标推送：io.micrometer:micrometer-registry-otlp（继续用 Prometheus 拉取时不需要）
+# chaos-web 检测到 Micrometer Tracer 时沿用其 span ID，日志 MDC 中的 traceId 与链路系统一致。
+# Grafana 看板与 Prometheus 告警规则见仓库 deploy/observability/。
+management:
+  tracing:
+    sampling:
+      # 生产按流量调整，例如 0.1；错误请求的采样由 Collector 的 tail sampling 兜底。
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    propagation:
+      type: w3c
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+    metrics:
+      export:
+        # 不推送指标时设为 false，继续由 Prometheus 抓取 /actuator/prometheus。
+        enabled: ${OTLP_METRICS_ENABLED:false}
+        url: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/metrics
+        step: 30s
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      # 看板的 P99 延迟面板依赖直方图。
+      percentiles-histogram:
+        http.server.requests: true

@@ -33,15 +33,17 @@ class ContextRestoringMessageConsumerTest {
             observed.add(TraceContext.traceId());
             observed.add(RequestContext.tenantId());
             observed.add(RequestContext.userId());
+            observed.add(RequestContext.grayTag());
         }, "order-service");
 
         consumer.consume(new MessageEnvelope<>("msg-1", "order.created", "", "payload", Map.of(
                 ChaosHeaders.TRACE_ID, "4bf92f3577b34da6a3ce929d0e0e4736",
                 ChaosHeaders.TENANT_ID, "tenant-a",
-                ChaosHeaders.USER_ID, "10001"
+                ChaosHeaders.USER_ID, "10001",
+                ChaosHeaders.GRAY_TAG, "canary-v2"
         ), null));
 
-        assertThat(observed).containsExactly("4bf92f3577b34da6a3ce929d0e0e4736", "tenant-a", "10001");
+        assertThat(observed).containsExactly("4bf92f3577b34da6a3ce929d0e0e4736", "tenant-a", "10001", "canary-v2");
         assertThat(RequestContext.current()).isEmpty();
     }
 

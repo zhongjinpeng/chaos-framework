@@ -6,34 +6,43 @@ import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.web.config.ChaosWebProperties;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.filter.OncePerRequestFilter;
-import org.springframework.web.util.ContentCachingResponseWrapper;
 
 /**
  * 幂等响应快照采集过滤器。
  *
  * <p>{@code HandlerInterceptor} 拿不到响应体：{@code afterCompletion} 执行时消息转换器已经把 JSON 写进了
- * 响应输出流，没有任何 API 能再读回来。因此采集必须放在过滤器里，用
- * {@link ContentCachingResponseWrapper} 把响应体缓存下来，等拦截器在 {@code afterCompletion} 里
- * 确认本次请求成功后，再由本过滤器读取缓存并写入 {@link IdempotentRecordStore}。</p>
+ * 响应输出流，没有任何 API 能再读回来。因此采集必须放在过滤器里，使用带内存上限与流式媒体熔断保护的
+ * {@link BoundedBodyCaptureResponseWrapper} 旁路采集响应体，等拦截器在 {@code afterCompletion} 里确认本次请求成功后，
+ * 再由本过滤器写入 {@link IdempotentRecordStore}。</p>
  *
- * <p>包装范围：只包装可能触发幂等的写请求（{@code POST}、{@code PUT}、{@code PATCH}、{@code DELETE}）。
- * 查询请求天然幂等、且响应通常比写请求大得多，包装它们只会白白占用内存。
- * 单次响应体超过 {@code chaos.web.idempotent.replay.max-body-size} 时放弃保存快照，
- * 该 key 的重复请求会退回 409，这比让一个大响应撑爆 Redis 或堆内存更安全。</p>
+ * <p>同时开启 {@link #shouldNotFilterAsyncDispatch()} 返回 {@code false}，使 {@code CompletableFuture} /
+ * {@code DeferredResult} 等异步控制器在 {@code ASYNC} 派发阶段写出结果后同样能正确完成响应快照采集。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class IdempotentResponseReplayFilter extends OncePerRequestFilter {
+
+    /**
+     * 同名多值响应头在 {@link IdempotentRecord#headers()} 中的无损拼接分隔符（HTTP 头单值禁止包含换行符）。
+     */
+    static final String MULTI_HEADER_DELIMITER = "\n";
 
     /**
      * 可能改变服务端状态、因而需要幂等保护的请求方法。
@@ -50,6 +59,9 @@ public class IdempotentResponseReplayFilter extends OncePerRequestFilter {
 
     /**
      * 创建响应快照采集过滤器，不上报指标。
+     *
+     * @param recordStore 响应快照存储
+     * @param properties Web 配置属性
      */
     public IdempotentResponseReplayFilter(IdempotentRecordStore recordStore, ChaosWebProperties properties) {
         this(recordStore, properties, null);
@@ -58,6 +70,8 @@ public class IdempotentResponseReplayFilter extends OncePerRequestFilter {
     /**
      * 创建响应快照采集过滤器。
      *
+     * @param recordStore 响应快照存储
+     * @param properties Web 配置属性
      * @param metrics 治理指标上报端口，可为 {@code null}
      */
     public IdempotentResponseReplayFilter(
@@ -68,53 +82,83 @@ public class IdempotentResponseReplayFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 只在开启响应回放且请求方法可能触发幂等时才包装响应。
+     * 允许在 Servlet {@code ASYNC} 派发阶段继续执行，捕获 {@code CompletableFuture} / {@code DeferredResult} 的最终响应。
+     */
+    @Override
+    protected boolean shouldNotFilterAsyncDispatch() {
+        return false;
+    }
+
+    /**
+     * 只在开启响应回放（或开启载荷摘要）且请求方法可能触发幂等时才执行包装。
      */
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !properties.getIdempotent().getReplay().isEnabled()
-                || !MUTATING_METHODS.contains(request.getMethod());
+        boolean replayEnabled = properties.getIdempotent().getReplay().isEnabled();
+        boolean payloadDigestEnabled = properties.getIdempotent().isIncludePayloadDigest();
+        if ((!replayEnabled && !payloadDigestEnabled)
+                || request.getMethod() == null
+                || !MUTATING_METHODS.contains(request.getMethod())) {
+            return true;
+        }
+        String accept = request.getHeader("Accept");
+        return accept != null && accept.contains("text/event-stream");
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        ContentCachingResponseWrapper wrapper = new ContentCachingResponseWrapper(response);
-        try {
-            chain.doFilter(request, wrapper);
-            saveRecordIfRequested(request, wrapper);
-        } finally {
-            // 无论是否保存快照，都必须把缓存的响应体回写给真实响应，否则客户端收到空响应。
-            wrapper.copyBodyToResponse();
+        HttpServletRequest effectiveRequest = request;
+        if (!DispatcherType.ASYNC.equals(request.getDispatcherType())
+                && properties.getIdempotent().isIncludePayloadDigest()
+                && !(request instanceof BoundedPrefixRequestWrapper)
+                && IdempotentPayloadCachingFilter.isCacheableRequest(request)) {
+            effectiveRequest = new BoundedPrefixRequestWrapper(request);
         }
+        if (!properties.getIdempotent().getReplay().isEnabled()) {
+            chain.doFilter(effectiveRequest, response);
+            return;
+        }
+        long maxBodySize = properties.getIdempotent().getReplay().getMaxBodySize().toBytes();
+        BoundedBodyCaptureResponseWrapper wrapper = response instanceof BoundedBodyCaptureResponseWrapper existing
+                ? existing
+                : new BoundedBodyCaptureResponseWrapper(response, maxBodySize);
+        chain.doFilter(effectiveRequest, wrapper);
+        wrapper.flushCapture();
+        if (effectiveRequest.isAsyncStarted()) {
+            // 首次派发启动了异步处理，响应体将在后续 ASYNC 派发完成后写出并采集。
+            return;
+        }
+        saveRecordIfRequested(effectiveRequest, wrapper, maxBodySize);
     }
 
     /**
-     * 拦截器确认请求成功后才会写入采集标记，这里只负责读取缓存并保存。
+     * 拦截器确认请求成功后才会写入采集标记，这里只负责读取有界缓冲并保存。
      */
-    private void saveRecordIfRequested(HttpServletRequest request, ContentCachingResponseWrapper wrapper) {
+    private void saveRecordIfRequested(
+            HttpServletRequest request, BoundedBodyCaptureResponseWrapper wrapper, long maxBodySize) {
         Object key = request.getAttribute(IdempotentInterceptor.REPLAY_CAPTURE_ATTR);
         if (!(key instanceof String idempotentKey)) {
             return;
         }
-        if (request.isAsyncStarted()) {
-            // 异步请求此刻还没产生完整响应体，保存下来的快照会是空的，比不保存更糟。
-            log.debug("Skip idempotent response record for async request, key={}", idempotentKey);
-            metrics.increment(ChaosMeterNames.IDEMPOTENT_RECORD_SKIPPED, ChaosMeterNames.TAG_REASON, "async");
+        request.removeAttribute(IdempotentInterceptor.REPLAY_CAPTURE_ATTR);
+        if (wrapper.isStreaming()) {
+            log.debug("Skip idempotent response record for streaming content-type={}, key={}",
+                    wrapper.getContentType(), idempotentKey);
+            metrics.increment(ChaosMeterNames.IDEMPOTENT_RECORD_SKIPPED, ChaosMeterNames.TAG_REASON, "streaming");
             return;
         }
-        long maxBodySize = properties.getIdempotent().getReplay().getMaxBodySize().toBytes();
-        if (wrapper.getContentSize() > maxBodySize) {
+        if (wrapper.isOverflowed()) {
             log.info("Response body exceeds chaos.web.idempotent.replay.max-body-size ({} > {} bytes), "
-                    + "duplicate requests will be rejected with 409 instead of replayed, key={}",
-                    wrapper.getContentSize(), maxBodySize, idempotentKey);
+                            + "duplicate requests will be rejected with 409 instead of replayed, key={}",
+                    wrapper.getTotalWrittenBytes(), maxBodySize, idempotentKey);
             metrics.increment(ChaosMeterNames.IDEMPOTENT_RECORD_SKIPPED, ChaosMeterNames.TAG_REASON, "too-large");
             return;
         }
         IdempotentRecord record = new IdempotentRecord(
                 wrapper.getStatus(),
                 wrapper.getContentType(),
-                wrapper.getContentAsByteArray(),
+                wrapper.getCapturedBody(),
                 storedHeaders(wrapper),
                 Instant.now().toEpochMilli());
         try {
@@ -127,17 +171,28 @@ public class IdempotentResponseReplayFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 只保留配置指定的响应头。
-     *
-     * <p>默认是 {@code Location}：创建类接口的资源地址在响应头里，不一并回放的话，回放响应与首次响应不等价。
-     * 其余响应头（{@code Date}、trace、鉴权相关）都应由本次请求重新生成，回放旧值反而会产生误导。</p>
+     * 只保留配置指定的响应头，并无损保留同名多值响应头。
      */
-    private Map<String, String> storedHeaders(ContentCachingResponseWrapper wrapper) {
+    private Map<String, String> storedHeaders(HttpServletResponse wrapper) {
         Map<String, String> headers = new LinkedHashMap<>();
         for (String name : properties.getIdempotent().getReplay().getStoredHeaders()) {
-            String value = wrapper.getHeader(name);
-            if (value != null) {
-                headers.put(name, value);
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            Collection<String> rawValues = wrapper.getHeaders(name);
+            if (rawValues == null || rawValues.isEmpty()) {
+                continue;
+            }
+            List<String> values = new ArrayList<>(rawValues.size());
+            for (String value : rawValues) {
+                if (value != null) {
+                    values.add(value);
+                }
+            }
+            if (!values.isEmpty()) {
+                headers.put(name, values.size() == 1
+                        ? values.get(0)
+                        : String.join(MULTI_HEADER_DELIMITER, values));
             }
         }
         return headers;

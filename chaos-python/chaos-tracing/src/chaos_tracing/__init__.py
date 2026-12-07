@@ -1,6 +1,15 @@
 """Public API for Chaos Python tracing."""
 
 from chaos_tracing.context import (
+    BAGGAGE_HEADER,
+    GRAY_TAG_HEADER,
+    REQUEST_ID_HEADER,
+    SPAN_ID_HEADER,
+    TENANT_ID_HEADER,
+    TRACE_ID_HEADER,
+    TRACEPARENT_HEADER,
+    TRACESTATE_HEADER,
+    USER_ID_HEADER,
     TraceContext,
     bind_trace_context,
     build_outgoing_metadata,
@@ -12,8 +21,12 @@ from chaos_tracing.grpc import GrpcServerTraceInterceptor
 from chaos_tracing.http import (
     TraceContextASGIMiddleware,
     TraceContextWSGIMiddleware,
+    async_httpx_request_hook,
     build_outgoing_headers,
+    httpx_request_hook,
+    inject_outgoing_headers,
 )
+from chaos_tracing.log import ChaosTraceLoggingFilter, TraceContextLoggingFilter
 from chaos_tracing.timing import (
     RequestTiming,
     RequestTimingOptions,
@@ -24,6 +37,16 @@ from chaos_tracing.timing import (
 )
 
 __all__ = [
+    "BAGGAGE_HEADER",
+    "GRAY_TAG_HEADER",
+    "REQUEST_ID_HEADER",
+    "SPAN_ID_HEADER",
+    "TENANT_ID_HEADER",
+    "TRACE_ID_HEADER",
+    "TRACEPARENT_HEADER",
+    "TRACESTATE_HEADER",
+    "USER_ID_HEADER",
+    "ChaosTraceLoggingFilter",
     "GrpcServerTraceInterceptor",
     "RequestTiming",
     "RequestTimingOptions",
@@ -31,12 +54,16 @@ __all__ = [
     "StageTiming",
     "TraceContext",
     "TraceContextASGIMiddleware",
+    "TraceContextLoggingFilter",
     "TraceContextWSGIMiddleware",
+    "async_httpx_request_hook",
     "bind_trace_context",
     "build_outgoing_headers",
     "build_outgoing_metadata",
     "current_request_timing",
     "current_trace_context",
+    "httpx_request_hook",
+    "inject_outgoing_headers",
     "reset_trace_context",
     "resolve_inbound_trace_context",
     "timing_stage",

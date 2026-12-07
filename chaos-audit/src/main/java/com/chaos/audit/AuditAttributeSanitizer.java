@@ -8,6 +8,9 @@ import java.util.Map;
  * <p>审计事件允许携带少量扩展属性，但这些属性不能落入密码、验证码、token 等敏感原文。
  * 所有审计发布器（日志、JDBC 或自定义实现）在输出属性前都应调用该端口，
  * 业务系统可以替换为自己的合规脱敏策略。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface AuditAttributeSanitizer {

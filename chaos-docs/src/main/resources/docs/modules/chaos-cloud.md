@@ -38,8 +38,8 @@ chaos:
 // 1. OpenFeign 调用：在启动类声明 @EnableFeignClients 后直接注入 FeignClient
 //    TraceFeignRequestInterceptor 会自动写入 X-Trace-Id、X-Span-Id、traceparent、tracestate、baggage；
 //    若定义了 ServiceTokenProvider Bean，ServiceTokenFeignInterceptor 自动附加令牌。
-// 2. 受限 HTTP 客户端：
-ServiceHttpClient client = serviceHttpClients.create(Duration.ofSeconds(2), Duration.ofSeconds(5));
+// 2. 受限 HTTP 客户端（RestTemplate / Spring 6 RestClient）：
+RestTemplate restTemplate = serviceHttpClients.forTimeouts(2_000, 5_000);
 ```
 
 ## 扩展点

@@ -4,63 +4,57 @@ import java.time.Instant;
 import java.util.Set;
 
 /**
- * 流程用户任务摘要。
+ * 流程任务（待办）快照。
  *
  * @param id 任务 ID
- * @param processInstanceId 流程实例 ID
- * @param nodeKey 节点编码
- * @param tenantId 租户标识
+ * @param processInstanceId 所属实例
+ * @param nodeKey 节点
+ * @param tenantId 租户
+ * @param processCode 流程编码
  * @param businessType 业务类型
- * @param businessId 业务主键
- * @param status 任务状态
- * @param assigneeId 已指派用户，可空
+ * @param businessId 业务单据 ID
+ * @param status 状态
+ * @param assigneeId 办理人（已领取或会签直接指派）
+ * @param ownerId 委派人：委派期间为原办理人，被委派人处理后任务回到委派人；未委派时为 {@code null}
  * @param candidateUserIds 候选用户
- * @param candidateRoleCodes 候选角色编码
- * @param claimExpiresAt 领取租约截止时间，可空
- * @param completedAt 完成时间，可空
- * @param completionEvent 完成任务时使用的事件，可空
- * @param comment 处理意见，可空
- * @param version 乐观锁版本
+ * @param candidateRoleCodes 候选角色
+ * @param groupId 会签分组：同一次会签激活创建的任务共享该值；单人任务为 {@code null}
+ * @param claimExpiresAt 领取租约到期时间
+ * @param dueAt 办理时限
+ * @param overdue 是否已超时（超时事件只发一次）
+ * @param createdAt 创建时间
+ * @param completedAt 办理时间
+ * @param completionEvent 办理时的操作
+ * @param comment 办理意见
+ * @param version 版本号
+ * @author Michael
+ * @since 1.0.0
  */
 public record ProcessTask(
         String id,
         String processInstanceId,
         String nodeKey,
         String tenantId,
+        String processCode,
         String businessType,
         String businessId,
         ProcessTaskStatus status,
         String assigneeId,
+        String ownerId,
         Set<String> candidateUserIds,
         Set<String> candidateRoleCodes,
+        String groupId,
         Instant claimExpiresAt,
+        Instant dueAt,
+        boolean overdue,
+        Instant createdAt,
         Instant completedAt,
         String completionEvent,
         String comment,
         long version) {
 
     /**
-     * 兼容 1.0 版本的任务构造方式。
-     */
-    public ProcessTask(
-            String id,
-            String processInstanceId,
-            String nodeKey,
-            String tenantId,
-            String businessType,
-            String businessId,
-            ProcessTaskStatus status,
-            String assigneeId,
-            Set<String> candidateUserIds,
-            Set<String> candidateRoleCodes,
-            Instant claimExpiresAt,
-            long version) {
-        this(id, processInstanceId, nodeKey, tenantId, businessType, businessId, status, assigneeId,
-                candidateUserIds, candidateRoleCodes, claimExpiresAt, null, null, null, version);
-    }
-
-    /**
-     * 创建不可变任务快照，避免候选人集合被调用方修改。
+     * 复制集合并校验版本。
      */
     public ProcessTask {
         candidateUserIds = candidateUserIds == null ? Set.of() : Set.copyOf(candidateUserIds);
@@ -68,5 +62,33 @@ public record ProcessTask(
         if (version < 0) {
             throw new IllegalArgumentException("Task version must not be negative");
         }
+    }
+
+    /**
+     * 领取租约是否已过期。
+     *
+     * @param now 当前时间
+     * @return 已领取且租约到期时返回 {@code true}
+     */
+    public boolean claimExpired(Instant now) {
+        return status == ProcessTaskStatus.CLAIMED && claimExpiresAt != null && !claimExpiresAt.isAfter(now);
+    }
+
+    ProcessTask assign(ProcessTaskStatus newStatus, String newAssignee, String newOwner, Instant newClaimExpiresAt) {
+        return new ProcessTask(id, processInstanceId, nodeKey, tenantId, processCode, businessType, businessId, newStatus,
+                newAssignee, newOwner, candidateUserIds, candidateRoleCodes, groupId, newClaimExpiresAt, dueAt, overdue,
+                createdAt, completedAt, completionEvent, comment, version + 1);
+    }
+
+    ProcessTask finish(ProcessTaskStatus newStatus, Instant at, String event, String newComment) {
+        return new ProcessTask(id, processInstanceId, nodeKey, tenantId, processCode, businessType, businessId, newStatus,
+                assigneeId, ownerId, candidateUserIds, candidateRoleCodes, groupId, null, dueAt, overdue, createdAt, at,
+                event, newComment, version + 1);
+    }
+
+    ProcessTask markOverdue() {
+        return new ProcessTask(id, processInstanceId, nodeKey, tenantId, processCode, businessType, businessId, status,
+                assigneeId, ownerId, candidateUserIds, candidateRoleCodes, groupId, claimExpiresAt, dueAt, true,
+                createdAt, completedAt, completionEvent, comment, version + 1);
     }
 }

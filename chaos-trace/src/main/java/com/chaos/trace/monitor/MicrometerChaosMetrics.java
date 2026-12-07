@@ -17,6 +17,9 @@ import org.slf4j.LoggerFactory;
  * 而这些调用位于限流、幂等等请求路径上，缓存后热点路径只剩一次 map 查找和一次原子自增。</p>
  *
  * <p>上报失败（标签非法、注册表已关闭）只记一次 debug 日志后吞掉：埋点不能让业务请求失败。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class MicrometerChaosMetrics implements ChaosMetrics {
 

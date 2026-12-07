@@ -16,6 +16,9 @@ import java.util.Map;
  * <p>实现要求：在启动报告渲染和 {@code /actuator/health} 每次访问时同步调用，因此不得阻塞、不得抛异常
  * （抛异常会被捕获并记 debug 日志，该贡献者的标识会被整体丢弃）。返回值应是低频变化的标识，
  * 不要放入随请求变化的内容。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface ChaosStartupIdentifierContributor {

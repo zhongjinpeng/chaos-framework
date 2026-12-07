@@ -1,0 +1,146 @@
+package com.chaos.mq.kafka;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+
+import com.chaos.core.constant.ChaosHeaders;
+import com.chaos.core.context.RequestContext;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.core.idempotent.support.InMemoryIdempotentRepository;
+import com.chaos.mq.MessageHeaders;
+import com.chaos.mq.consumer.MessageRetryLaterException;
+import com.chaos.mq.consumer.ReliableMessageConsumerFactory;
+import com.chaos.trace.TraceContext;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.KafkaOperations;
+import org.springframework.kafka.listener.CommonErrorHandler;
+
+/**
+ * Kafka 消费拦截器、错误处理器与容器后置处理器测试。
+ */
+class ChaosKafkaRecordInterceptorTest {
+
+    @SuppressWarnings("unchecked")
+    private final Consumer<String, String> kafkaConsumer = mock(Consumer.class);
+
+    @AfterEach
+    void tearDown() {
+        TraceContext.clear();
+    }
+
+    @Test
+    void shouldRestoreContextAndDeduplicateDuplicateRecords() {
+        InMemoryIdempotentRepository repository = new InMemoryIdempotentRepository();
+        ChaosKafkaRecordInterceptor<String, String> interceptor = new ChaosKafkaRecordInterceptor<>(
+                repository, true, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1));
+        ConsumerRecord<String, String> record = record("msg-100");
+
+        ConsumerRecord<String, String> intercepted = interceptor.intercept(record, kafkaConsumer);
+        assertThat(intercepted).isNotNull();
+        assertThat(TraceContext.traceId()).isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736");
+        assertThat(RequestContext.tenantId()).isEqualTo("tenant-k");
+        assertThat(RequestContext.userId()).isEqualTo("u-99");
+        assertThat(RequestContext.grayTag()).isEqualTo("gray-blue");
+
+        interceptor.success(record, kafkaConsumer);
+        interceptor.afterRecord(record, kafkaConsumer);
+        assertThat(RequestContext.current()).isEmpty();
+
+        assertThat(interceptor.intercept(record, kafkaConsumer)).isNull();
+        assertThat(RequestContext.current()).isEmpty();
+    }
+
+    @Test
+    void shouldCooperateWithExplicitReliableConsumerAdapterWithoutSelfLockConflict() {
+        InMemoryIdempotentRepository repository = new InMemoryIdempotentRepository();
+        ChaosKafkaRecordInterceptor<String, String> interceptor = new ChaosKafkaRecordInterceptor<>(
+                repository, true, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1));
+        ReliableMessageConsumerFactory factory = new ReliableMessageConsumerFactory(
+                repository, true, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1));
+        List<String> handled = new ArrayList<>();
+        KafkaMessageConsumerAdapter<String> adapter = new KafkaMessageConsumerAdapter<>(
+                factory.wrap(envelope -> handled.add(envelope.messageId())));
+
+        ConsumerRecord<String, String> record = record("msg-reentrant");
+        ConsumerRecord<String, String> active = interceptor.intercept(record, kafkaConsumer);
+        assertThat(active).isNotNull();
+        try {
+            adapter.onMessage(active);
+            interceptor.success(active, kafkaConsumer);
+        } finally {
+            interceptor.afterRecord(active, kafkaConsumer);
+        }
+
+        assertThat(handled).containsExactly("msg-reentrant");
+        assertThat(interceptor.intercept(record, kafkaConsumer)).isNull();
+    }
+
+    @Test
+    void shouldThrowRetryLaterOnConcurrentProcessingAndFailWhenRepositoryMissing() {
+        InMemoryIdempotentRepository repository = new InMemoryIdempotentRepository();
+        ChaosKafkaRecordInterceptor<String, String> first = new ChaosKafkaRecordInterceptor<>(
+                repository, true, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1));
+        ChaosKafkaRecordInterceptor<String, String> second = new ChaosKafkaRecordInterceptor<>(
+                repository, true, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1));
+        ConsumerRecord<String, String> record = record("msg-concurrent");
+
+        Thread holder = new Thread(() -> {
+            first.intercept(record, kafkaConsumer);
+        });
+        holder.start();
+        try {
+            holder.join();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+        assertThatThrownBy(() -> second.intercept(record, kafkaConsumer))
+                .isInstanceOf(MessageRetryLaterException.class);
+        assertThat(RequestContext.current()).isEmpty();
+
+        ChaosKafkaRecordInterceptor<String, String> missingRepoInterceptor = new ChaosKafkaRecordInterceptor<>(
+                null, true, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1));
+        assertThatThrownBy(() -> missingRepoInterceptor.intercept(record, kafkaConsumer))
+                .isInstanceOf(ChaosDiagnosticException.class);
+        assertThat(RequestContext.current()).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void shouldCreateErrorHandlerAndPostProcessContainerFactory() {
+        KafkaOperations<String, Object> kafkaOperations = mock(KafkaOperations.class);
+        CommonErrorHandler dltHandler = ChaosKafkaErrorHandlers.create(
+                kafkaOperations, 2L, Duration.ofMillis(10), true, ".DLT");
+        CommonErrorHandler logHandler = ChaosKafkaErrorHandlers.create(
+                null, 1L, Duration.ZERO, false, "");
+        assertThat(dltHandler).isNotNull();
+        assertThat(logHandler).isNotNull();
+
+        ChaosKafkaRecordInterceptor<Object, Object> interceptor = new ChaosKafkaRecordInterceptor<>(
+                null, false, "grp", "app", Duration.ofHours(1), Duration.ofMinutes(1));
+        KafkaContainerFactoryPostProcessor postProcessor = new KafkaContainerFactoryPostProcessor(
+                () -> interceptor, () -> dltHandler);
+        ConcurrentKafkaListenerContainerFactory factory = new ConcurrentKafkaListenerContainerFactory();
+        Object processed = postProcessor.postProcessAfterInitialization(factory, "kafkaListenerContainerFactory");
+        assertThat(processed).isSameAs(factory);
+    }
+
+    private static ConsumerRecord<String, String> record(String messageId) {
+        ConsumerRecord<String, String> record = new ConsumerRecord<>("order.events", 0, 1L, messageId, "body");
+        record.headers().add(MessageHeaders.MESSAGE_ID, messageId.getBytes(StandardCharsets.UTF_8));
+        record.headers().add(ChaosHeaders.TRACE_ID,
+                "4bf92f3577b34da6a3ce929d0e0e4736".getBytes(StandardCharsets.UTF_8));
+        record.headers().add(ChaosHeaders.TENANT_ID, "tenant-k".getBytes(StandardCharsets.UTF_8));
+        record.headers().add(ChaosHeaders.USER_ID, "u-99".getBytes(StandardCharsets.UTF_8));
+        record.headers().add(ChaosHeaders.GRAY_TAG, "gray-blue".getBytes(StandardCharsets.UTF_8));
+        return record;
+    }
+}

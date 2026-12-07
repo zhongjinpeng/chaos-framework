@@ -9,6 +9,9 @@ import java.time.Duration;
  *
  * <p>特定厂商实现位于 chaos-storage-oss、chaos-storage-minio 等适配器模块。实现必须通过
  * {@link ObjectStorageArguments} 校验 bucket、objectKey 和预签名 TTL。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ObjectStorageClient {
 

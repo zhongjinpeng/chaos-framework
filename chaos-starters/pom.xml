@@ -35,5 +35,9 @@
         <module>chaos-mybatis-starter</module>
         <module>chaos-mq-starter</module>
         <module>chaos-storage-starter</module>
+        <module>chaos-tenant-starter</module>
+        <module>chaos-audit-starter</module>
+        <module>chaos-excel-starter</module>
+        <module>chaos-observability-starter</module>
     </modules>
 </project>

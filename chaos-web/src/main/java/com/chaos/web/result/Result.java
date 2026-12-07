@@ -3,7 +3,7 @@ package com.chaos.web.result;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.exception.ErrorCode;
 import com.chaos.core.result.ApiResult;
-import com.chaos.domain.dto.PageResult;
+import com.chaos.core.result.PageResult;
 import com.chaos.trace.TraceContext;
 import java.time.Instant;
 import java.util.List;
@@ -17,6 +17,8 @@ import java.util.List;
  * @param traceId 当前请求 traceId
  * @param timestamp 响应生成时间戳，单位毫秒
  * @param <T> 响应数据类型
+ * @author Michael
+ * @since 1.0.0
  */
 public record Result<T>(
         String code,

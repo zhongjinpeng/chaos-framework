@@ -6,24 +6,39 @@ import com.chaos.audit.AuditOutcome;
 import com.chaos.audit.AuditSupport;
 import com.chaos.audit.NoopAuditEventPublisher;
 import com.chaos.core.constant.ChaosHeaders;
+import com.chaos.core.metrics.ChaosMeterNames;
+import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.gateway.config.ChaosGatewayProperties;
 import com.chaos.tenant.TenantAccessDecision;
 import com.chaos.tenant.TenantAccessValidator;
+import java.util.Locale;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Gateway 租户状态治理过滤器。
  *
  * <p>该过滤器只依赖租户状态端口，不关心租户数据来自数据库、配置中心还是租户中心。</p>
  *
- * <p>租户来源优先级：已认证 token 中的租户 claim 是唯一可信来源；客户端请求头只表示"想访问的租户"。
- * 两者同时存在且不一致时直接返回 403，防止 A 租户用户通过自定义租户头冒充 B 租户。
- * 只有匿名访问（token 中没有租户）时才采信请求头中的租户，并在校验租户状态后由网关重新写入标准请求头。</p>
+ * <p>租户来源规则：</p>
+ * <ul>
+ *     <li>已认证 token 中的租户 claim 是唯一可信来源；客户端请求头只表示"想访问的租户"。两者同时存在且不一致时
+ *     返回 403，防止 A 租户用户通过自定义租户头冒充 B 租户。</li>
+ *     <li>已认证但 token 中没有租户 claim（平台用户、client_credentials 等）且携带了租户请求头时，默认返回 403；
+ *     只有开启 {@code chaos.gateway.tenant.allow-authenticated-tenant-selection} 才采信请求头。</li>
+ *     <li>匿名访问（没有通过校验的 token）时采信请求头中的租户，校验租户状态后由网关重新写入标准请求头。</li>
+ * </ul>
+ *
+ * <p>所有拒绝都会发布 {@code GATEWAY_TENANT_DENIED} 审计事件。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class TenantGatewayFilter implements GlobalFilter, Ordered {
 
@@ -33,11 +48,13 @@ public class TenantGatewayFilter implements GlobalFilter, Ordered {
 
     private final AuditEventPublisher auditEventPublisher;
 
+    private final ChaosMetrics metrics;
+
     /**
      * 创建租户状态治理过滤器。
      */
     public TenantGatewayFilter(ChaosGatewayProperties properties, TenantAccessValidator tenantAccessValidator) {
-        this(properties, tenantAccessValidator, new NoopAuditEventPublisher());
+        this(properties, tenantAccessValidator, new NoopAuditEventPublisher(), null);
     }
 
     /**
@@ -47,9 +64,26 @@ public class TenantGatewayFilter implements GlobalFilter, Ordered {
             ChaosGatewayProperties properties,
             TenantAccessValidator tenantAccessValidator,
             AuditEventPublisher auditEventPublisher) {
+        this(properties, tenantAccessValidator, auditEventPublisher, null);
+    }
+
+    /**
+     * 创建支持治理指标上报的租户状态治理过滤器。
+     *
+     * @param properties 网关配置属性
+     * @param tenantAccessValidator 租户准入校验器
+     * @param auditEventPublisher 审计事件发布器
+     * @param metrics 治理指标端口，可为 {@code null}
+     */
+    public TenantGatewayFilter(
+            ChaosGatewayProperties properties,
+            TenantAccessValidator tenantAccessValidator,
+            AuditEventPublisher auditEventPublisher,
+            ChaosMetrics metrics) {
         this.properties = properties;
         this.tenantAccessValidator = tenantAccessValidator;
-        this.auditEventPublisher = auditEventPublisher;
+        this.auditEventPublisher = auditEventPublisher == null ? new NoopAuditEventPublisher() : auditEventPublisher;
+        this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
     }
 
     /**
@@ -60,6 +94,13 @@ public class TenantGatewayFilter implements GlobalFilter, Ordered {
         if (!properties.getTenant().isEnabled() || GatewayWhitelistMatcher.isWhitelisted(exchange, properties)) {
             return chain.filter(exchange);
         }
+        if (Boolean.TRUE.equals(exchange.getAttribute(GatewayExchangeAttributes.UNVERIFIED_BEARER))) {
+            // 网关未验签时不能信任客户端请求头中的租户 ID，剔除后交由下游资源服务器按 token 验签结果处理。
+            ServerHttpRequest stripped = exchange.getRequest().mutate()
+                    .headers(headers -> headers.remove(ChaosHeaders.TENANT_ID))
+                    .build();
+            return chain.filter(exchange.mutate().request(stripped).build());
+        }
         String authenticatedTenantId = GatewayExchangeAttributes.authenticatedTenantId(exchange);
         String requestedTenantId = resolveRequestedTenantId(exchange);
         if (!authenticatedTenantId.isBlank()
@@ -68,30 +109,43 @@ public class TenantGatewayFilter implements GlobalFilter, Ordered {
             publishMismatchAudit(exchange, authenticatedTenantId, requestedTenantId);
             return GatewayErrorResponseWriter.forbidden(exchange);
         }
-        String tenantId = authenticatedTenantId.isBlank() ? requestedTenantId : authenticatedTenantId;
-        TenantAccessDecision decision = tenantAccessValidator.validate(tenantId, properties.getTenant().isFailClosed());
-        if (!decision.allowed()) {
-            publishDeniedAudit(exchange, decision);
+        if (authenticatedTenantId.isBlank()
+                && !requestedTenantId.isBlank()
+                && GatewayExchangeAttributes.isAuthenticated(exchange)
+                && !properties.getTenant().isAllowAuthenticatedTenantSelection()) {
+            publishSelectionDeniedAudit(exchange, requestedTenantId);
             return GatewayErrorResponseWriter.forbidden(exchange);
         }
-        ServerHttpRequest request = exchange.getRequest().mutate()
-                .headers(headers -> {
-                    headers.remove(ChaosHeaders.TENANT_ID);
-                    String validTenantId = decision.tenant().tenantId();
-                    if (validTenantId != null && !validTenantId.isBlank()) {
-                        headers.set(ChaosHeaders.TENANT_ID, validTenantId);
+        String tenantId = authenticatedTenantId.isBlank() ? requestedTenantId : authenticatedTenantId;
+        return Mono.fromCallable(() -> tenantAccessValidator.validate(tenantId, properties.getTenant().isFailClosed()))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(decision -> {
+                    if (!decision.allowed()) {
+                        publishDeniedAudit(exchange, decision);
+                        return GatewayErrorResponseWriter.forbidden(exchange);
                     }
-                })
-                .build();
-        return chain.filter(exchange.mutate().request(request).build());
+                    String validTenantId = decision.tenant().tenantId();
+                    if (authenticatedTenantId.isBlank() && validTenantId != null && !validTenantId.isBlank()) {
+                        exchange.getAttributes().put(GatewayExchangeAttributes.AUTHENTICATED_TENANT_ID, validTenantId);
+                    }
+                    ServerHttpRequest request = exchange.getRequest().mutate()
+                            .headers(headers -> {
+                                headers.remove(ChaosHeaders.TENANT_ID);
+                                if (validTenantId != null && !validTenantId.isBlank()) {
+                                    headers.set(ChaosHeaders.TENANT_ID, validTenantId);
+                                }
+                            })
+                            .build();
+                    return chain.filter(exchange.mutate().request(request).build());
+                });
     }
 
     /**
-     * 返回过滤器执行顺序。
+     * 返回过滤器执行顺序（先于 {@code AccessControlGatewayFilter} 执行，确保授权策略可感知已选定的租户）。
      */
     @Override
     public int getOrder() {
-        return Ordered.HIGHEST_PRECEDENCE + 35;
+        return Ordered.HIGHEST_PRECEDENCE + 34;
     }
 
     /**
@@ -107,6 +161,9 @@ public class TenantGatewayFilter implements GlobalFilter, Ordered {
     }
 
     private void publishMismatchAudit(ServerWebExchange exchange, String authenticatedTenantId, String requestedTenantId) {
+        metrics.increment(ChaosMeterNames.TENANT_DENIED,
+                ChaosMeterNames.TAG_SOURCE, "gateway",
+                ChaosMeterNames.TAG_REASON, "mismatch");
         auditEventPublisher.publish(AuditSupport.event(AuditAction.GATEWAY_TENANT_DENIED, AuditOutcome.DENIED)
                 .traceId(GatewayExchangeAttributes.traceId(exchange))
                 .tenantId(authenticatedTenantId)
@@ -118,7 +175,24 @@ public class TenantGatewayFilter implements GlobalFilter, Ordered {
                 .build());
     }
 
+    private void publishSelectionDeniedAudit(ServerWebExchange exchange, String requestedTenantId) {
+        metrics.increment(ChaosMeterNames.TENANT_DENIED,
+                ChaosMeterNames.TAG_SOURCE, "gateway",
+                ChaosMeterNames.TAG_REASON, "selection-denied");
+        auditEventPublisher.publish(AuditSupport.event(AuditAction.GATEWAY_TENANT_DENIED, AuditOutcome.DENIED)
+                .traceId(GatewayExchangeAttributes.traceId(exchange))
+                .principalId(GatewayExchangeAttributes.authenticatedUserId(exchange))
+                .uri(exchange.getRequest().getURI().getPath())
+                .ip(ClientIpResolver.resolve(exchange))
+                .reason("tenant selection not allowed for authenticated principal without tenant claim")
+                .attributes(AuditSupport.attributes("requestedTenantId", requestedTenantId))
+                .build());
+    }
+
     private void publishDeniedAudit(ServerWebExchange exchange, TenantAccessDecision decision) {
+        metrics.increment(ChaosMeterNames.TENANT_DENIED,
+                ChaosMeterNames.TAG_SOURCE, "gateway",
+                ChaosMeterNames.TAG_REASON, denialReason(decision));
         auditEventPublisher.publish(AuditSupport.event(AuditAction.GATEWAY_TENANT_DENIED, AuditOutcome.DENIED)
                 .traceId(GatewayExchangeAttributes.traceId(exchange))
                 .tenantId(decision.tenant().tenantId())
@@ -127,5 +201,15 @@ public class TenantGatewayFilter implements GlobalFilter, Ordered {
                 .reason(decision.reason())
                 .attributes(AuditSupport.attributes("tenantStatus", decision.tenant().status().name()))
                 .build());
+    }
+
+    private static String denialReason(TenantAccessDecision decision) {
+        String tenantId = decision.tenant().tenantId();
+        if (tenantId == null || tenantId.isBlank()) {
+            return "missing";
+        }
+        return decision.tenant().status() == null
+                ? "unknown"
+                : decision.tenant().status().name().toLowerCase(Locale.ROOT);
     }
 }

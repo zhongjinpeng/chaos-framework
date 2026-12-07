@@ -18,9 +18,10 @@
         <chaos.api.check.skip>true</chaos.api.check.skip>
     </properties>
     <modules>
-        <module>example-auth-server</module>
-        <module>example-order-api</module>
-        <module>example-order-service</module>
         <module>example-gateway</module>
+        <module>example-auth-server</module>
+        <module>example-order</module>
+        <module>example-mall</module>
+        <module>example-crm</module>
     </modules>
 </project>

@@ -8,6 +8,9 @@ import java.util.Optional;
 
 /**
  * 当前线程数据权限上下文。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class DataScopeContext {
 

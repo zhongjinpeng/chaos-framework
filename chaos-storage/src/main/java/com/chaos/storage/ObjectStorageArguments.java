@@ -11,6 +11,9 @@ import java.time.Duration;
  *     <li>业务把用户上传的文件名拼进 objectKey 时，通过 {@code ../}、开头的 {@code /} 或反斜杠覆盖其他用户或租户的对象；</li>
  *     <li>预签名 TTL 为 {@code null} 时 NPE，或超过 S3/MinIO 上限 7 天时在运行期才报错。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ObjectStorageArguments {
 

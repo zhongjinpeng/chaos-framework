@@ -7,6 +7,9 @@ import java.io.InputStream;
  *
  * <p>Interfaces 层只负责把上传流交给该端口；Application 层通过 {@link ImportSource} 使用结果，
  * Infrastructure 负责实际的临时文件写入和 SHA-256 计算。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ImportSourceFactory {
 

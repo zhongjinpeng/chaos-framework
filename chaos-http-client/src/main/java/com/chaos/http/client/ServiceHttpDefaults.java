@@ -2,6 +2,9 @@ package com.chaos.http.client;
 
 /**
  * 服务间 HTTP 调用的默认传输限制。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ServiceHttpDefaults {
 

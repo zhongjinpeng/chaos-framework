@@ -1,0 +1,85 @@
+# 开放 API 签名与防重放
+
+给第三方系统调用的接口不使用登录 token，而是用 AppKey + HMAC-SHA256 签名认证，并用时间戳 + nonce 防重放。
+
+## 组成
+
+| 类型 | 模块 | 说明 |
+| --- | --- | --- |
+| `ApiSignatures` | chaos-security-api | 待签名串与签名算法，服务端与客户端 SDK 共用 |
+| `ApiSignatureVerifier` | chaos-security-api | 校验请求头、时间窗口、凭据、签名与 nonce |
+| `ApiCredentialProvider` | chaos-security-api | 按 AppKey 查凭据；默认 `StaticApiCredentialProvider` 读取配置 |
+| `NonceStore` | chaos-security-api / chaos-security-redis | 默认 `InMemoryNonceStore`（仅开发）；引入 `chaos-redis-starter` 后为 `RedisNonceStore` |
+| `ApiSignatureFilter` | chaos-security | 资源服务器过滤器，加在 `BearerTokenAuthenticationFilter` 之前 |
+
+## 签名规则
+
+请求头：
+
+| 头 | 内容 |
+| --- | --- |
+| `X-App-Key` | 调用方标识 |
+| `X-Timestamp` | 毫秒时间戳，与服务端时间相差不超过 `window`（默认 5 分钟） |
+| `X-Nonce` | 8–64 位 `[A-Za-z0-9_-]` 随机串，同一 AppKey 在两倍窗口内不能重复 |
+| `X-Signature` | `Base64(HMAC-SHA256(secret, 待签名串))` |
+
+待签名串为以下 7 行，以 `\n` 连接：
+
+```text
+POST
+/open/orders/create
+source=partner
+partner-a
+1764921600000
+8f14e45fceea167a
+<请求体 SHA-256 十六进制小写，空请求体为 e3b0c442...b855>
+```
+
+第 3 行是规范化查询串：参数解码后按名称、值升序排列，再按 RFC 3986 编码（空格为 `%20`）；没有参数时为空行。
+Java 客户端直接使用 `ApiSignatures`：
+
+```java
+String bodyHash = ApiSignatures.sha256Hex(body);
+String canonical = ApiSignatures.canonicalString("POST", "/open/orders/create", "source=partner",
+        appKey, String.valueOf(System.currentTimeMillis()), nonce, bodyHash);
+String signature = ApiSignatures.sign(secret, canonical);
+```
+
+## 接入
+
+```yaml
+chaos:
+  security:
+    api-signature:
+      enabled: true
+      paths:
+        - /open/**
+      window: 5m
+      max-body-bytes: 1048576
+      clients:
+        - app-key: partner-a
+          secret: ${PARTNER_A_SECRET}
+          tenant-id: tenant-a
+          permissions:
+            - order:read
+```
+
+- 命中 `paths` 的请求以签名代替 Bearer token：签名通过后调用方以 `LoginUser(userId = "app:partner-a", tenantId, permissions)`
+  进入业务代码，`@RequireAccess`、租户隔离、审计照常生效；签名失败直接返回 401，错误码见下表。
+- 这些路径**不需要**加入 `chaos.security.permit-all`。
+- 请求体会读入内存计算摘要，超过 `max-body-bytes` 直接拒绝；文件上传类接口不要放在签名路径下。
+- 调用方较多或需要在线开通、停用时，注册自己的 `ApiCredentialProvider` Bean（如查数据库并缓存），配置中的 `clients` 不再生效。
+
+| 错误码 | 原因 |
+| --- | --- |
+| `API_SIGNATURE_MISSING_UNAUTHORIZED` | 缺少请求头，或时间戳、nonce 格式错误 |
+| `API_SIGNATURE_EXPIRED_UNAUTHORIZED` | 时间戳超出窗口，通常是客户端时钟不准 |
+| `API_SIGNATURE_INVALID_UNAUTHORIZED` | AppKey 不存在、已停用、签名不一致，或请求体超过上限 |
+| `API_SIGNATURE_REPLAYED_UNAUTHORIZED` | nonce 已使用 |
+
+## 生产要求与边界
+
+- 必须引入 `chaos-redis-starter`：内存 nonce 存储无法阻止请求被转发到另一个实例后重放，生产模式下开启签名而只有内存实现时启动失败。
+- 签名在业务服务内校验，网关只需把签名路径加入 `chaos.gateway.whitelist`（不做 JWT 校验）直接转发。不要在网关和服务两处同时校验：
+  nonce 是全局共享的，第二处会把同一请求判为重放。
+- 密钥只在服务端与调用方保存，不随请求传输；通过环境变量或配置中心注入，泄露后停用该 AppKey 并重新分配。

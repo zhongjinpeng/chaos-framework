@@ -7,6 +7,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 图形验证码公开挑战端点。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @RestController
 public class CaptchaController {

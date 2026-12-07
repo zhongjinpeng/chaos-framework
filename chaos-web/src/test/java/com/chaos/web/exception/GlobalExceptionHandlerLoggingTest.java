@@ -108,6 +108,39 @@ class GlobalExceptionHandlerLoggingTest {
         assertThat(appender.list).noneMatch(event -> event.getLevel() == Level.ERROR);
     }
 
+    /**
+     * 未分类参数异常必须记录整条 cause 链的类型与堆栈帧，且不记录消息原文。
+     */
+    @Test
+    void illegalArgumentShouldLogWholeCauseChainWithoutMessages() {
+        handler.handleIllegalArgument(new IllegalArgumentException("secret=abc",
+                new IllegalStateException("db password=x")));
+
+        assertThat(appender.list).anySatisfy(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+            assertThat(event.getFormattedMessage())
+                    .contains("Caused by type: java.lang.IllegalStateException")
+                    .contains("GlobalExceptionHandlerLoggingTest.java")
+                    .doesNotContain("secret=abc")
+                    .doesNotContain("password");
+        });
+    }
+
+    /**
+     * 业务拒绝不记 ERROR；带根因时在 DEBUG 中附上根因的安全堆栈，便于定位。
+     */
+    @Test
+    void businessRejectionShouldKeepRootCauseAtDebug() {
+        handler.handleChaosException(new com.chaos.core.exception.BizException(
+                CommonErrorCode.BAD_REQUEST, "无法解析工作簿", new java.io.IOException("corrupt zip entry")));
+
+        assertThat(appender.list).noneSatisfy(event -> assertThat(event.getLevel()).isEqualTo(Level.ERROR));
+        assertThat(appender.list).anySatisfy(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.DEBUG);
+            assertThat(event.getFormattedMessage()).contains("java.io.IOException").doesNotContain("corrupt zip entry");
+        });
+    }
+
     private void handle(Object value) {
     }
 }

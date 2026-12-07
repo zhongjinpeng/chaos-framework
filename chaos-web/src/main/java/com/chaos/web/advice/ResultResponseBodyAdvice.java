@@ -28,6 +28,9 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
  *     {@code ResponseEntity<Map>} 也包装为 {@code code=0, message=success}，
  *     过滤器阶段的 404/500 因此看起来像成功响应。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @RestControllerAdvice
 public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {

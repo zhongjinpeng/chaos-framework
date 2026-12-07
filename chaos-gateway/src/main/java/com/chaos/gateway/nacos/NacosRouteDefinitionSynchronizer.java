@@ -14,6 +14,9 @@ import org.springframework.util.StringUtils;
 
 /**
  * 从 Nacos 同步 Gateway 路由并触发 Gateway 路由刷新。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class NacosRouteDefinitionSynchronizer implements SmartLifecycle {
 

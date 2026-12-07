@@ -2,6 +2,9 @@ package com.chaos.redis.lock;
 
 import com.chaos.core.lock.DistributedLock;
 import com.chaos.core.lock.LockHandle;
+import com.chaos.core.metrics.ChaosMeterNames;
+import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.redis.key.RedisKeyPrefix;
 import java.time.Duration;
 import java.util.Objects;
@@ -19,6 +22,9 @@ import org.slf4j.LoggerFactory;
  * <p>{@code leaseTime} 为 {@code null}、0 或负数时不设置固定租约，启用 Redisson watchdog 自动续期，
  * 适合执行时间不可预估的任务。显式传入租约时 watchdog 关闭，任务超过租约后锁会被自动释放，
  * 此时释放锁会输出告警，提醒调用方临界区已经失去互斥。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedissonDistributedLock implements DistributedLock {
 
@@ -28,19 +34,29 @@ public class RedissonDistributedLock implements DistributedLock {
 
     private final RedisKeyPrefix keyPrefix;
 
+    private final ChaosMetrics metrics;
+
     /**
      * 创建不带 key 前缀的分布式锁。
      */
     public RedissonDistributedLock(RedissonClient redissonClient) {
-        this(redissonClient, RedisKeyPrefix.none());
+        this(redissonClient, RedisKeyPrefix.none(), NoopChaosMetrics.instance());
     }
 
     /**
      * 创建带 key 前缀的分布式锁。
      */
     public RedissonDistributedLock(RedissonClient redissonClient, RedisKeyPrefix keyPrefix) {
+        this(redissonClient, keyPrefix, NoopChaosMetrics.instance());
+    }
+
+    /**
+     * 创建带 key 前缀与治理指标上报的分布式锁。
+     */
+    public RedissonDistributedLock(RedissonClient redissonClient, RedisKeyPrefix keyPrefix, ChaosMetrics metrics) {
         this.redissonClient = Objects.requireNonNull(redissonClient, "redissonClient must not be null");
         this.keyPrefix = keyPrefix == null ? RedisKeyPrefix.none() : keyPrefix;
+        this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
     }
 
     /**
@@ -59,12 +75,15 @@ public class RedissonDistributedLock implements DistributedLock {
         long leaseMillis = leaseTime == null || leaseTime.isNegative() || leaseTime.isZero() ? -1 : leaseTime.toMillis();
         try {
             boolean acquired = lock.tryLock(waitMillis, leaseMillis, TimeUnit.MILLISECONDS);
+            metrics.increment(ChaosMeterNames.LOCK_ACQUIRE,
+                    ChaosMeterNames.TAG_OUTCOME, acquired ? "acquired" : "contended");
             if (acquired) {
                 return Optional.of(new RedissonLockHandle(lock, lockKey));
             }
             return Optional.empty();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            metrics.increment(ChaosMeterNames.LOCK_ACQUIRE, ChaosMeterNames.TAG_OUTCOME, "interrupted");
             return Optional.empty();
         }
     }

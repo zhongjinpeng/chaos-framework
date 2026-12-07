@@ -16,6 +16,8 @@ import org.springframework.util.ClassUtils;
  * @param beanFactory Bean 工厂（只读使用，不要触发 Bean 创建）
  * @param productionMode 是否被识别为生产模式
  * @param enabledFeatures 已启用的功能名
+ * @author Michael
+ * @since 1.0.0
  */
 public record ChaosDiagnosticContext(
         Environment environment,

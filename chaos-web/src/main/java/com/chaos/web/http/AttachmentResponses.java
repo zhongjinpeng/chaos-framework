@@ -11,6 +11,9 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 
 /**
  * HTTP 附件下载响应构造工具，统一 UTF-8 文件名编码和内容元数据。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class AttachmentResponses {
 

@@ -15,6 +15,9 @@ import java.util.regex.Pattern;
 
 /**
  * 服务端分配键的本地对象存储；统一路径边界、原子写入和流式摘要，不承担业务授权。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class LocalObjectStorage {
     private final Path root;

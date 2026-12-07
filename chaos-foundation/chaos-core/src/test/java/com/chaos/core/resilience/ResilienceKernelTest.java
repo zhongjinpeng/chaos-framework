@@ -132,4 +132,123 @@ class ResilienceKernelTest {
             assertEquals("ok", first.get(5, TimeUnit.SECONDS));
         }
     }
+
+    /**
+     * 回归：超时后舱壁许可曾在调用方返回时立即归还，而后台调用仍在运行，导致真实在途数超过上限。
+     */
+    @Test
+    void timedOutCallShouldKeepBulkheadPermitUntilBackgroundTaskFinishes() throws Exception {
+        ResiliencePolicy policy = new ResiliencePolicy(
+                100, 10, 10, Duration.ofSeconds(5), 1, 1, Duration.ofMillis(50));
+        ResilienceRegistry registry = new ResilienceRegistry("http-client", policy);
+        ResilienceExecutor executor = new ResilienceExecutor(registry);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch finished = new CountDownLatch(1);
+
+        assertThrows(CallTimeoutExceededException.class, () -> executor.execute("slow", () -> {
+            try {
+                // 模拟不响应中断的阻塞 IO：吞掉中断继续等待。
+                boolean released = false;
+                while (!released) {
+                    try {
+                        released = release.await(10, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException ignored) {
+                        // 故意忽略 cancel(true) 的中断，模拟仍在等待下游的阻塞调用。
+                    }
+                }
+                return "late";
+            } finally {
+                finished.countDown();
+            }
+        }));
+        SemaphoreBulkhead bulkhead = registry.guard("slow").bulkhead();
+        assertEquals(1, bulkhead.getActiveCount());
+        assertThrows(BulkheadFullException.class, () -> executor.execute("slow", () -> "next"));
+
+        release.countDown();
+        assertTrue(finished.await(5, TimeUnit.SECONDS));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (bulkhead.getActiveCount() != 0 && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertEquals(0, bulkhead.getActiveCount());
+        assertEquals("next", executor.execute("slow", () -> "next"));
+    }
+
+    /**
+     * 任务在开始执行前被放弃时，许可由调用方立即归还，且任务体不再执行。
+     */
+    @Test
+    void permitShouldBeReleasedOnceWhenTaskAbandonedBeforeStart() {
+        SemaphoreBulkhead bulkhead = new SemaphoreBulkhead("r", 1);
+        assertTrue(bulkhead.tryAcquire());
+        ResilienceExecutor.BulkheadPermit permit = new ResilienceExecutor.BulkheadPermit(bulkhead);
+
+        permit.detachToTask();
+        permit.releaseUnlessDetached();
+
+        assertTrue(permit.isReleased());
+        assertFalse(permit.tryStartTask());
+        assertEquals(0, bulkhead.getActiveCount());
+    }
+
+    /**
+     * 超时路径必须恢复全部已注册的上下文，而不仅是 RequestContext。
+     */
+    @Test
+    void timeoutPathShouldPropagateRegisteredContexts() throws Exception {
+        ThreadLocal<String> tenant = new ThreadLocal<>();
+        com.chaos.core.context.ContextPropagation.register(new TestTenantAccessor(tenant));
+        ResilienceExecutor executor = new ResilienceExecutor(new ResilienceRegistry("feign", new ResiliencePolicy(
+                50, 4, 2, Duration.ofSeconds(5), 1, 0, Duration.ofSeconds(2))));
+        tenant.set("tenant-42");
+        try {
+            assertEquals("tenant-42", executor.execute("ctx", tenant::get));
+        } finally {
+            tenant.remove();
+        }
+    }
+
+    /**
+     * {@link Error} 必须原样抛出，不能被包装成 RuntimeException 后被业务 catch 吞掉。
+     */
+    @Test
+    void errorsShouldPropagateUnwrapped() {
+        ResilienceExecutor direct = new ResilienceExecutor(new ResilienceRegistry("feign", ResiliencePolicy.defaults()));
+        assertThrows(StackOverflowError.class, () -> direct.execute("err", () -> {
+            throw new StackOverflowError("boom");
+        }));
+        ResilienceExecutor timed = new ResilienceExecutor(new ResilienceRegistry("feign", new ResiliencePolicy(
+                50, 4, 2, Duration.ofSeconds(5), 1, 0, Duration.ofSeconds(2))));
+        assertThrows(StackOverflowError.class, () -> timed.execute("err", () -> {
+            throw new StackOverflowError("boom");
+        }));
+    }
+
+    private record TestTenantAccessor(ThreadLocal<String> holder)
+            implements com.chaos.core.context.ContextAccessor<String> {
+
+        @Override
+        public String capture() {
+            return holder.get();
+        }
+
+        @Override
+        public Scope restore(String value) {
+            String previous = holder.get();
+            holder.set(value);
+            return () -> {
+                if (previous == null) {
+                    holder.remove();
+                } else {
+                    holder.set(previous);
+                }
+            };
+        }
+
+        @Override
+        public void clear() {
+            holder.remove();
+        }
+    }
 }

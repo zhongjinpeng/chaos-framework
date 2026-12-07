@@ -10,6 +10,8 @@ import java.time.Instant;
  * @param contentType 文件内容类型
  * @param size 文件大小，单位字节
  * @param createdAt 创建时间
+ * @author Michael
+ * @since 1.0.0
  */
 public record FileObject(
         String bucket,

@@ -7,6 +7,9 @@ import java.io.IOException;
  *
  * <p>上传文件在接口层完成大小、扩展名和内容校验后暂存为可重复读取的临时文件；应用层只依赖该契约，
  * 不依赖具体 Excel 框架的暂存句柄。实现负责在关闭时清理临时内容。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ImportSource extends AutoCloseable {
 

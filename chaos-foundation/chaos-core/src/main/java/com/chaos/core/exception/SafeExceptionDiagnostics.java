@@ -4,7 +4,12 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
 
-/** 异常诊断只包含类型与代码位置，禁止携带消息、SQL、请求值或令牌。 */
+/**
+ * 异常诊断只包含类型与代码位置，禁止携带消息、SQL、请求值或令牌。
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
 public final class SafeExceptionDiagnostics {
     private SafeExceptionDiagnostics() { }
 

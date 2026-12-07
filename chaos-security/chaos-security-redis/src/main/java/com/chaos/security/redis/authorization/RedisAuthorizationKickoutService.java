@@ -18,7 +18,10 @@ import org.springframework.security.oauth2.server.authorization.OAuth2Authorizat
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 
 /**
- * 基于 Redis 授权存储的互踢服务。
+ * 基于 Redis 授权存储的互踢服务（支持多租户隔离维度，防止跨租户同 {@code userId} 串号）。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisAuthorizationKickoutService implements AuthorizationKickoutService {
 
@@ -54,7 +57,7 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
     }
 
     /**
-     * 根据配置范围撤销并删除当前用户既有授权。
+     * 根据配置范围撤销并删除当前租户用户既有授权。
      */
     @Override
     public void kickout(LoginUser user, RegisteredClient registeredClient, AuthorizationLoginContext loginContext) {
@@ -69,6 +72,26 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
             LoginUser user,
             RegisteredClient registeredClient,
             AuthorizationLoginContext loginContext) {
+        String tenantId = user.tenantId() == null ? "" : user.tenantId().trim();
+        if (authorizationService.isTenantIndexed() && !tenantId.isEmpty()) {
+            return switch (properties.getKickout().getScope()) {
+                case GLOBAL -> authorizationService.findIdsByTenantAndPrincipal(tenantId, user.userId());
+                case DEVICE -> {
+                    if (loginContext == null || !loginContext.hasDeviceId()) {
+                        yield authorizationService.findIdsByTenantPrincipalAndClient(
+                                tenantId, user.userId(), registeredClient.getId());
+                    }
+                    yield authorizationService.findIdsByTenantPrincipalClientAndDevice(
+                            tenantId,
+                            user.userId(),
+                            registeredClient.getId(),
+                            loginContext.deviceId()
+                    );
+                }
+                case CLIENT -> authorizationService.findIdsByTenantPrincipalAndClient(
+                        tenantId, user.userId(), registeredClient.getId());
+            };
+        }
         return switch (properties.getKickout().getScope()) {
             case GLOBAL -> authorizationService.findIdsByPrincipal(user.userId());
             case DEVICE -> {
@@ -91,6 +114,11 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
             removeStaleIndex(user, registeredClient, authorizationId);
             return;
         }
+        String existingTenant = AuthorizationSession.resolveTenantId(authorization);
+        String userTenant = user.tenantId() == null ? "" : user.tenantId().trim();
+        if (!userTenant.isEmpty() && !existingTenant.isEmpty() && !userTenant.equals(existingTenant)) {
+            return;
+        }
         tokenRevoker.revokeAccessToken(authorization);
         authorizationService.remove(authorization);
         AuthorizationSession session = AuthorizationSession.from(authorization);
@@ -103,11 +131,15 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
                 .build());
     }
 
-
     private void removeStaleIndex(LoginUser user, RegisteredClient registeredClient, String authorizationId) {
         String clientId = properties.getKickout().getScope() == ChaosAuthorizationProperties.Scope.CLIENT
                 ? registeredClient.getId()
                 : null;
+        String tenantId = user.tenantId() == null ? "" : user.tenantId().trim();
+        if (authorizationService.isTenantIndexed() && !tenantId.isEmpty()) {
+            authorizationService.removePrincipalIndex(tenantId, user.userId(), clientId, authorizationId);
+            return;
+        }
         authorizationService.removePrincipalIndex(user.userId(), clientId, authorizationId);
     }
 }

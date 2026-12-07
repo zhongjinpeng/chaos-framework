@@ -23,6 +23,9 @@ import org.springframework.context.support.ResourceBundleMessageSource;
  * （Spring MVC 默认按 {@code Accept-Language} 解析，客户端未声明时取服务端默认语言）。
  * 框架资源包关闭了 {@code fallbackToSystemLocale}，未命中的语言会确定性地回退到英文根资源包，
  * 而不是随部署机器的 locale 漂移。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class MessageSourceErrorMessageResolver implements ErrorMessageResolver {
 

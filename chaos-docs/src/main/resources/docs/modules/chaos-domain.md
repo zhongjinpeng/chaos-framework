@@ -2,21 +2,21 @@
 
 ## 职责
 
-DDD 聚合、领域事件、分页请求和分页结果等纯模型。源码目录为 `chaos-foundation/chaos-domain`，只依赖 `chaos-core`。
+DDD 战术构造块，只包含领域建模所需的纯抽象。源码目录为 `chaos-foundation/chaos-domain`，只依赖 `chaos-core`，
+不依赖 Spring、ORM 或任何中间件。
 
-> DDD 原语模块（目录 `chaos-foundation/chaos-domain`），
-> Java 包 `com.chaos.common.*` 更名为 `com.chaos.domain.*`，其中原 `common.domain` 子包改为 `domain.model`
-> （避免出现 `domain.domain`）。
+> 只有采用 DDD 的服务才需要依赖本模块。传统分层服务与 `*-api` 契约模块如果只需要分页，依赖 `chaos-core`
+> （`PageQuery` / `PageResult` 位于 `com.chaos.core.result`）；缓存 key 策略位于 `chaos-redis`（`com.chaos.redis.key`）。
 
-| 包 | 类型 |
-| --- | --- |
-| `com.chaos.domain.model` | `AggregateRoot`、`DomainEvent`、`DomainException` |
-| `com.chaos.domain.dto` | `PageQuery`、`PageResult` |
-| `com.chaos.domain.cache` | `CacheKeyStrategy`、`DefaultCacheKeyStrategy` |
+| 包 | 类型 | 说明 |
+| --- | --- | --- |
+| `com.chaos.domain.model` | `Entity`、`ValueObject`、`Identifier`、`AggregateRoot`、`DomainEvent`、`DomainException`、`DomainFactory` | 实体按标识判等；聚合根登记领域事件并携带乐观锁版本 |
+| `com.chaos.domain.repository` | `Repository<A, ID>` | 聚合仓储契约，只接收和返回聚合根；`remove` 默认显式抛出 `UnsupportedOperationException` |
+| `com.chaos.domain.specification` | `Specification<T>` | 可组合的业务规则 |
+| `com.chaos.domain.service` | `DomainService` | 跨聚合领域服务的标记接口 |
+| `com.chaos.domain.event` | `IntegrationEvent` | 跨服务集成事件契约，由 `*-api` 发布、经 Outbox 投递 |
 
 ## 依赖方式
-
-业务 domain/application 模块可直接依赖。
 
 ```xml
 <dependency>
@@ -25,37 +25,11 @@ DDD 聚合、领域事件、分页请求和分页结果等纯模型。源码目�
 </dependency>
 ```
 
-如果是业务应用，优先使用对应 starter；如果是 domain/application 纯接口依赖，才直接依赖功能模块。
-
 ## 配置
 
 无。
 
-## 示例
-
-```java
-PageResult<OrderDTO> page = new PageResult<>(records, total, query.pageNo(), query.pageSize());
-long offset = query.offset();
-```
-
-## 分页边界
-
-`PageQuery` 会规范化分页参数：
-
-| 参数 | 规则 |
-| --- | --- |
-| `pageNo` | 小于 1 取 1，大于 `MAX_PAGE_NO`（10000）截断 |
-| `pageSize` | 小于等于 0 取 20，大于 `MAX_PAGE_SIZE`（500）截断 |
-
-限制页码是为了防止 `pageNo=100000000` 这类深分页让数据库扫描并丢弃海量行。需要遍历全量数据时使用按主键 seek 的游标分页。
-
-## 扩展点
-
-- 优先注册 Spring Bean 覆盖默认实现。
-- 不在业务代码中依赖 autoconfigure 类。
-- 不跨层调用 infra 实现，domain/application 只依赖接口。
-
 ## 注意事项
 
-- 保持模块职责单一，避免把无关能力塞入当前模块。
-- 新增公共 API 后同步更新本手册和 architecture.md。
+- 领域层只依赖本模块与 `chaos-core`，不引入 Spring、MyBatis、Redis、MQ。`DddArchitectureAssertions` 会校验这一点。
+- 集成事件放在服务的 `*-api` 模块，作为对外契约；领域事件只在服务内部流转。

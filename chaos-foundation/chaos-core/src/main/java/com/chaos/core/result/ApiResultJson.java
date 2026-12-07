@@ -7,6 +7,9 @@ import java.time.Instant;
  * 无外部 JSON 依赖的统一失败响应序列化工具。
  *
  * <p>供 Servlet Filter、WebFlux 网关等无法直接使用 MVC 消息转换器的边界组件输出与 {@code Result} 完全一致的 JSON。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ApiResultJson {
 

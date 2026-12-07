@@ -14,6 +14,8 @@ import java.util.Objects;
  * @param deviceId 设备 ID
  * @param ip 客户端 IP
  * @param userAgent User-Agent
+ * @author Michael
+ * @since 1.0.0
  */
 public record AuthorizationLoginContext(
         String grantType,

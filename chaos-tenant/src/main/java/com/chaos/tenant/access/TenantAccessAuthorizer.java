@@ -2,6 +2,9 @@ package com.chaos.tenant.access;
 
 /**
  * Decides whether the current tenant satisfies an application-defined endpoint access policy.
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface TenantAccessAuthorizer {

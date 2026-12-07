@@ -15,6 +15,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * 授权服务器配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.authorization")
@@ -124,6 +127,27 @@ public class ChaosAuthorizationProperties {
     @Valid
     @NotNull(message = "chaos.authorization.login-lock must not be null")
     private LoginLock loginLock = new LoginLock();
+
+    /**
+     * JWT 签名密钥共享存储配置（兼容 {@code chaos.authorization.jwt.store-type=redis}）。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.jwt must not be null")
+    private Jwt jwt = new Jwt();
+
+    /**
+     * 短信验证码存储与可选发码端点配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.sms must not be null")
+    private Sms sms = new Sms();
+
+    /**
+     * 授权会话管理 Actuator 端点配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.session-endpoint must not be null")
+    private SessionEndpoint sessionEndpoint = new SessionEndpoint();
 
     public boolean isEnabled() {
         return enabled;
@@ -251,6 +275,38 @@ public class ChaosAuthorizationProperties {
 
     public void setLoginLock(LoginLock loginLock) {
         this.loginLock = loginLock == null ? new LoginLock() : loginLock;
+    }
+
+    public Jwt getJwt() {
+        return jwt;
+    }
+
+    public void setJwt(Jwt jwt) {
+        this.jwt = jwt == null ? new Jwt() : jwt;
+    }
+
+    public Sms getSms() {
+        return sms;
+    }
+
+    public void setSms(Sms sms) {
+        this.sms = sms == null ? new Sms() : sms;
+    }
+
+    public SessionEndpoint getSessionEndpoint() {
+        return sessionEndpoint;
+    }
+
+    public void setSessionEndpoint(SessionEndpoint sessionEndpoint) {
+        this.sessionEndpoint = sessionEndpoint == null ? new SessionEndpoint() : sessionEndpoint;
+    }
+
+    /**
+     * 判断是否启用基于 Redis 的集群共享 JWK 存储（兼容 {@code chaos.authorization.jwt.store-type=redis}
+     * 与 {@code chaos.authorization.jwk.store-type=redis}）。
+     */
+    public boolean usesRedisJwkStore() {
+        return jwt.getStoreType() == JwkStoreType.REDIS || jwk.getStoreType() == JwkStoreType.REDIS;
     }
 
     /**
@@ -548,6 +604,18 @@ public class ChaosAuthorizationProperties {
          */
         private boolean auditReplayEnabled = true;
 
+        /**
+         * 已轮换 refresh token 重放墓碑在 Redis 中的 key 前缀。
+         */
+        @NotBlank(message = "chaos.authorization.refresh-token.redis-key-prefix must not be blank")
+        private String redisKeyPrefix = "chaos:authorization:refresh-tombstone";
+
+        /**
+         * 本地内存重放墓碑最多保留的条目数。
+         */
+        @Min(value = 1, message = "chaos.authorization.refresh-token.max-local-tombstones must be positive")
+        private int maxLocalTombstones = 10_000;
+
         public boolean isSecurityEnabled() {
             return securityEnabled;
         }
@@ -562,6 +630,24 @@ public class ChaosAuthorizationProperties {
 
         public void setAuditReplayEnabled(boolean auditReplayEnabled) {
             this.auditReplayEnabled = auditReplayEnabled;
+        }
+
+        public String getRedisKeyPrefix() {
+            return redisKeyPrefix;
+        }
+
+        public void setRedisKeyPrefix(String redisKeyPrefix) {
+            this.redisKeyPrefix = (redisKeyPrefix == null || redisKeyPrefix.isBlank())
+                    ? "chaos:authorization:refresh-tombstone"
+                    : redisKeyPrefix;
+        }
+
+        public int getMaxLocalTombstones() {
+            return maxLocalTombstones;
+        }
+
+        public void setMaxLocalTombstones(int maxLocalTombstones) {
+            this.maxLocalTombstones = maxLocalTombstones;
         }
     }
 
@@ -704,6 +790,48 @@ public class ChaosAuthorizationProperties {
         @Valid
         @NotNull(message = "chaos.authorization.jwk.previous-public-keys must not be null")
         private List<PreviousKey> previousPublicKeys = new ArrayList<>();
+
+        /**
+         * JWK 存储方式：LOCAL 使用本地 PEM 或启动生成密钥；REDIS 通过 Redis 共享与动态轮换 JWK 集合。
+         */
+        @NotNull(message = "chaos.authorization.jwk.store-type must not be null")
+        private JwkStoreType storeType = JwkStoreType.LOCAL;
+
+        /**
+         * Redis JWK 存储 key（当 store-type=redis 时生效）。
+         */
+        @NotBlank(message = "chaos.authorization.jwk.redis-key must not be blank")
+        private String redisKey = "chaos:authorization:jwk:set";
+
+        /**
+         * Redis JWK 本地短期缓存刷新周期。
+         */
+        @NotNull(message = "chaos.authorization.jwk.cache-ttl must not be null")
+        private Duration cacheTtl = Duration.ofMinutes(1);
+
+        public JwkStoreType getStoreType() {
+            return storeType;
+        }
+
+        public void setStoreType(JwkStoreType storeType) {
+            this.storeType = storeType == null ? JwkStoreType.LOCAL : storeType;
+        }
+
+        public String getRedisKey() {
+            return redisKey;
+        }
+
+        public void setRedisKey(String redisKey) {
+            this.redisKey = (redisKey == null || redisKey.isBlank()) ? "chaos:authorization:jwk:set" : redisKey;
+        }
+
+        public Duration getCacheTtl() {
+            return cacheTtl;
+        }
+
+        public void setCacheTtl(Duration cacheTtl) {
+            this.cacheTtl = cacheTtl == null ? Duration.ofMinutes(1) : cacheTtl;
+        }
 
         public List<PreviousKey> getPreviousPublicKeys() {
             return previousPublicKeys;
@@ -1185,6 +1313,218 @@ public class ChaosAuthorizationProperties {
          * 同一用户所有 client 全局互踢。
          */
         GLOBAL
+    }
+
+    /**
+     * JWT 签名密钥共享存储配置（{@code chaos.authorization.jwt.*}）。
+     */
+    public static class Jwt {
+
+        /**
+         * JWK 存储模式：LOCAL 为本地静态/临时密钥，REDIS 为多实例共享 Redis JWK 存储。
+         */
+        @NotNull(message = "chaos.authorization.jwt.store-type must not be null")
+        private JwkStoreType storeType = JwkStoreType.LOCAL;
+
+        /**
+         * Redis 共享 JWKSet 存储 key。
+         */
+        @NotBlank(message = "chaos.authorization.jwt.redis-key must not be blank")
+        private String redisKey = "chaos:authorization:jwk:set";
+
+        /**
+         * Redis JWK 本地缓存刷新周期。
+         */
+        @NotNull(message = "chaos.authorization.jwt.cache-ttl must not be null")
+        private Duration cacheTtl = Duration.ofMinutes(1);
+
+        public JwkStoreType getStoreType() {
+            return storeType;
+        }
+
+        public void setStoreType(JwkStoreType storeType) {
+            this.storeType = storeType == null ? JwkStoreType.LOCAL : storeType;
+        }
+
+        public String getRedisKey() {
+            return redisKey;
+        }
+
+        public void setRedisKey(String redisKey) {
+            this.redisKey = (redisKey == null || redisKey.isBlank()) ? "chaos:authorization:jwk:set" : redisKey;
+        }
+
+        public Duration getCacheTtl() {
+            return cacheTtl;
+        }
+
+        public void setCacheTtl(Duration cacheTtl) {
+            this.cacheTtl = cacheTtl == null ? Duration.ofMinutes(1) : cacheTtl;
+        }
+    }
+
+    /**
+     * 短信验证码存储与可选发码端点配置。
+     */
+    public static class Sms {
+
+        /**
+         * 是否启用内置短信验证码存储与校验服务；提供 {@code SmsSender} Bean 时也会自动激活。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 是否暴露内置短信验证码发送 HTTP 接口（默认关闭）。
+         */
+        private boolean sendEndpointEnabled = false;
+
+        /**
+         * 短信验证码发送接口路径。
+         */
+        @NotBlank(message = "chaos.authorization.sms.send-path must not be blank")
+        private String sendPath = "/api/v1/auth/sms/send";
+
+        /**
+         * 随机生成的数字验证码位数（最少 4 位）。
+         */
+        @Min(value = 4, message = "chaos.authorization.sms.code-length must be at least 4")
+        private int codeLength = 6;
+
+        /**
+         * 短信验证码有效期。
+         */
+        @NotNull(message = "chaos.authorization.sms.ttl must not be null")
+        private Duration ttl = Duration.ofMinutes(5);
+
+        /**
+         * 同一租户 + 手机号的最小重发间隔冷却时长。
+         */
+        @NotNull(message = "chaos.authorization.sms.send-cooldown must not be null")
+        private Duration sendCooldown = Duration.ofSeconds(60);
+
+        /**
+         * 发送短信前是否强制要求通过图形验证码挑战。
+         */
+        private boolean requireCaptcha = false;
+
+        /**
+         * Redis 短信验证码存储 key 前缀。
+         */
+        @NotBlank(message = "chaos.authorization.sms.redis-key-prefix must not be blank")
+        private String redisKeyPrefix = "chaos:authorization:sms-code";
+
+        /**
+         * 本地内存短信验证码存储最大条目数。
+         */
+        @Min(value = 1, message = "chaos.authorization.sms.max-local-entries must be positive")
+        private int maxLocalEntries = 10_000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public boolean isSendEndpointEnabled() {
+            return sendEndpointEnabled;
+        }
+
+        public void setSendEndpointEnabled(boolean sendEndpointEnabled) {
+            this.sendEndpointEnabled = sendEndpointEnabled;
+        }
+
+        public String getSendPath() {
+            return sendPath;
+        }
+
+        public void setSendPath(String sendPath) {
+            this.sendPath = (sendPath == null || sendPath.isBlank()) ? "/api/v1/auth/sms/send" : sendPath;
+        }
+
+        public int getCodeLength() {
+            return codeLength;
+        }
+
+        public void setCodeLength(int codeLength) {
+            this.codeLength = codeLength;
+        }
+
+        public Duration getTtl() {
+            return ttl;
+        }
+
+        public void setTtl(Duration ttl) {
+            this.ttl = ttl == null ? Duration.ofMinutes(5) : ttl;
+        }
+
+        public Duration getSendCooldown() {
+            return sendCooldown;
+        }
+
+        public void setSendCooldown(Duration sendCooldown) {
+            this.sendCooldown = sendCooldown == null ? Duration.ofSeconds(60) : sendCooldown;
+        }
+
+        public boolean isRequireCaptcha() {
+            return requireCaptcha;
+        }
+
+        public void setRequireCaptcha(boolean requireCaptcha) {
+            this.requireCaptcha = requireCaptcha;
+        }
+
+        public String getRedisKeyPrefix() {
+            return redisKeyPrefix;
+        }
+
+        public void setRedisKeyPrefix(String redisKeyPrefix) {
+            this.redisKeyPrefix = (redisKeyPrefix == null || redisKeyPrefix.isBlank())
+                    ? "chaos:authorization:sms-code"
+                    : redisKeyPrefix;
+        }
+
+        public int getMaxLocalEntries() {
+            return maxLocalEntries;
+        }
+
+        public void setMaxLocalEntries(int maxLocalEntries) {
+            this.maxLocalEntries = maxLocalEntries;
+        }
+    }
+
+    /**
+     * 授权会话管理 Actuator 端点配置。
+     */
+    public static class SessionEndpoint {
+
+        /**
+         * 是否暴露 {@code chaosAuthSessions} Actuator 会话查询与强制下线端点，默认关闭。
+         */
+        private boolean enabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+    }
+
+    /**
+     * JWK 密钥存储模式。
+     */
+    public enum JwkStoreType {
+        /**
+         * 本地 PEM 文件或启动生成密钥。
+         */
+        LOCAL,
+        /**
+         * 基于 Redis 的多实例共享 JWK 集合。
+         */
+        REDIS
     }
 
     /**

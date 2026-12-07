@@ -26,20 +26,29 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import com.chaos.security.aop.SecuredInvocation;
+import com.chaos.security.aop.SecurityAnnotations;
+import org.aopalliance.intercept.MethodInterceptor;
+import org.aopalliance.intercept.MethodInvocation;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
-import org.springframework.core.annotation.AnnotatedElementUtils;
 
 /**
  * 基于 {@link RequireAccess} 注解的统一授权切面。
  *
  * <p>把动作、资源、资源属性和环境属性组装成 {@link AuthorizationRequest}，交给 {@link AuthorizationManager}
  * 做 RBAC + ABAC 决策；拒绝时上报治理指标与审计事件，并抛出 {@link PermissionDeniedException}。</p>
+ *
+ * <p>注解按"方法级优先、其次运行时目标类（含父类、接口）"解析，类级注解对继承方法同样生效；
+ * 框架通过 {@link com.chaos.security.aop.SecurityAnnotationAdvisor} 注册。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Aspect
-public class RequireAccessAspect {
+public class RequireAccessAspect implements MethodInterceptor {
 
     private final AuthorizationManager authorizationManager;
 
@@ -85,10 +94,29 @@ public class RequireAccessAspect {
             + " || @annotation(com.chaos.security.annotation.RequireAccess)")
     public Object checkAccess(ProceedingJoinPoint joinPoint) throws Throwable {
         MethodSignature signature = (MethodSignature) joinPoint.getSignature();
-        Method method = signature.getMethod();
-        RequireAccess requireAccess = resolveAnnotation(method, signature.getDeclaringType());
+        Class<?> targetClass = SecurityAnnotations.targetClass(joinPoint.getTarget(), signature.getDeclaringType());
+        return check(signature.getMethod(), targetClass, joinPoint.getTarget(), joinPoint.getArgs(), joinPoint::proceed);
+    }
+
+    /**
+     * Advisor 注册方式的入口。
+     *
+     * @param invocation 方法调用
+     * @return 业务方法返回值
+     * @throws Throwable 拒绝时抛出 {@link PermissionDeniedException}，其余异常原样传播
+     */
+    @Override
+    public Object invoke(MethodInvocation invocation) throws Throwable {
+        Class<?> targetClass = SecurityAnnotations.targetClass(invocation.getThis(), invocation.getMethod().getDeclaringClass());
+        return check(invocation.getMethod(), targetClass, invocation.getThis(), invocation.getArguments(), invocation::proceed);
+    }
+
+    private Object check(Method method, Class<?> targetClass, Object target, Object[] args, SecuredInvocation invocation)
+            throws Throwable {
+        RequireAccess requireAccess = SecurityAnnotations.resolve(method, targetClass, RequireAccess.class);
         if (requireAccess == null) {
-            return joinPoint.proceed();
+            // 切点命中但解析不到注解只可能来自自定义切点配置错误：拒绝而不是放行。
+            throw missingAction(method);
         }
         String action = requireAccess.action().trim();
         if (action.isBlank()) {
@@ -97,13 +125,13 @@ public class RequireAccessAspect {
         Optional<LoginUser> currentUser = SecurityUtils.currentUser();
         AuthorizationRequest request = AuthorizationRequest
                 .builder(currentUser.map(subjectFactory).orElse(AccessSubject.ANONYMOUS), action)
-                .resource(resource(requireAccess, method, joinPoint, currentUser.orElse(null)))
+                .resource(resource(requireAccess, method, target, args, currentUser.orElse(null)))
                 .contribute(contextContributor)
                 .build();
 
         AuthorizationDecision decision = authorizationManager.decide(request);
         if (decision.allowed()) {
-            return joinPoint.proceed();
+            return invocation.proceed();
         }
         denied(action, request, decision);
         throw new PermissionDeniedException();
@@ -112,14 +140,15 @@ public class RequireAccessAspect {
     private AuthorizationResource resource(
             RequireAccess requireAccess,
             Method method,
-            ProceedingJoinPoint joinPoint,
+            Object target,
+            Object[] args,
             LoginUser user) {
         AuthorizationResource.Builder builder = AuthorizationResource.builder(requireAccess.resourceType().trim())
                 .id(expressionEvaluator.evaluateAsString(
                         requireAccess.resourceId(),
                         method,
-                        joinPoint.getArgs(),
-                        joinPoint.getTarget(),
+                        args,
+                        target,
                         user));
         for (AccessAttribute attribute : requireAccess.attributes()) {
             String name = attribute.name() == null ? "" : attribute.name().trim();
@@ -129,8 +158,8 @@ public class RequireAccessAspect {
             builder.attribute(name, expressionEvaluator.evaluate(
                     attribute.value(),
                     method,
-                    joinPoint.getArgs(),
-                    joinPoint.getTarget(),
+                    args,
+                    target,
                     user));
         }
         return builder.build();
@@ -156,14 +185,6 @@ public class RequireAccessAspect {
                 .reason(decision.reason().isBlank() ? "access denied" : decision.reason())
                 .attributes(Map.copyOf(attributes))
                 .build());
-    }
-
-    private RequireAccess resolveAnnotation(Method method, Class<?> declaringType) {
-        RequireAccess methodAnnotation = AnnotatedElementUtils.findMergedAnnotation(method, RequireAccess.class);
-        if (methodAnnotation != null) {
-            return methodAnnotation;
-        }
-        return AnnotatedElementUtils.findMergedAnnotation(declaringType, RequireAccess.class);
     }
 
     private ChaosDiagnosticException missingAction(Method method) {

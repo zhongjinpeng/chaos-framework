@@ -4,6 +4,7 @@ import com.chaos.core.resilience.ResiliencePolicy;
 import com.chaos.core.resilience.ResilienceRegistry;
 import com.chaos.core.resilience.SemaphoreBulkhead;
 import com.chaos.core.resilience.SlidingWindowCircuitBreaker;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -12,7 +13,9 @@ import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.cloud.gateway.route.Route;
 import org.springframework.cloud.gateway.support.ServerWebExchangeUtils;
 import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -23,6 +26,9 @@ import reactor.core.publisher.Mono;
  * <p>执行顺序位于路由解析（{@code RouteToRequestUrlFilter}）之后、Netty 转发之前，
  * 按路由 ID 独立统计 {@code 5xx}、连接异常与超时失败率；熔断打开或超时时返回统一 {@code 503}
  * {@code ApiResult} JSON，舱壁满载时返回统一 {@code 429} {@code ApiResult} JSON。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class GatewayResilienceFilter implements GlobalFilter, Ordered {
 
@@ -44,7 +50,8 @@ public class GatewayResilienceFilter implements GlobalFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         String resource = resolveRouteKey(exchange);
         ResilienceRegistry.ResourceGuard guard = registry.guard(resource);
-        SemaphoreBulkhead bulkhead = guard.bulkhead();
+        boolean longLivedStream = isLongLivedStream(exchange);
+        SemaphoreBulkhead bulkhead = longLivedStream ? null : guard.bulkhead();
         if (bulkhead != null && !bulkhead.tryAcquire()) {
             registry.recordCall("bulkhead-full");
             return GatewayErrorResponseWriter.tooManyRequests(exchange);
@@ -62,7 +69,7 @@ public class GatewayResilienceFilter implements GlobalFilter, Ordered {
         AtomicBoolean outcomeRecorded = new AtomicBoolean(false);
         ResiliencePolicy policy = guard.policy();
         Mono<Void> downstream = chain.filter(exchange);
-        if (policy.hasTimeout()) {
+        if (policy.hasTimeout() && !longLivedStream) {
             downstream = downstream.timeout(policy.callTimeout());
         }
 
@@ -96,6 +103,10 @@ public class GatewayResilienceFilter implements GlobalFilter, Ordered {
                     return Mono.<Void>error(ex);
                 })
                 .doFinally(signal -> {
+                    if (outcomeRecorded.compareAndSet(false, true)) {
+                        breaker.releasePermission();
+                        registry.recordCall("cancelled");
+                    }
                     if (bulkhead != null) {
                         bulkhead.release();
                     }
@@ -112,8 +123,16 @@ public class GatewayResilienceFilter implements GlobalFilter, Ordered {
         if (route != null && route.getId() != null && !route.getId().isBlank()) {
             return route.getId();
         }
-        String path = exchange.getRequest().getURI().getRawPath();
-        return (path == null || path.isBlank()) ? "gateway-default" : path;
+        return "gateway-unmatched";
+    }
+
+    private static boolean isLongLivedStream(ServerWebExchange exchange) {
+        HttpHeaders headers = exchange.getRequest().getHeaders();
+        if ("websocket".equalsIgnoreCase(headers.getUpgrade())) {
+            return true;
+        }
+        String accept = headers.getFirst(HttpHeaders.ACCEPT);
+        return accept != null && accept.toLowerCase(Locale.ROOT).contains(MediaType.TEXT_EVENT_STREAM_VALUE);
     }
 
     private static boolean isServerError(Throwable ex) {

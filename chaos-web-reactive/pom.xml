@@ -35,10 +35,6 @@
         </dependency>
         <dependency>
             <groupId>com.chaos</groupId>
-            <artifactId>chaos-domain</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.chaos</groupId>
             <artifactId>chaos-trace</artifactId>
         </dependency>
         <dependency>
@@ -68,6 +64,26 @@
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>com.chaos</groupId>
+            <artifactId>chaos-security-api</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-oauth2-resource-server</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-oauth2-jose</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>oauth2-oidc-sdk</artifactId>
             <optional>true</optional>
         </dependency>
         <dependency>

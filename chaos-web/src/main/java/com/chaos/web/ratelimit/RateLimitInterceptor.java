@@ -10,13 +10,24 @@ import com.chaos.core.ratelimit.RateLimiter;
 import com.chaos.web.config.ChaosWebProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
  * Web 限流拦截器。
+ *
+ * <p>支持底层限流存储故障时的 {@code failOpen} 容错开关并上报 {@link ChaosMeterNames#RATE_LIMIT_ERRORS}；
+ * 拒绝请求时上报带 {@link ChaosMeterNames#TAG_DIMENSION}（{@code ip} / {@code user} / {@code tenant} / {@code custom}）的
+ * {@link ChaosMeterNames#RATE_LIMIT_REJECTED} 指标。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RateLimitInterceptor implements HandlerInterceptor {
+
+    private static final Logger log = LoggerFactory.getLogger(RateLimitInterceptor.class);
 
     private final ChaosWebProperties properties;
 
@@ -28,6 +39,10 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
     /**
      * 创建限流拦截器，不上报指标。
+     *
+     * @param properties Web 配置属性
+     * @param rateLimiter 限流器
+     * @param keyResolver 限流 key 解析器
      */
     public RateLimitInterceptor(
             ChaosWebProperties properties,
@@ -39,6 +54,9 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     /**
      * 创建限流拦截器。
      *
+     * @param properties Web 配置属性
+     * @param rateLimiter 限流器
+     * @param keyResolver 限流 key 解析器
      * @param metrics 治理指标上报端口，{@code null} 时不上报
      */
     public RateLimitInterceptor(
@@ -69,11 +87,44 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                 ? properties.getRateLimit().getDefaultPermitsPerSecond()
                 : annotation.permitsPerSecond();
         String key = keyResolver.resolve(request, handlerMethod);
-        if (!rateLimiter.tryAcquire(new RateLimitContext(key, permits))) {
-            metrics.increment(ChaosMeterNames.RATE_LIMIT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web");
+        String dimension = resolveDimension(request, handlerMethod, annotation);
+        boolean allowed;
+        try {
+            allowed = rateLimiter.tryAcquire(new RateLimitContext(key, permits));
+        } catch (RuntimeException ex) {
+            boolean failOpen = properties.getRateLimit().isFailOpen();
+            log.warn("Rate limiter unavailable for key={}, failOpen={}, exceptionType={}",
+                    key, failOpen, ex.getClass().getName());
+            metrics.increment(
+                    ChaosMeterNames.RATE_LIMIT_ERRORS,
+                    ChaosMeterNames.TAG_SOURCE, "web",
+                    ChaosMeterNames.TAG_OUTCOME, failOpen ? "fail-open" : "fail-closed");
+            allowed = failOpen;
+        }
+        if (!allowed) {
+            metrics.increment(
+                    ChaosMeterNames.RATE_LIMIT_REJECTED,
+                    ChaosMeterNames.TAG_SOURCE, "web",
+                    ChaosMeterNames.TAG_DIMENSION, dimension);
             throw new BizException(CommonErrorCode.TOO_MANY_REQUESTS);
         }
         return true;
+    }
+
+    private String resolveDimension(HttpServletRequest request, HandlerMethod handlerMethod, RateLimit annotation) {
+        if (!(keyResolver instanceof DefaultRateLimitKeyResolver)) {
+            String customDim = keyResolver.dimension(request, handlerMethod);
+            return (customDim == null || customDim.isBlank()) ? "custom" : customDim;
+        }
+        if (annotation != null && annotation.dimension() != RateLimit.Dimension.AUTO) {
+            return switch (annotation.dimension()) {
+                case IP -> "ip";
+                case USER -> "user";
+                case TENANT -> "tenant";
+                case AUTO -> keyResolver.dimension(request, handlerMethod);
+            };
+        }
+        return keyResolver.dimension(request, handlerMethod);
     }
 
     /**

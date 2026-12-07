@@ -5,17 +5,29 @@ import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.DefaultAuditAttributeSanitizer;
 import com.chaos.audit.LoggingAuditEventPublisher;
 import com.chaos.audit.NoopAuditEventPublisher;
+import com.chaos.audit.operation.OperationLogAdvisor;
+import com.chaos.audit.operation.OperationLogInterceptor;
+import com.chaos.core.change.DataChange;
 import com.chaos.core.metrics.ChaosMetrics;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Role;
 
 /**
  * 审计自动装配。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration
 @ConditionalOnClass(AuditEventPublisher.class)
@@ -53,5 +65,40 @@ public class ChaosAuditAutoConfiguration {
     @ConditionalOnProperty(prefix = "chaos.audit", name = "enabled", havingValue = "false")
     public AuditEventPublisher noopAuditEventPublisher() {
         return new NoopAuditEventPublisher();
+    }
+
+    /**
+     * 操作日志：拦截 {@code @OperationLog} 方法并发布审计事件。需要 Spring AOP 与 SpEL（Spring 应用默认具备）。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = {"org.springframework.aop.support.AbstractPointcutAdvisor",
+            "org.springframework.expression.spel.standard.SpelExpressionParser",
+            "com.chaos.audit.operation.OperationLogAdvisor", "com.fasterxml.jackson.databind.ObjectMapper"})
+    @ConditionalOnProperty(prefix = "chaos.audit", name = "operation-log-enabled", havingValue = "true",
+            matchIfMissing = true)
+    static class OperationLogConfiguration {
+
+        @Bean
+        @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+        @ConditionalOnMissingBean
+        static OperationLogAdvisor operationLogAdvisor(ObjectProvider<AuditEventPublisher> auditEventPublisher,
+                ObjectProvider<ObjectMapper> objectMapper) {
+            // Advisor 是基础设施 Bean，提前创建；发布器与 ObjectMapper 延迟到第一次记录时再取，避免过早初始化业务 Bean。
+            AuditEventPublisher lazyPublisher = event -> auditEventPublisher.getObject().publish(event);
+            return new OperationLogAdvisor(new OperationLogInterceptor(lazyPublisher,
+                    changes -> toJson(objectMapper, changes)));
+        }
+
+        private static String toJson(ObjectProvider<ObjectMapper> objectMapper, List<DataChange> changes) {
+            ObjectMapper mapper = objectMapper.getIfAvailable();
+            if (mapper == null) {
+                return changes.toString();
+            }
+            try {
+                return mapper.writeValueAsString(changes);
+            } catch (JsonProcessingException ex) {
+                return changes.toString();
+            }
+        }
     }
 }

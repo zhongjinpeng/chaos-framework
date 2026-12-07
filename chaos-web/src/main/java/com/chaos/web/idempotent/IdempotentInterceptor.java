@@ -5,8 +5,8 @@ import com.chaos.core.context.RequestContext;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.idempotent.IdempotentRecord;
-import com.chaos.core.idempotent.IdempotentRejectedException;
 import com.chaos.core.idempotent.IdempotentRecordStore;
+import com.chaos.core.idempotent.IdempotentRejectedException;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
@@ -15,16 +15,23 @@ import com.chaos.trace.TraceContext;
 import com.chaos.web.config.ChaosWebProperties;
 import com.chaos.web.i18n.ChaosMessageKeys;
 import com.chaos.web.i18n.ErrorMessageResolver;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.util.ContentCachingRequestWrapper;
 
 /**
  * Web 请求幂等拦截器。
@@ -38,13 +45,17 @@ import org.springframework.web.servlet.HandlerInterceptor;
  *
  * <p>请求失败时释放占位，允许客户端使用同一个 key 重试；请求成功时保留占位直到 TTL 过期。</p>
  *
- * <p>只做"拒绝重复"时，客户端遇到网络超时重发只会拿到 409，它无法据此判断第一次究竟成功没有，
- * 只能再调一次查询接口对账。开启响应回放后，重复请求拿到的响应与第一次完全一致，
- * 支付、下单这类接口不必再为超时重试设计额外的对账链路。</p>
+ * @author Michael
+ * @since 1.0.0
  */
 public class IdempotentInterceptor implements HandlerInterceptor {
 
     private static final String IDEMPOTENT_KEY_ATTR = IdempotentInterceptor.class.getName() + ".KEY";
+
+    /**
+     * 请求属性：本次占位的持有者令牌，失败释放时用于比较后删除。
+     */
+    private static final String IDEMPOTENT_OWNER_ATTR = IdempotentInterceptor.class.getName() + ".OWNER";
 
     /**
      * 请求成功且需要保存响应快照时写入的请求属性，由 {@link IdempotentResponseReplayFilter} 读取。
@@ -67,6 +78,10 @@ public class IdempotentInterceptor implements HandlerInterceptor {
 
     /**
      * 创建幂等拦截器，不启用响应回放。
+     *
+     * @param repository 幂等占位仓储
+     * @param keyGenerator 幂等 key 生成器
+     * @param properties Web 配置
      */
     public IdempotentInterceptor(
             IdempotentRepository repository,
@@ -77,6 +92,12 @@ public class IdempotentInterceptor implements HandlerInterceptor {
 
     /**
      * 创建幂等拦截器，不上报指标。
+     *
+     * @param repository 幂等占位仓储
+     * @param keyGenerator 幂等 key 生成器
+     * @param properties Web 配置
+     * @param recordStore 响应快照存储
+     * @param messageResolver 文案解析器
      */
     public IdempotentInterceptor(
             IdempotentRepository repository,
@@ -117,6 +138,9 @@ public class IdempotentInterceptor implements HandlerInterceptor {
      */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        if (DispatcherType.ASYNC.equals(request.getDispatcherType())) {
+            return true;
+        }
         if (!(handler instanceof HandlerMethod handlerMethod)) {
             return true;
         }
@@ -145,20 +169,18 @@ public class IdempotentInterceptor implements HandlerInterceptor {
                 return false;
             }
         }
-        if (!repository.saveIfAbsent(key, properties.getIdempotent().getTtl())) {
+        Optional<String> ownerToken = repository.acquire(key, properties.getIdempotent().getTtl());
+        if (ownerToken.isEmpty()) {
             metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED);
             throw new IdempotentRejectedException();
         }
         request.setAttribute(IDEMPOTENT_KEY_ATTR, key);
+        request.setAttribute(IDEMPOTENT_OWNER_ATTR, ownerToken.get());
         return true;
     }
 
     /**
      * 请求结束后判断是否需要释放幂等占位，或标记本次响应需要保存为快照。
-     *
-     * <p>不能只看 {@code ex != null}：业务异常已被 {@code GlobalExceptionHandler} 处理，DispatcherServlet
-     * 传入的 ex 恒为 {@code null}，原实现导致请求失败后 key 永远不释放，客户端在 TTL 内重试一直收到 409。
-     * 这里同时检查 DispatcherServlet 暴露的已处理异常属性和最终响应状态码（>= 400 视为失败）。</p>
      */
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
@@ -167,28 +189,41 @@ public class IdempotentInterceptor implements HandlerInterceptor {
             return;
         }
         if (isFailed(request, response, ex)) {
-            repository.remove(key);
+            Object ownerToken = request.getAttribute(IDEMPOTENT_OWNER_ATTR);
+            repository.release(key, ownerToken == null ? "" : ownerToken.toString());
             return;
         }
         if (handler instanceof HandlerMethod handlerMethod) {
             Idempotent annotation = handlerMethod.getMethodAnnotation(Idempotent.class);
             if (annotation != null && isReplayEnabled(annotation)) {
-                // 此时响应体还在 ContentCachingResponseWrapper 里没有回写，由外层过滤器负责读取并保存。
                 request.setAttribute(REPLAY_CAPTURE_ATTR, key);
             }
         }
     }
 
     /**
-     * 回放首次响应。
+     * 回放首次响应，还原同名多值响应头，并将当前请求的 {@code X-Trace-Id} 同步到响应头。
      */
     private void replay(HttpServletResponse response, IdempotentRecord record) {
         response.setStatus(record.statusCode());
         if (record.contentType() != null) {
             response.setContentType(record.contentType());
         }
-        record.headers().forEach(response::setHeader);
+        record.headers().forEach((name, encodedValue) -> {
+            if (ChaosHeaders.TRACE_ID.equalsIgnoreCase(name) || encodedValue == null) {
+                return;
+            }
+            String[] parts = encodedValue.split(IdempotentResponseReplayFilter.MULTI_HEADER_DELIMITER, -1);
+            response.setHeader(name, parts[0]);
+            for (int i = 1; i < parts.length; i++) {
+                response.addHeader(name, parts[i]);
+            }
+        });
         response.setHeader(ChaosHeaders.IDEMPOTENCY_REPLAYED, "true");
+        String currentTraceId = TraceContext.traceId();
+        if (currentTraceId != null && !currentTraceId.isBlank()) {
+            response.setHeader(ChaosHeaders.TRACE_ID, currentTraceId);
+        }
         byte[] body = record.body();
         response.setContentLength(body.length);
         try {
@@ -198,12 +233,6 @@ public class IdempotentInterceptor implements HandlerInterceptor {
         }
     }
 
-    /**
-     * 查询响应快照。
-     *
-     * <p>快照存储不可用不应让正常请求失败：查询异常时按"没有快照"处理，请求走正常执行路径。
-     * 这会牺牲一次回放，但比让整个接口 500 要好。</p>
-     */
     private Optional<IdempotentRecord> findRecord(String key) {
         try {
             return recordStore.find(key);
@@ -224,10 +253,13 @@ public class IdempotentInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 解析幂等 key：注解固定值优先，其次为请求头，并按租户、用户、方法和路径隔离。
+     * 解析幂等 key：注解固定值优先，其次为请求头，并按租户、用户、方法和路径（及可选请求参数/载荷摘要）隔离。
      */
     private String resolveKey(Idempotent annotation, HttpServletRequest request) {
         String headerKey = request.getHeader(ChaosHeaders.IDEMPOTENCY_KEY);
+        String payloadDigest = properties.getIdempotent().isIncludePayloadDigest()
+                ? computeRequestDigest(request)
+                : "";
         String key = keyGenerator.generate(new IdempotentKeyContext(
                 annotation.key(),
                 headerKey,
@@ -235,8 +267,55 @@ public class IdempotentInterceptor implements HandlerInterceptor {
                 request.getRequestURI(),
                 TraceContext.traceId(),
                 RequestContext.tenantId(),
-                RequestContext.userId()
+                RequestContext.userId(),
+                payloadDigest
         ));
         return key == null ? "" : key;
+    }
+
+    private static String computeRequestDigest(HttpServletRequest request) {
+        ByteArrayOutputStream material = new ByteArrayOutputStream(256);
+        String query = request.getQueryString();
+        if (query != null && !query.isEmpty()) {
+            writeUtf8(material, "q=");
+            writeUtf8(material, query);
+            writeUtf8(material, ";");
+        }
+        String contentType = request.getContentType();
+        boolean isMultipart = contentType != null && contentType.toLowerCase(java.util.Locale.ROOT).startsWith("multipart/");
+        if (!isMultipart) {
+            Map<String, String[]> params = request.getParameterMap();
+            if (params != null && !params.isEmpty()) {
+                Map<String, String[]> sorted = new TreeMap<>(params);
+                sorted.forEach((k, v) -> {
+                    writeUtf8(material, "p:");
+                    writeUtf8(material, k);
+                    writeUtf8(material, "=");
+                    writeUtf8(material, v == null ? "" : Arrays.toString(v));
+                    writeUtf8(material, ";");
+                });
+            }
+        }
+        byte[] bodyBytes = extractCachedBody(request);
+        if (bodyBytes.length > 0) {
+            writeUtf8(material, "b=");
+            material.write(bodyBytes, 0, bodyBytes.length);
+        }
+        return DefaultIdempotentKeyGenerator.sha256Hex(material.toByteArray());
+    }
+
+    private static byte[] extractCachedBody(HttpServletRequest request) {
+        if (request instanceof BoundedPrefixRequestWrapper bounded) {
+            return bounded.getCachedPrefix();
+        }
+        if (request instanceof ContentCachingRequestWrapper caching) {
+            return caching.getContentAsByteArray();
+        }
+        return new byte[0];
+    }
+
+    private static void writeUtf8(ByteArrayOutputStream out, String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        out.write(bytes, 0, bytes.length);
     }
 }

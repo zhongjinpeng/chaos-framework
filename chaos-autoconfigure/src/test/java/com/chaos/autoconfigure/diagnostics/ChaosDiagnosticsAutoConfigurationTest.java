@@ -52,7 +52,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
             assertThat(feature(report, "process").enabled()).isTrue();
             assertThat(feature(report, "process").settings())
                     .containsEntry("engine", "MEMORY")
-                    .containsEntry("implementation", "InMemoryProcessEngine");
+                    .containsEntry("store", "InMemoryProcessStore");
             assertThat(feature(report, "gateway").category()).isEqualTo(DisabledCategory.WEB_APPLICATION_TYPE);
             assertThat(feature(report, "mybatis").category()).isEqualTo(DisabledCategory.NOT_IMPORTED);
         });

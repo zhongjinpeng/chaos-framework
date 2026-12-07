@@ -2,6 +2,8 @@
 
 ## 职责
 
+> 相关能力：[字典与枚举翻译](../capabilities/dictionary.md)（`core.dict`）· [功能开关与灰度](../capabilities/feature-flags.md)（`core.feature`）· [服务端推送](../capabilities/server-push.md)（`core.push` 转发 SPI）
+
 基础常量、请求上下文、统一上下文传播、统一异常和错误码、幂等与分布式锁契约、IP/CIDR 匹配工具。
 
 ## 依赖方式
@@ -91,6 +93,24 @@ trusted.matches("10.1.2.3"); // true
 ```java
 throw new BizException(CommonErrorCode.BAD_REQUEST, "invalid input");
 ```
+
+## 分页契约
+
+`PageQuery` / `PageResult`（`com.chaos.core.result`）与 `ApiResult` 同属通用结果契约，DDD 与传统分层服务、`*-api` 契约模块共用。
+
+```java
+PageResult<OrderDTO> page = new PageResult<>(records, total, query.pageNo(), query.pageSize());
+long offset = query.offset();
+```
+
+`PageQuery` 会规范化分页参数：
+
+| 参数 | 规则 |
+| --- | --- |
+| `pageNo` | 小于 1 取 1，大于 `MAX_PAGE_NO`（10000）截断 |
+| `pageSize` | 小于等于 0 取 20，大于 `MAX_PAGE_SIZE`（500）截断 |
+
+限制页码是为了防止 `pageNo=100000000` 这类深分页让数据库扫描并丢弃海量行。需要遍历全量数据时使用按主键 seek 的游标分页。
 
 ## 注意事项
 

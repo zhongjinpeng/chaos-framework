@@ -67,6 +67,29 @@ class DddArchitectureAssertionsTest {
                 sourceRoot, "com.example.app", List.of("order", "inventory")));
     }
 
+    @Test
+    void ignoresRecordKeywordInsideCommentsAndRejectsInfrastructureImportInInterfaces() throws IOException {
+        write("com/example/commented/application/OrderApplicationService.java",
+                "package com.example.commented.application;\n"
+                        + "/** This service processes a record in the database. */\n"
+                        + "public class OrderApplicationService {}\n");
+        write("com/example/commented/interfaces/rest/OrderController.java",
+                "package com.example.commented.interfaces.rest;\n"
+                        + "// Do not embed a record in Controller\n"
+                        + "public class OrderController {}\n");
+
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertLayeredArchitecture(
+                sourceRoot, "com.example.commented"));
+
+        write("com/example/commented/interfaces/rest/LeakyController.java",
+                "package com.example.commented.interfaces.rest;\n"
+                        + "import com.example.commented.infrastructure.persistence.po.OrderPO;\n"
+                        + "public class LeakyController {}\n");
+
+        assertThrows(AssertionFailedError.class, () -> DddArchitectureAssertions.assertLayeredArchitecture(
+                sourceRoot, "com.example.commented"));
+    }
+
     private void write(String relativePath, String source) throws IOException {
         Path file = sourceRoot.resolve(relativePath);
         Files.createDirectories(file.getParent());

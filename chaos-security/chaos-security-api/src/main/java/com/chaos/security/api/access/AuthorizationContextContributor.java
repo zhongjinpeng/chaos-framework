@@ -7,6 +7,9 @@ import java.util.Map;
  *
  * <p>在构造 {@link AuthorizationRequest} 之前被依次调用，用于把请求 IP、当前时间、链路信息等
  * 写入 ENVIRONMENT 命名空间，供 ABAC 条件引用。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface AuthorizationContextContributor {

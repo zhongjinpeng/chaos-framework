@@ -72,6 +72,10 @@
           "description": "不自动创建对象存储客户端（默认）。"
         },
         {
+          "value": "local",
+          "description": "使用本地文件系统对象存储，需配置 chaos.storage.local.root-directory。"
+        },
+        {
           "value": "minio",
           "description": "使用 MinIO，需配置 chaos.storage.minio.*。"
         },
@@ -99,23 +103,6 @@
         {
           "value": "redis",
           "description": "使用 Redis 持久化流程引擎。"
-        }
-      ]
-    },
-    {
-      "name": "chaos.tenant.default-isolation-mode",
-      "values": [
-        {
-          "value": "shared-schema",
-          "description": "共享库共享表，通过 tenant_id 隔离。"
-        },
-        {
-          "value": "schema",
-          "description": "共享数据库，每个租户独立 schema。"
-        },
-        {
-          "value": "database",
-          "description": "每个租户独立数据库。"
         }
       ]
     }

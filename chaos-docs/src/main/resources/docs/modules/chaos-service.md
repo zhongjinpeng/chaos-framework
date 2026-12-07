@@ -2,6 +2,8 @@
 
 ## 职责
 
+> 相关能力：[异步导入导出任务](../capabilities/file-task.md)（`service.task`）· [消息通知](../capabilities/notification.md)（`service.notify`）
+
 应用服务层能力：事务执行器、重试执行器、领域事件发布、JSON 编解码、异步上下文传播、分布式定时任务执行器（`com.chaos.service.job`）和通用观测配置。
 
 ## 依赖方式

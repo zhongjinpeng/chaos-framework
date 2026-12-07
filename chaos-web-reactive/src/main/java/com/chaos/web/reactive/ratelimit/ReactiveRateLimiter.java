@@ -4,6 +4,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * 非阻塞响应式限流端口。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface ReactiveRateLimiter {

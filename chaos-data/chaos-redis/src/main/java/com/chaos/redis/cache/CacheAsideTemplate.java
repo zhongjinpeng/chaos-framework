@@ -7,6 +7,9 @@ import org.springframework.cache.CacheManager;
 
 /**
  * 显式 Cache-Aside 模板：封装缓存读取、回源加载、空值防穿透、单飞防击穿及写后删缓存操作。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class CacheAsideTemplate {
 

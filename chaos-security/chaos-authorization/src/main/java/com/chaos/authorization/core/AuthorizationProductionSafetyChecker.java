@@ -31,6 +31,9 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * <p>该检查器在显式生产模式或命中生产 profile 时生效，用于阻止授权服务器携带本地开发默认值上线。
  * 对于非标准生产 profile，可以通过 `chaos.authorization.production-safety.profiles` 显式声明，
  * 也可以通过 `chaos.authorization.production-safety.production-mode=true` 强制启用。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
 
@@ -276,6 +279,9 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
     }
 
     private boolean usesGeneratedJwk(ChaosAuthorizationProperties.Jwk jwk) {
+        if (properties.usesRedisJwkStore()) {
+            return false;
+        }
         return jwk.getPublicKeyLocation() == null
                 || jwk.getPublicKeyLocation().isBlank()
                 || jwk.getPrivateKeyLocation() == null

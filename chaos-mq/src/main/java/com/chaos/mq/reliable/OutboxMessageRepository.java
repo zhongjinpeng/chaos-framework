@@ -8,6 +8,9 @@ import java.util.Optional;
  * 可靠消息 outbox 仓储端口。
  *
  * <p>该端口只定义语义，不绑定 JDBC、MyBatis、Redis 或具体 MQ。业务系统或后续 adapter 可以按数据库实现。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface OutboxMessageRepository {
 
@@ -105,6 +108,49 @@ public interface OutboxMessageRepository {
      * @return 实际删除条数
      */
     default int deleteSentMessagesBefore(Instant sentBefore, int limit) {
+        return 0;
+    }
+
+    /**
+     * 按状态分页查询可靠消息（用于运维排查死信或积压消息）。
+     *
+     * @param status 消息状态
+     * @param offset 起始偏移量（从 0 开始）
+     * @param limit 单页最大返回条数
+     * @return 消息列表；不支持时默认返回空列表
+     */
+    default List<ReliableMessage> findByStatus(ReliableMessageStatus status, int offset, int limit) {
+        return List.of();
+    }
+
+    /**
+     * 重放单条死信消息：将状态重置为 {@link ReliableMessageStatus#PENDING} 且 {@code retry_times = 0}。
+     *
+     * @param messageId 消息 ID
+     * @return 命中死信并成功重置时返回 {@code true}
+     */
+    default boolean replayDeadLetter(String messageId) {
+        return false;
+    }
+
+    /**
+     * 批量重放死信消息：将状态重置为 {@link ReliableMessageStatus#PENDING} 且 {@code retry_times = 0}。
+     *
+     * @param limit 单批最大重放条数
+     * @return 实际重放条数
+     */
+    default int replayDeadLetters(int limit) {
+        return 0;
+    }
+
+    /**
+     * 删除早于指定时间的死信消息（供归档或人工确认丢弃后清理，解除健康检查告警）。
+     *
+     * @param updatedBefore 删除 {@code updated_at} 早于该时间的 DEAD_LETTER 记录
+     * @param limit 单批最大删除条数
+     * @return 实际删除条数
+     */
+    default int deleteDeadLettersBefore(Instant updatedBefore, int limit) {
         return 0;
     }
 

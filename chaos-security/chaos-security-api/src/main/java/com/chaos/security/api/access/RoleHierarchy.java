@@ -7,6 +7,9 @@ import java.util.Set;
  *
  * <p>把主体直接持有的角色展开为包含继承角色在内的完整角色集合，
  * 例如 {@code admin > manager > user} 时，持有 {@code admin} 的主体同样命中 {@code user} 的授权规则。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface RoleHierarchy {

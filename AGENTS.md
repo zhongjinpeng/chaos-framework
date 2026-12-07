@@ -37,9 +37,10 @@ Reuse the published fixtures in `chaos-test-support` (`@WithChaosContext`, `Test
 `InMemoryRedisTemplates`, `ChaosContainers`, `ProductionSafetyTestSupport`) with a `test`-scope dependency instead of
 copying helpers between modules.
 
-When adding an architecture constraint, assert on structure rather than on source text. `LayerBoundaryArchitectureTest`
-still contains many `Files.readString(...).contains(...)` assertions; they pass on a matching comment and prove nothing.
-Prefer parsing the POM / imports, or writing a real behavioural test in the owning module.
+When adding an architecture constraint, assert on structure rather than on source text: parse the POM / imports, use
+`ProjectModel.codeWithoutComments(...)` when source text is unavoidable (a match inside a comment proves nothing), or write a
+behavioural test in the owning module. The remaining `Files.readString(...).contains(...)` checks in `LayerBoundaryArchitectureTest`
+only assert that required documents mention required topics.
 
 ## Commit & Pull Request Guidelines
 

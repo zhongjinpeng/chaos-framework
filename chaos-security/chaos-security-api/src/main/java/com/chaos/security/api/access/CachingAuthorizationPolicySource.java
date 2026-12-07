@@ -13,6 +13,9 @@ import java.util.function.LongSupplier;
  * <p>远端来源（数据库、Redis、配置中心）不能每次授权判定都查一次，因此在 TTL 内复用上一次结果。</p>
  *
  * <p>缓存到期后刷新失败立即传播异常，禁止延长旧快照寿命，以免遗漏新增 DENY 策略。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class CachingAuthorizationPolicySource implements AuthorizationPolicySource {
 

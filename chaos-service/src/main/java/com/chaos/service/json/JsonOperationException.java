@@ -2,6 +2,9 @@ package com.chaos.service.json;
 
 /**
  * JSON 编解码失败时抛出的统一技术异常。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class JsonOperationException extends RuntimeException {
 

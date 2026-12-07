@@ -2,6 +2,8 @@
 
 ## 职责
 
+> 相关能力：[服务端推送](../capabilities/server-push.md)（`redis.push.RedisPushRelay` 多实例转发）；两级缓存命中率指标 `chaos.cache.gets` 见 [治理指标](../capabilities/metrics.md)
+
 基于 Redisson 的基础设施实现：分布式锁、幂等存储、集群限流、布隆过滤器、延迟队列、Lua 执行、带前缀的缓存 key 策略。锁、幂等、限流、缓存 key 的**接口**位于 `chaos-core` / `chaos-domain`（不存在独立的 chaos-lock、chaos-idempotent、chaos-cache 模块）。
 
 | 接口（模块） | Redis 实现 |
@@ -10,7 +12,7 @@
 | `com.chaos.core.idempotent.IdempotentRepository`（chaos-core） | `RedissonIdempotentRepository` |
 | `com.chaos.core.idempotent.IdempotentRecordStore`（chaos-core） | `RedissonIdempotentRecordStore` |
 | `com.chaos.core.ratelimit.RateLimiter`（chaos-core） | `RedissonRateLimiter` |
-| `com.chaos.domain.cache.CacheKeyStrategy`（chaos-domain） | `PrefixedCacheKeyStrategy`（同时通过 `chaosRedisCachePrefixCustomizer` 作用于 Spring Cache `RedisCacheManager`） |
+| `com.chaos.redis.key.CacheKeyStrategy`（chaos-domain） | `PrefixedCacheKeyStrategy`（同时通过 `chaosRedisCachePrefixCustomizer` 作用于 Spring Cache `RedisCacheManager`） |
 | Spring `CacheManager` / 显式缓存模板 | `TwoLevelCacheManager` / `TwoLevelCache`（Caffeine L1 + Redis L2，含 Redis Pub/Sub 跨实例 L1 广播失效）与 `CacheAsideTemplate`（防穿透空值 + 单飞防击穿） |
 | `JwtRevocationService`（chaos-security-api） | 不在本模块：统一实现 `RedisJwtRevocationService` 位于 chaos-security-redis，由 `ChaosSecurityRedisAutoConfiguration` 装配 |
 
@@ -83,6 +85,17 @@ key 形如 `{prefix}chaos:rate-limit:{业务key}:{窗口序号}`，业务 key �
 ### DelayQueueTemplate
 
 基于 `RDelayedQueue`，Redisson 3.4x 起已标记 deprecated（官方替代 `RReliableQueue` 需要 Redisson PRO）。只适合可靠性要求不高的场景；需要可靠投递请使用 MQ 延迟消息或 outbox + 定时任务。
+
+## 序列化
+
+`StringRedisTemplate` 保持 UTF-8 字符串序列化。其余 `RedisTemplate` 的值序列化器在装配时被统一替换（`RedisSerializationSupport`）：
+
+- 存在 Jackson 时为 `SafeJacksonRedisSerializer`：支持 `record` 与 `java.time` 类型，带反序列化黑名单；两级缓存的 L2 同样使用它；
+- 不存在 Jackson 时回退为带 `ObjectInputFilter` 白名单的 JDK 序列化器；
+- 不再使用无过滤的 `JdkSerializationRedisSerializer`。从旧序列化方式切换时，Redis 中已有的二进制缓存无法读取，
+  可修改 `chaos.redis.key-prefix` 让新旧实例使用不同的 key 空间。
+
+授权服务器的会话存储使用独立的 `RedisTemplate`，见 [chaos-security-redis](chaos-security-redis.md)。
 
 ## 自动装配顺序
 

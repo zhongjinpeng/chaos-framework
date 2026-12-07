@@ -6,6 +6,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * 定时任务配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.job")

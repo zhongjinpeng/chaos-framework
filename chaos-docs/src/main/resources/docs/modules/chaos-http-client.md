@@ -47,10 +47,10 @@ chaos:
 使用 `ServiceHttpClients` 构建受限 HTTP 客户端：
 
 ```java
-ServiceHttpClient client = serviceHttpClients.create(Duration.ofSeconds(2), Duration.ofSeconds(5));
+RestTemplate restTemplate = serviceHttpClients.forTimeouts(2_000, 5_000);
 ```
 
-使用 OpenFeign 调用示例订单接口（参考 [chaos-examples](chaos-examples.md)）：业务启动类显式标注 `@EnableFeignClients`，下游返回 `Result<OrderDto>` 时由 `ChaosFeignResultDecoder` 自动解包。
+使用 OpenFeign 调用示例订单接口（参考 [chaos-examples](chaos-examples.md)）：业务启动类显式标注 `@EnableFeignClients`，下游返回 `Result<OrderDTO>` 时由 `ChaosFeignResultDecoder` 自动解包。
 
 ## 扩展点
 

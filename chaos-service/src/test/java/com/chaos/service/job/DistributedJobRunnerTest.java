@@ -107,4 +107,49 @@ class DistributedJobRunnerTest {
         }
     }
 
+    @Test
+    void shouldRunForTenantWithScopedLockAndBoundTenantContext() {
+        LockHandle handle = mock(LockHandle.class);
+        when(lock.tryLock(eq("chaos:job:settle:tenant-a"), eq(Duration.ZERO), any())).thenReturn(Optional.of(handle));
+        List<String> observed = new ArrayList<>();
+
+        boolean ran = new DistributedJobRunner(lock, "chaos:job:", null, "billing")
+                .runForTenant("tenant-a", "settle", ctx -> observed.add(RequestContext.tenantId()));
+
+        assertThat(ran).isTrue();
+        assertThat(observed).containsExactly("tenant-a");
+        verify(handle).unlock();
+        assertThat(RequestContext.current()).isEmpty();
+    }
+
+    @Test
+    void shouldRunForMultipleTenantsAndIsolateSingleTenantFailure() {
+        LockHandle handleA = mock(LockHandle.class);
+        LockHandle handleB = mock(LockHandle.class);
+        when(lock.tryLock(eq("chaos:job:settle:t1"), eq(Duration.ZERO), any())).thenReturn(Optional.of(handleA));
+        when(lock.tryLock(eq("chaos:job:settle:t2"), eq(Duration.ZERO), any())).thenReturn(Optional.empty());
+        when(lock.tryLock(eq("chaos:job:settle:t3"), eq(Duration.ZERO), any())).thenReturn(Optional.of(handleB));
+        List<String> executedTenants = new ArrayList<>();
+        DistributedJobRunner runner = new DistributedJobRunner(lock, "chaos:job:", null, "billing");
+
+        int executed = runner.runForTenants(List.of("t1", "t2", "t3", "t1"), "settle",
+                ctx -> executedTenants.add(RequestContext.tenantId()));
+
+        assertThat(executed).isEqualTo(2);
+        assertThat(executedTenants).containsExactly("t1", "t3");
+
+        executedTenants.clear();
+        when(lock.tryLock(eq("chaos:job:fail-one:t1"), eq(Duration.ZERO), any())).thenReturn(Optional.of(handleA));
+        when(lock.tryLock(eq("chaos:job:fail-one:t3"), eq(Duration.ZERO), any())).thenReturn(Optional.of(handleB));
+        assertThatThrownBy(() -> runner.runForTenants(List.of("t1", "t3"), "fail-one", ctx -> {
+            String tenant = RequestContext.tenantId();
+            executedTenants.add(tenant);
+            if ("t1".equals(tenant)) {
+                throw new IllegalStateException("t1-boom");
+            }
+        })).isInstanceOf(IllegalStateException.class).hasMessage("t1-boom");
+        assertThat(executedTenants).containsExactly("t1", "t3");
+        assertThat(RequestContext.current()).isEmpty();
+    }
+
 }

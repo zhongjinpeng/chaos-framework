@@ -8,6 +8,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>自动装配默认使用该实现而不是 {@link NoopDeadLetterMessageHandler}，保证死信至少能被日志告警发现。
  * 日志只记录消息 ID、topic、重试次数和错误，不输出 payload，避免把业务敏感数据写进日志。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class LoggingDeadLetterMessageHandler implements DeadLetterMessageHandler {
 

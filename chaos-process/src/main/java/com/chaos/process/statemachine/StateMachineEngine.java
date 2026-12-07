@@ -12,6 +12,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>引擎只负责校验转换和执行领域动作，不负责保存当前状态。持久化状态应由应用服务在事务中以期望状态或版本条件更新，
  * 这样数据库并发控制不会被内存锁替代。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class StateMachineEngine {
 
@@ -62,8 +65,8 @@ public final class StateMachineEngine {
             record("invalid");
             log.debug("State transition rejected because no rule exists, source={}, event={}", source, event);
             throw new StateMachineException(
-                    StateMachineErrorCode.INVALID_TRANSITION,
-                    "No transition configured for state " + source + " and event " + event);
+                    StateMachineErrorCode.STATE_TRANSITION_CONFLICT,
+                    StateMachineErrorCode.STATE_TRANSITION_CONFLICT.message() + "（状态 " + source + "，操作 " + event + "）");
         }
         for (StateMachineGuard<C> guard : transition.guards()) {
             if (!guard.test(context)) {
@@ -71,8 +74,8 @@ public final class StateMachineEngine {
                 log.debug("State transition rejected by guard, source={}, event={}, target={}",
                         source, event, transition.target());
                 throw new StateMachineException(
-                        StateMachineErrorCode.GUARD_REJECTED,
-                        "Transition guard rejected state " + source + " and event " + event);
+                        StateMachineErrorCode.STATE_GUARD_REJECTED,
+                        StateMachineErrorCode.STATE_GUARD_REJECTED.message() + "（状态 " + source + "，操作 " + event + "）");
             }
         }
         try {

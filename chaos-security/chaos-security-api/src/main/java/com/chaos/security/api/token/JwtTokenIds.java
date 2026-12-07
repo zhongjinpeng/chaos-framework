@@ -12,6 +12,9 @@ import java.util.HexFormat;
  *
  * <p>授权服务器（写黑名单）、资源服务器和网关（读黑名单）必须使用完全相同的标识规则，否则撤销对另一侧不可见。
  * 规则：优先使用 jti；没有 jti 时使用原始 token value 的 SHA-256 摘要，避免在 Redis 中保存 token 明文。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class JwtTokenIds {
 

@@ -3,15 +3,18 @@ package com.chaos.gateway.filter;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.audit.AuditEvent;
-import com.chaos.test.audit.CapturingAuditEventPublisher;
 import com.chaos.gateway.config.AccessRuleProperties;
 import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.security.api.access.AccessConditionProperties;
 import com.chaos.security.api.access.AccessEffect;
 import com.chaos.security.api.access.AccessPolicyProperties;
-import com.chaos.security.api.access.AccessConditionProperties;
 import com.chaos.security.api.access.AttributeOperator;
 import com.chaos.security.api.access.AuthorizationManager;
 import com.chaos.security.api.access.AuthorizationManagerBuilder;
+import com.chaos.test.audit.CapturingAuditEventPublisher;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -187,6 +190,54 @@ class AccessControlGatewayFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
     }
 
+    @Test
+    void shouldPopulateTimeDayOfWeekAndEpochMillisInEnvironment() {
+        ChaosGatewayProperties properties = properties(rule("/api/orders/**", List.of("POST"), "order:write"));
+        AccessConditionProperties dayCondition = new AccessConditionProperties();
+        dayCondition.setLeft("environment.dayOfWeek");
+        dayCondition.setOperator(AttributeOperator.EQ);
+        dayCondition.setValues(List.of("SATURDAY"));
+
+        AccessConditionProperties timeCondition = new AccessConditionProperties();
+        timeCondition.setLeft("environment.time");
+        timeCondition.setOperator(AttributeOperator.BETWEEN);
+        timeCondition.setValues(List.of("00:00:00", "23:59:59"));
+
+        AccessConditionProperties epochCondition = new AccessConditionProperties();
+        epochCondition.setLeft("environment.epochMillis");
+        epochCondition.setOperator(AttributeOperator.GTE);
+        epochCondition.setValues(List.of("1700000000000"));
+
+        AccessPolicyProperties denyWeekend = new AccessPolicyProperties();
+        denyWeekend.setId("deny-saturday-window");
+        denyWeekend.setEffect(AccessEffect.DENY);
+        denyWeekend.setActions(List.of("order:write"));
+        denyWeekend.setConditions(List.of(dayCondition, timeCondition, epochCondition));
+        properties.getAccess().setPolicies(List.of(denyWeekend));
+
+        // 2026-01-03T10:15:30Z 为周六（SATURDAY）
+        Clock fixedSaturday = Clock.fixed(Instant.parse("2026-01-03T10:15:30Z"), ZoneOffset.UTC);
+        ChaosGatewayProperties.Access access = properties.getAccess();
+        AuthorizationManager manager = AuthorizationManagerBuilder.create()
+                .policyGroupId("chaos-gateway-access")
+                .adminRoles(access.getAdminRoles())
+                .roleHierarchy(access.getRoleHierarchy())
+                .wildcardPermissionEnabled(access.isWildcardPermissionEnabled())
+                .combiningAlgorithm(access.getCombiningAlgorithm())
+                .policyDefinitions(access.toPolicyDefinitions(), "chaos.gateway.access.policies")
+                .build();
+        AccessControlGatewayFilter filter = new AccessControlGatewayFilter(properties, manager, publisher, null, fixedSaturday);
+
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/orders").build());
+        authenticate(exchange, Set.of("user"), Set.of("order:write"));
+
+        StepVerifier.create(filter.filter(exchange, next -> Mono.empty())).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(publisher.events()).singleElement()
+                .satisfies(event -> assertThat(event.attributes()).containsEntry("policy", "deny-saturday-window"));
+    }
+
     private AccessControlGatewayFilter filter(ChaosGatewayProperties properties) {
         ChaosGatewayProperties.Access access = properties.getAccess();
         AuthorizationManager manager = AuthorizationManagerBuilder.create()
@@ -216,11 +267,9 @@ class AccessControlGatewayFilterTest {
         return rule;
     }
 
-
     private void authenticate(MockServerWebExchange exchange, Set<String> roles, Set<String> permissions) {
         exchange.getAttributes().put(GatewayExchangeAttributes.AUTHENTICATED_USER_ID, "1001");
         exchange.getAttributes().put(GatewayExchangeAttributes.AUTHENTICATED_TENANT_ID, "tenant-a");
         GatewayExchangeAttributes.putAuthenticatedAuthorities(exchange, roles, permissions);
     }
-
 }

@@ -11,6 +11,9 @@ import com.chaos.core.exception.ErrorCode;
  * 也让 {@code Accept-Language} 真正生效。</p>
  *
  * <p>业务系统可以注册自己的实现覆盖框架默认行为，例如把文案接到配置中心。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ErrorMessageResolver {
 

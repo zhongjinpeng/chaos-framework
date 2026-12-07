@@ -10,6 +10,9 @@ import org.springframework.retry.support.RetryTemplateBuilder;
  *
  * <p>无参 {@code execute} 使用注入的默认模板（框架默认不重试 {@code BizException} 等业务异常，
  * 业务规则校验失败重试多少次都不会成功，只会放大下游压力）；带 {@code retryOn} 的重载只重试指定异常。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class SpringRetryExecutor implements RetryExecutor {
 

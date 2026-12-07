@@ -6,11 +6,13 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
 import org.springframework.security.oauth2.core.OAuth2TokenIntrospectionClaimNames;
@@ -18,7 +20,10 @@ import org.springframework.security.oauth2.server.resource.authentication.Bearer
 import org.springframework.security.oauth2.server.resource.introspection.OpaqueTokenAuthenticationConverter;
 
 /**
- * 将 opaque token introspection 结果转换为框架统一的 {@link LoginUser} 主体。
+ * 将 opaque token introspection 结果转换为框架统一的 {@link LoginUser} 主体（或保持纯服务凭证令牌主体）。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class LoginUserOpaqueTokenAuthenticationConverter implements OpaqueTokenAuthenticationConverter {
 
@@ -30,8 +35,29 @@ public class LoginUserOpaqueTokenAuthenticationConverter implements OpaqueTokenA
         Map<String, Object> attributes = authenticatedPrincipal.getAttributes();
         Set<String> roles = claimAsSet(attributes.get(ChaosJwtClaims.ROLES));
         Set<String> permissions = claimAsSet(attributes.get(ChaosJwtClaims.PERMISSIONS));
+        Set<String> scopes = new LinkedHashSet<>();
+        scopes.addAll(ChaosJwtClaims.asScopeSet(attributes.get(OAuth2TokenIntrospectionClaimNames.SCOPE)));
+        scopes.addAll(ChaosJwtClaims.asScopeSet(attributes.get(ChaosJwtClaims.SCP)));
+
+        OAuth2AccessToken accessToken = new OAuth2AccessToken(
+                OAuth2AccessToken.TokenType.BEARER,
+                introspectedToken,
+                instantValue(attributes.get(OAuth2TokenIntrospectionClaimNames.IAT)),
+                instantValue(attributes.get(OAuth2TokenIntrospectionClaimNames.EXP)),
+                scopes
+        );
+        Collection<GrantedAuthority> grantedAuthorities = authorities(roles, permissions, scopes);
+
+        String explicitUserId = stringValue(attributes.get(ChaosJwtClaims.USER_ID));
+        String grantType = firstNonBlank(
+                stringValue(attributes.get(ChaosJwtClaims.GRANT_TYPE)),
+                stringValue(attributes.get("grant_type")));
+        if (AuthorizationGrantType.CLIENT_CREDENTIALS.getValue().equals(grantType) && explicitUserId.isBlank()) {
+            return new BearerTokenAuthentication(authenticatedPrincipal, accessToken, grantedAuthorities);
+        }
+
         String userId = firstNonBlank(
-                stringValue(attributes.get(ChaosJwtClaims.USER_ID)),
+                explicitUserId,
                 stringValue(attributes.get(OAuth2TokenIntrospectionClaimNames.SUB))
         );
         String username = firstNonBlank(
@@ -47,27 +73,27 @@ public class LoginUserOpaqueTokenAuthenticationConverter implements OpaqueTokenA
                 roles,
                 permissions
         );
-        OAuth2AccessToken accessToken = new OAuth2AccessToken(
-                OAuth2AccessToken.TokenType.BEARER,
-                introspectedToken,
-                instantValue(attributes.get(OAuth2TokenIntrospectionClaimNames.IAT)),
-                instantValue(attributes.get(OAuth2TokenIntrospectionClaimNames.EXP)),
-                claimAsSet(attributes.get(OAuth2TokenIntrospectionClaimNames.SCOPE))
-        );
         return new BearerTokenAuthentication(
                 new LoginUserOpaqueTokenPrincipal(loginUser, attributes),
                 accessToken,
-                authorities(roles, permissions)
+                grantedAuthorities
         );
     }
 
-    private Collection<GrantedAuthority> authorities(Set<String> roles, Set<String> permissions) {
+    private Collection<GrantedAuthority> authorities(
+            Set<String> roles,
+            Set<String> permissions,
+            Set<String> scopes) {
         Set<GrantedAuthority> authorities = new HashSet<>();
         roles.stream()
                 .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role)
                 .map(SimpleGrantedAuthority::new)
                 .forEach(authorities::add);
         permissions.stream()
+                .map(SimpleGrantedAuthority::new)
+                .forEach(authorities::add);
+        scopes.stream()
+                .map(scope -> scope.startsWith("SCOPE_") ? scope : "SCOPE_" + scope)
                 .map(SimpleGrantedAuthority::new)
                 .forEach(authorities::add);
         return Set.copyOf(authorities);

@@ -18,6 +18,8 @@ import java.util.Objects;
  * @param reason 失败或拒绝原因
  * @param occurredAt 事件发生时间
  * @param attributes 扩展属性
+ * @author Michael
+ * @since 1.0.0
  */
 public record AuditEvent(
         String action,

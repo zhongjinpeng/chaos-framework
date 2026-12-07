@@ -33,6 +33,9 @@ import org.springframework.transaction.support.TransactionOperations;
  *     外层事务进入 aborted 状态，即使异常被吞掉，后续业务 SQL 也全部失败。</li>
  *     <li><b>字段截断</b>：写入前按表结构长度截断，避免 MySQL 严格模式下超长 URI/reason 导致写入失败而丢审计。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class JdbcAuditEventPublisher implements AuditEventPublisher {
 
@@ -250,7 +253,7 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
                 """.formatted(tableName, applicationId ? "id, " : "", applicationId ? "?, " : "").replaceAll("\\s+", " ").trim();
     }
 
-    private static String normalizeTableName(String tableName) {
+    static String normalizeTableName(String tableName) {
         String normalized = tableName == null ? "" : tableName.trim();
         if (normalized.isBlank()) {
             throw new IllegalArgumentException("tableName must not be blank");

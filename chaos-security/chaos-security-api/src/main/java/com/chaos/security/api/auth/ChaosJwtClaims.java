@@ -10,6 +10,9 @@ import java.util.stream.Collectors;
  * Chaos JWT claim 名称。
  *
  * <p>授权服务器和资源服务器共享同一套 claim 常量，避免字符串散落导致 token 解析不一致。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosJwtClaims {
 
@@ -54,11 +57,51 @@ public final class ChaosJwtClaims {
     public static final String DEVICE_ID = "deviceId";
 
     /**
+     * 用户权限版本号（用于权限变更后实时校验旧令牌是否过期）。
+     */
+    public static final String PERMISSION_VERSION = "permVer";
+
+    /**
+     * OAuth2 标准权限范围 claim。
+     */
+    public static final String SCOPE = "scope";
+
+    /**
+     * 部分授权服务器使用的权限范围缩写 claim。
+     */
+    public static final String SCP = "scp";
+
+    /**
      * OpenID Connect 常用用户名 claim。
      */
     public static final String PREFERRED_USERNAME = "preferred_username";
 
     private ChaosJwtClaims() {
+    }
+
+    /**
+     * 把 OAuth2 scope / scp claim 解析为不可变集合（兼容集合与空格或逗号分隔字符串）。
+     *
+     * @param claim claim 原始值，可为 {@code null}
+     * @return scope 集合
+     */
+    public static Set<String> asScopeSet(Object claim) {
+        if (claim instanceof Collection<?> values) {
+            return values.stream()
+                    .filter(Objects::nonNull)
+                    .map(Object::toString)
+                    .flatMap(raw -> Arrays.stream(raw.split("[\\s,]+")))
+                    .map(String::trim)
+                    .filter(value -> !value.isBlank())
+                    .collect(Collectors.toUnmodifiableSet());
+        }
+        if (claim instanceof String value && !value.isBlank()) {
+            return Arrays.stream(value.split("[\\s,]+"))
+                    .map(String::trim)
+                    .filter(item -> !item.isBlank())
+                    .collect(Collectors.toUnmodifiableSet());
+        }
+        return Set.of();
     }
 
     /**

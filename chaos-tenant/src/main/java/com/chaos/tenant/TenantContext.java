@@ -10,6 +10,9 @@ import java.util.Optional;
  *
  * <p>该上下文保存租户治理结果，供业务侧、MyBatis 和日志审计读取。租户 ID 仍以 `RequestContext`
  * 为主，避免出现两个租户 ID 来源。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class TenantContext {
 
@@ -24,8 +27,12 @@ public final class TenantContext {
         @Override
         public Scope restore(TenantDescriptor snapshot) {
             TenantDescriptor previous = CONTEXT.get();
+            String previousRequestTenantId = RequestContext.tenantId();
             if (snapshot != null) {
                 CONTEXT.set(snapshot);
+                if (!snapshot.tenantId().isBlank()) {
+                    RequestContext.setTenantId(snapshot.tenantId());
+                }
             } else {
                 CONTEXT.remove();
             }
@@ -35,6 +42,7 @@ public final class TenantContext {
                 } else {
                     CONTEXT.remove();
                 }
+                RequestContext.setTenantId(previousRequestTenantId);
             };
         }
 

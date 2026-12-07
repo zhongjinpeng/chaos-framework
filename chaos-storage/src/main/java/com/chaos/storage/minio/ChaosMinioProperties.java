@@ -6,6 +6,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * MinIO 对象存储配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.storage.minio")

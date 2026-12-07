@@ -17,6 +17,9 @@ import org.springframework.beans.factory.DisposableBean;
  * <p>注意：Redisson 3.4x 起 {@code RDelayedQueue} 已标记为 deprecated，官方替代 {@code RReliableQueue} 需要 Redisson PRO。
  * 该模板仅适合对可靠性要求不高的场景（例如订单超时提醒）；需要可靠投递时请使用 MQ 延迟消息或 outbox + 定时任务。
  * 延迟队列依赖客户端内部定时转移任务，只有调用过 {@link #offer} 的实例才会转移到期元素。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @SuppressWarnings("deprecation")
 public class DelayQueueTemplate implements DisposableBean {

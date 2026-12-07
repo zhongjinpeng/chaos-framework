@@ -12,6 +12,9 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 
@@ -21,6 +24,9 @@ import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
  * <p>{@code NimbusReactiveJwtDecoder.withJwkSetUri(...).build()} 默认只校验 exp/nbf，
  * 不校验签发方和受众：同一个 JWKS 为其他客户端、其他受众签发的 token 也能通过网关。
  * 这里统一补齐 iss、aud 与签名算法白名单校验。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class GatewayJwtDecoders {
 
@@ -57,12 +63,19 @@ public final class GatewayJwtDecoders {
     }
 
     /**
-     * 构建 JWT claim 校验器：时间窗口必选，签发方和受众在配置后强制校验。
+     * 构建 JWT claim 校验器：时间窗口与 {@code exp} 必选，签发方和受众在配置后强制校验。
+     *
+     * <p>{@link JwtTimestampValidator} 只在 token 带 {@code exp} 时才检查过期，不带 {@code exp} 的 token 会被永久接受，
+     * 因此额外要求 {@code exp} 必须存在。</p>
      */
     public static OAuth2TokenValidator<Jwt> validator(ChaosGatewayProperties.Jwt jwt) {
         List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>();
         Duration clockSkew = jwt.getClockSkew() == null ? Duration.ofSeconds(60) : jwt.getClockSkew();
         validators.add(new JwtTimestampValidator(clockSkew));
+        validators.add(token -> token.getExpiresAt() != null
+                ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(new OAuth2Error(
+                        OAuth2ErrorCodes.INVALID_TOKEN, "The exp claim is required", null)));
         if (jwt.getIssuerUri() != null && !jwt.getIssuerUri().isBlank()) {
             validators.add(new JwtIssuerValidator(jwt.getIssuerUri().trim()));
         }

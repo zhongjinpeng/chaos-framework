@@ -27,6 +27,9 @@ import org.springframework.core.env.Environment;
  *     <li>{@code fail-fast}：发现问题时是否阻断启动，默认 {@code true}；设为 {@code false} 时只告警。</li>
  *     <li>{@code allow-unsafe-defaults}：迁移期逃生开关，默认 {@code false}。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ProductionSafety {
 

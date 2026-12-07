@@ -9,6 +9,9 @@ import java.util.stream.Collectors;
  * 网关粗粒度鉴权规则：哪些路径、哪些方法需要哪个权限。
  *
  * <p>网关只做"进不进得来"的粗粒度判断，字段级、数据级授权仍由下游服务用 {@code @RequireAccess} 完成。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AccessRuleProperties {
 

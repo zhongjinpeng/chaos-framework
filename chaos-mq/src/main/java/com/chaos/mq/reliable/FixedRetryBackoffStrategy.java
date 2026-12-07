@@ -4,6 +4,9 @@ import java.time.Duration;
 
 /**
  * 固定间隔重试退避策略。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class FixedRetryBackoffStrategy implements RetryBackoffStrategy {
 

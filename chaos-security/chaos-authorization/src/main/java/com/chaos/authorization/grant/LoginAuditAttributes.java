@@ -1,5 +1,6 @@
 package com.chaos.authorization.grant;
 
+import com.chaos.audit.AuditAttributeKeys;
 import com.chaos.audit.AuditAttributes;
 import com.chaos.authorization.session.AuthorizationLoginContext;
 import java.util.Map;
@@ -9,10 +10,11 @@ import java.util.Map;
  *
  * <p>只提取登录日志查询所需的非敏感字段，严禁把 password、token、验证码或客户端密钥
  * 写入审计事件。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class LoginAuditAttributes {
-
-    private static final String USERNAME = "username";
 
     private static final String[] TENANT_KEYS = {"tenant_id", "tenantId", "tenant_code", "tenantCode"};
 
@@ -22,15 +24,15 @@ final class LoginAuditAttributes {
     static Map<String, String> from(
             Map<String, Object> parameters,
             AuthorizationLoginContext loginContext) {
-        return from(stringValue(parameters, USERNAME), loginContext);
+        return from(stringValue(parameters, AuditAttributeKeys.USERNAME), loginContext);
     }
 
     static Map<String, String> from(String username, AuthorizationLoginContext loginContext) {
         return AuditAttributes.create()
-                .putIfNotBlank(USERNAME, username)
-                .putIfNotBlank("grantType", loginContext.grantType())
-                .putIfNotBlank("deviceId", loginContext.deviceId())
-                .putIfNotBlank("userAgent", loginContext.userAgent())
+                .putIfNotBlank(AuditAttributeKeys.USERNAME, username)
+                .putIfNotBlank(AuditAttributeKeys.GRANT_TYPE, loginContext.grantType())
+                .putIfNotBlank(AuditAttributeKeys.DEVICE_ID, loginContext.deviceId())
+                .putIfNotBlank(AuditAttributeKeys.USER_AGENT, loginContext.userAgent())
                 .build();
     }
 

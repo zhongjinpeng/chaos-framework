@@ -14,6 +14,9 @@ import java.util.Date;
 
 /**
  * 阿里云 OSS 对象存储客户端实现。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class OssObjectStorageClient implements ObjectStorageClient {
 

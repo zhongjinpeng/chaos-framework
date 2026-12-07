@@ -2,6 +2,8 @@
 
 ## 职责
 
+> 登录日志、操作日志（`@OperationLog`）、数据变更记录、审计查询与保留期清理见 [登录日志、操作日志与数据变更](../capabilities/audit-log.md)。
+
 提供统一审计事件模型、审计发布端口、默认结构化日志发布器，以及可选 JDBC 持久化适配器（`com.chaos.audit.jdbc`）。源码目录为 `chaos-audit`，对外 artifactId 为 `chaos-audit`（`spring-jdbc`、`jackson-databind` 为 `optional`）。
 
 ## 依赖方式

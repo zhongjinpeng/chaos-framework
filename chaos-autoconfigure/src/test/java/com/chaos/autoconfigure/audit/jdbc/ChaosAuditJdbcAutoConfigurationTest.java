@@ -6,7 +6,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chaos.audit.AuditAttributeSanitizer;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.LoggingAuditEventPublisher;
+import com.chaos.audit.actuate.AuditEventsEndpoint;
 import com.chaos.audit.jdbc.JdbcAuditEventPublisher;
+import com.chaos.audit.jdbc.JdbcAuditEventRepository;
 import com.chaos.autoconfigure.audit.ChaosAuditAutoConfiguration;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -104,6 +106,31 @@ class ChaosAuditJdbcAutoConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasSingleBean(AuditEventPublisher.class);
                     assertThat(context.getBean(AuditEventPublisher.class)).isNotInstanceOf(JdbcAuditEventPublisher.class);
+                });
+    }
+
+    /**
+     * 非 Web 进程未提供 ObjectMapper Bean 时应回退创建默认实例，且按开关启用 AuditEventsEndpoint。
+     */
+    @Test
+    void shouldWorkWithoutObjectMapperBeanAndSupportQueryEndpointOptIn() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        ChaosAuditJdbcAutoConfiguration.class,
+                        ChaosAuditAutoConfiguration.class))
+                .withBean(JdbcOperations.class, () -> {
+                    DriverManagerDataSource ds = new DriverManagerDataSource(
+                            "jdbc:h2:mem:chaos_audit_no_mapper;DB_CLOSE_DELAY=-1", "sa", "");
+                    return new JdbcTemplate(ds);
+                })
+                .withPropertyValues(
+                        "chaos.audit.jdbc.enabled=true",
+                        "chaos.audit.jdbc.query-endpoint.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(JdbcAuditEventPublisher.class);
+                    assertThat(context).hasSingleBean(JdbcAuditEventRepository.class);
+                    assertThat(context).hasSingleBean(AuditEventsEndpoint.class);
                 });
     }
 

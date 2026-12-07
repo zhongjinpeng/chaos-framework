@@ -15,6 +15,9 @@ import javax.imageio.ImageIO;
 
 /**
  * 基于 JDK AWT 的 PNG 图形验证码生成器，可在 headless 服务端运行。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AwtCaptchaImageGenerator implements CaptchaImageGenerator {
 

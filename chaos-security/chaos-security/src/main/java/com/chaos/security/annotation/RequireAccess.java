@@ -19,6 +19,9 @@ import java.lang.annotation.Target;
  *         attributes = &#64;AccessAttribute(name = "ownerId", value = "#order.ownerId"))
  * public void update(OrderDTO order) { ... }
  * </pre>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Target({ElementType.METHOD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)

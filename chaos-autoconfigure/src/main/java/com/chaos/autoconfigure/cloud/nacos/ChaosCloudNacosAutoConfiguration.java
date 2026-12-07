@@ -21,6 +21,9 @@ import org.springframework.context.annotation.Conditional;
  *     关闭 Nacos（例如本地开发）时，命名约定没有意义；</li>
  *     <li>{@code chaos.nacos.enabled} 未关闭。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration
 @ConditionalOnClass(name = "com.alibaba.nacos.api.NacosFactory")
@@ -29,6 +32,14 @@ import org.springframework.context.annotation.Conditional;
 @ConditionalOnProperty(prefix = "chaos.nacos", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class ChaosCloudNacosAutoConfiguration {
 
+    /**
+     * 注册 Nacos 命名约定：配置 data-id 拼接规则，以及灰度、租户实例元数据 Key。
+     *
+     * <p>业务自定义同类型 Bean 时本方法让位。</p>
+     *
+     * @param properties {@code chaos.nacos.*} 配置
+     * @return Nacos 约定对象
+     */
     @Bean
     @ConditionalOnMissingBean
     public NacosConventions nacosConventions(ChaosNacosProperties properties) {

@@ -95,4 +95,60 @@ class RedisAuthorizationKickoutServiceTest {
         service.kickout(user, client, new AuthorizationLoginContext("password", null, "127.0.0.1", "ua"));
         verify(authService).removePrincipalIndex("1001", "client-1", "stale-2");
     }
+
+    @Test
+    void shouldIsolateTenantIndexedKickoutAndProtectCrossTenantSessions() {
+        RedisOAuth2AuthorizationService authService = mock(RedisOAuth2AuthorizationService.class);
+        when(authService.isTenantIndexed()).thenReturn(true);
+        JwtRevocationService revocationService = mock(JwtRevocationService.class);
+        List<AuditEvent> events = new ArrayList<>();
+
+        ChaosAuthorizationProperties properties = new ChaosAuthorizationProperties();
+        properties.getKickout().setEnabled(true);
+        properties.getKickout().setScope(ChaosAuthorizationProperties.Scope.GLOBAL);
+
+        OAuth2Authorization sameTenantAuth = OAuth2Authorization.withRegisteredClient(client)
+                .id("auth-a")
+                .principalName("1001")
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .attribute(com.chaos.security.api.auth.ChaosJwtClaims.TENANT_ID, "tenant-a")
+                .accessToken(new OAuth2AccessToken(
+                        OAuth2AccessToken.TokenType.BEARER, "tok-a", Instant.now(), Instant.now().plusSeconds(300)))
+                .build();
+        OAuth2Authorization otherTenantAuth = OAuth2Authorization.withRegisteredClient(client)
+                .id("auth-b")
+                .principalName("1001")
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .attribute(com.chaos.security.api.auth.ChaosJwtClaims.TENANT_ID, "tenant-b")
+                .accessToken(new OAuth2AccessToken(
+                        OAuth2AccessToken.TokenType.BEARER, "tok-b", Instant.now(), Instant.now().plusSeconds(300)))
+                .build();
+
+        when(authService.findIdsByTenantAndPrincipal("tenant-a", "1001"))
+                .thenReturn(Set.of("auth-a", "auth-b", "stale-t"));
+        when(authService.findById("auth-a")).thenReturn(sameTenantAuth);
+        when(authService.findById("auth-b")).thenReturn(otherTenantAuth);
+        when(authService.findById("stale-t")).thenReturn(null);
+
+        RedisAuthorizationKickoutService service = new RedisAuthorizationKickoutService(
+                authService, properties, revocationService, events::add);
+        service.kickout(user, client, null);
+
+        verify(authService).remove(sameTenantAuth);
+        verify(authService, never()).remove(otherTenantAuth);
+        verify(authService).removePrincipalIndex("tenant-a", "1001", null, "stale-t");
+
+        properties.getKickout().setScope(ChaosAuthorizationProperties.Scope.DEVICE);
+        when(authService.findIdsByTenantPrincipalClientAndDevice("tenant-a", "1001", "client-1", "dev-1"))
+                .thenReturn(Set.of());
+        service.kickout(user, client, new AuthorizationLoginContext("password", "dev-1", "127.0.0.1", "ua"));
+        verify(authService).findIdsByTenantPrincipalClientAndDevice("tenant-a", "1001", "client-1", "dev-1");
+
+        when(authService.findIdsByTenantPrincipalAndClient("tenant-a", "1001", "client-1")).thenReturn(Set.of());
+        service.kickout(user, client, new AuthorizationLoginContext("password", "", "127.0.0.1", "ua"));
+        verify(authService).findIdsByTenantPrincipalAndClient("tenant-a", "1001", "client-1");
+
+        properties.getKickout().setScope(ChaosAuthorizationProperties.Scope.CLIENT);
+        service.kickout(user, client, null);
+    }
 }

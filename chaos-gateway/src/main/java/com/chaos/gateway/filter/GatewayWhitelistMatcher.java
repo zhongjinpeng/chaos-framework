@@ -14,6 +14,9 @@ import org.springframework.web.server.ServerWebExchange;
  * 白名单按解码后的路径匹配，下游容器还会再做一次规范化，如果请求包含 {@code ..}、编码斜杠等歧义写法，
  * {@code /api/public/../orders} 会命中 {@code /api/public/**} 白名单，但实际访问的是 {@code /api/orders}。
  * 因此歧义路径永远不视为命中任何放行规则（fail closed）。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class GatewayWhitelistMatcher {
 

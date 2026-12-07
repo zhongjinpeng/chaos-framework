@@ -1,9 +1,12 @@
 package com.chaos.autoconfigure.diagnostics;
 
+import com.chaos.autoconfigure.support.ProductionSafety;
+import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.ObjectProvider;
@@ -30,6 +33,9 @@ import org.springframework.core.env.MapPropertySource;
  *
  * <p>只依赖 Spring Boot 与 chaos-core，任何 chaos 功能库都可以缺失；actuator 端点放在受
  * {@code @ConditionalOnClass} 保护的嵌套配置中。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration
 @EnableConfigurationProperties(ChaosDiagnosticsProperties.class)
@@ -39,26 +45,28 @@ public class ChaosDiagnosticsAutoConfiguration {
 
     private static final String HEALTH_DEFAULTS_PROPERTY_SOURCE = "chaosHealthDefaults";
 
-    private static final Map<String, Object> HEALTH_DEFAULTS = Map.of(
-            "management.endpoint.health.show-components", "always",
-            "management.endpoint.health.show-details", "always",
-            "management.health.ping.enabled", false,
-            "management.health.refresh.enabled", false,
-            "management.health.ssl.enabled", false,
-            "spring.cloud.discovery.client.composite-indicator.enabled", false,
-            "spring.cloud.discovery.client.health-indicator.enabled", false);
-
     /**
      * 向 Spring 环境追加低优先级健康检查默认值，业务配置仍可覆盖。
      *
-     * <p>该处理器在配置属性 Bean 实例化前注册默认值，使所有 Chaos 应用无需重复声明健康详情与噪声指标配置。</p>
+     * <p>安全分级：开发环境下默认展示健康详情便于本地排障；生产模式下默认切换为 {@code when_authorized}
+     * 并开启 {@code probes.enabled=true}，防止匿名 {@code /actuator/health} 泄露敏感运行环境信息，同时保证容器探针可用。</p>
      */
     @Bean
     static BeanFactoryPostProcessor chaosHealthDefaults(ConfigurableEnvironment environment) {
         return beanFactory -> {
             if (!environment.getPropertySources().contains(HEALTH_DEFAULTS_PROPERTY_SOURCE)) {
+                boolean production = ProductionSafety.isProductionMode(environment);
+                Map<String, Object> defaults = new LinkedHashMap<>();
+                defaults.put("management.endpoint.health.show-components", production ? "when_authorized" : "always");
+                defaults.put("management.endpoint.health.show-details", production ? "when_authorized" : "always");
+                defaults.put("management.endpoint.health.probes.enabled", true);
+                defaults.put("management.health.ping.enabled", false);
+                defaults.put("management.health.refresh.enabled", false);
+                defaults.put("management.health.ssl.enabled", false);
+                defaults.put("spring.cloud.discovery.client.composite-indicator.enabled", false);
+                defaults.put("spring.cloud.discovery.client.health-indicator.enabled", false);
                 environment.getPropertySources().addLast(
-                        new MapPropertySource(HEALTH_DEFAULTS_PROPERTY_SOURCE, HEALTH_DEFAULTS));
+                        new MapPropertySource(HEALTH_DEFAULTS_PROPERTY_SOURCE, Map.copyOf(defaults)));
             }
         };
     }
@@ -77,6 +85,7 @@ public class ChaosDiagnosticsAutoConfiguration {
             ObjectProvider<ChaosStartupIdentifierContributor> identifierContributors) {
         List<ChaosDiagnosticRule> rules = new ArrayList<>(ChaosBuiltInDiagnosticRules.all());
         customRules.orderedStream().forEach(rules::add);
+        boolean includeDetails = resolveIncludeConfigurationDetails(environment, properties);
         return new ChaosFeatureReporter(
                 beanFactory,
                 environment,
@@ -84,7 +93,16 @@ public class ChaosDiagnosticsAutoConfiguration {
                 rules,
                 properties.getStartupReport().getIdentifiers(),
                 identifierContributors.orderedStream().toList(),
-                properties.getRuntimeHealth().isIncludeConfigurationDetails());
+                includeDetails);
+    }
+
+    private static boolean resolveIncludeConfigurationDetails(
+            Environment environment, ChaosDiagnosticsProperties properties) {
+        if (!ProductionSafety.isProductionMode(environment)) {
+            return properties.getRuntimeHealth().isIncludeConfigurationDetails();
+        }
+        String explicit = environment.getProperty("chaos.diagnostics.runtime-health.include-configuration-details");
+        return explicit != null && Boolean.parseBoolean(explicit);
     }
 
     /**
@@ -98,6 +116,17 @@ public class ChaosDiagnosticsAutoConfiguration {
             ChaosFeatureReporter reporter,
             ChaosDiagnosticsProperties properties) {
         return new ChaosStartupReportLogger(applicationContext, reporter, properties.getStartupReport().getLevel());
+    }
+
+    /**
+     * 全局兜底注册统一生产安全检查器，确保任意模块声明的 {@code @UnsafeForProduction} Bean 在生产模式下均受控。
+     */
+    @Bean
+    @ConditionalOnMissingBean(ProductionSafetyEnforcer.class)
+    public ProductionSafetyEnforcer chaosGlobalProductionSafetyEnforcer(
+            Environment environment,
+            ConfigurableListableBeanFactory beanFactory) {
+        return new ProductionSafetyEnforcer(environment, beanFactory);
     }
 
     /**

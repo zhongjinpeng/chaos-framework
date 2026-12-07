@@ -49,6 +49,8 @@ class OutboxSchemaVerifierTest {
         assertThat(diagnostic.get().format())
                 .startsWith("问题：outbox 表 chaos_mq_outbox 不可访问")
                 .contains("classpath:db/chaos-mq-outbox-schema-h2.sql")
+                .contains("位于 chaos-mq jar 中")
+                .doesNotContain("chaos-mq-jdbc")
                 .contains("chaos.mq.outbox.enabled=false");
     }
 

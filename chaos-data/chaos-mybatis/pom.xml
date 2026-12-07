@@ -30,10 +30,6 @@
         <!-- 分页适配器向领域分页契约转换；领域模块不反向依赖 MyBatis。 -->
         <dependency>
             <groupId>com.chaos</groupId>
-            <artifactId>chaos-domain</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.chaos</groupId>
             <artifactId>chaos-trace</artifactId>
         </dependency>
         <!-- DataScopeProvider 等数据权限 SPI 的签名引用 security-api 类型；该模块不依赖 Spring Security，作为必需依赖。 -->
@@ -66,6 +62,16 @@
             <optional>true</optional>
         </dependency>
         <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-jdbc</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-aop</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
             <groupId>jakarta.validation</groupId>
             <artifactId>jakarta.validation-api</artifactId>
             <optional>true</optional>
@@ -73,6 +79,11 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

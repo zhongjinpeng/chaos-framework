@@ -1,6 +1,7 @@
 package com.chaos.trace;
 
 import com.chaos.core.constant.ChaosHeaders;
+import com.chaos.core.context.RequestContext;
 import com.chaos.trace.log.MdcKeys;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -8,6 +9,9 @@ import org.slf4j.MDC;
 
 /**
  * Trace 请求头构建器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class TraceHeaders {
 
@@ -36,8 +40,12 @@ public final class TraceHeaders {
         propagationContext.traceparent().ifPresent(value -> put(headers, ChaosHeaders.TRACEPARENT, value));
         propagationContext.traceStateValue().ifPresent(value -> put(headers, ChaosHeaders.TRACESTATE, value));
         propagationContext.baggageValue().ifPresent(value -> put(headers, ChaosHeaders.BAGGAGE, value));
-        put(headers, ChaosHeaders.USER_ID, MDC.get(MdcKeys.USER_ID));
-        put(headers, ChaosHeaders.TENANT_ID, MDC.get(MdcKeys.TENANT_ID));
+        String userId = RequestContext.userId();
+        put(headers, ChaosHeaders.USER_ID, userId.isBlank() ? MDC.get(MdcKeys.USER_ID) : userId);
+        String tenantId = RequestContext.tenantId();
+        put(headers, ChaosHeaders.TENANT_ID, tenantId.isBlank() ? MDC.get(MdcKeys.TENANT_ID) : tenantId);
+        String grayTag = RequestContext.grayTag();
+        put(headers, ChaosHeaders.GRAY_TAG, grayTag.isBlank() ? MDC.get(MdcKeys.GRAY_TAG) : grayTag);
         return headers;
     }
 

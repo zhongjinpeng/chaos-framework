@@ -10,6 +10,9 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
  * 基于 Redis 的登录失败次数限制实现，集群内所有授权服务器实例共享计数。
  *
  * <p>自增与设置过期时间通过 Lua 原子执行，避免进程在两步之间崩溃留下永不过期的计数。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisLoginFailureLimiter implements LoginFailureLimiter {
 

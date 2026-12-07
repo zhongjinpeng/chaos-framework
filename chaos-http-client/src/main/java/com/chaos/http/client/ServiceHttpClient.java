@@ -1,5 +1,6 @@
 package com.chaos.http.client;
 
+import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.trace.TraceHeaders;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,6 +24,9 @@ import org.springframework.web.client.RestTemplate;
  *
  * <p>统一处理服务令牌、幂等键、响应信封解包、GET 网络失败重试一次和 401 刷新令牌；
  * 身份头、错误码翻译和响应上限由子类或构造参数决定，不绑定具体服务。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ServiceHttpClient {
 
@@ -242,13 +246,24 @@ public class ServiceHttpClient {
     }
 
     /**
-     * 添加调用方身份头；默认不添加，子类按自身协议覆盖。
+     * 添加调用方身份头；当 {@code tenant} 或 {@code operator} 非空白时分别写入
+     * {@link ChaosHeaders#TENANT_ID}（{@code X-Tenant-Id}）与 {@link ChaosHeaders#USER_ID}（{@code X-User-Id}），
+     * 子类可按自身协议覆盖。
      *
      * @param headers 即将发送的请求头
      * @param tenant 资源实际归属租户
      * @param operator 操作人或系统身份
      */
     protected void addIdentityHeaders(HttpHeaders headers, String tenant, String operator) {
+        if (headers == null) {
+            return;
+        }
+        if (tenant != null && !tenant.isBlank()) {
+            headers.set(ChaosHeaders.TENANT_ID, tenant.trim());
+        }
+        if (operator != null && !operator.isBlank()) {
+            headers.set(ChaosHeaders.USER_ID, operator.trim());
+        }
     }
 
     /**

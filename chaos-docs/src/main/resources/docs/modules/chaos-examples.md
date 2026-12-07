@@ -2,14 +2,23 @@
 
 ## 职责
 
-提供可运行的四模块三服务落地样板：
+提供结构清晰的五大顶层示例服务（每个微服务最多包含 `*-api` 与 `*-server` 两个 Maven 模块；同一服务内多业务模块按顶层业务包隔离并由架构单测守卫，完整覆盖 **DDD** 与 **LAYERED 传统四层** 双架构范式）：
 
 ```text
-example-auth-server    OAuth2 授权服务器，提供 password、sms_code 登录，支持 JWT token 和 Redis/reference token profile
-example-order-api      订单对外契约（OrderApiClient OpenFeign 接口、OrderDto、CreateOrderApiRequest、OrderErrorCode）
-example-order-service  DDD 四层结构订单服务（interfaces / application / domain / infrastructure），演示 Web、Security、MyBatis Plus、租户、数据权限、outbox、Prometheus
-example-gateway        Spring Cloud Gateway 入口，提供鉴权、租户校验、限流、黑名单、trace 透传
+chaos-examples/
+├── example-gateway/          Spring Cloud Gateway 统一入口（鉴权、租户校验、限流、黑名单、Trace 透传）
+├── example-auth-server/      OAuth2 授权服务器（password / sms_code 登录、JWT 与 Redis/Opaque Token、同端互踢）
+├── example-order/            订单微服务（DDD 标准【order-api + order-server】结构）
+│   ├── order-api             对外二方契约（OrderApiClient OpenFeign 接口、OrderDTO、CreateOrderApiRequest、OrderErrorCode）
+│   └── order-server          DDD 四层业务实现与启动模块（Web、Security、MyBatis-Plus、多租户、数据权限、Outbox）
+├── example-mall/             商城微服务（DDD【单 mall-server 内多业务包 + 跨服务调 order-api】样板）
+│   └── mall-server           内含 inventory / promotion / checkout 三个业务包（Facade 门面 + 领域事件 + Saga 补偿）
+└── example-crm/              CRM 微服务（LAYERED 传统四层【crm-api + crm-server 多业务包 + 跨服务调 order-api】样板）
+    ├── crm-api               对外二方契约（CustomerApiClient OpenFeign 接口、CustomerProfileDTO、CrmErrorCode）
+    └── crm-server            内含 customer / points / ticket 三个业务包（Service 共享本地事务 + REQUIRES_NEW 事件监听 + 事务外远程核验；points 含大额积分发放审批流程：条件分流、总监会签、流程结束回写积分）
 ```
+
+跨服务与同服务跨模块协作的完整设计规范见 [跨服务远程调用与同服务跨模块协作开发指南](../guides/service-and-module-communication.md)。
 
 示例工程只依赖 starter，不直接依赖 autoconfigure。可通过根目录 [docker-compose.yml](../../../../../../chaos-examples/docker-compose.yml) 一键拉起 Redis 7.4、MySQL 8.4、Nacos 2.4.3 与 Kafka 3.9.0；`example-order-service` 内含 `ExampleOrderArchitectureTest`、`OrderApiContractTest` 与 `OrderComponentsAndControllerTest`。
 
@@ -25,22 +34,22 @@ JWT 链路：
 
 ```bash
 ./mvnw -pl chaos-examples/example-auth-server -am spring-boot:run
-./mvnw -pl chaos-examples/example-order-service -am spring-boot:run -Dspring-boot.run.profiles=jwt-token
+./mvnw -pl chaos-examples/example-order/order-server -am spring-boot:run -Dspring-boot.run.profiles=jwt-token
 ./mvnw -pl chaos-examples/example-gateway -am spring-boot:run
 ```
 
-需要 H2 控制台时，为 order-service 追加 `dev` profile（如 `jwt-token,dev`）。
+需要 H2 控制台时，为 order-server 追加 `dev` profile（如 `jwt-token,dev`）。
 
-Redis/reference token 链路（order-service 的 introspection 密钥从环境变量读取）：
+Redis/reference token 链路（order-server 的 introspection 密钥从环境变量读取）：
 
 ```bash
 export CHAOS_EXAMPLE_OPAQUE_CLIENT_SECRET=chaos-secret
 ./mvnw -pl chaos-examples/example-auth-server -am spring-boot:run -Dspring-boot.run.profiles=redis-token
-./mvnw -pl chaos-examples/example-order-service -am spring-boot:run -Dspring-boot.run.profiles=redis-token
+./mvnw -pl chaos-examples/example-order/order-server -am spring-boot:run -Dspring-boot.run.profiles=redis-token
 ./mvnw -pl chaos-examples/example-gateway -am spring-boot:run -Dspring-boot.run.profiles=redis-token
 ```
 
-自动化 smoke 见 [CI And Smoke](../ci-and-smoke.md)。
+自动化冒烟见 [测试与 CI](../testing-and-ci.md#6-示例链路冒烟)。
 
 ## JWT 登录示例
 
@@ -66,13 +75,13 @@ curl -u chaos-client:chaos-secret \
 ```bash
 curl -H "Authorization: Bearer ${access_token}" \
   -H 'X-Tenant-Id: tenant-a' \
-  http://localhost:8080/api/orders
+  http://localhost:8080/api/orders/page
 ```
 
 创建订单：
 
 ```bash
-curl -X POST http://localhost:8080/api/orders \
+curl -X POST http://localhost:8080/api/orders/create \
   -H "Authorization: Bearer ${access_token}" \
   -H 'X-Tenant-Id: tenant-a' \
   -H 'Idempotency-Key: order-demo-001' \

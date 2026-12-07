@@ -6,6 +6,9 @@ import java.time.Duration;
  * 默认空 JWT 撤销服务。
  *
  * <p>只用于本地开发或未启用撤销检查的场景；生产环境由生产安全检查阻断，避免注销、踢人下线静默失效。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class NoopJwtRevocationService implements JwtRevocationService {
 

@@ -9,6 +9,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * Measures the route/downstream part of a Gateway request separately from authentication.
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class GatewayDownstreamTimingFilter implements GlobalFilter, Ordered {
 

@@ -18,6 +18,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * Gateway 全局限流过滤器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class GatewayRateLimitFilter implements GlobalFilter, Ordered {
 

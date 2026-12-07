@@ -7,6 +7,9 @@ import java.util.List;
  *
  * <p>默认实现来自配置文件，业务侧可以实现本接口从数据库、配置中心等动态来源加载策略；
  * {@link DefaultAuthorizationManager} 每次决策都会重新取一次策略列表，实现方负责缓存。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface AuthorizationPolicySource {

@@ -1,21 +1,27 @@
 package com.chaos.mq.jdbc;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessageEnvelope;
+import com.chaos.mq.MessageHeaders;
 import com.chaos.mq.reliable.OutboxMessageRepository;
 import com.chaos.mq.reliable.ReliableMessage;
 import com.chaos.mq.reliable.ReliableMessageStatus;
+import java.lang.reflect.Modifier;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -30,6 +36,9 @@ import org.springframework.jdbc.core.RowMapper;
  *
  * <p>多实例安全依赖两点：抢占使用带状态条件的 UPDATE（只有一个实例能更新成功）；回写结果使用
  * {@link #completeClaim}，要求 {@code claim_owner} 仍是当前实例。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
 
@@ -55,7 +64,9 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
      */
     public JdbcOutboxMessageRepository(JdbcOperations jdbcOperations, ObjectMapper objectMapper, String tableName) {
         this.jdbcOperations = Objects.requireNonNull(jdbcOperations, "jdbcOperations must not be null");
-        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
+        Objects.requireNonNull(objectMapper, "objectMapper must not be null");
+        ObjectMapper copied = objectMapper.copy();
+        this.objectMapper = copied == null ? objectMapper : copied.findAndRegisterModules();
         this.tableName = safeTableName(tableName);
         this.claimOwner = "chaos-" + UUID.randomUUID();
     }
@@ -65,6 +76,12 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
      */
     @Override
     public void save(ReliableMessage message) {
+        Object payload = message.message().payload();
+        Map<String, String> headers = new LinkedHashMap<>(message.message().headers());
+        String payloadType = resolvePayloadType(payload);
+        if (payloadType != null) {
+            headers.putIfAbsent(MessageHeaders.PAYLOAD_TYPE, payloadType);
+        }
         jdbcOperations.update("""
                         insert into %s (
                             message_id, topic, tag, payload_json, headers_json, status, retry_times,
@@ -74,8 +91,8 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
                 message.message().messageId(),
                 message.message().topic(),
                 message.message().tag(),
-                writeJson(message.message().payload()),
-                writeJson(message.message().headers()),
+                writeJson(payload),
+                writeJson(headers),
                 message.status().name(),
                 message.retryTimes(),
                 timestamp(message.nextRetryAt()),
@@ -282,6 +299,115 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
      */
     @Override
     public int deleteSentMessagesBefore(Instant sentBefore, int limit) {
+        return deleteByStatusBefore(ReliableMessageStatus.SENT, sentBefore, limit);
+    }
+
+    /**
+     * 按状态分页查询可靠消息。
+     */
+    @Override
+    public List<ReliableMessage> findByStatus(ReliableMessageStatus status, int offset, int limit) {
+        Objects.requireNonNull(status, "status must not be null");
+        return jdbcOperations.query("""
+                        select message_id, topic, tag, payload_json, headers_json, status, retry_times,
+                               next_retry_at, last_error, created_at, updated_at
+                          from %s
+                         where status = ?
+                         order by updated_at desc, created_at desc
+                         limit ? offset ?
+                        """.formatted(tableName),
+                mapper(),
+                status.name(),
+                Math.max(limit, 1),
+                Math.max(offset, 0));
+    }
+
+    /**
+     * 重放单条死信消息，重置为 PENDING 且 retry_times=0。
+     */
+    @Override
+    public boolean replayDeadLetter(String messageId) {
+        if (messageId == null || messageId.isBlank()) {
+            return false;
+        }
+        Instant now = Instant.now();
+        int updated = jdbcOperations.update("""
+                        update %s
+                           set status = ?,
+                               retry_times = 0,
+                               next_retry_at = ?,
+                               claimed_at = null,
+                               claim_owner = null,
+                               last_error = '',
+                               updated_at = ?
+                         where message_id = ?
+                           and status = ?
+                        """.formatted(tableName),
+                ReliableMessageStatus.PENDING.name(),
+                timestamp(now),
+                timestamp(now),
+                messageId,
+                ReliableMessageStatus.DEAD_LETTER.name());
+        return updated == 1;
+    }
+
+    /**
+     * 批量重放死信消息。
+     */
+    @Override
+    public int replayDeadLetters(int limit) {
+        List<String> messageIds = jdbcOperations.queryForList("""
+                        select message_id
+                          from %s
+                         where status = ?
+                         order by updated_at asc
+                         limit ?
+                        """.formatted(tableName),
+                String.class,
+                ReliableMessageStatus.DEAD_LETTER.name(),
+                Math.max(limit, 1));
+        if (messageIds.isEmpty()) {
+            return 0;
+        }
+        Instant now = Instant.now();
+        int replayed = 0;
+        int chunkSize = 500;
+        for (int start = 0; start < messageIds.size(); start += chunkSize) {
+            List<String> chunk = messageIds.subList(start, Math.min(start + chunkSize, messageIds.size()));
+            String placeholders = String.join(", ", Collections.nCopies(chunk.size(), "?"));
+            List<Object> params = new ArrayList<>(chunk.size() + 4);
+            params.add(ReliableMessageStatus.PENDING.name());
+            params.add(timestamp(now));
+            params.add(timestamp(now));
+            params.add(ReliableMessageStatus.DEAD_LETTER.name());
+            params.addAll(chunk);
+            replayed += jdbcOperations.update("""
+                            update %s
+                               set status = ?,
+                                   retry_times = 0,
+                                   next_retry_at = ?,
+                                   claimed_at = null,
+                                   claim_owner = null,
+                                   last_error = '',
+                                   updated_at = ?
+                             where status = ?
+                               and message_id in (%s)
+                            """.formatted(tableName, placeholders),
+                    params.toArray());
+        }
+        return replayed;
+    }
+
+    /**
+     * 分批删除早于指定时间的 DEAD_LETTER 消息。
+     */
+    @Override
+    public int deleteDeadLettersBefore(Instant updatedBefore, int limit) {
+        Objects.requireNonNull(updatedBefore, "updatedBefore must not be null");
+        return deleteByStatusBefore(ReliableMessageStatus.DEAD_LETTER, updatedBefore, limit);
+    }
+
+    private int deleteByStatusBefore(ReliableMessageStatus status, Instant updatedBefore, int limit) {
         List<String> messageIds = jdbcOperations.queryForList("""
                         select message_id
                           from %s
@@ -291,8 +417,8 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
                          limit ?
                         """.formatted(tableName),
                 String.class,
-                ReliableMessageStatus.SENT.name(),
-                timestamp(sentBefore),
+                status.name(),
+                timestamp(updatedBefore),
                 Math.max(limit, 1));
         if (messageIds.isEmpty()) {
             return 0;
@@ -303,7 +429,7 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
             List<String> chunk = messageIds.subList(start, Math.min(start + chunkSize, messageIds.size()));
             String placeholders = String.join(", ", Collections.nCopies(chunk.size(), "?"));
             List<Object> params = new ArrayList<>(chunk.size() + 1);
-            params.add(ReliableMessageStatus.SENT.name());
+            params.add(status.name());
             params.addAll(chunk);
             deleted += jdbcOperations.update(
                     "delete from %s where status = ? and message_id in (%s)".formatted(tableName, placeholders),
@@ -328,12 +454,14 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
     }
 
     private ReliableMessage toReliableMessage(ResultSet rs) throws SQLException {
+        Map<String, String> headers = readHeaders(rs.getString("headers_json"));
+        String payloadType = headers.get(MessageHeaders.PAYLOAD_TYPE);
         MessageEnvelope<Object> envelope = new MessageEnvelope<>(
                 rs.getString("message_id"),
                 rs.getString("topic"),
                 rs.getString("tag"),
-                readObject(rs.getString("payload_json")),
-                readHeaders(rs.getString("headers_json")),
+                readObject(rs.getString("payload_json"), payloadType),
+                headers,
                 instant(rs.getTimestamp("created_at"))
         );
         return new ReliableMessage(
@@ -347,6 +475,28 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
         );
     }
 
+    private static String resolvePayloadType(Object payload) {
+        if (payload == null || payload instanceof String || payload instanceof byte[]) {
+            return null;
+        }
+        Class<?> type = payload.getClass();
+        if (type.getName().startsWith("java.util.") && !Modifier.isPublic(type.getModifiers())) {
+            if (Map.class.isAssignableFrom(type)) {
+                return Map.class.getName();
+            }
+            if (List.class.isAssignableFrom(type)) {
+                return List.class.getName();
+            }
+            if (Set.class.isAssignableFrom(type)) {
+                return Set.class.getName();
+            }
+            if (Collection.class.isAssignableFrom(type)) {
+                return Collection.class.getName();
+            }
+        }
+        return type.getName();
+    }
+
     private String writeJson(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
@@ -355,11 +505,43 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
         }
     }
 
-    private Object readObject(String json) {
+    private Object readObject(String json, String payloadType) {
+        if (json == null) {
+            return null;
+        }
         try {
-            return objectMapper.readValue(json, Object.class);
+            if (payloadType != null && !payloadType.isBlank()) {
+                Class<?> targetType = loadPayloadClass(payloadType);
+                if (targetType != null) {
+                    return objectMapper.readValue(json, targetType);
+                }
+            }
+            JsonNode node = objectMapper.readTree(json);
+            if (node == null || node.isNull()) {
+                return null;
+            }
+            if (node.isTextual()) {
+                return node.asText();
+            }
+            return json;
         } catch (Exception ex) {
             throw new IllegalStateException("outbox payload json deserialize failed", ex);
+        }
+    }
+
+    private static Class<?> loadPayloadClass(String payloadType) {
+        ClassLoader contextLoader = Thread.currentThread().getContextClassLoader();
+        if (contextLoader != null) {
+            try {
+                return Class.forName(payloadType, false, contextLoader);
+            } catch (ClassNotFoundException ignored) {
+                // fall back to repository class loader
+            }
+        }
+        try {
+            return Class.forName(payloadType, false, JdbcOutboxMessageRepository.class.getClassLoader());
+        } catch (ClassNotFoundException ex) {
+            return null;
         }
     }
 

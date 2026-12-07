@@ -7,6 +7,8 @@ package com.chaos.core.context;
  * 即可参与统一的跨线程上下文传播。</p>
  *
  * @param <S> 快照类型
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ContextAccessor<S> {
 

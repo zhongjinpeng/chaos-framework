@@ -16,6 +16,8 @@ import java.util.UUID;
  * @param action 失效动作（单 key 失效或全量清空）
  * @param cacheName 缓存命名空间
  * @param key 失效的缓存 key；当 {@code action == CLEAR} 时为 {@code null}
+ * @author Michael
+ * @since 1.0.0
  */
 public record TwoLevelCacheInvalidationMessage(
         String originId,

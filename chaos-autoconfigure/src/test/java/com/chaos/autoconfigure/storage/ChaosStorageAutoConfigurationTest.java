@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.aliyun.oss.OSS;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.storage.ObjectStorageClient;
 import com.chaos.storage.PolicyEnforcingObjectStorageClient;
+import com.chaos.storage.local.LocalObjectStorageClient;
 import io.minio.MinioClient;
 import java.io.ByteArrayInputStream;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
@@ -16,6 +20,9 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
  * 对象存储自动装配测试。
  */
 class ChaosStorageAutoConfigurationTest {
+
+    @TempDir
+    Path tempDir;
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(ChaosStorageAutoConfiguration.class));
@@ -91,6 +98,35 @@ class ChaosStorageAutoConfigurationTest {
                     assertThat(context).hasSingleBean(OSS.class);
                     assertThat(context).hasSingleBean(ObjectStorageClient.class);
                     assertThat(context).doesNotHaveBean(MinioClient.class);
+                });
+    }
+
+    /**
+     * provider=local 在开发模式下注册包装后的 LocalObjectStorageClient，在生产模式下默认阻断启动。
+     */
+    @Test
+    void shouldRejectLocalProviderInProductionMode() {
+        contextRunner.withPropertyValues(
+                        "chaos.storage.provider=local",
+                        "chaos.storage.local-root-path=" + tempDir
+                )
+                .run(context -> {
+                    assertThat(context).hasSingleBean(ObjectStorageClient.class);
+                    PolicyEnforcingObjectStorageClient client =
+                            (PolicyEnforcingObjectStorageClient) context.getBean(ObjectStorageClient.class);
+                    assertThat(client.delegate()).isInstanceOf(LocalObjectStorageClient.class);
+                });
+
+        contextRunner.withPropertyValues(
+                        "chaos.storage.provider=local",
+                        "chaos.storage.local-root-path=" + tempDir,
+                        "chaos.production-safety.production-mode=true"
+                )
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .isInstanceOf(ChaosDiagnosticException.class)
+                            .hasStackTraceContaining("LocalObjectStorageClient");
                 });
     }
 }

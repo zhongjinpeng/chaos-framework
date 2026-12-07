@@ -6,7 +6,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
 /**
- * {@code example-gateway} 网关启动与安全边界集成测试。
+ * {@code example-gateway} 网关启动、多服务路由与安全边界集成测试。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @SpringBootTest(
         classes = ExampleGatewayApplication.class,
@@ -26,7 +29,21 @@ class ExampleGatewayApplicationTest {
                 .jsonPath("$.status").isEqualTo("UP");
 
         webTestClient.get()
-                .uri("/api/orders/1")
+                .uri("/api/orders/detail?orderNo=1")
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectBody()
+                .jsonPath("$.code").isNotEmpty();
+
+        webTestClient.post()
+                .uri("/api/mall/checkouts/submit")
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectBody()
+                .jsonPath("$.code").isNotEmpty();
+
+        webTestClient.get()
+                .uri("/api/crm/customers/detail?customerId=1")
                 .exchange()
                 .expectStatus().isUnauthorized()
                 .expectBody()

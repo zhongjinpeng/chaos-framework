@@ -6,6 +6,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 无锁 CAS 并发舱壁，用于限制单个下游或路由的在途请求上限。
  *
  * <p>不阻塞等待（快速失败）且不使用 {@code synchronized}，适合 WebFlux 事件循环与 JDK 21 虚拟线程。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class SemaphoreBulkhead {
 

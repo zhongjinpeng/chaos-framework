@@ -2,6 +2,8 @@
 
 ## 职责
 
+> 相关能力：[开放 API 签名与防重放](../capabilities/api-signature.md)（`security.api.signature`：签名算法、校验器、凭据与 nonce SPI）
+
 与 Spring Security **无关**的安全契约，只依赖 `chaos-core`：
 
 | 包 | 内容 |

@@ -4,6 +4,9 @@ package com.chaos.core.file;
  * 可下载附件契约，供应用层导出结果和 Web 层统一转换为下载响应。
  *
  * <p>实现类负责提供文件名、媒体类型和完整内容，不得依赖 Spring HTTP 类型。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface AttachmentFile {
 

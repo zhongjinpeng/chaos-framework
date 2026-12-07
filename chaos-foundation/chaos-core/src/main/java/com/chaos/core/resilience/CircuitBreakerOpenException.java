@@ -5,6 +5,9 @@ import com.chaos.core.exception.CommonErrorCode;
 
 /**
  * 断路器处于打开状态（快速失败）时抛出的异常。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class CircuitBreakerOpenException extends ChaosException {
 

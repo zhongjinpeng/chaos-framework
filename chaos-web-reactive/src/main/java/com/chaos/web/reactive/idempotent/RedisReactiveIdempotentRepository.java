@@ -7,6 +7,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * 基于 {@link ReactiveStringRedisTemplate} 的分布式非阻塞响应式幂等仓储实现。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisReactiveIdempotentRepository implements ReactiveIdempotentRepository {
 

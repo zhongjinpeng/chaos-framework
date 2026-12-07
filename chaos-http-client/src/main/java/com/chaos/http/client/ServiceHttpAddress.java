@@ -5,6 +5,9 @@ import java.util.Set;
 
 /**
  * 合并服务根地址与接口路径，保留部署前缀并禁止路径覆盖目标主机。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ServiceHttpAddress {
 

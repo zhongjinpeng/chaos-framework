@@ -18,11 +18,14 @@ import org.springframework.jdbc.core.JdbcOperations;
  * 缺表时给出与数据库方言对应的建表脚本路径。</p>
  *
  * <p>检查失败只返回诊断信息、不抛异常：数据库暂时不可用时应用仍可启动，派发器恢复后会继续工作。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class OutboxSchemaVerifier {
 
     /**
-     * 建表脚本在 chaos-mq-jdbc jar 中的目录。
+     * 建表脚本在 chaos-mq jar 中的目录。
      */
     public static final String SCHEMA_LOCATION = "classpath:db/";
 
@@ -48,7 +51,7 @@ public final class OutboxSchemaVerifier {
                     "outbox 表 " + table + " 不可访问，可靠消息无法写入或派发",
                     List.of("数据库返回：" + rootMessage(ex),
                             "引入 chaos-mq-starter 且存在 JdbcTemplate 时会启用 JDBC outbox 与派发器"),
-                    List.of("执行建表脚本 " + SCHEMA_LOCATION + script + "（位于 chaos-mq-jdbc jar 中）或把它加入 Flyway/Liquibase 迁移",
+                    List.of("执行建表脚本 " + SCHEMA_LOCATION + script + "（位于 chaos-mq jar 中）或把它加入 Flyway/Liquibase 迁移",
                             "表名不是默认值时同步配置 chaos.mq.outbox.table-name",
                             "暂不使用 outbox：设置 chaos.mq.outbox.enabled=false")));
         }

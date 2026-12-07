@@ -12,6 +12,8 @@ import java.util.Collections;
  * 手机号、身份证号等个人信息禁止放入 baggage。</p>
  *
  * @param entries baggage 键值对
+ * @author Michael
+ * @since 1.0.0
  */
 public record TraceBaggage(Map<String, String> entries) {
 

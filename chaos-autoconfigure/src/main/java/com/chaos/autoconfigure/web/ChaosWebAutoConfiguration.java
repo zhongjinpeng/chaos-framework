@@ -3,18 +3,31 @@ package com.chaos.autoconfigure.web;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
 import com.chaos.core.constant.ChaosHeaders;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.core.dict.DictionaryProvider;
+import com.chaos.core.dict.EnumDictionaryProvider;
 import com.chaos.core.idempotent.IdempotentRecordStore;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.core.idempotent.support.InMemoryIdempotentRecordStore;
 import com.chaos.core.idempotent.support.InMemoryIdempotentRepository;
+import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.core.push.InMemoryPushTicketStore;
+import com.chaos.core.push.LocalPushRelay;
+import com.chaos.core.push.PushRelay;
+import com.chaos.core.push.PushTicketStore;
 import com.chaos.core.ratelimit.RateLimiter;
 import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
+import com.chaos.security.config.ChaosSecurityProperties;
 import com.chaos.web.advice.ResultResponseBodyAdvice;
 import com.chaos.web.config.ChaosWebMvcConfigurer;
 import com.chaos.web.config.ChaosWebProperties;
 import com.chaos.web.config.JacksonCustomizer;
 import com.chaos.web.config.SafeLongSerializer;
+import com.chaos.web.dict.ContextAwareCompositeDictionaryProvider;
+import com.chaos.web.dict.DictJacksonModule;
+import com.chaos.web.dict.DictionaryController;
 import com.chaos.web.exception.ErrorCodeHttpStatusMapper;
 import com.chaos.web.exception.GlobalExceptionHandler;
 import com.chaos.web.filter.AccessLogFilter;
@@ -26,12 +39,25 @@ import com.chaos.web.idempotent.DefaultIdempotentKeyGenerator;
 import com.chaos.web.idempotent.Idempotent;
 import com.chaos.web.idempotent.IdempotentInterceptor;
 import com.chaos.web.idempotent.IdempotentKeyGenerator;
+import com.chaos.web.idempotent.IdempotentPayloadCachingFilter;
 import com.chaos.web.idempotent.IdempotentResponseReplayFilter;
+import com.chaos.web.openapi.ResultOperationCustomizer;
+import com.chaos.web.push.PushController;
+import com.chaos.web.push.PushReplayHandler;
+import com.chaos.web.push.PushService;
+import com.chaos.web.push.PushTicketAuthenticationFilter;
+import com.chaos.web.push.SseConnectionRegistry;
 import com.chaos.web.ratelimit.DefaultRateLimitKeyResolver;
 import com.chaos.web.ratelimit.RateLimitInterceptor;
 import com.chaos.web.ratelimit.RateLimitKeyResolver;
 import com.chaos.web.support.ClientIpResolver;
 import com.chaos.web.xss.XssFilter;
+import com.fasterxml.jackson.core.StreamReadConstraints;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.binder.MeterBinder;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
@@ -42,14 +68,15 @@ import io.swagger.v3.oas.models.security.OAuthFlows;
 import io.swagger.v3.oas.models.security.Scopes;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
-import io.micrometer.tracing.Span;
-import io.micrometer.tracing.Tracer;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
-import com.chaos.web.openapi.ResultOperationCustomizer;
-import com.fasterxml.jackson.core.StreamReadConstraints;
+import java.util.Set;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.customizers.OperationCustomizer;
 import org.springdoc.core.models.GroupedOpenApi;
@@ -60,12 +87,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.MessageSource;
@@ -73,6 +100,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
+import org.springframework.util.ClassUtils;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.DispatcherServlet;
 
@@ -80,6 +108,9 @@ import org.springframework.web.servlet.DispatcherServlet;
  * Web starter 自动装配。
  *
  * <p>仅在 Servlet Web 应用中生效；WebFlux 网关等响应式应用不应注册 Servlet 过滤器和 MVC 拦截器。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration(afterName = {
         "org.springframework.boot.actuate.autoconfigure.tracing.MicrometerTracingAutoConfiguration",
@@ -89,7 +120,6 @@ import org.springframework.web.servlet.DispatcherServlet;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnClass(value = DispatcherServlet.class, name = "com.chaos.web.config.ChaosWebProperties")
 @EnableConfigurationProperties(ChaosWebProperties.class)
-
 public class ChaosWebAutoConfiguration {
 
     /**
@@ -99,10 +129,13 @@ public class ChaosWebAutoConfiguration {
     private static final int TRACE_FILTER_ORDER_WITH_TRACING = Ordered.HIGHEST_PRECEDENCE + 2;
 
     /**
+     * SSE 一次性连接票据身份兑换过滤器顺序：排在 Spring Security 过滤器链（{@code -100}）之后、
+     * 租户状态过滤器（{@code -90}）之前。
+     */
+    private static final int PUSH_TICKET_FILTER_ORDER = -95;
+
+    /**
      * 幂等响应采集过滤器顺序。
-     *
-     * <p>必须排在 Spring Security 过滤器链（{@code SecurityProperties.DEFAULT_FILTER_ORDER = -100}）之后，
-     * 否则未认证请求的 401 响应也会被包装；同时要排在 DispatcherServlet 之前才能包住整个 MVC 处理过程。</p>
      */
     private static final int IDEMPOTENT_REPLAY_FILTER_ORDER = Ordered.LOWEST_PRECEDENCE - 100;
 
@@ -146,6 +179,171 @@ public class ChaosWebAutoConfiguration {
     @ConditionalOnMissingBean
     public JacksonCustomizer jacksonCustomizer() {
         return new JacksonCustomizer();
+    }
+
+    /**
+     * 注册枚举字典，来源为配置 {@code chaos.web.dict.enums}。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public EnumDictionaryProvider enumDictionaryProvider(ChaosWebProperties properties) {
+        Map<String, Class<?>> enums = new LinkedHashMap<>();
+        properties.getDict().getEnums().forEach((type, className) -> {
+            try {
+                enums.put(type, ClassUtils.forName(className, ChaosWebAutoConfiguration.class.getClassLoader()));
+            } catch (ClassNotFoundException | LinkageError ex) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "字典 " + type + " 的枚举类不存在：" + className,
+                        "chaos.web.dict.enums 中的类名写错，或枚举已改名、移动",
+                        "改为实现 DictEnum 的枚举类全名"), ex);
+            }
+        });
+        try {
+            return new EnumDictionaryProvider(enums);
+        } catch (IllegalArgumentException ex) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of("枚举字典配置无效：" + ex.getMessage(),
+                    "chaos.web.dict.enums 登记的类必须是实现 DictEnum 的枚举，且编码不能重复",
+                    "让枚举实现 com.chaos.core.dict.DictEnum，检查重复的 code()"), ex);
+        }
+    }
+
+    /**
+     * 注册字典翻译 Jackson 模块：标注 {@code @Dict} 的字段在响应 JSON 中追加 {@code <字段名>Label}。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public DictJacksonModule dictJacksonModule(ObjectProvider<DictionaryProvider> dictionaryProviders) {
+        return new DictJacksonModule(
+                new ContextAwareCompositeDictionaryProvider(dictionaryProviders.orderedStream().toList()));
+    }
+
+    /**
+     * 字典查询接口，{@code chaos.web.dict.endpoint-enabled=true} 时开放。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "chaos.web.dict", name = "endpoint-enabled", havingValue = "true")
+    public DictionaryController dictionaryController(ObjectProvider<DictionaryProvider> dictionaryProviders) {
+        return new DictionaryController(
+                new ContextAwareCompositeDictionaryProvider(dictionaryProviders.orderedStream().toList()));
+    }
+
+    /**
+     * 服务端推送（SSE），{@code chaos.web.push.enabled=true} 时生效。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(prefix = "chaos.web.push", name = "enabled", havingValue = "true")
+    static class PushConfiguration {
+
+        private static final String SSE_CONNECT_PERMIT_PATH = "/api/push/connect";
+
+        /**
+         * 单实例推送转发；引入 chaos-redis-starter 后由 Redis Pub/Sub 实现替代。
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        @UnsafeForProduction(value = LocalPushRelay.class,
+                message = "chaos-web: 生产环境不能使用 LocalPushRelay，多实例时连接在其他实例上的用户收不到推送，请引入 chaos-redis-starter")
+        PushRelay localPushRelay() {
+            return new LocalPushRelay();
+        }
+
+        /**
+         * 默认内存一次性连接票据存储；多实例生产环境应提供集中式 {@link PushTicketStore} 实现。
+         */
+        @Bean
+        @ConditionalOnMissingBean(PushTicketStore.class)
+        @UnsafeForProduction(value = InMemoryPushTicketStore.class,
+                message = "chaos-web: 生产环境不能使用 InMemoryPushTicketStore，多实例时一次性 SSE 连接票据无法跨实例兑换，请提供分布式 PushTicketStore 实现")
+        PushTicketStore inMemoryPushTicketStore() {
+            return new InMemoryPushTicketStore();
+        }
+
+        @Bean(destroyMethod = "close")
+        @ConditionalOnMissingBean
+        SseConnectionRegistry sseConnectionRegistry(PushRelay pushRelay, ChaosWebProperties properties) {
+            ChaosWebProperties.Push push = properties.getPush();
+            return new SseConnectionRegistry(
+                    pushRelay,
+                    push.getConnectionTimeout(),
+                    push.getHeartbeatInterval(),
+                    push.getMaxConnectionsPerUser(),
+                    push.getMaxTotalConnections());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        PushService pushService(PushRelay pushRelay, ObjectProvider<ObjectMapper> objectMapper) {
+            return new PushService(pushRelay, objectMapper.getIfAvailable(ObjectMapper::new));
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        PushController pushController(
+                SseConnectionRegistry sseConnectionRegistry,
+                PushTicketStore pushTicketStore,
+                ChaosWebProperties properties,
+                ObjectProvider<PushReplayHandler> replayHandlerProvider) {
+            return new PushController(
+                    sseConnectionRegistry,
+                    pushTicketStore,
+                    properties.getPush().getTicketTtl(),
+                    replayHandlerProvider.getIfAvailable());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(name = "pushTicketAuthenticationFilter")
+        FilterRegistrationBean<PushTicketAuthenticationFilter> pushTicketAuthenticationFilter(
+                PushTicketStore pushTicketStore) {
+            FilterRegistrationBean<PushTicketAuthenticationFilter> registration = new FilterRegistrationBean<>();
+            registration.setFilter(new PushTicketAuthenticationFilter(pushTicketStore));
+            registration.setOrder(PUSH_TICKET_FILTER_ORDER);
+            return registration;
+        }
+
+        /**
+         * 存在 {@code chaos-security} 时自动将 {@code /api/push/connect} 加入安全匿名放行路径，
+         * 使原生 {@code EventSource} 携带一次性短期 {@code ticket} 的握手请求不被提前拦截为 401，
+         * 由 {@link PushTicketAuthenticationFilter} 与 {@link PushController} 完成单次票据校验或未授权 401 拒绝；
+         * 而 {@code POST /api/push/tickets} 仍保持强制 Bearer 鉴权。
+         */
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnClass(name = "com.chaos.security.config.ChaosSecurityProperties")
+        static class PushSecurityConfiguration {
+
+            @Bean
+            @ConditionalOnMissingBean(name = "chaosPushSecurityPermitPostProcessor")
+            static BeanPostProcessor chaosPushSecurityPermitPostProcessor() {
+                return new BeanPostProcessor() {
+                    @Override
+                    public Object postProcessAfterInitialization(Object bean, String beanName) {
+                        if (bean instanceof ChaosSecurityProperties securityProperties) {
+                            Set<String> merged = new LinkedHashSet<>(Arrays.asList(securityProperties.getPermitAll()));
+                            merged.add(SSE_CONNECT_PERMIT_PATH);
+                            securityProperties.setPermitAll(merged.toArray(String[]::new));
+                        }
+                        return bean;
+                    }
+                };
+            }
+        }
+
+        /**
+         * 存在 Micrometer 时把当前实例的 SSE 连接数注册为 gauge（{@code chaos.push.connections}）。
+         */
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnClass(name = "io.micrometer.core.instrument.binder.MeterBinder")
+        static class PushMetricsConfiguration {
+
+            @Bean
+            @ConditionalOnMissingBean(name = "chaosPushConnectionsMeterBinder")
+            MeterBinder chaosPushConnectionsMeterBinder(SseConnectionRegistry sseConnectionRegistry) {
+                return registry -> Gauge.builder(ChaosMeterNames.PUSH_CONNECTIONS, sseConnectionRegistry,
+                                SseConnectionRegistry::connectionCount)
+                        .description("SSE connections held by this instance")
+                        .register(registry);
+            }
+        }
     }
 
     /**
@@ -211,18 +409,37 @@ public class ChaosWebAutoConfiguration {
     }
 
     /**
-     * 注册默认幂等 key 生成器。
+     * 兼容 1.0.0 无参签名（供编程式构造与二进制兼容门禁复用）。
      */
-    @Bean
-    @ConditionalOnMissingBean
     public IdempotentKeyGenerator idempotentKeyGenerator() {
         return new DefaultIdempotentKeyGenerator();
     }
 
     /**
+     * 注册默认幂等 key 生成器。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public IdempotentKeyGenerator idempotentKeyGenerator(ChaosWebProperties properties) {
+        return new DefaultIdempotentKeyGenerator(properties.getIdempotent().isIncludePayloadDigest());
+    }
+
+    /**
+     * 开启载荷摘要幂等保护时注册有界请求体预读过滤器。
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "idempotentPayloadCachingFilter")
+    @ConditionalOnProperty(prefix = "chaos.web.idempotent", name = "include-payload-digest", havingValue = "true")
+    public FilterRegistrationBean<IdempotentPayloadCachingFilter> idempotentPayloadCachingFilter(
+            ChaosWebProperties properties) {
+        FilterRegistrationBean<IdempotentPayloadCachingFilter> registration = new FilterRegistrationBean<>();
+        registration.setFilter(new IdempotentPayloadCachingFilter(properties));
+        registration.setOrder(IDEMPOTENT_REPLAY_FILTER_ORDER - 1);
+        return registration;
+    }
+
+    /**
      * 注册内存响应快照存储。
-     *
-     * <p>只在开启响应回放时注册：关闭时注册一个永远不会被读写的 Bean，只会让生产安全检查多报一个无关告警。</p>
      */
     @Bean
     @ConditionalOnMissingBean
@@ -256,10 +473,7 @@ public class ChaosWebAutoConfiguration {
     }
 
     /**
-     * 注册幂等响应快照采集过滤器。
-     *
-     * <p>排在安全过滤器链之后（order 大于 {@code SecurityProperties.DEFAULT_FILTER_ORDER}），
-     * 未通过认证的请求根本到不了这里，不会产生快照。</p>
+     * 注册幂等响应快照采集过滤器（支持同步与 {@code ASYNC} 派发）。
      */
     @Bean
     @ConditionalOnBean(IdempotentRecordStore.class)
@@ -272,14 +486,14 @@ public class ChaosWebAutoConfiguration {
         registration.setFilter(
                 new IdempotentResponseReplayFilter(recordStore, properties, metricsProvider.getIfAvailable()));
         registration.setOrder(IDEMPOTENT_REPLAY_FILTER_ORDER);
+        registration.setDispatcherTypes(
+                jakarta.servlet.DispatcherType.REQUEST,
+                jakarta.servlet.DispatcherType.ASYNC);
         return registration;
     }
 
     /**
      * 注册错误文案解析器。
-     *
-     * <p>{@code MessageSource} 用 {@code ObjectProvider} 惰性获取：它是 Spring 容器的基础设施 Bean，
-     * 在自动装配阶段直接注入会把它的初始化时机提前到容器准备好之前。</p>
      */
     @Bean
     @ConditionalOnMissingBean
@@ -308,9 +522,6 @@ public class ChaosWebAutoConfiguration {
 
     /**
      * 注册 trace 过滤器。
-     *
-     * <p>没有外部追踪系统时排在最外层，保证整个过滤器链都能拿到 trace 上下文，并在 finally 中兜底清理 ThreadLocal；
-     * 存在 Micrometer Tracing 时排在 Observation 过滤器之后，以复用其 span。</p>
      */
     @Bean
     @ConditionalOnProperty(prefix = "chaos.web", name = "trace-enabled", havingValue = "true", matchIfMissing = true)
@@ -325,6 +536,7 @@ public class ChaosWebAutoConfiguration {
                 appName,
                 clientIpResolver,
                 properties.getForwarding().isTrustIdentityHeaders(),
+                properties.getForwarding().isTrustGrayHeader(),
                 spanProvider
         ));
         registration.setOrder(spanProvider == null ? Ordered.HIGHEST_PRECEDENCE : TRACE_FILTER_ORDER_WITH_TRACING);
@@ -347,8 +559,6 @@ public class ChaosWebAutoConfiguration {
 
     /**
      * 注册 XSS 防护过滤器。
-     *
-     * <p>默认关闭，需要显式配置 {@code chaos.web.xss-enabled=true}。</p>
      */
     @Bean
     @ConditionalOnProperty(prefix = "chaos.web", name = "xss-enabled", havingValue = "true")

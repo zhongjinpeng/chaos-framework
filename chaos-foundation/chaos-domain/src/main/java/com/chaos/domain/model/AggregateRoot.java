@@ -3,37 +3,54 @@ package com.chaos.domain.model;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * DDD 聚合根基类。
  *
- * <p>聚合根负责维护自身产生的领域事件，应用服务在事务提交后可以读取并发布这些事件。</p>
+ * <p>聚合根作为事务一致性与业务不变量的边界，负责维护自身产生的 {@link DomainEvent} 与可选乐观锁版本号。
+ * 应用服务在持久化聚合后可通过 {@link #pullDomainEvents()} 原子拉取并清空待发布领域事件。</p>
  *
- * @param <ID> 聚合根标识类型
+ * @param <ID> 聚合根唯一标识类型
+ * @author Michael
+ * @since 1.0.0
  */
-public abstract class AggregateRoot<ID> {
+public abstract class AggregateRoot<ID> extends Entity<ID> {
 
     private final List<DomainEvent> domainEvents = new ArrayList<>();
 
-    /**
-     * 返回聚合根唯一标识。
-     */
-    public abstract ID id();
+    private Long version;
 
     /**
-     * 注册领域事件。
+     * 注册聚合内产生的领域事件。
      *
-     * @param event 聚合内产生的领域事件
+     * @param event 领域事件，不能为空
      */
     protected void registerEvent(DomainEvent event) {
-        domainEvents.add(event);
+        domainEvents.add(Objects.requireNonNull(event, "domain event must not be null"));
     }
 
     /**
-     * 返回当前聚合尚未发布的领域事件。
+     * 返回当前聚合尚未发布的领域事件只读视图。
+     *
+     * @return 不可变领域事件列表
      */
     public List<DomainEvent> domainEvents() {
         return Collections.unmodifiableList(domainEvents);
+    }
+
+    /**
+     * 原子拉取当前待发布的全部领域事件并清空内部缓冲区，防止重复发布。
+     *
+     * @return 本次拉取的不可变领域事件列表
+     */
+    public List<DomainEvent> pullDomainEvents() {
+        if (domainEvents.isEmpty()) {
+            return List.of();
+        }
+        List<DomainEvent> snapshot = List.copyOf(domainEvents);
+        domainEvents.clear();
+        return snapshot;
     }
 
     /**
@@ -41,5 +58,23 @@ public abstract class AggregateRoot<ID> {
      */
     public void clearDomainEvents() {
         domainEvents.clear();
+    }
+
+    /**
+     * 返回聚合根当前乐观锁版本号（新创建尚未持久化时可为 {@code null}）。
+     *
+     * @return 乐观锁版本号
+     */
+    public Long version() {
+        return version;
+    }
+
+    /**
+     * 由仓储实现回填或更新聚合根乐观锁版本号。
+     *
+     * @param version 版本号
+     */
+    public void assignVersion(Long version) {
+        this.version = version;
     }
 }

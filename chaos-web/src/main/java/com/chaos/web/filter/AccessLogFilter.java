@@ -25,6 +25,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * 访问日志过滤器。
  *
  * <p>记录请求方法、URI、响应状态和耗时，并将耗时写入 MDC 供 JSON 日志输出。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AccessLogFilter extends OncePerRequestFilter {
 
@@ -122,6 +125,7 @@ public class AccessLogFilter extends OncePerRequestFilter {
     private static void putIdentityMdc(HttpServletRequest request) {
         putIfNotBlank(MdcKeys.USER_ID, request.getAttribute(RequestContextAttributes.USER_ID));
         putIfNotBlank(MdcKeys.TENANT_ID, request.getAttribute(RequestContextAttributes.TENANT_ID));
+        putIfNotBlank(MdcKeys.GRAY_TAG, request.getAttribute(RequestContextAttributes.GRAY_TAG));
     }
 
     private static void putIfNotBlank(String key, Object value) {

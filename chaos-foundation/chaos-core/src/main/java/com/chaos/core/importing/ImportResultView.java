@@ -6,6 +6,9 @@ import com.chaos.core.file.AttachmentFile;
  * 导入结果的最小只读视图，供 Web 层统一生成“错误文件或成功行数”响应。
  *
  * <p>应用层可以使用框架的 {@link ImportOutcome}，也可以定义模块专用结果类型实现本接口。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ImportResultView {
 

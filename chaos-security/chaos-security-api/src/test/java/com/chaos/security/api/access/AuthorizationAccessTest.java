@@ -221,4 +221,26 @@ class AuthorizationAccessTest {
         assertThat(missingTenant.matches(request)).isFalse();
         assertThat(missingOwner.matches(request)).isTrue();
     }
+
+    /**
+     * 回归：DENY 策略的否定条件在资源属性漏传时曾经不命中，导致"跨租户拒绝"策略静默失效。
+     */
+    @Test
+    void denyPolicyWithNegatedConditionShouldFailClosedWhenAttributeMissing() {
+        AbacAuthorizationPolicy crossTenant = AbacAuthorizationPolicy.deny(
+                "deny-cross-tenant",
+                Set.of(AuthorizationAction.of("order:read")),
+                List.of(AttributeCondition.notEq(
+                        AttributeReference.resource("tenantId"),
+                        AttributeReference.subject("tenantId"))));
+        AccessSubject subject = AccessSubject.from(new LoginUser("1001", "alice", "tenant-a", Set.of(), Set.of()));
+
+        AuthorizationDecision missing = crossTenant.decide(AuthorizationRequest.of(
+                subject, "order:read", AuthorizationResource.of("order", "o-1", Map.of())));
+        AuthorizationDecision sameTenant = crossTenant.decide(AuthorizationRequest.of(
+                subject, "order:read", AuthorizationResource.of("order", "o-1", Map.of("tenantId", "tenant-a"))));
+
+        assertThat(missing.denied()).isTrue();
+        assertThat(sameTenant.denied()).isFalse();
+    }
 }

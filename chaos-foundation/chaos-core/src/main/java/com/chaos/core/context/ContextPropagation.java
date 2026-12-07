@@ -8,6 +8,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * <p>各模块通过 {@link #register(ContextAccessor)} 注册自己的上下文访问器，
  * 框架在跨线程传播时统一调用所有已注册访问器的 capture/restore。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ContextPropagation {
 

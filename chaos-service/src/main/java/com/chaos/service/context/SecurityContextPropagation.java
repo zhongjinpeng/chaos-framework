@@ -9,6 +9,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
  *
  * <p>仅在 classpath 存在 {@code spring-security-core} 时由 {@link TraceContextTaskDecorator} 调用，
  * 避免无安全依赖的服务加载失败。在执行线程恢复提交线程的安全上下文，并在结束后还原原线程上下文。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class SecurityContextPropagation {
 

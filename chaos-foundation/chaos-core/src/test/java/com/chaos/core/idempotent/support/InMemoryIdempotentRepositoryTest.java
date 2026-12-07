@@ -73,4 +73,22 @@ class InMemoryIdempotentRepositoryTest {
         assertTrue(repo.saveIfAbsent("order-1", Duration.ofSeconds(10)));
         assertTrue(repo.saveIfAbsent("order-2", Duration.ofSeconds(10)));
     }
+
+    /**
+     * 回归：占位过期后被请求 B 重新获取，请求 A 失败释放时不能删除 B 的占位。
+     */
+    @Test
+    void releaseShouldNotDeleteAnotherOwnersPlaceholder() throws InterruptedException {
+        InMemoryIdempotentRepository repository = new InMemoryIdempotentRepository();
+        String ownerA = repository.acquire("order-1", java.time.Duration.ofMillis(20)).orElseThrow();
+        Thread.sleep(40);
+        String ownerB = repository.acquire("order-1", java.time.Duration.ofMinutes(1)).orElseThrow();
+
+        repository.release("order-1", ownerA);
+
+        org.junit.jupiter.api.Assertions.assertTrue(repository.acquire("order-1", java.time.Duration.ofMinutes(1)).isEmpty(),
+                "B 的占位必须仍然有效");
+        repository.release("order-1", ownerB);
+        org.junit.jupiter.api.Assertions.assertTrue(repository.acquire("order-1", java.time.Duration.ofMinutes(1)).isPresent());
+    }
 }

@@ -1,0 +1,42 @@
+package com.chaos.authorization.sms;
+
+import java.time.Duration;
+
+/**
+ * 短信验证码存储端口（仅保存单向哈希摘要与发送冷却状态）。
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
+public interface SmsCodeStore {
+
+    /**
+     * 尝试获取同一租户 + 手机号的短信发送冷却锁。
+     *
+     * @param tenant 租户标识，可为空字符串
+     * @param mobile 手机号
+     * @param cooldown 冷却时长；为 {@code null} 或非正数时直接允许发送
+     * @return 未处于冷却期并成功占位时返回 {@code true}
+     */
+    boolean tryAcquireSendCooldown(String tenant, String mobile, Duration cooldown);
+
+    /**
+     * 保存验证码单向摘要。
+     *
+     * @param tenant 租户标识，可为空字符串
+     * @param mobile 手机号
+     * @param codeDigest 验证码 SHA-256 摘要
+     * @param ttl 有效期
+     */
+    void save(String tenant, String mobile, String codeDigest, Duration ttl);
+
+    /**
+     * 校验并一次性消费验证码摘要（匹配成功后立即移除，防止重放）。
+     *
+     * @param tenant 租户标识，可为空字符串
+     * @param mobile 手机号
+     * @param codeDigest 待校验验证码的 SHA-256 摘要
+     * @return 命中且未过期时返回 {@code true}
+     */
+    boolean consume(String tenant, String mobile, String codeDigest);
+}

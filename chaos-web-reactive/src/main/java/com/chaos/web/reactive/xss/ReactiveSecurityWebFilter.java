@@ -14,6 +14,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * WebFlux 响应式 XSS 防护与基础安全响应头过滤器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ReactiveSecurityWebFilter implements WebFilter, Ordered {
 

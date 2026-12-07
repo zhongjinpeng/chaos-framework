@@ -1,18 +1,28 @@
 package com.chaos.security.config;
 
+import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.security.api.access.AccessPolicyProperties;
 import com.chaos.security.api.access.PolicyCombiningAlgorithm;
 import com.chaos.security.api.access.PolicyDefinition;
+import com.chaos.security.api.signature.ApiSignatureProperties;
+import com.chaos.security.service.ServiceDelegationFilter;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.NestedConfigurationProperty;
 import org.springframework.validation.annotation.Validated;
 
 /**
  * 安全模块配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.security")
@@ -57,9 +67,30 @@ public class ChaosSecurityProperties {
     private Access access = new Access();
 
     /**
+     * 服务间委托身份校验配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.security.service-delegation must not be null")
+    private ServiceDelegation serviceDelegation = new ServiceDelegation();
+
+    /**
      * 是否启用 HTTP Basic。
      */
     private boolean httpBasicEnabled = false;
+
+    /**
+     * 开放 API 签名校验：命中路径的请求以 AppKey + HMAC 签名代替 Bearer token 认证。
+     */
+    @NestedConfigurationProperty
+    private ApiSignatureProperties apiSignature = new ApiSignatureProperties();
+
+    public ApiSignatureProperties getApiSignature() {
+        return apiSignature;
+    }
+
+    public void setApiSignature(ApiSignatureProperties apiSignature) {
+        this.apiSignature = apiSignature == null ? new ApiSignatureProperties() : apiSignature;
+    }
 
     public boolean isEnabled() {
         return enabled;
@@ -115,12 +146,189 @@ public class ChaosSecurityProperties {
         this.access = access == null ? new Access() : access;
     }
 
+    public ServiceDelegation getServiceDelegation() {
+        return serviceDelegation;
+    }
+
+    public void setServiceDelegation(ServiceDelegation serviceDelegation) {
+        this.serviceDelegation = serviceDelegation == null ? new ServiceDelegation() : serviceDelegation;
+    }
+
     public boolean isHttpBasicEnabled() {
         return httpBasicEnabled;
     }
 
     public void setHttpBasicEnabled(boolean httpBasicEnabled) {
         this.httpBasicEnabled = httpBasicEnabled;
+    }
+
+    /**
+     * 服务间委托身份配置。
+     */
+    public static class ServiceDelegation {
+
+        /**
+         * 是否启用自动装配的 {@link ServiceDelegationFilter}。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 需要执行服务委托身份校验的路径模式（Spring PathPattern），默认仅作用于 {@code /internal/**}。
+         */
+        private List<String> paths = List.of("/internal/**");
+
+        /**
+         * 服务凭证令牌必须包含的 OAuth2 scope。
+         */
+        @NotBlank(message = "chaos.security.service-delegation.required-scope must not be blank")
+        private String requiredScope = "internal.delegate";
+
+        /**
+         * 受信服务调用方传递目标租户的请求头名称。
+         */
+        @NotBlank(message = "chaos.security.service-delegation.tenant-header must not be blank")
+        private String tenantHeader = ChaosHeaders.TENANT_ID;
+
+        /**
+         * 受信服务调用方传递操作人的请求头名称。
+         */
+        @NotBlank(message = "chaos.security.service-delegation.operator-header must not be blank")
+        private String operatorHeader = ChaosHeaders.USER_ID;
+
+        /**
+         * 是否要求必须携带非空的操作人请求头；设为 {@code false} 允许纯租户级后台服务委托调用。
+         */
+        private boolean requireOperator = true;
+
+        /**
+         * 委托请求允许的最大请求体字节数，非正数表示不限制。
+         */
+        private long maxBodyBytes = 1024 * 1024L;
+
+        /**
+         * 允许发起服务委托的 OAuth2 {@code clientId} 到调用方规则映射。
+         */
+        @Valid
+        @NotNull(message = "chaos.security.service-delegation.callers must not be null")
+        private Map<String, CallerRule> callers = new LinkedHashMap<>();
+
+        /**
+         * 转换为 {@link ServiceDelegationFilter.Caller} 映射表。
+         */
+        public Map<String, ServiceDelegationFilter.Caller> toCallerMap() {
+            Map<String, ServiceDelegationFilter.Caller> result = new LinkedHashMap<>();
+            callers.forEach((clientId, rule) -> {
+                if (clientId != null && !clientId.isBlank() && rule != null) {
+                    String effectiveName = rule.getName() == null || rule.getName().isBlank()
+                            ? clientId.trim()
+                            : rule.getName().trim();
+                    result.put(clientId.trim(), new ServiceDelegationFilter.Caller(effectiveName, rule.getPathPrefixes()));
+                }
+            });
+            return result;
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public List<String> getPaths() {
+            return List.copyOf(paths);
+        }
+
+        public void setPaths(List<String> paths) {
+            this.paths = paths == null ? List.of() : List.copyOf(paths);
+        }
+
+        public String getRequiredScope() {
+            return requiredScope;
+        }
+
+        public void setRequiredScope(String requiredScope) {
+            this.requiredScope = requiredScope == null || requiredScope.isBlank()
+                    ? "internal.delegate"
+                    : requiredScope.trim();
+        }
+
+        public String getTenantHeader() {
+            return tenantHeader;
+        }
+
+        public void setTenantHeader(String tenantHeader) {
+            this.tenantHeader = tenantHeader == null || tenantHeader.isBlank()
+                    ? ChaosHeaders.TENANT_ID
+                    : tenantHeader.trim();
+        }
+
+        public String getOperatorHeader() {
+            return operatorHeader;
+        }
+
+        public void setOperatorHeader(String operatorHeader) {
+            this.operatorHeader = operatorHeader == null || operatorHeader.isBlank()
+                    ? ChaosHeaders.USER_ID
+                    : operatorHeader.trim();
+        }
+
+        public boolean isRequireOperator() {
+            return requireOperator;
+        }
+
+        public void setRequireOperator(boolean requireOperator) {
+            this.requireOperator = requireOperator;
+        }
+
+        public long getMaxBodyBytes() {
+            return maxBodyBytes;
+        }
+
+        public void setMaxBodyBytes(long maxBodyBytes) {
+            this.maxBodyBytes = maxBodyBytes;
+        }
+
+        public Map<String, CallerRule> getCallers() {
+            return callers;
+        }
+
+        public void setCallers(Map<String, CallerRule> callers) {
+            this.callers = callers == null ? new LinkedHashMap<>() : new LinkedHashMap<>(callers);
+        }
+    }
+
+    /**
+     * 单个服务委托调用方规则。
+     */
+    public static class CallerRule {
+
+        /**
+         * 记录到 {@code ServiceCaller.required()} 的逻辑服务名；留空时默认使用客户端 {@code clientId}。
+         */
+        private String name;
+
+        /**
+         * 允许该服务访问的路径前缀列表；为空时不额外限制路径前缀。
+         */
+        private List<String> pathPrefixes = new ArrayList<>();
+
+        public String getName() {
+            return name;
+        }
+
+        public void setName(String name) {
+            this.name = name;
+        }
+
+        public List<String> getPathPrefixes() {
+            return List.copyOf(pathPrefixes);
+        }
+
+        public void setPathPrefixes(List<String> pathPrefixes) {
+            this.pathPrefixes = pathPrefixes == null ? new ArrayList<>() : new ArrayList<>(pathPrefixes);
+        }
     }
 
     /**
@@ -296,7 +504,7 @@ public class ChaosSecurityProperties {
         }
 
         public void setType(TokenType type) {
-            this.type = type;
+            this.type = type == null ? TokenType.JWT : type;
         }
     }
 

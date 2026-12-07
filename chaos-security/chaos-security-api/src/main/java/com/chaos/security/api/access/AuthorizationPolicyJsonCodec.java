@@ -23,6 +23,9 @@ import java.util.Set;
  * 使用方在 Redis 里手写策略时不必纠结大小写与分隔符。</p>
  *
  * <p>需要 classpath 上存在 jackson-databind（Spring Boot 应用默认都有）。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AuthorizationPolicyJsonCodec {
 

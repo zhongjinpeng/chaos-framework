@@ -13,6 +13,9 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  *     <li>{@code domain}：聚合、领域事件、仓储接口，不依赖 Spring；</li>
  *     <li>{@code infrastructure}：仓储实现、外部系统适配。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @SpringBootApplication
 public class Application {

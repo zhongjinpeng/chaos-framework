@@ -5,6 +5,7 @@ import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.AuditOutcome;
 import com.chaos.audit.AuditSupport;
 import com.chaos.authorization.kickout.AuthorizationKickoutService;
+import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.session.AuthorizationLoginContext;
 import com.chaos.authorization.session.AuthorizationSessionAttributes;
 import com.chaos.authorization.session.AuthorizationSessionParameterNames;
@@ -46,6 +47,9 @@ import org.springframework.util.StringUtils;
  *
  * <p>该提供者负责调用业务登录处理器、执行互踢策略、生成 access token/refresh token，
  * 并保存 {@link OAuth2Authorization}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosGrantAuthenticationProvider implements AuthenticationProvider {
 
@@ -56,6 +60,8 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
     private final OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator;
 
     private final AuthorizationKickoutService kickoutService;
+
+    private final AuthorizationSessionRegistry sessionRegistry;
 
     private final AuditEventPublisher auditEventPublisher;
 
@@ -68,11 +74,28 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
             OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator,
             AuthorizationKickoutService kickoutService,
             AuditEventPublisher auditEventPublisher) {
+        this(handlers, authorizationService, tokenGenerator, kickoutService, null, auditEventPublisher);
+    }
+
+    /**
+     * 创建包含独立活跃会话注册表的自定义 grant_type 认证提供者。
+     *
+     * <p>无论 {@code kickout.enabled} 是否开启，只要存在非 Noop 会话注册表即维护活跃会话索引，
+     * 支撑按用户或按租户强制下线；互踢动作仍仅由 {@link AuthorizationKickoutService} 按开关控制。</p>
+     */
+    public ChaosGrantAuthenticationProvider(
+            List<ChaosGrantAuthenticationHandler> handlers,
+            OAuth2AuthorizationService authorizationService,
+            OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator,
+            AuthorizationKickoutService kickoutService,
+            AuthorizationSessionRegistry sessionRegistry,
+            AuditEventPublisher auditEventPublisher) {
         this.handlers = new LinkedHashMap<>();
         handlers.forEach(handler -> this.handlers.put(handler.grantType().getValue(), handler));
         this.authorizationService = authorizationService;
         this.tokenGenerator = tokenGenerator;
         this.kickoutService = kickoutService;
+        this.sessionRegistry = sessionRegistry;
         this.auditEventPublisher = auditEventPublisher;
     }
 
@@ -113,6 +136,7 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
                 .authorizationGrantType(grantAuthentication.getGrantType())
                 .authorizedScopes(authorizedScopes)
                 .attribute(Principal.class.getName(), userPrincipal)
+                .attribute(ChaosJwtClaims.TENANT_ID, loginUser.tenantId() == null ? "" : loginUser.tenantId())
                 .attribute(AuthorizationSessionAttributes.LOGIN_CONTEXT, loginContext);
 
         OAuth2AccessToken accessToken = generateAccessToken(
@@ -122,6 +146,9 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
 
         OAuth2Authorization authorization = authorizationBuilder.build();
         authorizationService.save(authorization);
+        if (sessionRegistry != null && !sessionRegistry.isNoop()) {
+            sessionRegistry.save(authorization);
+        }
         kickoutService.record(loginUser, registeredClient, authorization, loginContext);
         publishLoginSuccess(registeredClient, loginUser, loginContext);
         return new OAuth2AccessTokenAuthenticationToken(

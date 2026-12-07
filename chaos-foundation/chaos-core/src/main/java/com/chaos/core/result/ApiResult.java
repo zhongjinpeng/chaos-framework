@@ -12,6 +12,8 @@ import java.time.Instant;
  * <p>位于 {@code chaos-core}，不依赖 Spring Web 或 Servlet API，供业务响应、网关降级与非 Web 契约共享。</p>
  *
  * @param <T> 响应数据类型
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ApiResult<T> {
 

@@ -3,6 +3,7 @@ package com.chaos.http.client;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -10,7 +11,13 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.RestTemplate;
 
 /**
- * 使用 OAuth2 client_credentials 获取短期服务令牌；凭据只发往固定授权服务。
+ * 使用 OAuth2 {@code client_credentials} 获取并本地缓存短期服务令牌；凭据只发往固定授权服务。
+ *
+ * <p>读取未过期令牌走无锁 {@code volatile} 快照；刷新令牌使用 {@link ReentrantLock} 替代 {@code synchronized}，
+ * 避免 JDK 21 虚拟线程在等待授权服务 HTTP 响应期间钉住（Pin）底层平台载体线程。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ClientCredentialsTokenProvider implements ServiceTokenProvider {
 
@@ -26,9 +33,9 @@ public final class ClientCredentialsTokenProvider implements ServiceTokenProvide
 
     private final RestTemplate http;
 
-    private String token;
+    private final ReentrantLock refreshLock = new ReentrantLock();
 
-    private Instant expires = Instant.EPOCH;
+    private volatile CachedToken cached = CachedToken.EMPTY;
 
     /**
      * 创建只向固定授权服务发送凭据的令牌提供方。
@@ -52,32 +59,54 @@ public final class ClientCredentialsTokenProvider implements ServiceTokenProvide
     }
 
     @Override
-    public synchronized String token() {
-        if (token != null && Instant.now().isBefore(expires)) {
-            return token;
+    public String token() {
+        CachedToken snapshot = this.cached;
+        if (snapshot.isValidAt(Instant.now())) {
+            return snapshot.value();
         }
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBasicAuth(clientId, secret);
-        headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
-        var form = new LinkedMultiValueMap<String, String>();
-        form.add("grant_type", "client_credentials");
-        form.add("scope", scope);
-        Map<?, ?> response = http.postForObject(tokenUri, new HttpEntity<>(form, headers), Map.class);
-        if (response == null
-                || !(response.get("access_token") instanceof String value)
-                || value.isBlank()
-                || !(response.get("expires_in") instanceof Number duration)
-                || duration.longValue() <= 0) {
-            throw new IllegalStateException("授权服务未返回有效服务令牌");
+        refreshLock.lock();
+        try {
+            snapshot = this.cached;
+            if (snapshot.isValidAt(Instant.now())) {
+                return snapshot.value();
+            }
+            HttpHeaders headers = new HttpHeaders();
+            headers.setBasicAuth(clientId, secret);
+            headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+            var form = new LinkedMultiValueMap<String, String>();
+            form.add("grant_type", "client_credentials");
+            form.add("scope", scope);
+            Map<?, ?> response = http.postForObject(tokenUri, new HttpEntity<>(form, headers), Map.class);
+            if (response == null
+                    || !(response.get("access_token") instanceof String value)
+                    || value.isBlank()
+                    || !(response.get("expires_in") instanceof Number duration)
+                    || duration.longValue() <= 0) {
+                throw new IllegalStateException("授权服务未返回有效服务令牌");
+            }
+            Instant nextExpiry = Instant.now().plusSeconds(Math.max(1, duration.longValue() - REFRESH_AHEAD_SECONDS));
+            this.cached = new CachedToken(value, nextExpiry);
+            return value;
+        } finally {
+            refreshLock.unlock();
         }
-        token = value;
-        expires = Instant.now().plusSeconds(Math.max(1, duration.longValue() - REFRESH_AHEAD_SECONDS));
-        return token;
     }
 
     @Override
-    public synchronized void invalidate() {
-        token = null;
-        expires = Instant.EPOCH;
+    public void invalidate() {
+        refreshLock.lock();
+        try {
+            this.cached = CachedToken.EMPTY;
+        } finally {
+            refreshLock.unlock();
+        }
+    }
+
+    private record CachedToken(String value, Instant expiresAt) {
+        private static final CachedToken EMPTY = new CachedToken(null, Instant.EPOCH);
+
+        boolean isValidAt(Instant now) {
+            return value != null && now.isBefore(expiresAt);
+        }
     }
 }

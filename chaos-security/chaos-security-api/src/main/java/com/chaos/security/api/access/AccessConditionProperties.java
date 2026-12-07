@@ -6,6 +6,9 @@ import java.util.Set;
 
 /**
  * ABAC 属性条件配置。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AccessConditionProperties {
 

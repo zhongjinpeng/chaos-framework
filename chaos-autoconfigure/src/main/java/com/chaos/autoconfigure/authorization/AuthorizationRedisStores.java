@@ -6,16 +6,27 @@ import com.chaos.authorization.core.ChaosAuthorizationProperties;
 import com.chaos.authorization.kickout.AuthorizationKickoutService;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.password.LoginFailureLimiter;
+import com.chaos.authorization.sms.SmsCodeStore;
+import com.chaos.authorization.token.RefreshTokenTombstoneStore;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.redis.authorization.RedisAuthorizationKickoutService;
 import com.chaos.security.redis.authorization.RedisAuthorizationSessionRegistry;
 import com.chaos.security.redis.authorization.RedisCaptchaStore;
+import com.chaos.security.redis.authorization.RedisJwkSource;
 import com.chaos.security.redis.authorization.RedisLoginFailureLimiter;
 import com.chaos.security.redis.authorization.RedisOAuth2AuthorizationConsentService;
 import com.chaos.security.redis.authorization.RedisOAuth2AuthorizationService;
+import com.chaos.security.redis.authorization.RedisRefreshTokenTombstoneStore;
 import com.chaos.security.redis.authorization.RedisRegisteredClientRepository;
+import com.chaos.security.redis.authorization.RedisSmsCodeStore;
 import com.chaos.security.redis.token.RedisJwtRevocationService;
+import com.nimbusds.jose.jwk.JWK;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.source.JWKSource;
+import com.nimbusds.jose.proc.SecurityContext;
+import java.time.Duration;
 import java.util.List;
+import java.util.function.Supplier;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.core.ResolvableType;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -35,6 +46,9 @@ import org.springframework.util.ClassUtils;
  *
  * <p>注意：自动装配的 {@code @Bean} 方法签名（包括 {@code ObjectProvider<RedisTemplate<...>>} 这样的泛型参数）
  * 会被 Spring 反射解析，不能直接出现可选类型。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class AuthorizationRedisStores {
 
@@ -65,6 +79,37 @@ final class AuthorizationRedisStores {
 
     static CaptchaStore captchaStore(BeanFactory beanFactory, ChaosAuthorizationProperties properties) {
         return new RedisCaptchaStore(beanFactory.getBean(StringRedisTemplate.class), properties.getCaptcha().getRedisKeyPrefix());
+    }
+
+    static RefreshTokenTombstoneStore refreshTokenTombstoneStore(
+            BeanFactory beanFactory,
+            ChaosAuthorizationProperties properties) {
+        return new RedisRefreshTokenTombstoneStore(
+                beanFactory.getBean(StringRedisTemplate.class),
+                properties.getRefreshToken().getRedisKeyPrefix()
+        );
+    }
+
+    static SmsCodeStore smsCodeStore(BeanFactory beanFactory, ChaosAuthorizationProperties properties) {
+        return new RedisSmsCodeStore(
+                beanFactory.getBean(StringRedisTemplate.class),
+                properties.getSms().getRedisKeyPrefix()
+        );
+    }
+
+    static JWKSource<SecurityContext> jwkSource(
+            BeanFactory beanFactory,
+            ChaosAuthorizationProperties properties,
+            Supplier<JWKSet> initialJwkSetSupplier,
+            List<JWK> previousPublicKeys) {
+        StringRedisTemplate redisTemplate = beanFactory.getBeanProvider(StringRedisTemplate.class).getIfAvailable();
+        if (redisTemplate == null) {
+            throw new IllegalStateException("Redis JWK store mode requires a StringRedisTemplate bean");
+        }
+        boolean viaJwtPrefix = properties.getJwt().getStoreType() == ChaosAuthorizationProperties.JwkStoreType.REDIS;
+        String redisKey = viaJwtPrefix ? properties.getJwt().getRedisKey() : properties.getJwk().getRedisKey();
+        Duration cacheTtl = viaJwtPrefix ? properties.getJwt().getCacheTtl() : properties.getJwk().getCacheTtl();
+        return new RedisJwkSource(redisTemplate, redisKey, initialJwkSetSupplier, previousPublicKeys, cacheTtl);
     }
 
     static RegisteredClientRepository registeredClientRepository(
@@ -126,6 +171,10 @@ final class AuthorizationRedisStores {
         RedisTemplate<Object, Object> redisTemplate = objectRedisTemplate(beanFactory);
         if (redisTemplate == null) {
             throw new IllegalStateException(mode + " requires a RedisTemplate bean");
+        }
+        if (redisTemplate.getConnectionFactory() != null) {
+            return com.chaos.autoconfigure.redis.RedisSerializationSupport.createAuthorizationRedisTemplate(
+                    redisTemplate.getConnectionFactory());
         }
         return redisTemplate;
     }

@@ -2,6 +2,9 @@ package com.chaos.http.client;
 
 /**
  * 将下游服务的业务错误码翻译为调用方异常。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface ServiceErrorTranslator {

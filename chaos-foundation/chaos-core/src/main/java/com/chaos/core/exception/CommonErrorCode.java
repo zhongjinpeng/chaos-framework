@@ -7,6 +7,9 @@ import java.util.Locale;
  *
  * <p>业务系统可以定义自己的 {@link ErrorCode} 枚举，但不应修改这些基础错误码语义，
  * 以保证跨服务响应和监控统计口径一致。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum CommonErrorCode implements ErrorCode {
 

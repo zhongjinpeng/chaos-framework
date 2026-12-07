@@ -1,0 +1,37 @@
+# example-auth-server 生产环境配置（绑定 deploy/k8s/configmap.yaml 与 secret.yaml 环境变量）
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+chaos:
+  production-safety:
+    fail-fast: true
+  authorization:
+    issuer: ${AUTH_ISSUER_URI}
+    token:
+      type: ${AUTH_TOKEN_TYPE:redis}
+      redis-key-prefix: chaos:auth:token
+    jwt:
+      store-type: redis
+      redis-key: chaos:auth:jwk:set
+    client:
+      store-type: redis
+      registrations:
+        chaos-client:
+          client-id: ${OAUTH2_CLIENT_ID:chaos-client}
+          secret: ${OAUTH2_CLIENT_SECRET}
+          scopes:
+            - read
+            - write
+    kickout:
+      enabled: true
+      scope: device
+      session-registry-type: redis
+      redis-key-prefix: chaos:auth:kickout
+    login-lock:
+      enabled: true
+      max-failures: 5
+      lock-duration: 15m

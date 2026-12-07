@@ -4,9 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chaos.security.oauth2.LoginUserJwtAuthenticationConverter;
+import com.chaos.security.oauth2.LoginUserOpaqueTokenAuthenticationConverter;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -17,7 +20,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.core.DefaultOAuth2AuthenticatedPrincipal;
+import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthentication;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 /** 服务 JWT 的身份、作用域与拒绝边界。 */
@@ -88,6 +94,33 @@ class ServiceTokenGuardTest {
         authenticate(claims());
         assertThatThrownBy(() -> ServiceTokenGuard.require(scope))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void acceptsOpaqueBearerTokenAuthenticationAndRejectsUserOpaqueTokens() {
+        DefaultOAuth2AuthenticatedPrincipal servicePrincipal = new DefaultOAuth2AuthenticatedPrincipal(
+                "worker-opaque",
+                Map.of("client_id", "worker-opaque", "grant_type", "client_credentials", "scope", "inventory:read"),
+                List.of());
+        SecurityContextHolder.getContext().setAuthentication(
+                new LoginUserOpaqueTokenAuthenticationConverter().convert("opaque-svc-token", servicePrincipal));
+        assertThat(ServiceTokenGuard.require("inventory:read")).isEqualTo("worker-opaque");
+
+        // 携带终端用户身份的 opaque token 不得被当作客户端凭证令牌
+        DefaultOAuth2AuthenticatedPrincipal userPrincipal = new DefaultOAuth2AuthenticatedPrincipal(
+                "1001",
+                Map.of("client_id", "worker-opaque", "userId", "1001", "scope", "inventory:read"),
+                List.of());
+        OAuth2AccessToken accessToken = new OAuth2AccessToken(
+                OAuth2AccessToken.TokenType.BEARER,
+                "opaque-user-token",
+                Instant.now(),
+                Instant.now().plusSeconds(60),
+                Set.of("inventory:read"));
+        SecurityContextHolder.getContext().setAuthentication(
+                new BearerTokenAuthentication(userPrincipal, accessToken, List.of()));
+        assertThatThrownBy(() -> ServiceTokenGuard.require("inventory:read"))
+                .isInstanceOf(AccessDeniedException.class);
     }
 
     private static Map<String, Object> claims() {

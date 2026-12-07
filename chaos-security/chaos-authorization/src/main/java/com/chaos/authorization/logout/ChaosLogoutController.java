@@ -26,6 +26,9 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>该端点幂等：无 token 或 token 不存在均返回 {@code {revoked: false}}。业务系统可通过
  * {@code chaos.authorization.logout} 调整路径或关闭后自行实现。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @RestController
 public class ChaosLogoutController {

@@ -79,6 +79,40 @@ class GatewayResilienceFilterTest {
         assertThat(second.getResponse().getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
     }
 
+    @Test
+    void shouldExemptSseAndWebSocketStreamsFromBulkheadQuota() {
+        ResiliencePolicy bhPolicy = new ResiliencePolicy(
+                50, 4, 4, Duration.ofSeconds(10), 2, 1, Duration.ofMillis(30));
+        GatewayResilienceFilter filter = new GatewayResilienceFilter(new ResilienceRegistry("gateway", bhPolicy));
+        Route streamRoute = Route.async().id("stream-route").uri("http://localhost:8084")
+                .predicate(ex -> true).build();
+
+        MockServerWebExchange sseExchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/push/connect")
+                        .header("Accept", "text/event-stream")
+                        .build());
+        sseExchange.getAttributes().put(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR, streamRoute);
+
+        MockServerWebExchange wsExchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/ws/chat")
+                        .header("Upgrade", "websocket")
+                        .build());
+        wsExchange.getAttributes().put(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR, streamRoute);
+
+        MockServerWebExchange normalHttp = exchangeWithRoute("/api/orders/list", streamRoute);
+
+        // 即使同时挂起 SSE 与 WebSocket 长连接（且超过 30ms 超时预算），同路由普通 HTTP 请求仍能获得唯一的舱壁配额并正常返回 200
+        filter.filter(sseExchange, ex1 ->
+                Mono.delay(Duration.ofMillis(60)).then(
+                        filter.filter(wsExchange, ex2 ->
+                                filter.filter(normalHttp, ex3 -> {
+                                    ex3.getResponse().setStatusCode(HttpStatus.OK);
+                                    return Mono.empty();
+                                })))).block();
+
+        assertThat(normalHttp.getResponse().getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
     private static MockServerWebExchange exchangeWithRoute(String path, Route route) {
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path).build());
         exchange.getAttributes().put(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR, route);

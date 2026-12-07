@@ -5,6 +5,9 @@ package com.chaos.core.metrics;
  *
  * <p>命名遵循 Micrometer 约定：点分小写，计数器以动作的过去分词结尾。
  * 所有指标都带 {@code framework=chaos} 公共标签（由 chaos-application-starter 的 MeterRegistryCustomizer 添加）。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosMeterNames {
 
@@ -64,6 +67,11 @@ public final class ChaosMeterNames {
     public static final String LOCK_ACQUIRE = "chaos.lock.acquire";
 
     /**
+     * 两级缓存读取次数。标签：{@code cache}（缓存名）、{@link #TAG_OUTCOME}（l1_hit / l2_hit / miss）。
+     */
+    public static final String CACHE_GETS = "chaos.cache.gets";
+
+    /**
      * outbox 消息派发次数。标签：{@link #TAG_OUTCOME}（sent / retry / dead）。
      */
     public static final String MQ_OUTBOX_DISPATCHED = "chaos.mq.outbox.dispatched";
@@ -72,6 +80,11 @@ public final class ChaosMeterNames {
      * outbox 待派发消息数（gauge，由自动装配注册）。
      */
     public static final String MQ_OUTBOX_PENDING = "chaos.mq.outbox.pending";
+
+    /**
+     * outbox 死信消息存量数（gauge，由自动装配注册）。
+     */
+    public static final String MQ_OUTBOX_DEAD_LETTER = "chaos.mq.outbox.dead.letter";
 
     /**
      * 审计事件投递次数。标签：{@link #TAG_OUTCOME}（published / dropped）。
@@ -97,6 +110,36 @@ public final class ChaosMeterNames {
      * 流程任务完成次数。标签：{@link #TAG_OUTCOME}（completed / replayed / conflict）。
      */
     public static final String PROCESS_TASKS_COMPLETED = "chaos.process.tasks.completed";
+
+    /**
+     * Saga 执行结果次数。标签：{@code saga}、{@link #TAG_OUTCOME}（completed / compensated / compensation_failed / taken_over）。
+     */
+    public static final String PROCESS_SAGA_EXECUTIONS = "chaos.process.saga.executions";
+
+    /**
+     * Saga 崩溃恢复次数。标签：{@code saga}、{@link #TAG_OUTCOME}（compensated / compensation_failed / definition_missing）。
+     */
+    public static final String PROCESS_SAGA_RECOVERIES = "chaos.process.saga.recoveries";
+
+    /**
+     * 异步文件任务结束次数，标签 {@code type}（任务类型）与 {@code outcome}（succeeded / failed / error / rejected）。
+     */
+    public static final String FILE_TASKS = "chaos.file.tasks";
+
+    /**
+     * 通知发送次数，标签 {@code channel} 与 {@code outcome}（sent / failed）。
+     */
+    public static final String NOTIFICATIONS = "chaos.notifications";
+
+    /**
+     * 业务单号生成次数，标签 {@code rule} 与 {@code outcome}（success / failure）。
+     */
+    public static final String NUMBERS_GENERATED = "chaos.number.generated";
+
+    /**
+     * 当前实例上的 SSE 连接数（gauge）。
+     */
+    public static final String PUSH_CONNECTIONS = "chaos.push.connections";
 
     /**
      * 熔断与舱壁调用决策次数。标签：{@link #TAG_SOURCE}（gateway / feign / http-client）、

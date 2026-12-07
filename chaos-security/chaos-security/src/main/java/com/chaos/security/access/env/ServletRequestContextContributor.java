@@ -12,6 +12,9 @@ import org.springframework.web.context.request.ServletRequestAttributes;
  * Servlet 请求环境属性贡献者。
  *
  * <p>写入 {@code http.method}、{@code http.path}，并在 MDC 未提供 {@code clientIp} 时回退到直连地址。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ServletRequestContextContributor implements AuthorizationContextContributor {
 

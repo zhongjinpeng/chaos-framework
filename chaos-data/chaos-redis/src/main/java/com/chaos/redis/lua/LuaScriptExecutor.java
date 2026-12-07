@@ -6,6 +6,9 @@ import org.redisson.api.RedissonClient;
 
 /**
  * 基于 Redisson 的 Lua 脚本执行器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class LuaScriptExecutor {
 

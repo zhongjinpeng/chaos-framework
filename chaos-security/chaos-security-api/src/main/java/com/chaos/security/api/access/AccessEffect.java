@@ -2,6 +2,9 @@ package com.chaos.security.api.access;
 
 /**
  * 访问控制决策结果。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum AccessEffect {
     /**

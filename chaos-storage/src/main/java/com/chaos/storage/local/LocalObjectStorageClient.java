@@ -16,6 +16,9 @@ import java.util.regex.Pattern;
 /**
  * Explicit local-volume adapter. Each bucket is one directory beneath a trusted root.
  * The host must prevent untrusted processes from modifying this volume concurrently.
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class LocalObjectStorageClient implements ObjectStorageClient {
     private final LocalObjectStorage objects;
@@ -70,7 +73,8 @@ public final class LocalObjectStorageClient implements ObjectStorageClient {
         key(bucket, objectKey);
         ObjectStorageArguments.requirePresignedTtl(ttl);
         throw new UnsupportedOperationException(
-                "Local storage requires an authorized download endpoint");
+                "Local storage requires an authorized download endpoint: stream via ObjectStorageClient#get "
+                        + "(or FileTaskService#openResult), or configure chaos.storage.provider=minio/oss");
     }
 
     private static String key(String bucket, String objectKey) {

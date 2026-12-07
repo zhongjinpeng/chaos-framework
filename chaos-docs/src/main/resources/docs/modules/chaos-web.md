@@ -2,6 +2,8 @@
 
 ## 职责
 
+> 相关能力：[字典与枚举翻译](../capabilities/dictionary.md)（`web.dict`）· [服务端推送（SSE）](../capabilities/server-push.md)（`web.push`）
+
 Servlet MVC 增强：统一返回、异常处理、校验、Trace、访问日志、限流、幂等、XSS（可选）。
 
 仅在 Servlet Web 应用中生效（`@ConditionalOnWebApplication(type = SERVLET)`），WebFlux 网关不会注册这些组件。

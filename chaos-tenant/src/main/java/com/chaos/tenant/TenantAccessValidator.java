@@ -2,6 +2,9 @@ package com.chaos.tenant;
 
 /**
  * 租户访问校验器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class TenantAccessValidator {
 

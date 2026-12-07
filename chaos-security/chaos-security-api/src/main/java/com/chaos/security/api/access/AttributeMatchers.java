@@ -11,6 +11,9 @@ import java.util.function.IntPredicate;
  *
  * <p>集中放在这里而不是散在 switch 分支里：新增操作符时只要加一个方法并在枚举常量上引用它，
  * 不需要改动 {@link AttributeCondition}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class AttributeMatchers {
 

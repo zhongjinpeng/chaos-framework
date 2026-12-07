@@ -5,6 +5,9 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 /**
  * Gateway starter 示例应用入口。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @SpringBootApplication
 public class ExampleGatewayApplication {

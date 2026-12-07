@@ -1,5 +1,6 @@
 package com.chaos.web.exception;
 
+import com.chaos.core.exception.ErrorCodeConventions;
 import java.util.function.Predicate;
 import org.springframework.http.HttpStatus;
 
@@ -9,6 +10,9 @@ import org.springframework.http.HttpStatus;
  * <p>只处理调用方指定的业务错误码前缀：{@code _NOT_FOUND} → 404、{@code _FORBIDDEN} → 403、
  * 重复与并发冲突 → 409、认证失败 → 401、限流 → 429、依赖不可用或超时 → 503，
  * 其余业务拒绝 → 400。返回 {@code null} 时由框架默认映射处理。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ConventionErrorCodeHttpStatusMapper implements ErrorCodeHttpStatusMapper {
 
@@ -28,27 +32,8 @@ public final class ConventionErrorCodeHttpStatusMapper implements ErrorCodeHttpS
         if (code == null || applies == null || !applies.test(code)) {
             return null;
         }
-        if (code.endsWith("_NOT_FOUND")) {
-            return HttpStatus.NOT_FOUND;
-        }
-        if (code.endsWith("_FORBIDDEN")) {
-            return HttpStatus.FORBIDDEN;
-        }
-        if (code.endsWith("_DUPLICATE")
-                || code.contains("_DUPLICATE_")
-                || code.endsWith("_CONFLICT")
-                || code.endsWith("_CONCURRENT_MODIFICATION")) {
-            return HttpStatus.CONFLICT;
-        }
-        if (code.endsWith("_UNAUTHORIZED") || code.endsWith("_INVALID_TOKEN")) {
-            return HttpStatus.UNAUTHORIZED;
-        }
-        if (code.endsWith("_RATE_LIMITED")) {
-            return HttpStatus.TOO_MANY_REQUESTS;
-        }
-        if (code.endsWith("_UNAVAILABLE") || code.endsWith("_TIMEOUT")) {
-            return HttpStatus.SERVICE_UNAVAILABLE;
-        }
-        return HttpStatus.BAD_REQUEST;
+        int status = ErrorCodeConventions.statusBySuffix(code);
+        HttpStatus resolved = status == 0 ? null : HttpStatus.resolve(status);
+        return resolved == null ? HttpStatus.BAD_REQUEST : resolved;
     }
 }

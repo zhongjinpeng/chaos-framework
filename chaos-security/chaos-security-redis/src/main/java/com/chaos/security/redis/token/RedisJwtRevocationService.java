@@ -15,6 +15,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  * 同时只依赖 Spring Data Redis，无论底层是 Lettuce 还是 Redisson 连接工厂都可以使用。</p>
  *
  * <p>黑名单需要在授权服务器、资源服务器和网关之间共享，因此 key 不加应用前缀。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisJwtRevocationService implements JwtRevocationService {
 

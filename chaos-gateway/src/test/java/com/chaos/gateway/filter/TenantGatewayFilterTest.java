@@ -2,12 +2,15 @@ package com.chaos.gateway.filter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.gateway.config.ChaosGatewayProperties;
 import com.chaos.tenant.TenantAccessValidator;
 import com.chaos.tenant.TenantDescriptor;
 import com.chaos.tenant.TenantIsolationMode;
 import com.chaos.tenant.TenantPlan;
 import com.chaos.tenant.TenantStatus;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
@@ -114,6 +117,80 @@ class TenantGatewayFilterTest {
             assertThat(next.getRequest().getHeaders().getFirst("X-Tenant-Id")).isEqualTo("tenant-a");
             return Mono.empty();
         })).verifyComplete();
+    }
+
+    /**
+     * 回归：已认证但 token 没有租户 claim 的请求，曾经可以通过租户请求头自选任意 ACTIVE 租户并透传给下游。
+     */
+    @Test
+    void shouldRejectTenantSelectionByAuthenticatedPrincipalWithoutTenantClaim() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        TenantAccessValidator validator = new TenantAccessValidator(TenantDescriptor::active, true);
+        TenantGatewayFilter filter = new TenantGatewayFilter(properties, validator);
+        MockServerWebExchange exchange = exchange("/api/orders", "tenant-victim");
+        GatewayExchangeAttributes.markAuthenticated(exchange);
+        exchange.getAttributes().put(GatewayExchangeAttributes.AUTHENTICATED_USER_ID, "platform-admin");
+
+        StepVerifier.create(filter.filter(exchange, chain -> {
+            exchange.getResponse().setStatusCode(HttpStatus.NO_CONTENT);
+            return Mono.empty();
+        })).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    /**
+     * 显式开启 allow-authenticated-tenant-selection 后，平台用户可以选择租户。
+     */
+    @Test
+    void shouldAllowAuthenticatedTenantSelectionWhenExplicitlyEnabled() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        properties.getTenant().setAllowAuthenticatedTenantSelection(true);
+        TenantAccessValidator validator = new TenantAccessValidator(TenantDescriptor::active, true);
+        TenantGatewayFilter filter = new TenantGatewayFilter(properties, validator);
+        MockServerWebExchange exchange = exchange("/api/orders", "tenant-b");
+        GatewayExchangeAttributes.markAuthenticated(exchange);
+
+        StepVerifier.create(filter.filter(exchange, next -> {
+            assertThat(next.getRequest().getHeaders().getFirst("X-Tenant-Id")).isEqualTo("tenant-b");
+            return Mono.empty();
+        })).verifyComplete();
+    }
+
+    @Test
+    void shouldReportLowCardinalityTenantDeniedMetrics() {
+        List<String> recorded = new ArrayList<>();
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        TenantAccessValidator validator = new TenantAccessValidator(tenantId -> new TenantDescriptor(
+                tenantId,
+                TenantStatus.FROZEN,
+                TenantPlan.empty(),
+                TenantIsolationMode.SHARED_SCHEMA
+        ), true);
+        TenantGatewayFilter filter = new TenantGatewayFilter(
+                properties,
+                validator,
+                null,
+                (name, tags) -> recorded.add(name + ":" + String.join(",", tags)));
+
+        // missing
+        StepVerifier.create(filter.filter(exchange("/api/orders", ""), chain -> Mono.empty())).verifyComplete();
+        // frozen
+        StepVerifier.create(filter.filter(exchange("/api/orders", "tenant-frozen"), chain -> Mono.empty())).verifyComplete();
+        // mismatch
+        MockServerWebExchange mismatch = exchange("/api/orders", "tenant-b");
+        mismatch.getAttributes().put(GatewayExchangeAttributes.AUTHENTICATED_TENANT_ID, "tenant-a");
+        StepVerifier.create(filter.filter(mismatch, chain -> Mono.empty())).verifyComplete();
+        // selection-denied
+        MockServerWebExchange selectionDenied = exchange("/api/orders", "tenant-b");
+        GatewayExchangeAttributes.markAuthenticated(selectionDenied);
+        StepVerifier.create(filter.filter(selectionDenied, chain -> Mono.empty())).verifyComplete();
+
+        assertThat(recorded).containsExactly(
+                ChaosMeterNames.TENANT_DENIED + ":source,gateway,reason,missing",
+                ChaosMeterNames.TENANT_DENIED + ":source,gateway,reason,frozen",
+                ChaosMeterNames.TENANT_DENIED + ":source,gateway,reason,mismatch",
+                ChaosMeterNames.TENANT_DENIED + ":source,gateway,reason,selection-denied");
     }
 
     private MockServerWebExchange exchange(String path, String tenantId) {

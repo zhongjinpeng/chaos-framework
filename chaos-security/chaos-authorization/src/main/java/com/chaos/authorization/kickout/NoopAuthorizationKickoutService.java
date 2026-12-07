@@ -6,6 +6,9 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 
 /**
  * 空操作互踢服务。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class NoopAuthorizationKickoutService implements AuthorizationKickoutService {
 

@@ -11,6 +11,9 @@ import java.util.UUID;
  *
  * <p>业务规则写在聚合内部：标题不能为空、已完成的待办不能重复完成。状态变化通过领域事件对外发布，
  * 应用服务在事务提交后读取 {@link #domainEvents()} 并交给事件发布器。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class Todo extends AggregateRoot<String> {
 

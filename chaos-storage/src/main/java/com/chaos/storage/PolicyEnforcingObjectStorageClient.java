@@ -12,6 +12,9 @@ import java.util.Objects;
  *
  * <p>大小已知时直接比较；大小未知（{@code size < 0}）时包装输入流，读取超过上限立即中断上传，
  * 防止客户端通过分块上传绕过大小限制。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class PolicyEnforcingObjectStorageClient implements ObjectStorageClient {
 
@@ -28,6 +31,24 @@ public class PolicyEnforcingObjectStorageClient implements ObjectStorageClient {
     }
 
     /**
+     * 返回被包装的底层对象存储客户端。
+     *
+     * @return 底层对象存储实现
+     */
+    public ObjectStorageClient delegate() {
+        return delegate;
+    }
+
+    /**
+     * 返回生效的上传校验策略。
+     *
+     * @return 上传校验策略
+     */
+    public StoragePolicy policy() {
+        return policy;
+    }
+
+    /**
      * 校验 contentType 和大小后上传。
      */
     @Override
@@ -38,7 +59,7 @@ public class PolicyEnforcingObjectStorageClient implements ObjectStorageClient {
         if (policy.limitsSize() && size > policy.maxObjectSize()) {
             throw new IllegalArgumentException("object size exceeds limit " + policy.maxObjectSize() + " bytes");
         }
-        InputStream stream = policy.limitsSize() && size < 0
+        InputStream stream = policy.limitsSize()
                 ? new LimitedInputStream(inputStream, policy.maxObjectSize())
                 : inputStream;
         return delegate.put(bucket, objectKey, stream, size, contentType);
@@ -89,6 +110,15 @@ public class PolicyEnforcingObjectStorageClient implements ObjectStorageClient {
                 count(n);
             }
             return n;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            long skipped = super.skip(n);
+            if (skipped > 0) {
+                count(skipped);
+            }
+            return skipped;
         }
 
         private void count(long n) throws IOException {

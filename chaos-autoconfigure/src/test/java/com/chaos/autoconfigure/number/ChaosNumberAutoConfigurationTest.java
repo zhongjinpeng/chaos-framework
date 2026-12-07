@@ -1,0 +1,64 @@
+package com.chaos.autoconfigure.number;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.chaos.autoconfigure.diagnostics.ChaosDiagnosticsAutoConfiguration;
+import com.chaos.core.number.BusinessNumberGenerator;
+import com.chaos.redis.number.RedisSequenceStore;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+
+/**
+ * 业务单号自动装配测试。
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
+class ChaosNumberAutoConfigurationTest {
+
+    private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(ChaosNumberAutoConfiguration.class))
+            .withPropertyValues("chaos.number.zone=Asia/Shanghai",
+                    "chaos.number.rules.order.prefix=ORD",
+                    "chaos.number.rules.order.sequence-length=4");
+
+    @Test
+    void shouldGenerateNumbersFromConfiguredRules() {
+        contextRunner.run(context -> assertThat(context.getBean(BusinessNumberGenerator.class).next("order", "t1"))
+                .startsWith("ORD").endsWith("0001").hasSize(15));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUseRedisWhenConfigured() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(values);
+        when(values.increment(anyString())).thenReturn(42L);
+        contextRunner.withPropertyValues("chaos.number.store=redis")
+                .withBean(StringRedisTemplate.class, () -> redisTemplate)
+                .run(context -> {
+                    assertThat(context).hasSingleBean(RedisSequenceStore.class);
+                    assertThat(context.getBean(BusinessNumberGenerator.class).next("order", "t1")).endsWith("0042");
+                });
+    }
+
+    @Test
+    void shouldExplainMissingInfrastructureAndRejectMemoryInProduction() {
+        contextRunner.withPropertyValues("chaos.number.store=redis")
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("chaos.number.store=redis"));
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ChaosNumberAutoConfiguration.class,
+                        ChaosDiagnosticsAutoConfiguration.class))
+                .withPropertyValues("chaos.production-safety.production-mode=true")
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("inMemorySequenceStore"));
+    }
+}

@@ -6,19 +6,36 @@ import static org.mockito.Mockito.verify;
 
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.process.DefaultProcessEngine;
+import com.chaos.process.ProcessDefinition;
 import com.chaos.process.ProcessEngine;
-import com.chaos.process.jdbc.JdbcProcessEngine;
-import com.chaos.process.redis.RedisProcessEngine;
+import com.chaos.process.ProcessInstance;
+import com.chaos.process.ProcessInstanceCommand;
+import com.chaos.process.ProcessInstanceStatus;
+import com.chaos.process.ProcessNode;
+import com.chaos.process.ProcessTransition;
+import com.chaos.process.actuate.ProcessOpsEndpoint;
+import com.chaos.process.event.ProcessCompletedEvent;
+import com.chaos.process.jdbc.JdbcProcessStore;
+import com.chaos.process.jdbc.JdbcSagaStateRepository;
+import com.chaos.process.saga.SagaCoordinator;
+import com.chaos.process.saga.SagaDefinition;
+import com.chaos.process.saga.SagaStateRepository;
+import com.chaos.process.saga.SagaStep;
 import com.chaos.process.statemachine.StateMachineDefinition;
 import com.chaos.process.statemachine.StateMachineEngine;
-import com.chaos.process.support.InMemoryProcessEngine;
+import com.chaos.process.support.InMemoryProcessStore;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcOperations;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * 流程引擎自动装配测试。
@@ -29,12 +46,13 @@ class ChaosProcessAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(ChaosProcessAutoConfiguration.class));
 
     @Test
-    void shouldRegisterInMemoryEngineForDevelopmentByDefault() {
+    void shouldRegisterInMemoryStoreForDevelopmentByDefault() {
         contextRunner.run(context -> {
             assertThat(context).hasSingleBean(ChaosProcessProperties.class);
-            assertThat(context).hasSingleBean(ProcessEngine.class);
-            assertThat(context).hasSingleBean(InMemoryProcessEngine.class);
+            assertThat(context).hasSingleBean(DefaultProcessEngine.class);
+            assertThat(context).hasSingleBean(InMemoryProcessStore.class);
             assertThat(context).hasSingleBean(StateMachineEngine.class);
+            assertThat(context).hasBean("chaosProcessOverdueTask");
         });
     }
 
@@ -43,7 +61,7 @@ class ChaosProcessAutoConfigurationTest {
         contextRunner.withUserConfiguration(CustomEngineConfiguration.class)
                 .run(context -> {
                     assertThat(context).hasSingleBean(ProcessEngine.class);
-                    assertThat(context).doesNotHaveBean(InMemoryProcessEngine.class);
+                    assertThat(context).doesNotHaveBean(DefaultProcessEngine.class);
                 });
     }
 
@@ -56,34 +74,40 @@ class ChaosProcessAutoConfigurationTest {
     }
 
     @Test
-    void shouldSelectJdbcEngineWhenConfiguredAndJdbcIsAvailable() {
+    void shouldSelectJdbcStoreWhenConfiguredAndJdbcIsAvailable() {
         contextRunner.withPropertyValues("chaos.process.engine=jdbc")
                 .withBean(JdbcOperations.class, () -> mock(JdbcOperations.class))
-                .run(context -> assertThat(context).hasSingleBean(JdbcProcessEngine.class)
-                        .doesNotHaveBean(InMemoryProcessEngine.class));
-    }
-
-    @Test
-    void shouldSelectRedisEngineWhenConfiguredAndRedisIsAvailable() {
-        contextRunner.withPropertyValues("chaos.process.engine=redis")
-                .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
-                .run(context -> assertThat(context).hasSingleBean(RedisProcessEngine.class)
-                        .doesNotHaveBean(InMemoryProcessEngine.class));
+                .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
+                .run(context -> assertThat(context).hasSingleBean(JdbcProcessStore.class)
+                        .hasSingleBean(DefaultProcessEngine.class)
+                        .doesNotHaveBean(InMemoryProcessStore.class));
     }
 
     @Test
     void shouldNotCreatePersistentEngineWithoutItsInfrastructureBean() {
         contextRunner.withPropertyValues("chaos.process.engine=jdbc")
                 .run(context -> assertThat(context).doesNotHaveBean(ProcessEngine.class));
-        contextRunner.withPropertyValues("chaos.process.engine=redis")
-                .run(context -> assertThat(context).doesNotHaveBean(ProcessEngine.class));
     }
 
     @Test
-    void shouldRejectInMemoryEngineInProduction() {
+    void shouldRejectInMemoryStoreInProduction() {
         contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
                 .run(context -> assertThat(context).hasFailed()
-                        .getFailure().hasStackTraceContaining("InMemoryProcessEngine"));
+                        .getFailure().hasStackTraceContaining("inMemoryProcessStore"));
+    }
+
+    @Test
+    void shouldRegisterDefinitionBeansAndPublishSpringEvents() {
+        contextRunner.withUserConfiguration(ApprovalConfiguration.class)
+                .run(context -> {
+                    ProcessEngine engine = context.getBean(ProcessEngine.class);
+                    ProcessInstance instance = engine.start(new ProcessInstanceCommand("t1", "auto-approve", "DOC",
+                            "D-1", null, Map.of(), "r-1", "alice"));
+
+                    assertThat(instance.status()).isEqualTo(ProcessInstanceStatus.COMPLETED);
+                    assertThat(context.getBean(ApprovalConfiguration.class).completed)
+                            .containsExactly(instance.id());
+                });
     }
 
     @Test
@@ -103,6 +127,82 @@ class ChaosProcessAutoConfigurationTest {
                             ChaosMeterNames.TAG_OUTCOME,
                             "completed");
                 });
+    }
+
+    @Test
+    void shouldNotPersistSagaByDefault() {
+        contextRunner.run(context -> {
+            assertThat(context).hasSingleBean(SagaCoordinator.class);
+            assertThat(context).doesNotHaveBean(SagaStateRepository.class);
+            assertThat(context).doesNotHaveBean("chaosSagaRecoveryTask");
+        });
+    }
+
+    @Test
+    void shouldEnableJdbcSagaStoreAndRecovery() {
+        contextRunner.withPropertyValues("chaos.process.saga.store=jdbc")
+                .withBean(JdbcOperations.class, () -> mock(JdbcOperations.class))
+                .withUserConfiguration(SagaDefinitionConfiguration.class)
+                .run(context -> {
+                    assertThat(context).hasSingleBean(JdbcSagaStateRepository.class);
+                    assertThat(context).hasBean("chaosSagaRecoveryTask");
+                    assertThat(context).hasSingleBean(SagaCoordinator.class);
+                });
+    }
+
+    @Test
+    void shouldRejectUnpersistedSagaDefinitionInProductionAndSupportOpsEndpointOptIn() {
+        contextRunner
+                .withPropertyValues(
+                        "chaos.process.engine=none",
+                        "chaos.production-safety.production-mode=true")
+                .withUserConfiguration(SagaDefinitionConfiguration.class)
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure().hasMessageContaining("chaos.process.saga.store=none"));
+
+        contextRunner
+                .withPropertyValues("chaos.process.ops-endpoint.enabled=true")
+                .run(context -> assertThat(context).hasSingleBean(ProcessOpsEndpoint.class));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class SagaDefinitionConfiguration {
+
+        @Bean
+        SagaDefinition<String> checkoutSaga() {
+            SagaStep<String> reserve = new SagaStep<>() {
+                @Override
+                public String name() {
+                    return "reserve";
+                }
+
+                @Override
+                public void execute(String context) {
+                }
+
+                @Override
+                public void compensate(String context) {
+                }
+            };
+            return new SagaDefinition<>("checkout", List.of(reserve), context -> context, data -> data);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class ApprovalConfiguration {
+
+        final List<String> completed = new ArrayList<>();
+
+        @Bean
+        ProcessDefinition autoApprove() {
+            return new ProcessDefinition("auto-approve", 1, List.of(ProcessNode.start("start"), ProcessNode.end("done")),
+                    List.of(new ProcessTransition("start", "START", "done")));
+        }
+
+        @EventListener
+        void onCompleted(ProcessCompletedEvent event) {
+            completed.add(event.instance().id());
+        }
     }
 
     @Configuration(proxyBeanMethods = false)

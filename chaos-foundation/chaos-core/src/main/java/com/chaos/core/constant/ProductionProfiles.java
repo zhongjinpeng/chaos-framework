@@ -8,6 +8,9 @@ import java.util.List;
  * <p>全局生产安全检查（{@code chaos.production-safety.profiles}）与授权服务器生产安全检查
  * （{@code chaos.authorization.production-safety.profiles}）必须使用同一份默认值：
  * 两处曾经不一致（后者缺少 {@code prd}），导致以 {@code prd} 启动的授权服务器绕过了默认密钥、临时 JWK 等检查。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ProductionProfiles {
 

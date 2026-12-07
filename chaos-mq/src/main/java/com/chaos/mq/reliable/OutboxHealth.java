@@ -12,6 +12,9 @@ import java.util.Map;
  *
  * <p>刻意不依赖 Spring Boot Actuator 类型：{@code chaos-mq} 不应为了一个健康检查强依赖 actuator，
  * 判定逻辑放在这里，{@code HealthIndicator} 适配交给 {@code OutboxHealthIndicator}（actuator 为 optional 依赖）。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class OutboxHealth {
 

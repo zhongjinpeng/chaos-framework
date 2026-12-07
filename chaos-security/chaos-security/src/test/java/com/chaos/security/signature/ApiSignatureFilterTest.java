@@ -1,0 +1,132 @@
+package com.chaos.security.signature;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.chaos.audit.AuditAction;
+import com.chaos.core.constant.ChaosHeaders;
+import com.chaos.core.metrics.ChaosMeterNames;
+import com.chaos.security.api.auth.LoginUser;
+import com.chaos.security.api.signature.ApiCredential;
+import com.chaos.security.api.signature.ApiSignatureVerifier;
+import com.chaos.security.api.signature.ApiSignatures;
+import com.chaos.security.api.signature.InMemoryNonceStore;
+import com.chaos.security.api.signature.StaticApiCredentialProvider;
+import com.chaos.test.audit.CapturingAuditEventPublisher;
+import jakarta.servlet.http.HttpServletRequest;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+/**
+ * {@link ApiSignatureFilter} 单元测试。
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
+class ApiSignatureFilterTest {
+
+    private static final String SECRET = "partner-secret";
+
+    private final CapturingAuditEventPublisher auditPublisher = new CapturingAuditEventPublisher();
+
+    private final List<String> recordedMetrics = new ArrayList<>();
+
+    private final ApiSignatureFilter filter = new ApiSignatureFilter(
+            new ApiSignatureVerifier(
+                    new StaticApiCredentialProvider(List.of(
+                            new ApiCredential("partner-a", SECRET, "tenant-a", Set.of("order:read"), true))),
+                    new InMemoryNonceStore(), Duration.ofMinutes(5), Clock.systemUTC()),
+            List.of("/open/**"),
+            1024,
+            auditPublisher,
+            (name, tags) -> recordedMetrics.add(name + ":" + String.join(",", tags)));
+
+    @AfterEach
+    void clearContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void shouldAuthenticateSignedRequestAndKeepBodyReadable() throws Exception {
+        String body = "{\"orderNo\":\"A1\"}";
+        MockHttpServletRequest request = signedRequest("/open/orders/detail", body, "nonce-0001");
+        AtomicReference<String> downstreamBody = new AtomicReference<>();
+        AtomicReference<Object> principal = new AtomicReference<>();
+        MockFilterChain chain = new MockFilterChain(new jakarta.servlet.http.HttpServlet() {
+            @Override
+            protected void service(HttpServletRequest req, jakarta.servlet.http.HttpServletResponse res)
+                    throws java.io.IOException {
+                downstreamBody.set(new String(req.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+                principal.set(SecurityContextHolder.getContext().getAuthentication().getPrincipal());
+            }
+        });
+
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        filter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(downstreamBody.get()).isEqualTo(body);
+        assertThat(principal.get()).isInstanceOfSatisfying(LoginUser.class, user -> {
+            assertThat(user.userId()).isEqualTo("app:partner-a");
+            assertThat(user.tenantId()).isEqualTo("tenant-a");
+            assertThat(user.permissions()).containsExactly("order:read");
+        });
+    }
+
+    @Test
+    void shouldRejectTamperedBodyWith401() throws Exception {
+        MockHttpServletRequest request = signedRequest("/open/orders/detail", "{\"a\":1}", "nonce-0002");
+        request.setContent("{\"a\":2}".getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getContentAsString(StandardCharsets.UTF_8))
+                .contains("API_SIGNATURE_INVALID_UNAUTHORIZED");
+        assertThat(chain.getRequest()).isNull();
+        assertThat(recordedMetrics).containsExactly(
+                ChaosMeterNames.SECURITY_AUTH_FAILED + ":source,resource-server,reason,invalid-signature");
+        assertThat(auditPublisher.events()).singleElement().satisfies(event -> {
+            assertThat(event.action()).isEqualTo(AuditAction.AUTH_LOGIN_FAILURE);
+            assertThat(event.principalId()).isEqualTo("app:partner-a");
+            assertThat(event.uri()).isEqualTo("/open/orders/detail");
+        });
+    }
+
+    @Test
+    void shouldIgnorePathsOutsideConfiguredPatterns() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/orders/create");
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+
+        assertThat(chain.getRequest()).isSameAs(request);
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+    }
+
+    private static MockHttpServletRequest signedRequest(String path, String body, String nonce) {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
+        request.setQueryString("source=partner");
+        request.setContent(body.getBytes(StandardCharsets.UTF_8));
+        String timestamp = String.valueOf(System.currentTimeMillis());
+        String canonical = ApiSignatures.canonicalString("POST", path, "source=partner", "partner-a", timestamp, nonce,
+                ApiSignatures.sha256Hex(body.getBytes(StandardCharsets.UTF_8)));
+        request.addHeader(ChaosHeaders.APP_KEY, "partner-a");
+        request.addHeader(ChaosHeaders.TIMESTAMP, timestamp);
+        request.addHeader(ChaosHeaders.NONCE, nonce);
+        request.addHeader(ChaosHeaders.SIGNATURE, ApiSignatures.sign(SECRET, canonical));
+        return request;
+    }
+}

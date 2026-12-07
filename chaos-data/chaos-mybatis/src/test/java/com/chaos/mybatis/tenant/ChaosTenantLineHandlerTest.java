@@ -4,15 +4,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
+import com.chaos.core.context.RequestContext;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.mybatis.config.ChaosMybatisProperties;
+import com.chaos.tenant.TenantContext;
+import com.chaos.tenant.TenantDescriptor;
+import com.chaos.tenant.TenantIsolationMode;
+import com.chaos.tenant.TenantPlan;
+import com.chaos.tenant.TenantStatus;
+import java.util.List;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.statement.select.Select;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
  * 多租户 SQL 改写处理器测试。
  */
 class ChaosTenantLineHandlerTest {
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+        RequestContext.clear();
+    }
 
     /**
      * 合法租户 ID 应生成租户条件。
@@ -22,6 +37,48 @@ class ChaosTenantLineHandlerTest {
         ChaosTenantLineHandler handler = new ChaosTenantLineHandler(() -> "tenant-a", new ChaosMybatisProperties());
 
         assertThat(rewrite(handler, "select * from biz_order")).isEqualTo("SELECT * FROM biz_order WHERE tenant_id = 'tenant-a'");
+    }
+
+    /**
+     * 处于 DATABASE 或 SCHEMA 物理隔离模式时应自动跳过 tenant_id 行条件拼接。
+     */
+    @Test
+    void shouldSkipTenantColumnWhenDatabaseOrSchemaIsolationActive() throws Exception {
+        ChaosTenantLineHandler handler = new ChaosTenantLineHandler(new RequestContextTenantIdProvider(), new ChaosMybatisProperties());
+
+        TenantContext.set(new TenantDescriptor(
+                "tenant_db", TenantStatus.ACTIVE, TenantPlan.empty(), TenantIsolationMode.DATABASE));
+        assertThat(handler.ignoreTable("biz_order")).isTrue();
+        assertThat(rewrite(handler, "select * from biz_order")).isEqualTo("SELECT * FROM biz_order");
+
+        TenantContext.set(new TenantDescriptor(
+                "tenant_schema", TenantStatus.ACTIVE, TenantPlan.empty(), TenantIsolationMode.SCHEMA));
+        assertThat(handler.ignoreTable("biz_order")).isTrue();
+        assertThat(rewrite(handler, "select * from biz_order")).isEqualTo("SELECT * FROM biz_order");
+
+        TenantContext.set(new TenantDescriptor(
+                "tenant_shared", TenantStatus.ACTIVE, TenantPlan.empty(), TenantIsolationMode.SHARED_SCHEMA));
+        assertThat(handler.ignoreTable("biz_order")).isFalse();
+        assertThat(rewrite(handler, "select * from biz_order"))
+                .isEqualTo("SELECT * FROM biz_order WHERE tenant_id = 'tenant_shared'");
+    }
+
+    /**
+     * 忽略表与前缀匹配必须自动剥离反引号、双引号、Schema 前缀并忽略大小写。
+     */
+    @Test
+    void shouldNormalizeQuotesSchemaPrefixAndCaseInIgnoreTable() {
+        ChaosMybatisProperties properties = new ChaosMybatisProperties();
+        properties.getTenant().setIgnoreTablePrefixes(List.of("sys_"));
+        properties.getTenant().setIgnoreTables(List.of("global_region"));
+        ChaosTenantLineHandler handler = new ChaosTenantLineHandler(() -> "tenant-a", properties);
+
+        assertThat(handler.ignoreTable("`sys_user`")).isTrue();
+        assertThat(handler.ignoreTable("\"SYS_DICT\"")).isTrue();
+        assertThat(handler.ignoreTable("public.`SYS_CONFIG`")).isTrue();
+        assertThat(handler.ignoreTable("public.\"GLOBAL_REGION\"")).isTrue();
+        assertThat(handler.ignoreTable(" ")).isTrue();
+        assertThat(handler.ignoreTable("public.\"biz_order\"")).isFalse();
     }
 
     /**

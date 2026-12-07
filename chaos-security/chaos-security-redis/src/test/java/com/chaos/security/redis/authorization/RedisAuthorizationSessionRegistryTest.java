@@ -87,6 +87,56 @@ class RedisAuthorizationSessionRegistryTest {
         assertThat(registry.findByPrincipalClientAndDevice("1001", "client-1", "dev-1")).isEmpty();
     }
 
+    @Test
+    void shouldIsolateSessionsAcrossTenantsInRedisIndices() {
+        InMemorySessionRedisTemplate redisTemplate = new InMemorySessionRedisTemplate();
+        RedisAuthorizationSessionRegistry registry = new RedisAuthorizationSessionRegistry(
+                redisTemplate, new ChaosAuthorizationProperties());
+
+        OAuth2Authorization authTenantA = OAuth2Authorization.withRegisteredClient(client)
+                .id("auth-a")
+                .principalName("1001")
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
+                .attribute(com.chaos.security.api.auth.ChaosJwtClaims.TENANT_ID, "tenant-a")
+                .attribute(AuthorizationSessionAttributes.LOGIN_CONTEXT,
+                        new AuthorizationLoginContext("password", "dev-1", "10.0.0.1", "ua"))
+                .accessToken(new OAuth2AccessToken(
+                        OAuth2AccessToken.TokenType.BEARER, "access-a",
+                        Instant.now(), Instant.now().plusSeconds(300)))
+                .build();
+        OAuth2Authorization authTenantB = OAuth2Authorization.withRegisteredClient(client)
+                .id("auth-b")
+                .principalName("1001")
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
+                .attribute(com.chaos.security.api.auth.ChaosJwtClaims.TENANT_ID, "tenant-b")
+                .attribute(AuthorizationSessionAttributes.LOGIN_CONTEXT,
+                        new AuthorizationLoginContext("password", "dev-1", "10.0.0.2", "ua"))
+                .accessToken(new OAuth2AccessToken(
+                        OAuth2AccessToken.TokenType.BEARER, "access-b",
+                        Instant.now(), Instant.now().plusSeconds(300)))
+                .build();
+
+        registry.save(authTenantA);
+        registry.save(authTenantB);
+
+        assertThat(registry.findByTenant("tenant-a"))
+                .extracting(AuthorizationSession::authorizationId)
+                .containsExactly("auth-a");
+        assertThat(registry.findByTenantAndPrincipal("tenant-a", "1001"))
+                .extracting(AuthorizationSession::authorizationId)
+                .containsExactly("auth-a");
+        assertThat(registry.findByTenantPrincipalAndClient("tenant-b", "1001", "client-1"))
+                .extracting(AuthorizationSession::authorizationId)
+                .containsExactly("auth-b");
+        assertThat(registry.findByTenantPrincipalClientAndDevice("tenant-a", "1001", "client-1", "dev-1"))
+                .extracting(AuthorizationSession::authorizationId)
+                .containsExactly("auth-a");
+
+        registry.remove(authTenantA);
+        assertThat(registry.findByTenant("tenant-a")).isEmpty();
+        assertThat(registry.findByTenant("tenant-b")).hasSize(1);
+    }
+
     private static final class InMemorySessionRedisTemplate extends RedisTemplate<Object, Object> {
 
         private final Map<Object, Object> values = new HashMap<>();

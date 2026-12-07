@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chaos.authorization.core.ChaosAuthorizationUserService;
 import com.chaos.authorization.sms.SmsCodeVerifier;
+import com.chaos.examples.auth.config.ExampleAuthConfiguration;
 import com.chaos.security.api.auth.LoginUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

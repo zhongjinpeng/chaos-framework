@@ -19,6 +19,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
  * <p>生产环境中 LoginUser 由 JWT / opaque token 转换器写入 {@code Authentication#getPrincipal()}，
  * {@code SecurityUtils}、{@code @Permission}、MyBatis 审计填充都从这里读取。本类按同样的约定构造
  * Authentication：principal 为 LoginUser，角色映射为 {@code ROLE_xxx}，权限编码原样作为 authority。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosSecurityTestSupport {
 

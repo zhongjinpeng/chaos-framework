@@ -10,6 +10,9 @@ import org.slf4j.MDC;
  * 审计事件构建辅助方法。
  *
  * <p>该类只服务审计领域，集中读取请求上下文和 MDC，避免各模块重复拼装审计公共字段。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class AuditSupport {
 

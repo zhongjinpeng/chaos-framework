@@ -18,6 +18,9 @@ import java.time.Instant;
 
 /**
  * MinIO 对象存储客户端实现。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class MinioObjectStorageClient implements ObjectStorageClient {
 

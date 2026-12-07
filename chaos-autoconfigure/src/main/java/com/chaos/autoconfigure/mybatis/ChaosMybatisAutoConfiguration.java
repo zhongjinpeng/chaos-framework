@@ -1,5 +1,6 @@
 package com.chaos.autoconfigure.mybatis;
 
+import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.autoconfigure.IdentifierGeneratorAutoConfiguration;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
@@ -13,47 +14,84 @@ import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInt
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
 import com.chaos.autoconfigure.support.ProductionSafety;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.core.id.IdGenerator;
+import com.chaos.core.id.SnowflakeNodeAllocator;
+import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.mybatis.audit.AuditorProvider;
 import com.chaos.mybatis.audit.ChaosMetaObjectHandler;
 import com.chaos.mybatis.audit.LoginUserAuditorProvider;
+import com.chaos.mybatis.change.DataChangeInterceptor;
+import com.chaos.mybatis.config.ChaosMybatisProperties;
+import com.chaos.mybatis.crypto.BlindIndexMybatisInterceptor;
+import com.chaos.mybatis.crypto.EncryptedStringTypeHandler;
+import com.chaos.mybatis.crypto.FieldEncryptor;
+import com.chaos.mybatis.crypto.FieldEncryptors;
+import com.chaos.mybatis.crypto.FieldReencryptionService;
 import com.chaos.mybatis.datascope.ChaosDataPermissionHandler;
 import com.chaos.mybatis.datascope.DataScopeProvider;
 import com.chaos.mybatis.datascope.NoopDataScopeProvider;
+import com.chaos.mybatis.datascope.StandardDataScopeProvider;
+import com.chaos.mybatis.datasource.ChaosDynamicRoutingDataSource;
+import com.chaos.mybatis.datasource.DataSourceRouteAdvisor;
+import com.chaos.mybatis.datasource.DefaultTenantSchemaSwitcher;
+import com.chaos.mybatis.datasource.RoundRobinDataSource;
+import com.chaos.mybatis.datasource.TenantDataSourceProvider;
+import com.chaos.mybatis.datasource.TenantRouteResolver;
+import com.chaos.mybatis.datasource.TenantSchemaSwitcher;
+import com.chaos.mybatis.id.MybatisIdentifierGeneratorAdapter;
+import com.chaos.mybatis.id.SnowflakeIdGenerator;
 import com.chaos.mybatis.observability.RequestTimingMybatisInterceptor;
-import com.chaos.mybatis.tenant.ChaosMybatisProperties;
+import com.chaos.mybatis.observability.SlowSqlMybatisInterceptor;
 import com.chaos.mybatis.tenant.ChaosTenantLineHandler;
 import com.chaos.mybatis.tenant.RequestContextTenantIdProvider;
 import com.chaos.mybatis.tenant.TenantIdProvider;
 import com.chaos.security.api.auth.LoginUserProvider;
-import com.chaos.core.id.IdGenerator;
-import com.chaos.mybatis.id.SnowflakeIdGenerator;
-import com.chaos.mybatis.id.MybatisIdentifierGeneratorAdapter;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import javax.sql.DataSource;
 import org.apache.ibatis.plugin.Interceptor;
+import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+import org.springframework.boot.jdbc.DataSourceBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy;
+import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
 
 /**
  * MyBatis Plus starter 自动装配。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration(before = {IdentifierGeneratorAutoConfiguration.class, MybatisPlusAutoConfiguration.class})
-@ConditionalOnClass(value = MybatisPlusInterceptor.class, name = "com.chaos.mybatis.tenant.ChaosMybatisProperties")
+@ConditionalOnClass(value = MybatisPlusInterceptor.class, name = "com.chaos.mybatis.config.ChaosMybatisProperties")
 @EnableConfigurationProperties(ChaosMybatisProperties.class)
-
 public class ChaosMybatisAutoConfiguration {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObjectProvider<Environment> environmentProvider;
 
     /**
      * 注册 MyBatis 请求阶段耗时聚合插件。
@@ -62,6 +100,98 @@ public class ChaosMybatisAutoConfiguration {
     @ConditionalOnMissingBean(name = "requestTimingMybatisInterceptor")
     public Interceptor requestTimingMybatisInterceptor(ChaosMybatisProperties properties) {
         return new RequestTimingMybatisInterceptor(properties.getDbType().name());
+    }
+
+    /**
+     * 注册慢 SQL 监控与指标上报插件。
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "slowSqlMybatisInterceptor")
+    @ConditionalOnProperty(prefix = "chaos.mybatis.slow-sql", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public Interceptor slowSqlMybatisInterceptor(
+            ChaosMybatisProperties properties,
+            ObjectProvider<ChaosMetrics> metricsProvider) {
+        return new SlowSqlMybatisInterceptor(
+                properties.getSlowSql().getThreshold(), metricsProvider.getIfAvailable());
+    }
+
+    /**
+     * 注册基于 {@code @DataSourceRoute} 的动态多数据源切面 Advisor。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = {"org.springframework.aop.Advisor", "com.chaos.mybatis.datasource.DataSourceRouteAdvisor"})
+    static class DynamicDataSourceRoutingConfiguration {
+
+        @Bean
+        @org.springframework.context.annotation.Role(org.springframework.beans.factory.config.BeanDefinition.ROLE_INFRASTRUCTURE)
+        @ConditionalOnMissingBean(DataSourceRouteAdvisor.class)
+        static DataSourceRouteAdvisor chaosDataSourceRouteAdvisor() {
+            return new DataSourceRouteAdvisor();
+        }
+    }
+
+    /**
+     * 注册数据库字段加密器，并安装为 {@link EncryptedStringTypeHandler} 使用的全局实例。
+     *
+     * <p>密钥缺失或长度不对时启动失败，而不是等到第一次读写加密字段才报错。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "chaos.mybatis.encryption", name = "enabled", havingValue = "true")
+    public FieldEncryptor fieldEncryptor(ChaosMybatisProperties properties) {
+        ChaosMybatisProperties.Encryption encryption = properties.getEncryption();
+        FieldEncryptor encryptor;
+        try {
+            Map<String, byte[]> keys = new LinkedHashMap<>();
+            encryption.getKeys().forEach((keyId, key) -> keys.put(keyId, Base64.getDecoder().decode(key)));
+            byte[] blindIndexKey = encryption.getBlindIndexKey() == null || encryption.getBlindIndexKey().isBlank()
+                    ? null
+                    : Base64.getDecoder().decode(encryption.getBlindIndexKey());
+            encryptor = new FieldEncryptor(keys, encryption.getPrimaryKeyId(), blindIndexKey,
+                    encryption.isPlaintextFallback());
+        } catch (IllegalArgumentException ex) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "数据库字段加密配置无效：" + ex.getMessage(),
+                    "chaos.mybatis.encryption.keys 必须是 Base64 编码的 32 字节密钥，primary-key-id 必须是其中一项，"
+                            + "blind-index-key 至少 32 字节",
+                    "用 openssl rand -base64 32 生成密钥，通过环境变量注入，例如 "
+                            + "chaos.mybatis.encryption.keys.k1=${FIELD_KEY_K1} 与 chaos.mybatis.encryption.primary-key-id=k1"), ex);
+        }
+        FieldEncryptors.install(encryptor);
+        return encryptor;
+    }
+
+    /**
+     * 字段盲索引自动维护与存量冷数据重加密支持。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({BlindIndexMybatisInterceptor.class, FieldReencryptionService.class})
+    @ConditionalOnProperty(prefix = "chaos.mybatis.encryption", name = "enabled", havingValue = "true")
+    static class FieldEncryptionSupportConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(BlindIndexMybatisInterceptor.class)
+        public BlindIndexMybatisInterceptor blindIndexMybatisInterceptor(FieldEncryptor fieldEncryptor) {
+            return new BlindIndexMybatisInterceptor(fieldEncryptor);
+        }
+
+        @Bean
+        @ConditionalOnBean(DataSource.class)
+        @ConditionalOnMissingBean(FieldReencryptionService.class)
+        public FieldReencryptionService fieldReencryptionService(
+                DataSource dataSource,
+                FieldEncryptor fieldEncryptor) {
+            return new FieldReencryptionService(dataSource, fieldEncryptor);
+        }
+    }
+
+    /**
+     * 注册数据变更记录拦截器：只在 {@code @OperationLog} 方法内、对 {@code @TrackChanges} 实体生效，其他时候直接放行。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public DataChangeInterceptor dataChangeInterceptor() {
+        return new DataChangeInterceptor();
     }
 
     /**
@@ -86,21 +216,11 @@ public class ChaosMybatisAutoConfiguration {
 
     /**
      * 基于登录用户的操作人装配。
-     *
-     * <p>放在嵌套配置里并以 {@code @ConditionalOnClass} 保护：chaos-security-api 是可选依赖，
-     * 顶层方法签名引用 {@link LoginUserProvider} 会让未引入安全模块的应用在解析配置类时失败。
-     * 嵌套配置先于外层 {@code @Bean} 方法处理，因此外层默认实现的 {@code @ConditionalOnMissingBean} 能看到它。</p>
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "com.chaos.security.api.auth.LoginUserProvider")
     static class LoginUserAuditorConfiguration {
 
-        /**
-         * 存在 {@link LoginUserProvider} Bean 时优先使用登录用户作为操作人，未登录时回退到 RequestContext。
-         *
-         * <p>使用 {@link ObjectProvider} 延迟获取而不是 {@code @ConditionalOnBean}：安全自动装配与本配置之间没有顺序约束，
-         * 条件注解在 Bean 定义阶段求值可能看不到尚未注册的 {@link LoginUserProvider}。</p>
-         */
         @Bean
         @ConditionalOnMissingBean
         public AuditorProvider auditorProvider(ObjectProvider<LoginUserProvider> loginUserProvider) {
@@ -112,8 +232,6 @@ public class ChaosMybatisAutoConfiguration {
 
     /**
      * 注册审计字段自动填充处理器。
-     *
-     * <p>不再要求 classpath 存在 chaos-security：时间字段和逻辑删除标记必须始终填充。</p>
      */
     @Bean
     @ConditionalOnMissingBean
@@ -123,6 +241,22 @@ public class ChaosMybatisAutoConfiguration {
         return new ChaosMetaObjectHandler(
                 auditorProvider.getIfAvailable(ChaosMetaObjectHandler::defaultAuditorProvider),
                 clockProvider.getIfAvailable(Clock::systemDefaultZone));
+    }
+
+    /**
+     * 内置标准数据权限提供者装配（开启 {@code chaos.mybatis.data-scope.standard-provider.enabled=true} 时生效，
+     * 嵌套配置先于外层默认 {@link NoopDataScopeProvider} 执行）。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(StandardDataScopeProvider.class)
+    @ConditionalOnProperty(prefix = "chaos.mybatis.data-scope.standard-provider", name = "enabled", havingValue = "true")
+    static class StandardDataScopeConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(DataScopeProvider.class)
+        public DataScopeProvider standardDataScopeProvider(ChaosMybatisProperties properties) {
+            return new StandardDataScopeProvider(properties.getDataScope().getStandardProvider());
+        }
     }
 
     /**
@@ -139,6 +273,55 @@ public class ChaosMybatisAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean({IdentifierGenerator.class, IdGenerator.class})
+    public SnowflakeIdGenerator identifierGenerator(
+            ChaosMybatisProperties properties,
+            ObjectProvider<SnowflakeNodeAllocator> nodeAllocatorProvider,
+            BeanFactory beanFactory,
+            Environment environment) {
+        ChaosMybatisProperties.IdGenerator idGenerator = properties.getIdGenerator();
+        Long workerId = idGenerator.getWorkerId();
+        Long datacenterId = idGenerator.getDatacenterId();
+        if ((workerId == null) != (datacenterId == null)) {
+            throw new IllegalStateException(
+                    "chaos.mybatis.id-generator.worker-id and datacenter-id must be configured together");
+        }
+        ChaosMybatisProperties.NodeAllocation mode = idGenerator.getNodeAllocation();
+        if (workerId != null) {
+            if (mode == ChaosMybatisProperties.NodeAllocation.REDIS) {
+                throw new ChaosDiagnosticException(new ChaosDiagnostic(
+                        "chaos.mybatis.id-generator.node-allocation=REDIS 与显式 worker-id/datacenter-id 同时配置",
+                        List.of("REDIS 模式由 Redis 租约分配节点，显式节点会被忽略，容易误以为生效"),
+                        List.of("删除 worker-id/datacenter-id，或把 node-allocation 改为 STATIC/AUTO")));
+            }
+            return new SnowflakeIdGenerator(workerId, datacenterId);
+        }
+        if (mode == ChaosMybatisProperties.NodeAllocation.STATIC) {
+            return new SnowflakeIdGenerator();
+        }
+        SnowflakeNodeAllocator allocator = nodeAllocatorProvider.getIfAvailable();
+        if (allocator == null && RedisSnowflakeNodeAllocators.isPresent(getClass().getClassLoader())) {
+            allocator = RedisSnowflakeNodeAllocators.create(beanFactory, idGenerator, environment);
+        }
+        if (allocator != null) {
+            return new SnowflakeIdGenerator(allocator.allocate());
+        }
+        if (mode == ChaosMybatisProperties.NodeAllocation.REDIS) {
+            throw new ChaosDiagnosticException(new ChaosDiagnostic(
+                    "chaos.mybatis.id-generator.node-allocation=REDIS 但没有可用的 RedissonClient 或 SnowflakeNodeAllocator",
+                    List.of("没有引入 chaos-redis-starter", "Redisson 未配置连接，RedissonClient Bean 不存在"),
+                    List.of("引入 com.chaos:chaos-redis-starter 并配置 Redis 连接",
+                            "或声明自定义 SnowflakeNodeAllocator Bean",
+                            "或改用 node-allocation=STATIC 并为每个实例配置不同的 worker-id/datacenter-id")));
+        }
+        return new SnowflakeIdGenerator();
+    }
+
+    /**
+     * 兼容 1.0.0 单参方法签名（供二进制兼容与编程式直接调用复用，不重复注册 Spring Bean）。
+     *
+     * @param properties MyBatis 配置属性
+     * @return 雪花主键生成器
+     */
     public SnowflakeIdGenerator identifierGenerator(ChaosMybatisProperties properties) {
         ChaosMybatisProperties.IdGenerator idGenerator = properties.getIdGenerator();
         Long workerId = idGenerator.getWorkerId();
@@ -151,6 +334,34 @@ public class ChaosMybatisAutoConfiguration {
                     "chaos.mybatis.id-generator.worker-id and datacenter-id must be configured together");
         }
         return new SnowflakeIdGenerator(workerId, datacenterId);
+    }
+
+    /**
+     * 雪花租约节点健康检查：当租约失效暂停发号时向 Actuator 报告 {@code DOWN}，使负载均衡摘除故障副本。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.boot.actuate.health.HealthIndicator")
+    static class SnowflakeHealthConfiguration {
+
+        @Bean
+        @ConditionalOnBean(SnowflakeIdGenerator.class)
+        @ConditionalOnMissingBean(name = "snowflakeLeaseHealthIndicator")
+        org.springframework.boot.actuate.health.HealthIndicator snowflakeLeaseHealthIndicator(
+                SnowflakeIdGenerator generator) {
+            return () -> {
+                if (!generator.isLeasedNode()) {
+                    return org.springframework.boot.actuate.health.Health.up()
+                            .withDetail("mode", generator.isAutoAssignedNode() ? "auto" : "static")
+                            .build();
+                }
+                return generator.isLeaseHealthy()
+                        ? org.springframework.boot.actuate.health.Health.up().withDetail("mode", "lease").build()
+                        : org.springframework.boot.actuate.health.Health.down()
+                                .withDetail("mode", "lease")
+                                .withDetail("reason", "snowflake node lease lost")
+                                .build();
+            };
+        }
     }
 
     @Configuration(proxyBeanMethods = false)
@@ -232,8 +443,7 @@ public class ChaosMybatisAutoConfiguration {
     /**
      * 注册 MyBatis Plus 内置拦截器。
      *
-     * <p>顺序遵循 MyBatis Plus 推荐：多租户 → 数据权限 → 分页 → 乐观锁。分页设置 {@code maxLimit}，
-     * 防止客户端传入超大 size 触发全表查询。数据权限上下文来自 chaos-security-api（chaos-mybatis 的必需依赖）。</p>
+     * <p>顺序遵循 MyBatis Plus 推荐：多租户 → 数据权限 → 分页 → 乐观锁。</p>
      */
     @Bean
     @ConditionalOnMissingBean
@@ -241,14 +451,17 @@ public class ChaosMybatisAutoConfiguration {
             TenantIdProvider tenantIdProvider,
             DataScopeProvider dataScopeProvider,
             ChaosMybatisProperties properties) {
+        DbType effectiveDbType = resolveEffectiveDbType(properties);
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
         if (properties.getTenant().isEnabled()) {
             interceptor.addInnerInterceptor(new TenantLineInnerInterceptor(new ChaosTenantLineHandler(tenantIdProvider, properties)));
         }
         if (properties.getDataScope().isEnabled()) {
-            interceptor.addInnerInterceptor(new DataPermissionInterceptor(new ChaosDataPermissionHandler(dataScopeProvider, properties)));
+            interceptor.addInnerInterceptor(
+                    new DataPermissionInterceptor(
+                            new ChaosDataPermissionHandler(dataScopeProvider, properties, effectiveDbType)));
         }
-        PaginationInnerInterceptor pagination = new PaginationInnerInterceptor(properties.getDbType());
+        PaginationInnerInterceptor pagination = new PaginationInnerInterceptor(effectiveDbType);
         long maxLimit = properties.getPagination().getMaxLimit();
         if (maxLimit > 0) {
             pagination.setMaxLimit(maxLimit);
@@ -259,5 +472,163 @@ public class ChaosMybatisAutoConfiguration {
             interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
         }
         return interceptor;
+    }
+
+    private DbType resolveEffectiveDbType(ChaosMybatisProperties properties) {
+        Environment env = environmentProvider == null ? null : environmentProvider.getIfAvailable();
+        if (env != null && env.getProperty("chaos.mybatis.db-type") == null) {
+            String url = env.getProperty("spring.datasource.url", "");
+            if (url.startsWith("jdbc:postgresql:")) {
+                return DbType.POSTGRE_SQL;
+            }
+            if (url.startsWith("jdbc:h2:")) {
+                return DbType.H2;
+            }
+        }
+        return properties.getDbType();
+    }
+
+    /**
+     * 多租户动态物理库（{@code DATABASE}）与独立 Schema（{@code SCHEMA}）路由数据源装配。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({AbstractRoutingDataSource.class, ChaosDynamicRoutingDataSource.class})
+    @ConditionalOnProperty(prefix = "chaos.mybatis.tenant", name = "routing-enabled", havingValue = "true")
+    static class TenantRoutingDataSourceConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(TenantSchemaSwitcher.class)
+        public TenantSchemaSwitcher tenantSchemaSwitcher(ChaosMybatisProperties properties) {
+            ChaosMybatisProperties.Tenant tenant = properties.getTenant();
+            String prefix = tenant.getSchemaPrefix();
+            Function<String, String> mapper = prefix.isEmpty() ? Function.identity() : id -> prefix + id;
+            return new DefaultTenantSchemaSwitcher(tenant.getDefaultSchema(), mapper);
+        }
+
+        @Bean
+        static TenantRoutingDataSourcePostProcessor chaosTenantRoutingDataSourcePostProcessor(
+                ObjectProvider<TenantRouteResolver> routeResolverProvider,
+                ObjectProvider<TenantDataSourceProvider> tenantDataSourceProvider,
+                ObjectProvider<TenantSchemaSwitcher> schemaSwitcherProvider) {
+            return new TenantRoutingDataSourcePostProcessor(
+                    routeResolverProvider,
+                    tenantDataSourceProvider,
+                    schemaSwitcherProvider);
+        }
+    }
+
+    static final class TenantRoutingDataSourcePostProcessor implements BeanPostProcessor, DisposableBean {
+
+        private final ObjectProvider<TenantRouteResolver> routeResolverProvider;
+
+        private final ObjectProvider<TenantDataSourceProvider> tenantDataSourceProvider;
+
+        private final ObjectProvider<TenantSchemaSwitcher> schemaSwitcherProvider;
+
+        private ChaosDynamicRoutingDataSource routingDataSource;
+
+        TenantRoutingDataSourcePostProcessor(
+                ObjectProvider<TenantRouteResolver> routeResolverProvider,
+                ObjectProvider<TenantDataSourceProvider> tenantDataSourceProvider,
+                ObjectProvider<TenantSchemaSwitcher> schemaSwitcherProvider) {
+            this.routeResolverProvider = routeResolverProvider;
+            this.tenantDataSourceProvider = tenantDataSourceProvider;
+            this.schemaSwitcherProvider = schemaSwitcherProvider;
+        }
+
+        @Override
+        public Object postProcessAfterInitialization(Object bean, String beanName) {
+            if (!"dataSource".equals(beanName)
+                    || !(bean instanceof DataSource primary)
+                    || bean instanceof ChaosDynamicRoutingDataSource) {
+                return bean;
+            }
+            routingDataSource = new ChaosDynamicRoutingDataSource(
+                    "primary",
+                    primary,
+                    Map.of("primary", primary),
+                    routeResolverProvider.getIfAvailable(TenantRouteResolver::defaultResolver),
+                    tenantDataSourceProvider.getIfAvailable(),
+                    schemaSwitcherProvider.getIfAvailable(DefaultTenantSchemaSwitcher::new));
+            return routingDataSource;
+        }
+
+        @Override
+        public void destroy() throws Exception {
+            if (routingDataSource != null) {
+                routingDataSource.close();
+            }
+        }
+    }
+
+    /**
+     * 读写分离：把 Spring Boot 创建的主数据源（Bean 名 {@code dataSource}）包装为
+     * {@link LazyConnectionDataSourceProxy}，只读事务的连接取自副本。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy")
+    @ConditionalOnProperty(prefix = "chaos.mybatis.read-write", name = "enabled", havingValue = "true")
+    static class ReadWriteConfiguration {
+
+        @Bean
+        static ReadWriteDataSourcePostProcessor chaosReadWriteDataSourcePostProcessor(Environment environment) {
+            ChaosMybatisProperties.ReadWrite readWrite = Binder.get(environment)
+                    .bind("chaos.mybatis.read-write", ChaosMybatisProperties.ReadWrite.class)
+                    .orElseGet(ChaosMybatisProperties.ReadWrite::new);
+            return new ReadWriteDataSourcePostProcessor(readWrite);
+        }
+    }
+
+    /**
+     * 包装主数据源并持有副本连接池。
+     */
+    static final class ReadWriteDataSourcePostProcessor implements BeanPostProcessor, DisposableBean {
+
+        private final ChaosMybatisProperties.ReadWrite readWrite;
+
+        private RoundRobinDataSource replicas;
+
+        ReadWriteDataSourcePostProcessor(ChaosMybatisProperties.ReadWrite readWrite) {
+            this.readWrite = readWrite;
+        }
+
+        @Override
+        public Object postProcessAfterInitialization(Object bean, String beanName) {
+            if (!"dataSource".equals(beanName) || !(bean instanceof DataSource primary)
+                    || bean instanceof LazyConnectionDataSourceProxy) {
+                return bean;
+            }
+            replicas = new RoundRobinDataSource(readWrite.getReplicas().stream().map(this::createReplica).toList());
+            LazyConnectionDataSourceProxy proxy = new LazyConnectionDataSourceProxy(primary);
+            proxy.setReadOnlyDataSource(replicas);
+            return proxy;
+        }
+
+        @Override
+        public void destroy() throws Exception {
+            if (replicas != null) {
+                replicas.close();
+            }
+        }
+
+        private DataSource createReplica(ChaosMybatisProperties.Replica replica) {
+            if (replica.getUrl() == null || replica.getUrl().isBlank()) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "读写分离已开启，但只读副本缺少 url",
+                        "chaos.mybatis.read-write.enabled=true 时 replicas 中每一项都必须配置 url",
+                        "配置 chaos.mybatis.read-write.replicas[0].url / username / password，或关闭读写分离"));
+            }
+            DataSource dataSource = DataSourceBuilder.create()
+                    .url(replica.getUrl())
+                    .username(replica.getUsername())
+                    .password(replica.getPassword())
+                    .build();
+            new Binder(new MapConfigurationPropertySource(Map.of(
+                    "maximum-pool-size", String.valueOf(replica.getMaximumPoolSize()),
+                    "read-only", "true",
+                    "pool-name", "chaos-replica")))
+                    .bind("", Bindable.ofInstance(dataSource));
+            return dataSource;
+        }
     }
 }

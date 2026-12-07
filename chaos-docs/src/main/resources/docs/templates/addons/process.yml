@@ -1,5 +1,13 @@
+# 能力：状态机、流程引擎与 Saga（chaos-process-starter）—— 追加到业务服务配置中
+#
+# 前置（engine=jdbc 或 saga.store=jdbc）：按数据库方言执行 chaos-process 中的 db/chaos-process-schema-{mysql,postgresql,h2}.sql 建表。
 chaos:
   process:
     enabled: true
-    # 仅用于本地开发和测试；生产环境提供持久化 ProcessEngine Bean 后改为 none。
+    # memory 仅用于本地开发和测试；生产改为 jdbc，或提供自己的 ProcessEngine Bean 并设为 none。
     engine: memory
+    saga:
+      # jdbc：每一步成功后保存 Saga 进度，进程崩溃后由恢复任务补偿；none：只在内存中执行。
+      store: none
+      # 多久未更新视为执行进程已崩溃，必须大于单步最长耗时。
+      stale-after: 5m

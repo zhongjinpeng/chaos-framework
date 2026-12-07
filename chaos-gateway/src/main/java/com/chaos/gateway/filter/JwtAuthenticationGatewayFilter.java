@@ -28,6 +28,9 @@ import reactor.core.scheduler.Schedulers;
  * Gateway Bearer token 鉴权过滤器。
  *
  * <p>配置 JWT decoder 时会在网关完成基础验签；资源服务器仍应完成细粒度权限控制。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
 
@@ -162,6 +165,7 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
             GatewayFilterChain chain) {
         String userId = jwt.getClaimAsString(ChaosJwtClaims.USER_ID);
         String tenantId = jwt.getClaimAsString(ChaosJwtClaims.TENANT_ID);
+        GatewayExchangeAttributes.markAuthenticated(exchange);
         putAttributeIfNotBlank(exchange, GatewayExchangeAttributes.AUTHENTICATED_USER_ID, userId);
         putAttributeIfNotBlank(exchange, GatewayExchangeAttributes.AUTHENTICATED_TENANT_ID, tenantId);
         GatewayExchangeAttributes.putAuthenticatedAuthorities(
@@ -187,6 +191,7 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
      * 未完成验签时剔除身份请求头后转发，避免下游把客户端伪造的身份当作已认证身份。
      */
     private Mono<Void> forwardWithoutIdentity(ServerWebExchange exchange, GatewayFilterChain chain) {
+        exchange.getAttributes().put(GatewayExchangeAttributes.UNVERIFIED_BEARER, Boolean.TRUE);
         return chain.filter(exchange.mutate()
                 .request(builder -> builder.headers(headers -> {
                     headers.remove(ChaosHeaders.USER_ID);

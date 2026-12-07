@@ -4,54 +4,47 @@ import java.time.Instant;
 import java.util.Map;
 
 /**
- * 流程实例摘要。
+ * 流程实例快照。
  *
- * @param id 流程实例 ID
- * @param tenantId 租户标识
+ * @param id 实例 ID
+ * @param tenantId 租户
  * @param processCode 流程编码
- * @param definitionVersion 固定使用的流程定义版本
+ * @param definitionVersion 启动时使用的定义版本；实例运行期间不受新版本影响
+ * @param sharedDefinition 是否使用共享定义（定义的租户为 {@code null}）；否则使用本租户的定义
  * @param businessType 业务类型
- * @param businessId 业务主键
- * @param businessKey 面向业务人员的业务单号
- * @param variables 流程变量快照
+ * @param businessId 业务单据 ID；同一业务对象同一流程同时只能有一个未结束的实例
+ * @param businessKey 业务展示键（如单号），可为 {@code null}
+ * @param variables 流程变量：启动与办理时传入，网关条件与会签审批人从这里读取
  * @param startedBy 发起人
- * @param status 实例状态
- * @param startedAt 启动时间
- * @param completedAt 完成时间，可空
+ * @param status 状态
+ * @param endNodeKey 到达的结束节点，未完成时为 {@code null}
+ * @param endReason 取消原因，或撤回说明
+ * @param startedAt 发起时间
+ * @param endedAt 结束时间
+ * @param version 版本号；实例上的每次操作都会递增，用于串行化同一实例上的并发操作
+ * @author Michael
+ * @since 1.0.0
  */
 public record ProcessInstance(
         String id,
         String tenantId,
         String processCode,
         int definitionVersion,
+        boolean sharedDefinition,
         String businessType,
         String businessId,
         String businessKey,
         Map<String, Object> variables,
         String startedBy,
         ProcessInstanceStatus status,
+        String endNodeKey,
+        String endReason,
         Instant startedAt,
-        Instant completedAt) {
+        Instant endedAt,
+        long version) {
 
     /**
-     * 兼容 1.0 版本的流程实例构造方式。
-     */
-    public ProcessInstance(
-            String id,
-            String tenantId,
-            String processCode,
-            int definitionVersion,
-            String businessType,
-            String businessId,
-            ProcessInstanceStatus status,
-            Instant startedAt,
-            Instant completedAt) {
-        this(id, tenantId, processCode, definitionVersion, businessType, businessId, null, Map.of(), null,
-                status, startedAt, completedAt);
-    }
-
-    /**
-     * 创建不可变实例快照。
+     * 复制变量。
      */
     public ProcessInstance {
         variables = variables == null ? Map.of() : Map.copyOf(variables);

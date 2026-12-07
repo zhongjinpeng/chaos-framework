@@ -2,8 +2,11 @@ package com.chaos.gateway.filter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.gateway.config.ChaosGatewayProperties;
 import com.chaos.trace.RequestTiming;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -78,6 +81,43 @@ class OpaqueTokenAuthenticationGatewayFilterTest {
             assertThat(next.getRequest().getHeaders().containsKey("X-User-Id")).isFalse();
             return Mono.empty();
         })).verifyComplete();
+    }
+
+    @Test
+    void shouldReportSecurityAuthFailedMetricsOnOpaqueFailures() {
+        List<String> recorded = new ArrayList<>();
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        properties.getToken().setType(ChaosGatewayProperties.TokenType.OPAQUE);
+
+        // missing-token & invalid-token
+        OpaqueTokenAuthenticationGatewayFilter filter = new OpaqueTokenAuthenticationGatewayFilter(
+                properties,
+                token -> Mono.error(new BadOpaqueTokenException("expired")),
+                new com.chaos.audit.NoopAuditEventPublisher(),
+                (name, tags) -> recorded.add(name + ":" + String.join(",", tags)),
+                true);
+        MockServerWebExchange missing = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders"));
+        StepVerifier.create(filter.filter(missing, next -> Mono.empty())).verifyComplete();
+
+        MockServerWebExchange invalid = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer bad-token"));
+        StepVerifier.create(filter.filter(invalid, next -> Mono.empty())).verifyComplete();
+
+        // no-introspector
+        OpaqueTokenAuthenticationGatewayFilter noIntrospector = new OpaqueTokenAuthenticationGatewayFilter(
+                properties,
+                null,
+                new com.chaos.audit.NoopAuditEventPublisher(),
+                (name, tags) -> recorded.add(name + ":" + String.join(",", tags)),
+                true);
+        MockServerWebExchange missingIntrospector = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer some-token"));
+        StepVerifier.create(noIntrospector.filter(missingIntrospector, next -> Mono.empty())).verifyComplete();
+
+        assertThat(recorded).containsExactly(
+                ChaosMeterNames.SECURITY_AUTH_FAILED + ":source,gateway,reason,missing-token",
+                ChaosMeterNames.SECURITY_AUTH_FAILED + ":source,gateway,reason,invalid-token",
+                ChaosMeterNames.SECURITY_AUTH_FAILED + ":source,gateway,reason,no-introspector");
     }
 
     private MockServerWebExchange runWith(ReactiveOpaqueTokenIntrospector introspector) {

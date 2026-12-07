@@ -16,6 +16,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * Gateway 访问日志过滤器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class GatewayAccessLogFilter implements GlobalFilter, Ordered {
 
@@ -83,6 +86,8 @@ public class GatewayAccessLogFilter implements GlobalFilter, Ordered {
                         MdcKeys.USER_ID, GatewayExchangeAttributes.authenticatedUserId(exchange));
                 MdcSupport.putIfNotBlank(
                         MdcKeys.TENANT_ID, GatewayExchangeAttributes.authenticatedTenantId(exchange));
+                MdcSupport.putIfNotBlank(
+                        MdcKeys.GRAY_TAG, GatewayExchangeAttributes.grayTag(exchange));
                 if (failed || slow) {
                     accessLog.warn(message, arguments);
                 } else {

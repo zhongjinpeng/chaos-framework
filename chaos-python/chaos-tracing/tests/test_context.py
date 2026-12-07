@@ -1,4 +1,11 @@
+from __future__ import annotations
+
+import logging
+
+import pytest
+
 from chaos_tracing import (
+    TraceContextLoggingFilter,
     bind_trace_context,
     build_outgoing_metadata,
     current_trace_context,
@@ -10,7 +17,7 @@ TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 UPSTREAM_SPAN_ID = "00f067aa0ba902b7"
 
 
-def test_inherits_w3c_trace_and_creates_independent_service_span() -> None:
+def test_inherits_w3c_trace_and_governance_headers() -> None:
     context = resolve_inbound_trace_context(
         (
             ("x-trace-id", "legacy-trace"),
@@ -18,6 +25,9 @@ def test_inherits_w3c_trace_and_creates_independent_service_span() -> None:
             ("traceparent", f"00-{TRACE_ID}-{UPSTREAM_SPAN_ID}-01"),
             ("tracestate", "vendor=state"),
             ("baggage", "tenant=acme"),
+            ("x-tenant-id", "tenant-acme"),
+            ("x-user-id", "user@acme.com"),
+            ("x-gray-tag", "canary-v2.1"),
         )
     )
 
@@ -28,6 +38,9 @@ def test_inherits_w3c_trace_and_creates_independent_service_span() -> None:
     assert context.traceparent == f"00-{TRACE_ID}-{context.span_id}-01"
     assert context.trace_state == "vendor=state"
     assert context.baggage == "tenant=acme"
+    assert context.tenant_id == "tenant-acme"
+    assert context.user_id == "user@acme.com"
+    assert context.gray_tag == "canary-v2.1"
 
 
 def test_creates_full_identifiers_when_metadata_is_missing() -> None:
@@ -37,6 +50,9 @@ def test_creates_full_identifiers_when_metadata_is_missing() -> None:
     assert len(context.span_id) == 16
     assert context.parent_span_id == ""
     assert context.request_id == context.trace_id
+    assert context.tenant_id == ""
+    assert context.user_id == ""
+    assert context.gray_tag == ""
 
 
 def test_bind_and_reset_restore_previous_context() -> None:
@@ -49,31 +65,59 @@ def test_bind_and_reset_restore_previous_context() -> None:
     assert current_trace_context() is None
 
 
-def test_outgoing_metadata_creates_new_propagation_span() -> None:
+def test_outgoing_metadata_propagates_governance_headers_and_new_span() -> None:
     context = resolve_inbound_trace_context(
-        {"traceparent": f"00-{TRACE_ID}-{UPSTREAM_SPAN_ID}-01"}
+        {
+            "traceparent": f"00-{TRACE_ID}-{UPSTREAM_SPAN_ID}-01",
+            "x-tenant-id": "tenant-a",
+            "x-user-id": "10001",
+            "x-gray-tag": "gray-blue",
+        }
     )
 
     metadata = dict(build_outgoing_metadata(context))
 
     assert metadata["x-trace-id"] == TRACE_ID
     assert metadata["x-span-id"] != context.span_id
-    assert metadata["traceparent"] == (
-        f"00-{TRACE_ID}-{metadata['x-span-id']}-01"
+    assert metadata["traceparent"] == f"00-{TRACE_ID}-{metadata['x-span-id']}-01"
+    assert metadata["x-tenant-id"] == "tenant-a"
+    assert metadata["x-user-id"] == "10001"
+    assert metadata["x-gray-tag"] == "gray-blue"
+
+
+def test_outgoing_metadata_generates_fresh_trace_when_unbound_unless_strict() -> None:
+    assert current_trace_context() is None
+
+    generated = dict(build_outgoing_metadata())
+    assert len(generated["x-trace-id"]) == 32
+    assert len(generated["x-span-id"]) == 16
+    assert generated["x-request-id"] == generated["x-trace-id"]
+    assert generated["traceparent"] == (
+        f"00-{generated['x-trace-id']}-{generated['x-span-id']}-01"
     )
+    assert "x-tenant-id" not in generated
+
+    with pytest.raises(RuntimeError, match="No trace context is bound"):
+        build_outgoing_metadata(strict=True)
 
 
-def test_rejects_unsafe_legacy_trace_and_request_ids() -> None:
+def test_rejects_unsafe_legacy_and_governance_identifiers() -> None:
     context = resolve_inbound_trace_context(
         (
             ("x-trace-id", "evil\r\nx-injected: 1"),
             ("x-request-id", "<script>"),
+            ("x-tenant-id", "tenant' OR '1'='1"),
+            ("x-user-id", "bad\nuser"),
+            ("x-gray-tag", "gray tag with spaces"),
             ("tracestate", "vendor=state\n"),
         )
     )
 
     assert len(context.trace_id) == 32
     assert context.request_id == context.trace_id
+    assert context.tenant_id == ""
+    assert context.user_id == ""
+    assert context.gray_tag == ""
     assert context.trace_state == "vendor=state"
 
 
@@ -84,3 +128,35 @@ def test_parses_future_traceparent_version_forward_compatibly() -> None:
 
     assert context.trace_id == TRACE_ID
     assert context.parent_span_id == UPSTREAM_SPAN_ID
+
+
+def test_logging_filter_injects_logback_compatible_fields() -> None:
+    log_filter = TraceContextLoggingFilter()
+    formatter = logging.Formatter(
+        "%(traceId)s|%(spanId)s|%(tenantId)s|%(userId)s|%(grayTag)s|%(message)s"
+    )
+    unbound_record = logging.LogRecord(
+        name="demo", level=logging.INFO, pathname=__file__, lineno=1, msg="hello", args=(), exc_info=None
+    )
+    assert log_filter.filter(unbound_record) is True
+    assert formatter.format(unbound_record) == "|||||hello"
+
+    context = resolve_inbound_trace_context(
+        {
+            "traceparent": f"00-{TRACE_ID}-{UPSTREAM_SPAN_ID}-01",
+            "x-tenant-id": "tenant-a",
+            "x-user-id": "u-42",
+            "x-gray-tag": "v2",
+        }
+    )
+    token = bind_trace_context(context)
+    try:
+        bound_record = logging.LogRecord(
+            name="demo", level=logging.INFO, pathname=__file__, lineno=2, msg="bound", args=(), exc_info=None
+        )
+        assert log_filter.filter(bound_record) is True
+        assert formatter.format(bound_record) == (
+            f"{TRACE_ID}|{context.span_id}|tenant-a|u-42|v2|bound"
+        )
+    finally:
+        reset_trace_context(token)

@@ -107,21 +107,31 @@ class ProcessDefinitionTest {
 
     @Test
     void shouldOnlyAllowTaskAssignmentOnUserTasks() {
-        ProcessNode review = new ProcessNode(
-                "review",
-                ProcessNodeType.USER_TASK,
-                Set.of("user-1"),
-                Set.of("reviewer"),
-                Duration.ofMinutes(5));
+        ProcessNode review = ProcessNode.userTask("review", Set.of("user-1"), Set.of("reviewer"))
+                .withClaimLease(Duration.ofMinutes(5));
 
         assertEquals(Set.of("reviewer"), review.candidateRoleCodes());
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> new ProcessNode(
-                        "service",
-                        ProcessNodeType.SERVICE_TASK,
-                        Set.of("user-1"),
-                        Set.of(),
-                        null));
+        assertThrows(IllegalArgumentException.class, () -> new ProcessNode("service", ProcessNodeType.SERVICE_TASK,
+                null, Set.of("user-1"), Set.of(), null, null, null, "calc"));
+        assertThrows(IllegalArgumentException.class, () -> ProcessNode.serviceTask("calc", " "));
+    }
+
+    @Test
+    void shouldValidateGatewayServiceTaskAndCountersignTransitions() {
+        List<ProcessNode> gatewayNodes = List.of(ProcessNode.start("start"), ProcessNode.gateway("route"),
+                ProcessNode.end("a"), ProcessNode.end("b"));
+        assertThrows(IllegalArgumentException.class, () -> new ProcessDefinition("TWO_DEFAULTS", 1, gatewayNodes,
+                List.of(new ProcessTransition("start", "START", "route"), new ProcessTransition("route", "x", "a"),
+                        new ProcessTransition("route", "y", "b"))));
+        assertThrows(IllegalArgumentException.class, () -> new ProcessDefinition("CONDITION_ON_TASK", 1,
+                List.of(ProcessNode.start("start"), ProcessNode.userTask("t", Set.of(), Set.of()), ProcessNode.end("e")),
+                List.of(new ProcessTransition("start", "START", "t"), new ProcessTransition("t", "ok", "e", "a > 1"))));
+        assertThrows(IllegalArgumentException.class, () -> new ProcessTransition("route", "x", "a", "amount >"));
+        assertThrows(IllegalArgumentException.class, () -> new ProcessDefinition("COUNTERSIGN", 1,
+                List.of(ProcessNode.start("start"),
+                        ProcessNode.userTask("t", Set.of(), Set.of())
+                                .withMultiInstance(MultiInstance.all("approvers", "approve", "reject")),
+                        ProcessNode.end("e")),
+                List.of(new ProcessTransition("start", "START", "t"), new ProcessTransition("t", "approve", "e"))));
     }
 }

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Chaos Framework CLI 启动脚本（同时支持 ./scripts/chaos 与软链为 framework 命令使用）
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CLI_CLASSES="${ROOT_DIR}/chaos-cli/target/classes"
+CODEGEN_CLASSES="${ROOT_DIR}/chaos-codegen/target/classes"
+
+if [[ ! -d "${CLI_CLASSES}" || ! -d "${CODEGEN_CLASSES}" ]]; then
+  "${ROOT_DIR}/mvnw" -q -B -pl chaos-cli -am test-compile
+fi
+
+exec java -cp "${CLI_CLASSES}:${CODEGEN_CLASSES}" com.chaos.cli.ChaosCli "$@"

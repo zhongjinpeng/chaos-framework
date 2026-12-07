@@ -2,6 +2,8 @@ package com.chaos.web.filter;
 
 import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.context.ContextPropagation;
+import com.chaos.core.context.RequestContext;
+import com.chaos.core.context.RequestContextAttributes;
 import com.chaos.trace.log.MdcKeys;
 import com.chaos.trace.log.MdcSupport;
 import com.chaos.trace.TraceContext;
@@ -32,7 +34,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *     <li>显式开启 {@code chaos.web.forwarding.trust-identity-headers=true}；</li>
  *     <li>请求直连对端命中 {@code chaos.web.forwarding.trusted-proxies}（例如网关所在网段）。</li>
  * </ol>
- * <p>未满足时身份只能来自认证结果（例如 chaos-security 的 SecurityContextRequestFilter）。</p>
+ * <p>未满足时身份只能来自认证结果（例如 chaos-security 的 SecurityContextRequestFilter）。
+ * 灰度路由标签 {@code X-Gray-Tag} 在请求来自可信代理或显式开启 {@code trustGrayHeader} 时采纳。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class TraceFilter extends OncePerRequestFilter {
@@ -45,6 +51,8 @@ public class TraceFilter extends OncePerRequestFilter {
 
     private final boolean trustIdentityHeaders;
 
+    private final boolean trustGrayHeader;
+
     private final CurrentSpanProvider currentSpanProvider;
 
     /**
@@ -53,7 +61,7 @@ public class TraceFilter extends OncePerRequestFilter {
      * @param appName 当前应用名称，用于日志字段
      */
     public TraceFilter(String appName) {
-        this(appName, new ClientIpResolver(), false, CurrentSpanProvider.NONE);
+        this(appName, new ClientIpResolver(), false, false, CurrentSpanProvider.NONE);
     }
 
     /**
@@ -69,9 +77,28 @@ public class TraceFilter extends OncePerRequestFilter {
             ClientIpResolver clientIpResolver,
             boolean trustIdentityHeaders,
             CurrentSpanProvider currentSpanProvider) {
+        this(appName, clientIpResolver, trustIdentityHeaders, false, currentSpanProvider);
+    }
+
+    /**
+     * 创建支持灰度请求头信任策略的 trace 过滤器。
+     *
+     * @param appName 当前应用名称
+     * @param clientIpResolver 客户端 IP 与可信代理解析器
+     * @param trustIdentityHeaders 是否允许从可信代理透传的身份请求头
+     * @param trustGrayHeader 是否无条件信任入站灰度请求头
+     * @param currentSpanProvider 外部追踪系统当前 span 提供者
+     */
+    public TraceFilter(
+            String appName,
+            ClientIpResolver clientIpResolver,
+            boolean trustIdentityHeaders,
+            boolean trustGrayHeader,
+            CurrentSpanProvider currentSpanProvider) {
         this.appName = appName;
         this.clientIpResolver = Objects.requireNonNull(clientIpResolver, "clientIpResolver must not be null");
         this.trustIdentityHeaders = trustIdentityHeaders;
+        this.trustGrayHeader = trustGrayHeader;
         this.currentSpanProvider = currentSpanProvider == null ? CurrentSpanProvider.NONE : currentSpanProvider;
         if (trustIdentityHeaders && !clientIpResolver.hasTrustedProxies()) {
             log.warn("chaos.web.forwarding.trust-identity-headers=true 但未配置 trusted-proxies，身份请求头仍会被忽略");
@@ -85,7 +112,8 @@ public class TraceFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
         try {
-            boolean identityTrusted = trustIdentityHeaders && clientIpResolver.isTrustedProxy(request);
+            boolean trustedProxy = clientIpResolver.isTrustedProxy(request);
+            boolean identityTrusted = trustIdentityHeaders && trustedProxy;
             String tenantId = identityTrusted ? request.getHeader(ChaosHeaders.TENANT_ID) : null;
             String userId = identityTrusted ? request.getHeader(ChaosHeaders.USER_ID) : null;
             Optional<CurrentSpanProvider.SpanIds> externalSpan = currentSpanProvider.currentSpan();
@@ -111,6 +139,25 @@ public class TraceFilter extends OncePerRequestFilter {
                         userId,
                         appName
                 );
+            }
+            String resolvedTenantId = RequestContext.tenantId();
+            if (!resolvedTenantId.isBlank()) {
+                request.setAttribute(RequestContextAttributes.TENANT_ID, resolvedTenantId);
+            }
+            String resolvedUserId = RequestContext.userId();
+            if (!resolvedUserId.isBlank()) {
+                request.setAttribute(RequestContextAttributes.USER_ID, resolvedUserId);
+            }
+            if (trustGrayHeader || trustedProxy) {
+                String rawGrayTag = request.getHeader(ChaosHeaders.GRAY_TAG);
+                if (rawGrayTag != null && !rawGrayTag.isBlank()) {
+                    RequestContext.setGrayTag(rawGrayTag);
+                    String sanitizedGrayTag = RequestContext.grayTag();
+                    if (!sanitizedGrayTag.isBlank()) {
+                        request.setAttribute(RequestContextAttributes.GRAY_TAG, sanitizedGrayTag);
+                        MdcSupport.putIfNotBlank(MdcKeys.GRAY_TAG, sanitizedGrayTag);
+                    }
+                }
             }
             MdcSupport.putIfNotBlank(MdcKeys.URI, request.getRequestURI());
             MdcSupport.putIfNotBlank(MdcKeys.IP, clientIpResolver.resolve(request));

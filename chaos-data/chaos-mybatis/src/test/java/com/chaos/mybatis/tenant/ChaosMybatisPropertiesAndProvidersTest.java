@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.chaos.core.context.RequestContext;
 import com.chaos.mybatis.audit.RequestContextAuditorProvider;
+import com.chaos.mybatis.config.ChaosMybatisProperties;
 import com.chaos.tenant.TenantContext;
 import com.chaos.tenant.TenantDescriptor;
 import com.chaos.tenant.TenantIsolationMode;

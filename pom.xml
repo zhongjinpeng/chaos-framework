@@ -40,10 +40,14 @@
         <module>chaos-service</module>
         <module>chaos-gateway</module>
         <module>chaos-storage</module>
+        <module>chaos-excel</module>
         <module>chaos-test-support</module>
         <module>chaos-architecture-tests</module>
         <module>chaos-autoconfigure</module>
         <module>chaos-starters</module>
+        <module>chaos-codegen</module>
+        <module>chaos-cli</module>
+        <module>chaos-benchmarks</module>
         <module>chaos-archetypes</module>
         <module>chaos-examples</module>
         <module>chaos-docs</module>
@@ -310,6 +314,10 @@
                             <!-- 基线版本未发布（新模块或首次发布）时跳过，不阻断构建。 -->
                             <ignoreMissingOldVersion>true</ignoreMissingOldVersion>
                             <skipPomModules>true</skipPomModules>
+                            <!-- 首版 API（@Beta）允许在 MINOR 版本中调整，不参与兼容检查。 -->
+                            <excludes>
+                                <exclude>@com.chaos.core.annotation.Beta</exclude>
+                            </excludes>
                         </parameter>
                     </configuration>
                 </plugin>

@@ -12,6 +12,8 @@ import java.util.Optional;
  * @param w3cTraceContext W3C trace 上下文
  * @param traceState W3C tracestate 原始值
  * @param baggage W3C baggage 原始值
+ * @author Michael
+ * @since 1.0.0
  */
 public record TracePropagationContext(
         W3cTraceContext w3cTraceContext,

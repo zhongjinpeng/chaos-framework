@@ -7,6 +7,9 @@ import java.util.Optional;
  * 待办仓储接口。
  *
  * <p>接口属于领域层，实现放在 infrastructure 层；替换为数据库实现时领域与应用层代码无需改动。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface TodoRepository {
 

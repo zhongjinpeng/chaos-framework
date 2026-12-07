@@ -404,4 +404,13 @@ class ChaosGatewayAutoConfigurationTest {
                 .run(context -> assertThat(context).doesNotHaveBean(GatewayResilienceFilter.class));
     }
 
+    @Test
+    void shouldRegisterGrayTagFilterAndIncludeGrayHeaderInInternalHeaders() {
+        contextRunner.run(context -> {
+            assertThat(context).hasSingleBean(com.chaos.gateway.filter.GrayTagFilter.class);
+            assertThat(context.getBean(ChaosGatewayProperties.class).getInternalHeaders())
+                    .contains("X-User-Id", "X-Tenant-Id", "X-Gray-Tag");
+        });
+    }
+
 }

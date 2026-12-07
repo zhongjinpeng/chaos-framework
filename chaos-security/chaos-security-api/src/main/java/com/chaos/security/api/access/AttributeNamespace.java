@@ -2,6 +2,9 @@ package com.chaos.security.api.access;
 
 /**
  * ABAC 属性命名空间。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum AttributeNamespace {
     /**

@@ -94,6 +94,9 @@ public void update(OrderDTO order) { ... }
 `resourceId` 与 `@AccessAttribute.value` 是 SpEL，可以引用方法参数（`#order`、`#p0`）、当前登录用户（`#user`）
 和目标 Bean（`#root.target`）；字面量要加引号（`"'fixed-id'"`）。表达式写错时抛出诊断异常，消息里带方法位置与可用变量。
 
+表达式在受限上下文中求值（`AccessExpressionEvaluator`），以下写法会直接失败：`T(...)` 类型引用、`new` 构造器、
+`@beanName` Bean 引用、`getClass()` 与 `.class` 属性。复杂判断写成应用层方法或放到策略配置中，不要写进注解表达式。
+
 ### 在配置里声明策略
 
 ```yaml
@@ -202,8 +205,8 @@ redis-cli set chaos:security:access:policies '[
 
 - 枚举支持 `NOT_EQ`、`not-eq`、`notEq` 三种写法，与 YAML 保持一致；`enabled` 不写视为启用。
 - 配置里的策略与 Redis 里的策略同时生效，互不覆盖。
-- **拉取失败时继续使用上一份快照**并打告警日志：策略是拒绝规则的载体，让它因为一次网络抖动或一次写坏的
-  JSON 而清空，等于悄悄放行。只有启动后第一次拉取就失败（没有任何快照可用）才会抛异常。
+- **TTL 内复用本地快照，TTL 到期拉取失败时按 fail-closed 向上传播异常**并打告警日志：拒绝延长已过期快照寿命，防止因 Redis 故障遗漏新增的 `DENY` 策略。
+- 网关侧同样支持配置 `chaos.gateway.access.policy-source: redis` 共享同一套 Redis 动态策略源。
 - 想换成数据库或配置中心：实现 `AuthorizationPolicySource` 并注册为 Bean，用 `AccessPolicyFactory`
   把记录转成策略即可，其余装配不用动。持有 `CachingAuthorizationPolicySource` Bean 可以调用 `refresh()` 立即失效缓存。
 

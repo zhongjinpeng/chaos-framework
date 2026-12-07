@@ -8,6 +8,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * 对象存储自动装配配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.storage")
@@ -27,6 +30,19 @@ public class ChaosStorageProperties {
      * 允许上传的 contentType 白名单，支持 {@code image/*} 通配；为空表示不限制。
      */
     private List<String> allowedContentTypes = new ArrayList<>();
+
+    /**
+     * 当 {@code chaos.storage.provider=local} 时使用的本地可信存储根目录路径。
+     */
+    private String localRootPath = "";
+
+    public String getLocalRootPath() {
+        return localRootPath;
+    }
+
+    public void setLocalRootPath(String localRootPath) {
+        this.localRootPath = localRootPath == null ? "" : localRootPath.strip();
+    }
 
     public DataSize getMaxObjectSize() {
         return maxObjectSize;
@@ -67,6 +83,10 @@ public class ChaosStorageProperties {
         /**
          * 使用 MinIO。
          */
-        MINIO
+        MINIO,
+        /**
+         * 使用受控本地文件系统存储（需配置 {@code chaos.storage.local-root-path}）。
+         */
+        LOCAL
     }
 }

@@ -6,7 +6,8 @@ import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.web.reactive.config.ChaosWebReactiveProperties;
 import com.chaos.web.reactive.filter.ReactiveErrorResponseWriter;
-import java.net.InetSocketAddress;
+import com.chaos.core.net.ForwardedClientIpResolver;
+import com.chaos.web.reactive.filter.ReactiveForwardedRequests;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +21,13 @@ import reactor.core.publisher.Mono;
 
 /**
  * WebFlux 响应式全局限流过滤器。
+ *
+ * <p>按"客户端 IP + 请求路径"计数。客户端 IP 通过 {@code chaos.web.reactive.forwarding.trusted-proxies}
+ * 解析：部署在网关或负载均衡之后时，必须配置可信代理，否则所有请求都会落到代理 IP 的同一个桶里。
+ * 客户端自带的 {@code X-Forwarded-For} 只有在直连地址属于可信代理时才会被采信，无法用来伪造或稀释限流。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
 
@@ -30,6 +38,7 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
     private final ChaosWebReactiveProperties properties;
     private final ReactiveRateLimiter rateLimiter;
     private final ChaosMetrics metrics;
+    private final ForwardedClientIpResolver clientIpResolver;
 
     /**
      * 创建响应式限流过滤器。
@@ -41,6 +50,7 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
         this.rateLimiter = Objects.requireNonNull(rateLimiter, "rateLimiter must not be null");
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
+        this.clientIpResolver = new ForwardedClientIpResolver(properties.getForwarding().getTrustedProxies());
     }
 
     @Override
@@ -87,11 +97,8 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
         return FILTER_ORDER;
     }
 
-    private static String resolveKey(ServerWebExchange exchange, String path) {
-        InetSocketAddress remote = exchange.getRequest().getRemoteAddress();
-        String client = remote == null || remote.getAddress() == null
-                ? "unknown"
-                : remote.getAddress().getHostAddress();
-        return client + ":" + path;
+    private String resolveKey(ServerWebExchange exchange, String path) {
+        String client = ReactiveForwardedRequests.clientIp(exchange, clientIpResolver);
+        return (client.isBlank() ? "unknown" : client) + ":" + path;
     }
 }

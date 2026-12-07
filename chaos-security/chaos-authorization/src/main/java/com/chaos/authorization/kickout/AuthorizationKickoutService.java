@@ -7,6 +7,9 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 
 /**
  * 登录互踢服务。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface AuthorizationKickoutService {
 

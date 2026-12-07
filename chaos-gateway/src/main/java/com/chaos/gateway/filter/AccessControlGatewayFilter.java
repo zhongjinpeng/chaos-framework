@@ -15,8 +15,12 @@ import com.chaos.security.api.access.AuthorizationDecision;
 import com.chaos.security.api.access.AuthorizationManager;
 import com.chaos.security.api.access.AuthorizationRequest;
 import com.chaos.security.api.access.AuthorizationResource;
+import java.time.Clock;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -25,6 +29,7 @@ import org.springframework.core.Ordered;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Gateway 粗粒度鉴权过滤器。
@@ -36,8 +41,13 @@ import reactor.core.publisher.Mono;
  * （"只能改自己的订单"）仍由下游服务用 {@code @RequireAccess} 完成，两边共用同一套策略模型。</p>
  *
  * <p>没有命中任何规则的请求直接放行：网关规则是"额外加固"，不是唯一防线，避免漏配一条规则就把整个站点挡死。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AccessControlGatewayFilter implements GlobalFilter, Ordered {
+
+    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     private final ChaosGatewayProperties properties;
 
@@ -47,13 +57,15 @@ public class AccessControlGatewayFilter implements GlobalFilter, Ordered {
 
     private final ChaosMetrics metrics;
 
+    private final Clock clock;
+
     /**
      * 创建粗粒度鉴权过滤器。
      */
     public AccessControlGatewayFilter(
             ChaosGatewayProperties properties,
             AuthorizationManager authorizationManager) {
-        this(properties, authorizationManager, new NoopAuditEventPublisher(), null);
+        this(properties, authorizationManager, new NoopAuditEventPublisher(), null, Clock.systemDefaultZone());
     }
 
     /**
@@ -67,10 +79,29 @@ public class AccessControlGatewayFilter implements GlobalFilter, Ordered {
             AuthorizationManager authorizationManager,
             AuditEventPublisher auditEventPublisher,
             ChaosMetrics metrics) {
-        this.properties = properties;
-        this.authorizationManager = authorizationManager;
+        this(properties, authorizationManager, auditEventPublisher, metrics, Clock.systemDefaultZone());
+    }
+
+    /**
+     * 创建支持注入时钟的粗粒度鉴权过滤器。
+     *
+     * @param properties 网关配置属性
+     * @param authorizationManager 授权决策服务
+     * @param auditEventPublisher 审计事件发布器
+     * @param metrics 治理指标上报端口，可为 {@code null}
+     * @param clock 时间属性评估时钟，可为 {@code null}（默认系统默认时区时钟）
+     */
+    public AccessControlGatewayFilter(
+            ChaosGatewayProperties properties,
+            AuthorizationManager authorizationManager,
+            AuditEventPublisher auditEventPublisher,
+            ChaosMetrics metrics,
+            Clock clock) {
+        this.properties = Objects.requireNonNull(properties, "properties must not be null");
+        this.authorizationManager = Objects.requireNonNull(authorizationManager, "authorizationManager must not be null");
         this.auditEventPublisher = auditEventPublisher == null ? new NoopAuditEventPublisher() : auditEventPublisher;
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
+        this.clock = clock == null ? Clock.systemDefaultZone() : clock;
     }
 
     @Override
@@ -79,26 +110,31 @@ public class AccessControlGatewayFilter implements GlobalFilter, Ordered {
         if (!access.isEnabled() || GatewayWhitelistMatcher.isWhitelisted(exchange, properties)) {
             return chain.filter(exchange);
         }
+        if (!access.getRules().isEmpty() && GatewayWhitelistMatcher.isAmbiguous(exchange.getRequest())) {
+            // 路径歧义（../、;、编码斜杠等）时无法可靠匹配规则；关闭 reject-ambiguous-path 后也必须 fail-closed，
+            // 否则 /api/admin/./users 之类的写法会因"没有命中规则"而被放行。
+            AuthorizationRequest request = AuthorizationRequest
+                    .builder(GatewayExchangeAttributes.authenticatedSubject(exchange), "gateway:ambiguous-path")
+                    .build();
+            return denied(exchange, request, AuthorizationDecision.deny("ambiguous-path", "ambiguous request path"));
+        }
         Optional<AccessRuleProperties> rule = matchRule(exchange, access);
         if (rule.isEmpty()) {
             return chain.filter(exchange);
         }
         AuthorizationRequest request = request(exchange, rule.get());
-        AuthorizationDecision decision = authorizationManager.decide(request);
-        if (decision.allowed()) {
-            return chain.filter(exchange);
-        }
-        return denied(exchange, request, decision);
+        // 策略来源可能是 Redis/数据库（缓存过期时同步拉取），不能在 Netty event loop 上执行阻塞调用。
+        return Mono.fromCallable(() -> authorizationManager.decide(request))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(decision -> decision.allowed()
+                        ? chain.filter(exchange)
+                        : denied(exchange, request, decision));
     }
 
     private Optional<AccessRuleProperties> matchRule(
             ServerWebExchange exchange,
             ChaosGatewayProperties.Access access) {
         ServerHttpRequest request = exchange.getRequest();
-        if (GatewayWhitelistMatcher.isAmbiguous(request)) {
-            // 路径穿越/歧义编码由 GatewayRequestSanitizeFilter 处理；这里不做规则匹配，避免用错误的路径放行。
-            return Optional.empty();
-        }
         String path = request.getURI().getPath();
         String method = request.getMethod().name();
         return access.getRules().stream()
@@ -121,6 +157,13 @@ public class AccessControlGatewayFilter implements GlobalFilter, Ordered {
         environment.put(AccessEnvironment.HTTP_METHOD, request.getMethod().name());
         environment.put(AccessEnvironment.HTTP_PATH, request.getURI().getPath());
         environment.put(AccessEnvironment.URI, request.getURI().getPath());
+        ZonedDateTime now = ZonedDateTime.now(clock);
+        environment.put(AccessEnvironment.NOW, now.toInstant().toString());
+        environment.put(AccessEnvironment.DATE, now.toLocalDate().format(DateTimeFormatter.ISO_LOCAL_DATE));
+        environment.put(AccessEnvironment.TIME, now.toLocalTime().format(TIME_FORMATTER));
+        environment.put(AccessEnvironment.HOUR, now.getHour());
+        environment.put(AccessEnvironment.DAY_OF_WEEK, now.getDayOfWeek().name());
+        environment.put("epochMillis", now.toInstant().toEpochMilli());
         String tenantId = GatewayExchangeAttributes.authenticatedTenantId(exchange);
         if (!tenantId.isBlank()) {
             environment.put(AccessEnvironment.TENANT_ID, tenantId);

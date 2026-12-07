@@ -4,11 +4,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
 import com.chaos.authorization.grant.ChaosAuthorizationGrantTypes;
+import com.chaos.authorization.grant.LoginUserAuthenticationToken;
+import com.chaos.authorization.session.AuthorizationLoginContext;
+import com.chaos.authorization.session.AuthorizationSessionAttributes;
+import com.chaos.security.api.auth.LoginUser;
 import java.lang.reflect.Proxy;
+import java.security.Principal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.SetOperations;
@@ -17,6 +26,7 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.OAuth2RefreshToken;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
+import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 
@@ -30,29 +40,120 @@ class RedisOAuth2AuthorizationServiceTest {
      */
     @Test
     void shouldRemoveOldRefreshTokenIndexWhenAuthorizationRotated() {
-        CapturingRedisTemplate redisTemplate = new CapturingRedisTemplate();
+        InMemoryFullRedisTemplate redisTemplate = new InMemoryFullRedisTemplate();
         RedisOAuth2AuthorizationService service =
                 new RedisOAuth2AuthorizationService(redisTemplate, new ChaosAuthorizationProperties());
-        OAuth2Authorization first = authorization("auth-1", "access-1", "refresh-1");
-        OAuth2Authorization second = authorization("auth-1", "access-2", "refresh-2");
+        OAuth2Authorization first = authorization("auth-1", "access-1", "refresh-1", null, null);
+        OAuth2Authorization second = authorization("auth-1", "access-2", "refresh-2", null, null);
 
         service.save(first);
         service.save(second);
 
         assertThat(redisTemplate.deletedKeys()).contains(
-                "chaos:authorization:token:refresh_token:refresh-1",
-                "chaos:authorization:token:access_token:access-1"
+                RedisOAuth2AuthorizationService.tokenKey("chaos:authorization", "refresh_token", "refresh-1"),
+                RedisOAuth2AuthorizationService.tokenKey("chaos:authorization", "access_token", "access-1")
         );
-        assertThat(redisTemplate.setKeys()).contains("chaos:authorization:token:refresh_token:refresh-2");
+        assertThat(service.findByToken("refresh-1", OAuth2TokenType.REFRESH_TOKEN)).isNull();
+        assertThat(service.findByToken("refresh-2", OAuth2TokenType.REFRESH_TOKEN)).isNotNull();
+        assertThat(service.findByToken("access-2", OAuth2TokenType.ACCESS_TOKEN)).isNotNull();
+        assertThat(service.findByToken("access-2", null)).isNotNull();
+        assertThat(service.findByToken("refresh-2", null)).isNotNull();
+        assertThat(service.findByToken("unknown", null)).isNull();
+        assertThat(service.findByToken("", OAuth2TokenType.ACCESS_TOKEN)).isNull();
+        assertThat(service.findByToken(null, OAuth2TokenType.ACCESS_TOKEN)).isNull();
+        assertThat(service.findByToken("access-2", new OAuth2TokenType("custom"))).isNull();
     }
 
-    private static final class CapturingRedisTemplate extends RedisTemplate<Object, Object> {
+    @Test
+    void shouldIndexQueryAndRemoveAcrossTenantClientAndDeviceDimensions() {
+        InMemoryFullRedisTemplate redisTemplate = new InMemoryFullRedisTemplate();
+        RedisOAuth2AuthorizationService service =
+                new RedisOAuth2AuthorizationService(redisTemplate, new ChaosAuthorizationProperties());
+        assertThat(service.isTenantIndexed()).isTrue();
+
+        OAuth2Authorization tenantAuth = authorization("auth-t1", "acc-t1", "ref-t1", "tenant-a", "dev-1");
+        service.save(tenantAuth);
+
+        // 兼容历史明文 token key 读取
+        redisTemplate.opsForValue().set("chaos:authorization:token:access_token:legacy-plain", "auth-t1");
+        assertThat(service.findByToken("legacy-plain", OAuth2TokenType.ACCESS_TOKEN)).isNotNull();
+
+        assertThat(service.findIdsByTenant("tenant-a")).containsExactly("auth-t1");
+        assertThat(service.findIdsByTenant(" ")).isEmpty();
+        assertThat(service.findIdsByTenant(null)).isEmpty();
+
+        assertThat(service.findIdsByTenantAndPrincipal("tenant-a", "1001")).containsExactly("auth-t1");
+        assertThat(service.findIdsByTenantAndPrincipal("", "1001")).containsExactly("auth-t1");
+        assertThat(service.findIdsByTenantAndPrincipal(null, "1001")).containsExactly("auth-t1");
+
+        assertThat(service.findIdsByTenantPrincipalAndClient("tenant-a", "1001", "client-1")).containsExactly("auth-t1");
+        assertThat(service.findIdsByTenantPrincipalAndClient(" ", "1001", "client-1")).containsExactly("auth-t1");
+
+        assertThat(service.findIdsByTenantPrincipalClientAndDevice("tenant-a", "1001", "client-1", "dev-1"))
+                .containsExactly("auth-t1");
+        assertThat(service.findIdsByTenantPrincipalClientAndDevice("", "1001", "client-1", "dev-1"))
+                .containsExactly("auth-t1");
+        assertThat(service.findIdsByTenantPrincipalClientAndDevice("tenant-a", "1001", "client-1", " "))
+                .isEmpty();
+        assertThat(service.findIdsByPrincipalClientAndDevice("1001", "client-1", "")).isEmpty();
+
+        service.remove(null);
+        service.removeById("non-existent");
+        service.removeById("auth-t1");
+
+        assertThat(service.findById("auth-t1")).isNull();
+        assertThat(service.findIdsByTenant("tenant-a")).isEmpty();
+        assertThat(service.findIdsByTenantPrincipalClientAndDevice("tenant-a", "1001", "client-1", "dev-1")).isEmpty();
+    }
+
+    @Test
+    void shouldCleanStalePrincipalIndicesAndHandleShortLivedAccessOnlyTokens() {
+        InMemoryFullRedisTemplate redisTemplate = new InMemoryFullRedisTemplate();
+        RedisOAuth2AuthorizationService service =
+                new RedisOAuth2AuthorizationService(redisTemplate, new ChaosAuthorizationProperties());
+
+        RegisteredClient client = RegisteredClient.withId("client-1")
+                .clientId("client-1")
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .build();
+        OAuth2AccessToken shortAccess = new OAuth2AccessToken(
+                OAuth2AccessToken.TokenType.BEARER,
+                "short-acc",
+                Instant.now(),
+                Instant.now().plusSeconds(10)
+        );
+        OAuth2Authorization shortAuth = OAuth2Authorization.withRegisteredClient(client)
+                .id("auth-short")
+                .principalName("svc-1")
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .accessToken(shortAccess)
+                .build();
+        service.save(shortAuth);
+        assertThat(service.findIdsByPrincipal("svc-1")).containsExactly("auth-short");
+
+        // 模拟正文已过期，清理残留索引
+        redisTemplate.delete("chaos:authorization:authorization:auth-short");
+        service.removePrincipalIndex("", "svc-1", "client-1", "");
+        service.removePrincipalIndex("", "", "client-1", "auth-short");
+        service.removePrincipalIndex("svc-1", "client-1", "auth-short");
+        assertThat(service.findIdsByPrincipal("svc-1")).isEmpty();
+
+        // 租户残留索引清理
+        OAuth2Authorization tenantAuth = authorization("auth-stale", "acc-s", "ref-s", "tenant-b", null);
+        service.save(tenantAuth);
+        redisTemplate.delete("chaos:authorization:authorization:auth-stale");
+        service.removePrincipalIndex("tenant-b", "1001", "client-1", "auth-stale");
+        assertThat(service.findIdsByTenant("tenant-b")).isEmpty();
+        assertThat(service.findIdsByTenantPrincipalAndClient("tenant-b", "1001", "client-1")).isEmpty();
+    }
+
+    private static final class InMemoryFullRedisTemplate extends RedisTemplate<Object, Object> {
+
+        private final Map<Object, Object> values = new HashMap<>();
+
+        private final Map<Object, Set<Object>> sets = new HashMap<>();
 
         private final List<Object> deletedKeys = new ArrayList<>();
-
-        private final List<Object> setKeys = new ArrayList<>();
-
-        private int authorizationReadCount;
 
         @Override
         @SuppressWarnings("unchecked")
@@ -62,19 +163,11 @@ class RedisOAuth2AuthorizationServiceTest {
                     new Class<?>[]{ValueOperations.class},
                     (proxy, method, args) -> {
                         if ("set".equals(method.getName()) && args != null && args.length >= 2) {
-                            setKeys.add(args[0]);
+                            values.put(args[0], args[1]);
                             return null;
                         }
                         if ("get".equals(method.getName()) && args != null && args.length == 1) {
-                            if ("chaos:authorization:authorization:auth-1".equals(args[0])
-                                    && authorizationReadCount++ == 1) {
-                                return RedisOAuth2AuthorizationServiceTest.authorization(
-                                        "auth-1",
-                                        "access-1",
-                                        "refresh-1"
-                                );
-                            }
-                            return null;
+                            return values.get(args[0]);
                         }
                         return defaultValue(method.getReturnType());
                     }
@@ -87,14 +180,55 @@ class RedisOAuth2AuthorizationServiceTest {
             return (SetOperations<Object, Object>) Proxy.newProxyInstance(
                     SetOperations.class.getClassLoader(),
                     new Class<?>[]{SetOperations.class},
-                    (proxy, method, args) -> defaultValue(method.getReturnType())
+                    (proxy, method, args) -> {
+                        if ("add".equals(method.getName()) && args != null && args.length >= 2) {
+                            Set<Object> bucket = sets.computeIfAbsent(args[0], k -> new LinkedHashSet<>());
+                            Object second = args[1];
+                            long added = 0;
+                            if (second instanceof Object[] array) {
+                                for (Object item : array) {
+                                    if (bucket.add(item)) {
+                                        added++;
+                                    }
+                                }
+                            } else if (bucket.add(second)) {
+                                added = 1;
+                            }
+                            return added;
+                        }
+                        if ("remove".equals(method.getName()) && args != null && args.length >= 2) {
+                            Set<Object> bucket = sets.get(args[0]);
+                            if (bucket == null) {
+                                return 0L;
+                            }
+                            Object second = args[1];
+                            long removed = 0;
+                            if (second instanceof Object[] array) {
+                                for (Object item : array) {
+                                    if (bucket.remove(item)) {
+                                        removed++;
+                                    }
+                                }
+                            } else if (bucket.remove(second)) {
+                                removed = 1;
+                            }
+                            return removed;
+                        }
+                        if ("members".equals(method.getName()) && args != null && args.length == 1) {
+                            Set<Object> bucket = sets.get(args[0]);
+                            return bucket == null ? Set.of() : new LinkedHashSet<>(bucket);
+                        }
+                        return defaultValue(method.getReturnType());
+                    }
             );
         }
 
         @Override
         public Boolean delete(Object key) {
             deletedKeys.add(key);
-            return true;
+            boolean removedVal = values.remove(key) != null;
+            boolean removedSet = sets.remove(key) != null;
+            return removedVal || removedSet;
         }
 
         @Override
@@ -104,10 +238,6 @@ class RedisOAuth2AuthorizationServiceTest {
 
         private List<Object> deletedKeys() {
             return deletedKeys;
-        }
-
-        private List<Object> setKeys() {
-            return setKeys;
         }
 
         private Object defaultValue(Class<?> type) {
@@ -121,7 +251,12 @@ class RedisOAuth2AuthorizationServiceTest {
         }
     }
 
-    private static OAuth2Authorization authorization(String authorizationId, String accessTokenValue, String refreshTokenValue) {
+    private static OAuth2Authorization authorization(
+            String authorizationId,
+            String accessTokenValue,
+            String refreshTokenValue,
+            String tenantId,
+            String deviceId) {
         RegisteredClient client = RegisteredClient.withId("client-1")
                 .clientId("client-1")
                 .clientSecret("{noop}secret")
@@ -140,12 +275,20 @@ class RedisOAuth2AuthorizationServiceTest {
                 Instant.now(),
                 Instant.now().plusSeconds(7200)
         );
-        return OAuth2Authorization.withRegisteredClient(client)
+        OAuth2Authorization.Builder builder = OAuth2Authorization.withRegisteredClient(client)
                 .id(authorizationId)
                 .principalName("1001")
                 .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
                 .accessToken(accessToken)
-                .refreshToken(refreshToken)
-                .build();
+                .refreshToken(refreshToken);
+        if (tenantId != null) {
+            LoginUser loginUser = new LoginUser("1001", "alice", tenantId, Set.of("user"), Set.of());
+            builder.attribute(Principal.class.getName(), new LoginUserAuthenticationToken(loginUser));
+        }
+        if (deviceId != null) {
+            builder.attribute(AuthorizationSessionAttributes.LOGIN_CONTEXT,
+                    new AuthorizationLoginContext("password", deviceId, "127.0.0.1", "JUnit"));
+        }
+        return builder.build();
     }
 }

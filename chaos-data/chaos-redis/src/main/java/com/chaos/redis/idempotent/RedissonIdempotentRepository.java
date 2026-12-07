@@ -3,14 +3,32 @@ package com.chaos.redis.idempotent;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.redis.key.RedisKeyPrefix;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.redisson.api.RScript;
+import org.redisson.client.codec.StringCodec;
 import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
 
 /**
  * 基于 Redisson 的幂等 key 存储。
+ *
+ * <p>{@link #acquire(String, Duration)} 以随机令牌作为值执行 {@code SET NX PX}，{@link #release(String, String)}
+ * 用 Lua 脚本"比较令牌后删除"，保证业务超时后失败的请求不会误删其他请求重新获取的占位。
+ * 令牌按 {@link StringCodec} 存储，与 Redisson 全局编解码器无关。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedissonIdempotentRepository implements IdempotentRepository {
+
+    /**
+     * 比较并删除脚本：KEYS[1] 为占位键，ARGV[1] 为持有者令牌；值相等时删除并返回 1，否则返回 0。
+     */
+    static final String COMPARE_AND_DELETE_SCRIPT =
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0";
 
     private final RedissonClient redissonClient;
 
@@ -39,8 +57,58 @@ public class RedissonIdempotentRepository implements IdempotentRepository {
         if (ttl == null || ttl.isNegative() || ttl.isZero()) {
             throw new IllegalArgumentException("idempotent ttl must be positive");
         }
-        RBucket<String> bucket = redissonClient.getBucket(keyPrefix.apply(key));
-        return bucket.setIfAbsent("1", ttl);
+        return stringBucket(key).setIfAbsent("1", ttl);
+    }
+
+    /**
+     * 无条件写入幂等完成标记并设置过期时间。
+     */
+    @Override
+    public void save(String key, Duration ttl) {
+        if (ttl == null || ttl.isNegative() || ttl.isZero()) {
+            throw new IllegalArgumentException("idempotent ttl must be positive");
+        }
+        stringBucket(key).set("1", ttl);
+    }
+
+    /**
+     * 只读判断幂等 key 是否存在，不修改底层键值。
+     */
+    @Override
+    public boolean exists(String key) {
+        if (key == null || key.isBlank()) {
+            return false;
+        }
+        return stringBucket(key).isExists();
+    }
+
+    /**
+     * 原子占位并返回随机持有者令牌。
+     */
+    @Override
+    public Optional<String> acquire(String key, Duration ttl) {
+        if (ttl == null || ttl.isNegative() || ttl.isZero()) {
+            throw new IllegalArgumentException("idempotent ttl must be positive");
+        }
+        String token = UUID.randomUUID().toString();
+        return stringBucket(key).setIfAbsent(token, ttl) ? Optional.of(token) : Optional.empty();
+    }
+
+    /**
+     * 仅当占位仍由 {@code ownerToken} 持有时删除；空令牌（来自旧调用方）退化为直接删除。
+     */
+    @Override
+    public void release(String key, String ownerToken) {
+        if (ownerToken == null || ownerToken.isEmpty()) {
+            remove(key);
+            return;
+        }
+        redissonClient.getScript(StringCodec.INSTANCE).eval(
+                RScript.Mode.READ_WRITE,
+                COMPARE_AND_DELETE_SCRIPT,
+                RScript.ReturnType.INTEGER,
+                List.of(keyPrefix.apply(key)),
+                ownerToken);
     }
 
     /**
@@ -51,6 +119,12 @@ public class RedissonIdempotentRepository implements IdempotentRepository {
      */
     @Override
     public void remove(String key) {
-        redissonClient.getBucket(keyPrefix.apply(key)).delete();
+        stringBucket(key).delete();
+    }
+
+    private RBucket<String> stringBucket(String key) {
+        String prefixed = keyPrefix.apply(key);
+        RBucket<String> bucket = redissonClient.getBucket(prefixed, StringCodec.INSTANCE);
+        return bucket != null ? bucket : redissonClient.getBucket(prefixed);
     }
 }

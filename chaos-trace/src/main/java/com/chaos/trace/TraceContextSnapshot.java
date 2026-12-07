@@ -12,6 +12,8 @@ import java.util.Objects;
  * @param requestContext 请求上下文
  * @param propagationContext trace 传播上下文
  * @param mdcContext MDC 上下文
+ * @author Michael
+ * @since 1.0.0
  */
 public record TraceContextSnapshot(
         RequestContextSnapshot requestContext,

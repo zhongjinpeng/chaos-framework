@@ -1,0 +1,1350 @@
+package com.chaos.codegen;
+
+import com.chaos.codegen.merge.GenerationManifest;
+import com.chaos.codegen.merge.PreserveRegionMerger;
+import com.chaos.codegen.schema.ColumnModel;
+import com.chaos.codegen.schema.TableModel;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Supplier;
+
+/**
+ * 企业级多模式代码生成引擎。
+ *
+ * <p>同时支持 DDD 战术架构与传统四层 CRUD 架构（严格对齐 {@code DddArchitectureAssertions} 与
+ * {@code LayeredArchitectureAssertions}），自动输出完整增删改查及 {@code PageQuery}/{@code PageResult} 分页链路、
+ * 聚合创建领域事件、MyBatis-Plus 审计填充与逻辑删除注解、MyBatis {@code Mapper.xml}、Jakarta Validation 校验注解、
+ * SpringDoc OpenAPI（{@code @Tag}/{@code @Operation}/{@code @Schema}）文档注解、{@code @RequireAccess} 权限控制、
+ * {@code @Idempotent} 写接口幂等保护以及 {@code @chaos-preserve-start} 手工扩展防覆盖保护区。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
+public class CodeGenerator {
+
+    /**
+     * 按生成请求执行单表或多表批量代码生成（{@code dryRun=true} 时仅返回内存预览与 Diff，不触碰文件系统）。
+     *
+     * @param request 代码生成配置与表结构集合
+     * @return 生成结果与变更 Diff
+     */
+    public GenerationResult generate(GenerationRequest request) {
+        Objects.requireNonNull(request, "request must not be null");
+        List<GeneratedArtifact> output = new ArrayList<>();
+        GenerationManifest manifest = GenerationManifest.load(request.outputDir());
+        for (TableModel table : request.tables()) {
+            List<PlannedFile> planned = request.style() == ArchitectureStyle.DDD
+                    ? planDddFiles(request, table)
+                    : planLayeredFiles(request, table);
+            if (request.artifactKinds().contains(ArtifactKind.API)) {
+                planned.addAll(planApiContractFiles(request, table));
+            }
+            Map<String, String> vars = templateVariables(request, table);
+            for (PlannedFile file : planned) {
+                output.add(processFile(request, manifest, file.relativePath(), render(request, file, vars)));
+            }
+        }
+        if (!request.dryRun() && !output.isEmpty()) {
+            manifest.save();
+        }
+        return new GenerationResult(request.dryRun(), output);
+    }
+
+    private GeneratedArtifact processFile(
+            GenerationRequest request, GenerationManifest manifest, String relativePath, String content) {
+        Path target = request.outputDir().resolve(relativePath);
+        boolean exists = Files.exists(target);
+        try {
+            String existingContent = exists ? Files.readString(target, StandardCharsets.UTF_8) : "";
+            if (exists && request.overwritePolicy() == OverwritePolicy.SKIP_EXISTING) {
+                return new GeneratedArtifact(relativePath, existingContent, GeneratedArtifact.Action.SKIP, "");
+            }
+            // 保护区合并只保留标记内的代码：已有文件在保护区外有手工修改，或根本不是生成器创建的，
+            // 合并都会丢失手工代码。此时拒绝写入并返回 CONFLICT，由调用方显式选择 OVERWRITE。
+            if (exists
+                    && request.overwritePolicy() == OverwritePolicy.PRESERVE_REGIONS
+                    && !existingContent.equals(content)
+                    && !manifest.isSafeToUpdate(relativePath, existingContent)) {
+                String conflictDiff = PreserveRegionMerger.unifiedDiff(
+                        relativePath, existingContent, content);
+                return new GeneratedArtifact(
+                        relativePath, existingContent, GeneratedArtifact.Action.CONFLICT, conflictDiff);
+            }
+            String merged = exists && request.overwritePolicy() == OverwritePolicy.PRESERVE_REGIONS
+                    ? PreserveRegionMerger.merge(existingContent, content)
+                    : content;
+            if (exists && existingContent.equals(merged)) {
+                if (!request.dryRun()) {
+                    manifest.record(relativePath, merged);
+                }
+                return new GeneratedArtifact(relativePath, merged, GeneratedArtifact.Action.SKIP, "");
+            }
+            String diff = PreserveRegionMerger.unifiedDiff(relativePath, existingContent, merged);
+            GeneratedArtifact.Action action = exists
+                    ? GeneratedArtifact.Action.UPDATE
+                    : GeneratedArtifact.Action.CREATE;
+            if (!request.dryRun()) {
+                Path parent = target.getParent();
+                if (parent != null) {
+                    Files.createDirectories(parent);
+                }
+                Files.writeString(target, merged, StandardCharsets.UTF_8);
+                manifest.record(relativePath, merged);
+            }
+            return new GeneratedArtifact(relativePath, merged, action, diff);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to process generated file " + relativePath, ex);
+        }
+    }
+
+    private List<PlannedFile> planDddFiles(GenerationRequest req, TableModel table) {
+        List<PlannedFile> files = new ArrayList<>();
+        String pkgPath = "src/main/java/" + req.basePackage().replace('.', '/');
+        String entity = table.entityName();
+
+        if (req.includes(ArtifactKind.ENTITY)) {
+            files.add(new PlannedFile(pkgPath + "/domain/" + entity + ".java", "ddd/Aggregate.java.tpl",
+                    () -> renderDddAggregate(req, table)));
+            files.add(new PlannedFile(pkgPath + "/domain/event/" + entity + "CreatedEvent.java", "ddd/CreatedEvent.java.tpl",
+                    () -> renderDddCreatedEvent(req, table)));
+            files.add(new PlannedFile(pkgPath + "/domain/" + entity + "Repository.java", "ddd/Repository.java.tpl",
+                    () -> renderDddRepository(req, table)));
+            files.add(new PlannedFile(pkgPath + "/infrastructure/persistence/po/" + entity + "PO.java", "ddd/PO.java.tpl",
+                    () -> renderPersistenceObject(
+                            req.basePackage() + ".infrastructure.persistence.po", entity + "PO", req.author(), table)));
+        }
+        if (req.includes(ArtifactKind.MAPPER)) {
+            files.add(new PlannedFile(pkgPath + "/infrastructure/persistence/mapper/" + entity + "Mapper.java", "ddd/Mapper.java.tpl",
+                    () -> renderMybatisMapper(
+                            req.basePackage() + ".infrastructure.persistence.mapper",
+                            req.basePackage() + ".infrastructure.persistence.po." + entity + "PO",
+                            entity + "PO",
+                            entity,
+                            req.author())));
+            files.add(new PlannedFile("src/main/resources/mapper/" + entity + "Mapper.xml", "ddd/Mapper.xml.tpl",
+                    () -> renderMybatisMapperXml(
+                            req.basePackage() + ".infrastructure.persistence.mapper." + entity + "Mapper",
+                            req.basePackage() + ".infrastructure.persistence.po." + entity + "PO",
+                            table)));
+            files.add(new PlannedFile(pkgPath + "/infrastructure/persistence/converter/" + entity + "Converter.java", "ddd/Converter.java.tpl",
+                    () -> renderDddConverter(req, table)));
+            files.add(new PlannedFile(
+                    pkgPath + "/infrastructure/persistence/repository/" + entity + "RepositoryImpl.java", "ddd/RepositoryImpl.java.tpl",
+                    () -> renderDddRepositoryImpl(req, table)));
+        }
+        if (req.includes(ArtifactKind.DTO)) {
+            files.add(new PlannedFile(pkgPath + "/application/command/Create" + entity + "Command.java", "ddd/CreateCommand.java.tpl",
+                    () -> renderDddCreateCommand(req, table)));
+            files.add(new PlannedFile(pkgPath + "/application/command/Update" + entity + "Command.java", "ddd/UpdateCommand.java.tpl",
+                    () -> renderDddUpdateCommand(req, table)));
+            files.add(new PlannedFile(pkgPath + "/application/query/" + entity + "PageQuery.java", "ddd/PageQuery.java.tpl",
+                    () -> renderPageQuery(req.basePackage() + ".application.query", req.author(), table)));
+            files.add(new PlannedFile(pkgPath + "/interfaces/rest/request/Create" + entity + "Request.java", "ddd/CreateRequest.java.tpl",
+                    () -> renderValidatedRequestRecord(
+                            req.basePackage() + ".interfaces.rest.request",
+                            "Create" + entity + "Request",
+                            table.comment() + "创建请求",
+                            req.author(),
+                            table,
+                            false)));
+            files.add(new PlannedFile(pkgPath + "/interfaces/rest/request/Update" + entity + "Request.java", "ddd/UpdateRequest.java.tpl",
+                    () -> renderValidatedRequestRecord(
+                            req.basePackage() + ".interfaces.rest.request",
+                            "Update" + entity + "Request",
+                            table.comment() + "更新请求",
+                            req.author(),
+                            table,
+                            true)));
+        }
+        if (req.includes(ArtifactKind.VO)) {
+            files.add(new PlannedFile(pkgPath + "/application/result/" + entity + "Result.java", "ddd/Result.java.tpl",
+                    () -> renderDddResult(req, table)));
+            files.add(new PlannedFile(pkgPath + "/interfaces/rest/response/" + entity + "Response.java", "ddd/Response.java.tpl",
+                    () -> renderDddResponse(req, table)));
+        }
+        if (req.includes(ArtifactKind.SERVICE)) {
+            files.add(new PlannedFile(pkgPath + "/application/" + entity + "ApplicationService.java", "ddd/ApplicationService.java.tpl",
+                    () -> renderDddApplicationService(req, table)));
+        }
+        if (req.includes(ArtifactKind.CONTROLLER)) {
+            files.add(new PlannedFile(pkgPath + "/interfaces/rest/" + entity + "Controller.java", "ddd/Controller.java.tpl",
+                    () -> renderDddController(req, table)));
+        }
+        return files;
+    }
+
+    private List<PlannedFile> planLayeredFiles(GenerationRequest req, TableModel table) {
+        List<PlannedFile> files = new ArrayList<>();
+        String pkgPath = "src/main/java/" + req.basePackage().replace('.', '/');
+        String entity = table.entityName();
+
+        if (req.includes(ArtifactKind.ENTITY)) {
+            files.add(new PlannedFile(pkgPath + "/entity/" + entity + "Entity.java", "layered/Entity.java.tpl",
+                    () -> renderPersistenceObject(
+                            req.basePackage() + ".entity", entity + "Entity", req.author(), table)));
+        }
+        if (req.includes(ArtifactKind.DTO)) {
+            files.add(new PlannedFile(pkgPath + "/model/dto/" + entity + "DTO.java", "layered/DTO.java.tpl",
+                    () -> renderValidatedRequestRecord(
+                            req.basePackage() + ".model.dto",
+                            entity + "DTO",
+                            table.comment() + "写入参数",
+                            req.author(),
+                            table,
+                            false)));
+            files.add(new PlannedFile(pkgPath + "/model/dto/Update" + entity + "DTO.java", "layered/UpdateDTO.java.tpl",
+                    () -> renderValidatedRequestRecord(
+                            req.basePackage() + ".model.dto",
+                            "Update" + entity + "DTO",
+                            table.comment() + "更新参数",
+                            req.author(),
+                            table,
+                            true)));
+            files.add(new PlannedFile(pkgPath + "/model/query/" + entity + "PageQuery.java", "layered/PageQuery.java.tpl",
+                    () -> renderPageQuery(req.basePackage() + ".model.query", req.author(), table)));
+        }
+        if (req.includes(ArtifactKind.VO)) {
+            files.add(new PlannedFile(pkgPath + "/model/vo/" + entity + "VO.java", "layered/VO.java.tpl",
+                    () -> renderLayeredVo(req, table)));
+        }
+        if (req.includes(ArtifactKind.MAPPER)) {
+            files.add(new PlannedFile(pkgPath + "/mapper/" + entity + "Mapper.java", "layered/Mapper.java.tpl",
+                    () -> renderMybatisMapper(
+                            req.basePackage() + ".mapper",
+                            req.basePackage() + ".entity." + entity + "Entity",
+                            entity + "Entity",
+                            entity,
+                            req.author())));
+            files.add(new PlannedFile("src/main/resources/mapper/" + entity + "Mapper.xml", "layered/Mapper.xml.tpl",
+                    () -> renderMybatisMapperXml(
+                            req.basePackage() + ".mapper." + entity + "Mapper",
+                            req.basePackage() + ".entity." + entity + "Entity",
+                            table)));
+        }
+        if (req.includes(ArtifactKind.SERVICE)) {
+            files.add(new PlannedFile(pkgPath + "/service/" + entity + "Service.java", "layered/Service.java.tpl",
+                    () -> renderLayeredService(req, table)));
+            files.add(new PlannedFile(pkgPath + "/service/impl/" + entity + "ServiceImpl.java", "layered/ServiceImpl.java.tpl",
+                    () -> renderLayeredServiceImpl(req, table)));
+        }
+        if (req.includes(ArtifactKind.CONTROLLER)) {
+            files.add(new PlannedFile(pkgPath + "/controller/" + entity + "Controller.java", "layered/Controller.java.tpl",
+                    () -> renderLayeredController(req, table)));
+        }
+        return files;
+    }
+
+    private List<PlannedFile> planApiContractFiles(GenerationRequest req, TableModel table) {
+        String pkgPath = "src/main/java/" + req.basePackage().replace('.', '/');
+        String entity = table.entityName();
+        return List.of(
+                new PlannedFile(pkgPath + "/api/dto/" + entity + "DTO.java", "api/DTO.java.tpl",
+                        () -> renderApiDto(req, table)),
+                new PlannedFile(pkgPath + "/api/client/" + entity + "ApiClient.java", "api/ApiClient.java.tpl",
+                        () -> renderApiClient(req, table)));
+    }
+
+    /**
+     * 渲染对外 DTO：字段与表列一一对应，作为跨服务返回类型；与服务内部的 VO / Response 分开，内部调整不影响调用方。
+     */
+    private static String renderApiDto(GenerationRequest req, TableModel table) {
+        String entity = table.entityName();
+        // 字段与服务端 VO / Response 一致（主键 + 业务字段），不暴露租户、逻辑删除等框架维护列。
+        List<ColumnModel> columns = new ArrayList<>();
+        columns.add(table.primaryKeyColumn());
+        columns.addAll(editableColumns(table));
+        StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".api.dto;\n\n");
+        appendImports(sb, collectImports(columns));
+        sb.append("/**\n * ").append(table.comment()).append("对外数据传输对象，供其他服务通过 {@code ").append(entity)
+                .append("ApiClient} 获取。\n *\n");
+        for (ColumnModel col : columns) {
+            sb.append(" * @param ").append(col.fieldName()).append(' ').append(col.comment()).append('\n');
+        }
+        sb.append(" * @author ").append(req.author()).append("\n * @since 1.0.0\n */\n");
+        sb.append("public record ").append(entity).append("DTO(\n");
+        for (int i = 0; i < columns.size(); i++) {
+            sb.append("        ").append(columns.get(i).javaType()).append(' ').append(columns.get(i).fieldName())
+                    .append(i < columns.size() - 1 ? ",\n" : "\n");
+        }
+        sb.append(") {\n}\n");
+        return sb.toString();
+    }
+
+    /**
+     * 渲染 OpenFeign 客户端契约，与 {@code ChaosFeignResultDecoder} 配合自动解包服务端统一响应。
+     */
+    private static String renderApiClient(GenerationRequest req, TableModel table) {
+        String entity = table.entityName();
+        String restPath = "/api/" + req.namingStrategy().entityToRestPath(entity);
+        ColumnModel pk = table.primaryKeyColumn();
+        return "package " + req.basePackage() + ".api.client;\n\n"
+                + "import " + req.basePackage() + ".api.dto." + entity + "DTO;\n"
+                + "import org.springframework.cloud.openfeign.FeignClient;\n"
+                + "import org.springframework.web.bind.annotation.GetMapping;\n"
+                + "import org.springframework.web.bind.annotation.RequestParam;\n\n"
+                + "/**\n"
+                + " * " + table.comment() + "对外 OpenFeign 客户端契约。\n"
+                + " *\n"
+                + " * <p>调用方引入 {@code chaos-cloud-starter} 后由 {@code ChaosFeignResultDecoder} 解包服务端统一响应，\n"
+                + " * 服务端返回业务错误时由 {@code ChaosFeignErrorDecoder} 转换为异常。契约方法必须是抽象方法。</p>\n"
+                + " *\n"
+                + " * @author " + req.author() + "\n"
+                + " * @since 1.0.0\n"
+                + " */\n"
+                + "@FeignClient(name = \"" + req.serviceName() + "\", contextId = \"" + lowerFirst(entity)
+                + "ApiClient\", path = \"" + restPath + "\")\n"
+                + "public interface " + entity + "ApiClient {\n\n"
+                + "    /**\n"
+                + "     * 查询" + table.comment() + "详情。\n"
+                + "     *\n"
+                + "     * @param id 主键\n"
+                + "     * @return " + table.comment() + "\n"
+                + "     */\n"
+                + "    @GetMapping(\"/detail\")\n"
+                + "    " + entity + "DTO getById(@RequestParam(\"id\") " + pk.javaType() + " id);\n\n"
+                + "    // @chaos-preserve-start:custom-rpc-methods\n"
+                + "    // @chaos-preserve-end:custom-rpc-methods\n"
+                + "}\n";
+    }
+
+    /**
+     * 渲染单个文件：自定义模板目录中存在同名模板时用模板渲染，否则使用内置渲染器。
+     *
+     * <p>模板按 {@code ddd/}、{@code layered/}、{@code api/} 加产物名组织（如 {@code ddd/Controller.java.tpl}），
+     * 每一类产物都可单独覆盖；未提供的产物继续使用内置实现。变量以 {@code {{name}}} 引用。</p>
+     */
+    private static String render(GenerationRequest req, PlannedFile planned, Map<String, String> vars) {
+        if (req.customTemplateDir() != null) {
+            Path candidate = req.customTemplateDir().resolve(planned.templateName());
+            if (Files.isRegularFile(candidate)) {
+                try {
+                    String tpl = Files.readString(candidate, StandardCharsets.UTF_8);
+                    for (Map.Entry<String, String> entry : vars.entrySet()) {
+                        tpl = tpl.replace("{{" + entry.getKey() + "}}", entry.getValue());
+                    }
+                    return tpl;
+                } catch (IOException ex) {
+                    throw new IllegalStateException("Failed to read custom template " + candidate, ex);
+                }
+            }
+        }
+        return planned.builtInRenderer().get();
+    }
+
+    private static Map<String, String> templateVariables(GenerationRequest req, TableModel table) {
+        ColumnModel pk = table.primaryKeyColumn();
+        String entity = table.entityName();
+        Map<String, String> vars = new LinkedHashMap<>();
+        vars.put("basePackage", req.basePackage());
+        vars.put("author", req.author());
+        vars.put("tableName", table.tableName());
+        vars.put("tableComment", table.comment());
+        vars.put("entityName", entity);
+        vars.put("entityVar", lowerFirst(entity));
+        vars.put("restPath", req.namingStrategy().entityToRestPath(entity));
+        vars.put("serviceName", req.serviceName());
+        vars.put("pkType", pk.javaType());
+        vars.put("pkField", pk.fieldName());
+        return vars;
+    }
+
+    private static String renderDddAggregate(GenerationRequest req, TableModel table) {
+        String entity = table.entityName();
+        ColumnModel pk = table.primaryKeyColumn();
+        List<ColumnModel> bizCols = editableColumns(table);
+        Set<String> imports = collectImports(bizCols);
+        imports.add("com.chaos.domain.model.AggregateRoot");
+        imports.add("com.chaos.domain.model.DomainEvent");
+        imports.add(req.basePackage() + ".domain.event." + entity + "CreatedEvent");
+        imports.add("java.util.Objects");
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("package ").append(req.basePackage()).append(".domain;\n\n");
+        appendImports(sb, imports);
+        sb.append("/**\n * ").append(table.comment()).append("领域聚合根。\n *\n * @author ")
+                .append(req.author()).append("\n * @since 1.0.0\n */\n");
+        sb.append("public class ").append(entity).append(" extends AggregateRoot<")
+                .append(pk.javaType()).append("> {\n\n");
+        sb.append("    private ").append(pk.javaType()).append(' ').append(pk.fieldName()).append(";\n");
+        for (ColumnModel col : bizCols) {
+            sb.append("    private ").append(col.javaType()).append(' ').append(col.fieldName()).append(";\n");
+        }
+        sb.append("\n    private ").append(entity).append("(")
+                .append(pk.javaType()).append(' ').append(pk.fieldName());
+        for (ColumnModel col : bizCols) {
+            sb.append(", ").append(col.javaType()).append(' ').append(col.fieldName());
+        }
+        sb.append(") {\n        this.").append(pk.fieldName()).append(" = ").append(pk.fieldName()).append(";\n");
+        appendFieldAssignments(sb, bizCols);
+        sb.append("    }\n\n    public static ").append(entity).append(" create(");
+        appendParamList(sb, bizCols);
+        sb.append(") {\n        ").append(entity).append(" aggregate = new ").append(entity).append("(null");
+        for (ColumnModel col : bizCols) {
+            sb.append(", ").append(col.fieldName());
+        }
+        sb.append(");\n        aggregate.registerEvent(").append(entity).append("CreatedEvent.of(\"\"");
+        for (ColumnModel col : bizCols) {
+            sb.append(", ").append(col.fieldName());
+        }
+        sb.append("));\n        return aggregate;\n    }\n\n    public static ").append(entity).append(" restore(")
+                .append(pk.javaType()).append(' ').append(pk.fieldName());
+        for (ColumnModel col : bizCols) {
+            sb.append(", ").append(col.javaType()).append(' ').append(col.fieldName());
+        }
+        sb.append(") {\n        return new ").append(entity).append("(").append(pk.fieldName());
+        for (ColumnModel col : bizCols) {
+            sb.append(", ").append(col.fieldName());
+        }
+        sb.append(");\n    }\n\n    public void update(");
+        appendParamList(sb, bizCols);
+        sb.append(") {\n");
+        appendFieldAssignments(sb, bizCols);
+        sb.append("    }\n\n    public void markPersisted(").append(pk.javaType()).append(' ').append(pk.fieldName())
+                .append(") {\n        this.").append(pk.fieldName()).append(" = Objects.requireNonNull(")
+                .append(pk.fieldName()).append(", \"id must not be null\");\n")
+                .append("        for (DomainEvent event : pullDomainEvents()) {\n")
+                .append("            if (event instanceof ").append(entity)
+                .append("CreatedEvent createdEvent && createdEvent.aggregateId().isEmpty()) {\n")
+                .append("                registerEvent(createdEvent.withAggregateId(String.valueOf(")
+                .append(pk.fieldName()).append(")));\n")
+                .append("            } else {\n")
+                .append("                registerEvent(event);\n")
+                .append("            }\n")
+                .append("        }\n")
+                .append("    }\n\n");
+        sb.append("    @Override\n    public ").append(pk.javaType()).append(" id() {\n        return ")
+                .append(pk.fieldName()).append(";\n    }\n");
+        for (ColumnModel col : bizCols) {
+            sb.append("\n    public ").append(col.javaType()).append(' ').append(col.fieldName())
+                    .append("() {\n        return ").append(col.fieldName()).append(";\n    }\n");
+        }
+        sb.append("\n    // @chaos-preserve-start:domain-methods\n")
+                .append("    // @chaos-preserve-end:domain-methods\n}\n");
+        return sb.toString();
+    }
+
+    private static void appendFieldAssignments(StringBuilder sb, List<ColumnModel> bizCols) {
+        for (ColumnModel col : bizCols) {
+            sb.append("        this.").append(col.fieldName()).append(" = ");
+            if (!col.nullable()) {
+                sb.append("Objects.requireNonNull(").append(col.fieldName())
+                        .append(", \"").append(col.fieldName()).append(" must not be null\");\n");
+            } else {
+                sb.append(col.fieldName()).append(";\n");
+            }
+        }
+    }
+
+    private static String renderDddCreatedEvent(GenerationRequest req, TableModel table) {
+        String entity = table.entityName();
+        List<ColumnModel> bizCols = editableColumns(table);
+        Set<String> imports = collectImports(bizCols);
+        imports.add("com.chaos.domain.model.DomainEvent");
+        imports.add("java.time.Instant");
+        imports.add("java.util.UUID");
+
+        StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".domain.event;\n\n");
+        appendImports(sb, imports);
+        sb.append("/**\n * ").append(table.comment()).append("已创建领域事件。\n *\n")
+                .append(" * @param eventId 事件唯一标识\n")
+                .append(" * @param aggregateId 聚合根标识\n");
+        for (ColumnModel col : bizCols) {
+            sb.append(" * @param ").append(col.fieldName()).append(' ').append(col.comment()).append('\n');
+        }
+        sb.append(" * @param occurredAt 事件发生时间\n")
+                .append(" * @author ").append(req.author()).append("\n * @since 1.0.0\n */\n")
+                .append("public record ").append(entity).append("CreatedEvent(\n")
+                .append("        String eventId,\n")
+                .append("        String aggregateId,\n");
+        for (ColumnModel col : bizCols) {
+            sb.append("        ").append(col.javaType()).append(' ').append(col.fieldName()).append(",\n");
+        }
+        sb.append("        Instant occurredAt\n) implements DomainEvent {\n\n")
+                .append("    public static ").append(entity).append("CreatedEvent of(String aggregateId");
+        for (ColumnModel col : bizCols) {
+            sb.append(", ").append(col.javaType()).append(' ').append(col.fieldName());
+        }
+        sb.append(") {\n        return new ").append(entity)
+                .append("CreatedEvent(UUID.randomUUID().toString(), aggregateId == null ? \"\" : aggregateId");
+        for (ColumnModel col : bizCols) {
+            sb.append(", ").append(col.fieldName());
+        }
+        sb.append(", Instant.now());\n    }\n\n")
+                .append("    public ").append(entity).append("CreatedEvent withAggregateId(String newAggregateId) {\n")
+                .append("        return new ").append(entity).append("CreatedEvent(eventId, newAggregateId");
+        for (ColumnModel col : bizCols) {
+            sb.append(", ").append(col.fieldName());
+        }
+        sb.append(", occurredAt);\n    }\n}\n");
+        return sb.toString();
+    }
+
+    private static String renderDddRepository(GenerationRequest req, TableModel table) {
+        ColumnModel pk = table.primaryKeyColumn();
+        String entity = table.entityName();
+        return "package " + req.basePackage() + ".domain;\n\n"
+                + "import com.chaos.core.result.PageQuery;\n"
+                + "import com.chaos.core.result.PageResult;\n"
+                + "import com.chaos.domain.repository.Repository;\n\n"
+                + "/**\n * " + table.comment() + "聚合仓储端口。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "public interface " + entity + "Repository extends Repository<" + entity + ", " + pk.javaType() + "> {\n\n"
+                + "    PageResult<" + entity + "> page(PageQuery pageQuery);\n\n"
+                + "    void deleteById(" + pk.javaType() + " id);\n\n"
+                + "    // @chaos-preserve-start:repository-methods\n"
+                + "    // @chaos-preserve-end:repository-methods\n"
+                + "}\n";
+    }
+
+    private static String renderPersistenceObject(String pkg, String className, String author, TableModel table) {
+        Set<String> imports = collectImports(table.columns());
+        imports.add("com.baomidou.mybatisplus.annotation.IdType");
+        imports.add("com.baomidou.mybatisplus.annotation.TableId");
+        imports.add("com.baomidou.mybatisplus.annotation.TableName");
+        for (ColumnModel col : table.columns()) {
+            if (col.primaryKey()) {
+                continue;
+            }
+            String colName = col.columnName().toLowerCase(Locale.ROOT);
+            if ("version".equals(colName)) {
+                imports.add("com.baomidou.mybatisplus.annotation.Version");
+            } else if ("created_at".equals(colName) || "created_by".equals(colName)
+                    || "updated_at".equals(colName) || "updated_by".equals(colName)) {
+                imports.add("com.baomidou.mybatisplus.annotation.FieldFill");
+                imports.add("com.baomidou.mybatisplus.annotation.TableField");
+            } else if ("deleted".equals(colName)) {
+                imports.add("com.baomidou.mybatisplus.annotation.TableLogic");
+            }
+        }
+        StringBuilder sb = new StringBuilder("package ").append(pkg).append(";\n\n");
+        appendImports(sb, imports);
+        sb.append("/**\n * ").append(table.comment()).append("数据库持久化对象（对应表 {@code ")
+                .append(table.tableName()).append("}）。\n *\n * @author ").append(author)
+                .append("\n * @since 1.0.0\n */\n@TableName(\"").append(table.tableName()).append("\")\n")
+                .append("public class ").append(className).append(" {\n\n");
+        for (ColumnModel col : table.columns()) {
+            String colName = col.columnName().toLowerCase(Locale.ROOT);
+            if (col.primaryKey()) {
+                sb.append("    @TableId(type = IdType.ASSIGN_ID)\n");
+            } else if ("version".equals(colName)) {
+                sb.append("    @Version\n");
+            } else if ("created_at".equals(colName) || "created_by".equals(colName)) {
+                sb.append("    @TableField(fill = FieldFill.INSERT)\n");
+            } else if ("updated_at".equals(colName) || "updated_by".equals(colName)) {
+                sb.append("    @TableField(fill = FieldFill.INSERT_UPDATE)\n");
+            } else if ("deleted".equals(colName)) {
+                sb.append("    @TableLogic\n");
+            }
+            sb.append("    private ").append(col.javaType()).append(' ').append(col.fieldName()).append(";\n\n");
+        }
+        for (ColumnModel col : table.columns()) {
+            String cap = upperFirst(col.fieldName());
+            sb.append("    public ").append(col.javaType()).append(" get").append(cap).append("() {\n")
+                    .append("        return ").append(col.fieldName()).append(";\n    }\n\n")
+                    .append("    public void set").append(cap).append("(").append(col.javaType())
+                    .append(' ').append(col.fieldName()).append(") {\n        this.")
+                    .append(col.fieldName()).append(" = ").append(col.fieldName()).append(";\n    }\n\n");
+        }
+        sb.append("}\n");
+        return sb.toString();
+    }
+
+    private static String renderMybatisMapper(
+            String pkg, String poFqcn, String poSimpleName, String entity, String author) {
+        return "package " + pkg + ";\n\n"
+                + "import com.baomidou.mybatisplus.core.mapper.BaseMapper;\n"
+                + "import " + poFqcn + ";\n"
+                + "import org.apache.ibatis.annotations.Mapper;\n\n"
+                + "/**\n * " + entity + " MyBatis-Plus Mapper 接口。\n *\n * @author " + author + "\n * @since 1.0.0\n */\n"
+                + "@Mapper\n"
+                + "public interface " + entity + "Mapper extends BaseMapper<" + poSimpleName + "> {\n"
+                + "}\n";
+    }
+
+    private static String renderMybatisMapperXml(String mapperFqcn, String poFqcn, TableModel table) {
+        ColumnModel pk = table.primaryKeyColumn();
+        StringBuilder sb = new StringBuilder();
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+                .append("<!DOCTYPE mapper PUBLIC \"-//mybatis.org//DTD Mapper 3.0//EN\" \"https://mybatis.org/dtd/mybatis-3-mapper.dtd\">\n")
+                .append("<mapper namespace=\"").append(mapperFqcn).append("\">\n\n")
+                .append("    <resultMap id=\"BaseResultMap\" type=\"").append(poFqcn).append("\">\n")
+                .append("        <id column=\"").append(pk.columnName())
+                .append("\" property=\"").append(pk.fieldName()).append("\"/>\n");
+        for (ColumnModel col : table.columns()) {
+            if (!col.primaryKey()) {
+                sb.append("        <result column=\"").append(col.columnName())
+                        .append("\" property=\"").append(col.fieldName()).append("\"/>\n");
+            }
+        }
+        sb.append("    </resultMap>\n\n")
+                .append("    <sql id=\"Base_Column_List\">\n        ");
+        for (int i = 0; i < table.columns().size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(table.columns().get(i).columnName());
+        }
+        sb.append("\n    </sql>\n\n")
+                .append("    <!-- @chaos-preserve-start:custom-sql -->\n")
+                .append("    <!-- @chaos-preserve-end:custom-sql -->\n")
+                .append("</mapper>\n");
+        return sb.toString();
+    }
+
+    private static Optional<ColumnModel> longVersionColumn(TableModel table) {
+        return table.columns().stream()
+                .filter(c -> "version".equalsIgnoreCase(c.columnName()) && "Long".equals(c.javaType()))
+                .findFirst();
+    }
+
+    private static String renderDddConverter(GenerationRequest req, TableModel table) {
+        String entity = table.entityName();
+        ColumnModel pk = table.primaryKeyColumn();
+        List<ColumnModel> bizCols = editableColumns(table);
+        Optional<ColumnModel> versionCol = longVersionColumn(table);
+        // 变量名与类型名一致（开发规范 4）
+        String poVar = lowerFirst(entity) + "PO";
+        StringBuilder sb = new StringBuilder("package ")
+                .append(req.basePackage()).append(".infrastructure.persistence.converter;\n\n")
+                .append("import ").append(req.basePackage()).append(".application.result.").append(entity).append("Result;\n")
+                .append("import ").append(req.basePackage()).append(".domain.").append(entity).append(";\n")
+                .append("import ").append(req.basePackage()).append(".infrastructure.persistence.po.").append(entity).append("PO;\n\n")
+                .append("/**\n * ").append(table.comment()).append("领域模型与持久化对象转换器。\n *\n * @author ")
+                .append(req.author()).append("\n * @since 1.0.0\n */\n")
+                .append("public final class ").append(entity).append("Converter {\n\n")
+                .append("    private ").append(entity).append("Converter() {\n    }\n\n")
+                .append("    public static ").append(entity).append("PO toPO(").append(entity).append(" domain) {\n")
+                .append("        ").append(entity).append("PO ").append(poVar).append(" = new ").append(entity).append("PO();\n")
+                .append("        ").append(poVar).append(".set").append(upperFirst(pk.fieldName())).append("(domain.id());\n");
+        for (ColumnModel col : bizCols) {
+            sb.append("        ").append(poVar).append(".set").append(upperFirst(col.fieldName()))
+                    .append("(domain.").append(col.fieldName()).append("());\n");
+        }
+        versionCol.ifPresent(col -> sb.append("        ").append(poVar).append(".set")
+                .append(upperFirst(col.fieldName())).append("(domain.version());\n"));
+        sb.append("        return ").append(poVar).append(";\n    }\n\n    public static ").append(entity)
+                .append(" toDomain(").append(entity).append("PO ").append(poVar).append(") {\n        ")
+                .append(entity).append(" domain = ")
+                .append(entity).append(".restore(").append(poVar).append(".get").append(upperFirst(pk.fieldName())).append("()");
+        for (ColumnModel col : bizCols) {
+            sb.append(", ").append(poVar).append(".get").append(upperFirst(col.fieldName())).append("()");
+        }
+        sb.append(");\n");
+        versionCol.ifPresent(col -> sb.append("        domain.assignVersion(").append(poVar).append(".get")
+                .append(upperFirst(col.fieldName())).append("());\n"));
+        sb.append("        return domain;\n    }\n\n    public static ").append(entity).append("Result toResult(")
+                .append(entity).append("PO ").append(poVar).append(") {\n        return new ").append(entity)
+                .append("Result(").append(poVar).append(".get").append(upperFirst(pk.fieldName())).append("()");
+        for (ColumnModel col : bizCols) {
+            sb.append(", ").append(poVar).append(".get").append(upperFirst(col.fieldName())).append("()");
+        }
+        sb.append(");\n    }\n}\n");
+        return sb.toString();
+    }
+
+    private static String renderDddRepositoryImpl(GenerationRequest req, TableModel table) {
+        // 字段与变量名与类型名一致（开发规范 4）
+        String mapperVar = lowerFirst(table.entityName()) + "Mapper";
+        String poVar = lowerFirst(table.entityName()) + "PO";
+        String entity = table.entityName();
+        ColumnModel pk = table.primaryKeyColumn();
+        String pkGetter = "get" + upperFirst(pk.fieldName());
+        Optional<ColumnModel> versionCol = longVersionColumn(table);
+        Set<String> imports = new TreeSet<>();
+        imports.add("com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper");
+        imports.add("com.baomidou.mybatisplus.extension.plugins.pagination.Page");
+        if (table.hasVersionColumn()) {
+            imports.add("com.chaos.core.exception.BizException");
+            imports.add("com.chaos.core.exception.CommonErrorCode");
+        }
+        imports.add("com.chaos.core.result.PageQuery");
+        imports.add("com.chaos.core.result.PageResult");
+        imports.add(req.basePackage() + ".domain." + entity);
+        imports.add(req.basePackage() + ".domain." + entity + "Repository");
+        imports.add(req.basePackage() + ".infrastructure.persistence.converter." + entity + "Converter");
+        imports.add(req.basePackage() + ".infrastructure.persistence.mapper." + entity + "Mapper");
+        imports.add(req.basePackage() + ".infrastructure.persistence.po." + entity + "PO");
+        imports.add("java.util.List");
+        imports.add("java.util.Optional");
+        imports.add("org.springframework.stereotype.Repository");
+
+        StringBuilder sb = new StringBuilder("package ")
+                .append(req.basePackage()).append(".infrastructure.persistence.repository;\n\n");
+        appendImports(sb, imports);
+        sb.append("/**\n * ").append(table.comment()).append("仓储 MyBatis-Plus 适配器实现。\n *\n * @author ")
+                .append(req.author()).append("\n * @since 1.0.0\n */\n")
+                .append("@Repository\n")
+                .append("public class ").append(entity).append("RepositoryImpl implements ").append(entity).append("Repository {\n\n")
+                .append("    private final ").append(entity).append("Mapper ").append(mapperVar).append(";\n\n")
+                .append("    public ").append(entity).append("RepositoryImpl(").append(entity).append("Mapper ").append(mapperVar).append(") {\n")
+                .append("        this.").append(mapperVar).append(" = ").append(mapperVar).append(";\n")
+                .append("    }\n\n")
+                .append("    @Override\n")
+                .append("    public Optional<").append(entity).append("> findById(").append(pk.javaType()).append(" id) {\n")
+                .append("        ").append(entity).append("PO ").append(poVar).append(" = ").append(mapperVar).append(".selectById(id);\n")
+                .append("        return ").append(poVar).append(" == null ? Optional.empty() : Optional.of(")
+                .append(entity).append("Converter.toDomain(").append(poVar).append("));\n")
+                .append("    }\n\n")
+                .append("    @Override\n")
+                .append("    public PageResult<").append(entity).append("> page(PageQuery pageQuery) {\n")
+                .append("        Page<").append(entity).append("PO> resultPage = ").append(mapperVar).append(".selectPage(\n")
+                .append("                Page.of(pageQuery.pageNo(), pageQuery.pageSize()),\n")
+                .append("                new LambdaQueryWrapper<").append(entity).append("PO>().orderByDesc(")
+                .append(entity).append("PO::").append(pkGetter).append("));\n")
+                .append("        List<").append(entity).append("> records = resultPage.getRecords().stream()\n")
+                .append("                .map(").append(entity).append("Converter::toDomain)\n")
+                .append("                .toList();\n")
+                .append("        return new PageResult<>(records, resultPage.getTotal(), resultPage.getCurrent(), resultPage.getSize());\n")
+                .append("    }\n\n")
+                .append("    @Override\n")
+                .append("    public void save(").append(entity).append(" aggregate) {\n")
+                .append("        ").append(entity).append("PO ").append(poVar).append(" = ").append(entity).append("Converter.toPO(aggregate);\n")
+                .append("        if (aggregate.id() == null) {\n")
+                .append("            ").append(mapperVar).append(".insert(").append(poVar).append(");\n")
+                .append("            aggregate.markPersisted(").append(poVar).append('.').append(pkGetter).append("());\n");
+        versionCol.ifPresent(col -> sb.append("            aggregate.assignVersion(").append(poVar)
+                .append(".get").append(upperFirst(col.fieldName())).append("());\n"));
+        sb.append("        } else {\n");
+        if (table.hasVersionColumn()) {
+            sb.append("            int updated = ").append(mapperVar).append(".updateById(").append(poVar).append(");\n")
+                    .append("            if (updated == 0) {\n")
+                    .append("                throw new BizException(CommonErrorCode.CONFLICT);\n")
+                    .append("            }\n");
+            versionCol.ifPresent(col -> sb.append("            aggregate.assignVersion(").append(poVar)
+                    .append(".get").append(upperFirst(col.fieldName())).append("());\n"));
+        } else {
+            sb.append("            ").append(mapperVar).append(".updateById(").append(poVar).append(");\n");
+        }
+        sb.append("        }\n    }\n\n")
+                .append("    @Override\n")
+                .append("    public void remove(").append(entity).append(" aggregate) {\n")
+                .append("        if (aggregate != null && aggregate.id() != null) {\n")
+                .append("            ").append(mapperVar).append(".deleteById(aggregate.id());\n")
+                .append("        }\n")
+                .append("    }\n\n")
+                .append("    @Override\n")
+                .append("    public void deleteById(").append(pk.javaType()).append(" id) {\n")
+                .append("        ").append(mapperVar).append(".deleteById(id);\n")
+                .append("    }\n")
+                .append("}\n");
+        return sb.toString();
+    }
+
+    private static String renderDddCreateCommand(GenerationRequest req, TableModel table) {
+        List<ColumnModel> bizCols = editableColumns(table);
+        Set<String> imports = collectImports(bizCols);
+        StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".application.command;\n\n");
+        appendImports(sb, imports);
+        sb.append("/**\n * 创建").append(table.comment()).append("应用层命令。\n *\n * @author ")
+                .append(req.author()).append("\n * @since 1.0.0\n */\n")
+                .append("public record Create").append(table.entityName()).append("Command(");
+        appendParamList(sb, bizCols);
+        sb.append(") {\n}\n");
+        return sb.toString();
+    }
+
+    private static String renderDddUpdateCommand(GenerationRequest req, TableModel table) {
+        List<ColumnModel> allCols = new ArrayList<>();
+        allCols.add(table.primaryKeyColumn());
+        allCols.addAll(editableColumns(table));
+        Set<String> imports = collectImports(allCols);
+        StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".application.command;\n\n");
+        appendImports(sb, imports);
+        sb.append("/**\n * 更新").append(table.comment()).append("应用层命令。\n *\n * @author ")
+                .append(req.author()).append("\n * @since 1.0.0\n */\n")
+                .append("public record Update").append(table.entityName()).append("Command(");
+        appendParamList(sb, allCols);
+        sb.append(") {\n}\n");
+        return sb.toString();
+    }
+
+    private static String renderPageQuery(String pkg, String author, TableModel table) {
+        return "package " + pkg + ";\n\n"
+                + "import com.chaos.core.result.PageQuery;\n\n"
+                + "/**\n * " + table.comment() + "分页查询对象。\n *\n * @author " + author + "\n * @since 1.0.0\n */\n"
+                + "public record " + table.entityName() + "PageQuery(long current, long size) {\n\n"
+                + "    public PageQuery toPageQuery() {\n"
+                + "        return new PageQuery(current, size);\n"
+                + "    }\n"
+                + "}\n";
+    }
+
+    private static String renderDddResult(GenerationRequest req, TableModel table) {
+        ColumnModel pk = table.primaryKeyColumn();
+        List<ColumnModel> bizCols = editableColumns(table);
+        List<ColumnModel> all = new ArrayList<>();
+        all.add(pk);
+        all.addAll(bizCols);
+        Set<String> imports = collectImports(all);
+        imports.add(req.basePackage() + ".domain." + table.entityName());
+        StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".application.result;\n\n");
+        appendImports(sb, imports);
+        sb.append("/**\n * ").append(table.comment()).append("应用层读结果。\n *\n * @author ")
+                .append(req.author()).append("\n * @since 1.0.0\n */\n")
+                .append("public record ").append(table.entityName()).append("Result(");
+        appendParamList(sb, all);
+        sb.append(") {\n\n    public static ").append(table.entityName()).append("Result from(")
+                .append(table.entityName()).append(" domain) {\n        return new ")
+                .append(table.entityName()).append("Result(domain.id()");
+        for (ColumnModel col : bizCols) {
+            sb.append(", domain.").append(col.fieldName()).append("()");
+        }
+        sb.append(");\n    }\n}\n");
+        return sb.toString();
+    }
+
+    private static String renderDddResponse(GenerationRequest req, TableModel table) {
+        ColumnModel pk = table.primaryKeyColumn();
+        List<ColumnModel> bizCols = editableColumns(table);
+        List<ColumnModel> all = new ArrayList<>();
+        all.add(pk);
+        all.addAll(bizCols);
+        Set<String> imports = collectImports(all);
+        imports.add("io.swagger.v3.oas.annotations.media.Schema");
+        imports.add(req.basePackage() + ".application.result." + table.entityName() + "Result");
+        StringBuilder sb = new StringBuilder("package ")
+                .append(req.basePackage()).append(".interfaces.rest.response;\n\n");
+        appendImports(sb, imports);
+        sb.append("/**\n * ").append(table.comment()).append("接口响应视图。\n *\n * @author ")
+                .append(req.author()).append("\n * @since 1.0.0\n */\n")
+                .append("@Schema(description = \"").append(escapeJava(table.comment())).append("响应视图\")\n")
+                .append("public record ").append(table.entityName()).append("Response(\n");
+        for (int i = 0; i < all.size(); i++) {
+            ColumnModel col = all.get(i);
+            sb.append("        @Schema(description = \"").append(escapeJava(col.comment())).append("\") ")
+                    .append(col.javaType()).append(' ').append(col.fieldName())
+                    .append(i + 1 < all.size() ? ",\n" : "\n");
+        }
+        sb.append(") {\n\n    public static ").append(table.entityName()).append("Response from(")
+                .append(table.entityName()).append("Result result) {\n        return new ")
+                .append(table.entityName()).append("Response(");
+        for (int i = 0; i < all.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append("result.").append(all.get(i).fieldName()).append("()");
+        }
+        sb.append(");\n    }\n}\n");
+        return sb.toString();
+    }
+
+    private static String renderValidatedRequestRecord(
+            String pkg, String recordName, String description, String author, TableModel table, boolean includePrimaryKey) {
+        List<ColumnModel> cols = new ArrayList<>();
+        if (includePrimaryKey) {
+            cols.add(table.primaryKeyColumn());
+        }
+        cols.addAll(editableColumns(table));
+        Set<String> imports = collectImports(cols);
+        imports.add("io.swagger.v3.oas.annotations.media.Schema");
+        for (ColumnModel col : cols) {
+            boolean required = col.primaryKey() || !col.nullable();
+            if (required) {
+                imports.add("String".equals(col.javaType())
+                        ? "jakarta.validation.constraints.NotBlank"
+                        : "jakarta.validation.constraints.NotNull");
+            }
+            if ("String".equals(col.javaType()) && col.maxLength() > 0) {
+                imports.add("jakarta.validation.constraints.Size");
+            }
+        }
+        StringBuilder sb = new StringBuilder("package ").append(pkg).append(";\n\n");
+        appendImports(sb, imports);
+        sb.append("/**\n * ").append(description).append("。\n *\n * @author ")
+                .append(author).append("\n * @since 1.0.0\n */\n")
+                .append("@Schema(description = \"").append(escapeJava(description)).append("\")\n")
+                .append("public record ").append(recordName).append("(\n");
+        for (int i = 0; i < cols.size(); i++) {
+            ColumnModel col = cols.get(i);
+            sb.append("        @Schema(description = \"").append(escapeJava(col.comment())).append("\")\n");
+            boolean required = col.primaryKey() || !col.nullable();
+            if (required) {
+                if ("String".equals(col.javaType())) {
+                    sb.append("        @NotBlank(message = \"").append(escapeJava(col.comment())).append("不能为空\")\n");
+                } else {
+                    sb.append("        @NotNull(message = \"").append(escapeJava(col.comment())).append("不能为空\")\n");
+                }
+            }
+            if ("String".equals(col.javaType()) && col.maxLength() > 0) {
+                sb.append("        @Size(max = ").append(col.maxLength()).append(", message = \"")
+                        .append(escapeJava(col.comment())).append("长度不能超过 ").append(col.maxLength()).append("\")\n");
+            }
+            sb.append("        ").append(col.javaType()).append(' ').append(col.fieldName())
+                    .append(i + 1 < cols.size() ? ",\n" : "\n");
+        }
+        sb.append(") {\n}\n");
+        return sb.toString();
+    }
+
+    private static String renderDddApplicationService(GenerationRequest req, TableModel table) {
+        // 字段名与类型名一致（开发规范 4）
+        String repositoryVar = lowerFirst(table.entityName()) + "Repository";
+        String entity = table.entityName();
+        ColumnModel pk = table.primaryKeyColumn();
+        List<ColumnModel> bizCols = editableColumns(table);
+        StringBuilder bizArgs = new StringBuilder();
+        for (int i = 0; i < bizCols.size(); i++) {
+            if (i > 0) {
+                bizArgs.append(", ");
+            }
+            bizArgs.append("command.").append(bizCols.get(i).fieldName()).append("()");
+        }
+        return "package " + req.basePackage() + ".application;\n\n"
+                + "import com.chaos.audit.operation.OperationLog;\n"
+                + "import com.chaos.core.exception.BizException;\n"
+                + "import com.chaos.core.exception.CommonErrorCode;\n"
+                + "import com.chaos.core.result.PageResult;\n"
+                + "import " + req.basePackage() + ".application.command.Create" + entity + "Command;\n"
+                + "import " + req.basePackage() + ".application.command.Update" + entity + "Command;\n"
+                + "import " + req.basePackage() + ".application.query." + entity + "PageQuery;\n"
+                + "import " + req.basePackage() + ".application.result." + entity + "Result;\n"
+                + "import " + req.basePackage() + ".domain." + entity + ";\n"
+                + "import " + req.basePackage() + ".domain." + entity + "Repository;\n"
+                + "import com.chaos.service.event.DomainEventPublisher;\n"
+                + "import com.chaos.service.transaction.TransactionExecutor;\n"
+                + "import org.springframework.stereotype.Service;\n\n"
+                + "/**\n * " + table.comment() + "应用服务。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "@Service\n"
+                + "public class " + entity + "ApplicationService {\n\n"
+                + "    private final " + entity + "Repository " + repositoryVar + ";\n"
+                + "    private final TransactionExecutor transactionExecutor;\n"
+                + "    private final DomainEventPublisher domainEventPublisher;\n\n"
+                + "    public " + entity + "ApplicationService(\n"
+                + "            " + entity + "Repository " + repositoryVar + ",\n"
+                + "            TransactionExecutor transactionExecutor,\n"
+                + "            DomainEventPublisher domainEventPublisher) {\n"
+                + "        this." + repositoryVar + " = " + repositoryVar + ";\n"
+                + "        this.transactionExecutor = transactionExecutor;\n"
+                + "        this.domainEventPublisher = domainEventPublisher;\n"
+                + "    }\n\n"
+                + operationLog(table, "create", "新增" + table.comment() + " #{#result?." + pk.fieldName() + "()}")
+                + "    public " + entity + "Result create(Create" + entity + "Command command) {\n"
+                + "        return transactionExecutor.execute(() -> {\n"
+                + "            " + entity + " aggregate = " + entity + ".create(" + bizArgs + ");\n"
+                + "            " + repositoryVar + ".save(aggregate);\n"
+                + "            domainEventPublisher.publishAll(aggregate.pullDomainEvents());\n"
+                + "            return " + entity + "Result.from(aggregate);\n"
+                + "        });\n"
+                + "    }\n\n"
+                + operationLog(table, "update", "更新" + table.comment() + " #{#command." + pk.fieldName() + "()}")
+                + "    public " + entity + "Result update(Update" + entity + "Command command) {\n"
+                + "        return transactionExecutor.execute(() -> {\n"
+                + "            " + entity + " aggregate = " + repositoryVar + ".findById(command." + pk.fieldName() + "())\n"
+                + "                    .orElseThrow(() -> new BizException(CommonErrorCode.NOT_FOUND));\n"
+                + "            aggregate.update(" + bizArgs + ");\n"
+                + "            " + repositoryVar + ".save(aggregate);\n"
+                + "            domainEventPublisher.publishAll(aggregate.pullDomainEvents());\n"
+                + "            return " + entity + "Result.from(aggregate);\n"
+                + "        });\n"
+                + "    }\n\n"
+                + operationLog(table, "delete", "删除" + table.comment() + " #{#id}")
+                + "    public void delete(" + pk.javaType() + " id) {\n"
+                + "        transactionExecutor.execute(() -> {\n"
+                + "            " + entity + " aggregate = " + repositoryVar + ".findById(id)\n"
+                + "                    .orElseThrow(() -> new BizException(CommonErrorCode.NOT_FOUND));\n"
+                + "            " + repositoryVar + ".remove(aggregate);\n"
+                + "        });\n"
+                + "    }\n\n"
+                + "    public " + entity + "Result getById(" + pk.javaType() + " id) {\n"
+                + "        return " + repositoryVar + ".findById(id)\n"
+                + "                .map(" + entity + "Result::from)\n"
+                + "                .orElseThrow(() -> new BizException(CommonErrorCode.NOT_FOUND));\n"
+                + "    }\n\n"
+                + "    public PageResult<" + entity + "Result> page(" + entity + "PageQuery query) {\n"
+                + "        return " + repositoryVar + ".page(query.toPageQuery())\n"
+                + "                .map(" + entity + "Result::from);\n"
+                + "    }\n\n"
+                + "    // @chaos-preserve-start:app-methods\n"
+                + "    // @chaos-preserve-end:app-methods\n"
+                + "}\n";
+    }
+
+    private static String renderDddController(GenerationRequest req, TableModel table) {
+        String entity = table.entityName();
+        ColumnModel pk = table.primaryKeyColumn();
+        List<ColumnModel> bizCols = editableColumns(table);
+        String restPath = req.namingStrategy().entityToRestPath(entity);
+        String permPrefix = lowerFirst(entity);
+        // 字段名与类型名一致（开发规范 4：OrderService orderService）
+        String appService = lowerFirst(entity) + "ApplicationService";
+        StringBuilder createArgs = new StringBuilder();
+        for (int i = 0; i < bizCols.size(); i++) {
+            if (i > 0) {
+                createArgs.append(", ");
+            }
+            createArgs.append("request.").append(bizCols.get(i).fieldName()).append("()");
+        }
+        String updateArgs = "request." + pk.fieldName() + "()"
+                + (createArgs.length() > 0 ? ", " + createArgs : "");
+        return "package " + req.basePackage() + ".interfaces.rest;\n\n"
+                + "import com.chaos.core.request.IdRequest;\n"
+                + "import com.chaos.core.result.PageResult;\n"
+                + "import " + req.basePackage() + ".application." + entity + "ApplicationService;\n"
+                + "import " + req.basePackage() + ".application.command.Create" + entity + "Command;\n"
+                + "import " + req.basePackage() + ".application.command.Update" + entity + "Command;\n"
+                + "import " + req.basePackage() + ".application.query." + entity + "PageQuery;\n"
+                + "import " + req.basePackage() + ".interfaces.rest.request.Create" + entity + "Request;\n"
+                + "import " + req.basePackage() + ".interfaces.rest.request.Update" + entity + "Request;\n"
+                + "import " + req.basePackage() + ".interfaces.rest.response." + entity + "Response;\n"
+                + "import com.chaos.security.annotation.RequireAccess;\n"
+                + "import com.chaos.web.idempotent.Idempotent;\n"
+                + "import io.swagger.v3.oas.annotations.Operation;\n"
+                + "import io.swagger.v3.oas.annotations.tags.Tag;\n"
+                + "import jakarta.validation.Valid;\n"
+                + "import jakarta.validation.constraints.Max;\n"
+                + "import jakarta.validation.constraints.Positive;\n"
+                + "import org.springframework.validation.annotation.Validated;\n"
+                + "import org.springframework.web.bind.annotation.GetMapping;\n"
+                + "import org.springframework.web.bind.annotation.PostMapping;\n"
+                + "import org.springframework.web.bind.annotation.RequestBody;\n"
+                + "import org.springframework.web.bind.annotation.RequestMapping;\n"
+                + "import org.springframework.web.bind.annotation.RequestParam;\n"
+                + "import org.springframework.web.bind.annotation.RestController;\n\n"
+                + "/**\n * " + table.comment() + " REST 接口控制器。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "@Tag(name = \"" + escapeJava(table.comment()) + "管理\")\n"
+                + "@Validated\n"
+                + "@RestController\n"
+                + "@RequestMapping(\"/api/" + restPath + "\")\n"
+                + "public class " + entity + "Controller {\n\n"
+                + "    private final " + entity + "ApplicationService " + appService + ";\n\n"
+                + "    public " + entity + "Controller(" + entity + "ApplicationService " + appService + ") {\n"
+                + "        this." + appService + " = " + appService + ";\n"
+                + "    }\n\n"
+                + "    @Operation(summary = \"创建" + escapeJava(table.comment()) + "\")\n"
+                + "    @PostMapping(\"/create\")\n"
+                + "    @Idempotent\n"
+                + "    @RequireAccess(action = \"" + permPrefix + ":create\", resourceType = \"" + permPrefix + "\")\n"
+                + "    public " + entity + "Response create(@Valid @RequestBody Create" + entity + "Request request) {\n"
+                + "        return " + entity + "Response.from(" + appService + ".create(new Create" + entity + "Command(" + createArgs + ")));\n"
+                + "    }\n\n"
+                + "    @Operation(summary = \"更新" + escapeJava(table.comment()) + "\")\n"
+                + "    @PostMapping(\"/update\")\n"
+                + "    @Idempotent\n"
+                + "    @RequireAccess(action = \"" + permPrefix + ":update\", resourceType = \"" + permPrefix
+                + "\", resourceId = \"#request." + pk.fieldName() + "\")\n"
+                + "    public " + entity + "Response update(@Valid @RequestBody Update" + entity + "Request request) {\n"
+                + "        return " + entity + "Response.from(" + appService + ".update(new Update" + entity + "Command(" + updateArgs + ")));\n"
+                + "    }\n\n"
+                + "    @Operation(summary = \"删除" + escapeJava(table.comment()) + "\")\n"
+                + "    @PostMapping(\"/delete\")\n"
+                + "    @Idempotent\n"
+                + "    @RequireAccess(action = \"" + permPrefix + ":delete\", resourceType = \"" + permPrefix + "\", resourceId = \"#request.id\")\n"
+                + "    public void delete(@RequestBody IdRequest<" + pk.javaType() + "> request) {\n"
+                + "        " + appService + ".delete(request.id());\n"
+                + "    }\n\n"
+                + "    @Operation(summary = \"按主键查询" + escapeJava(table.comment()) + "\")\n"
+                + "    @GetMapping(\"/detail\")\n"
+                + "    @RequireAccess(action = \"" + permPrefix + ":read\", resourceType = \"" + permPrefix + "\", resourceId = \"#id\")\n"
+                + "    public " + entity + "Response getById(@RequestParam " + pk.javaType() + " id) {\n"
+                + "        return " + entity + "Response.from(" + appService + ".getById(id));\n"
+                + "    }\n\n"
+                + "    @Operation(summary = \"分页查询" + escapeJava(table.comment()) + "\")\n"
+                + "    @GetMapping(\"/page\")\n"
+                + "    @RequireAccess(action = \"" + permPrefix + ":read\", resourceType = \"" + permPrefix + "\")\n"
+                + "    public PageResult<" + entity + "Response> page(\n"
+                + "            @RequestParam(defaultValue = \"1\") @Positive long current,\n"
+                + "            @RequestParam(defaultValue = \"20\") @Positive @Max(100) long size) {\n"
+                + "        return " + appService + ".page(new " + entity + "PageQuery(current, size))\n"
+                + "                .map(" + entity + "Response::from);\n"
+                + "    }\n\n"
+                + "    // @chaos-preserve-start:controller-endpoints\n"
+                + "    // @chaos-preserve-end:controller-endpoints\n"
+                + "}\n";
+    }
+
+    private static String renderLayeredVo(GenerationRequest req, TableModel table) {
+        ColumnModel pk = table.primaryKeyColumn();
+        List<ColumnModel> bizCols = editableColumns(table);
+        List<ColumnModel> all = new ArrayList<>();
+        all.add(pk);
+        all.addAll(bizCols);
+        Set<String> imports = collectImports(all);
+        imports.add("io.swagger.v3.oas.annotations.media.Schema");
+        imports.add(req.basePackage() + ".entity." + table.entityName() + "Entity");
+        StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".model.vo;\n\n");
+        appendImports(sb, imports);
+        sb.append("/**\n * ").append(table.comment()).append("展示视图对象。\n *\n * @author ")
+                .append(req.author()).append("\n * @since 1.0.0\n */\n")
+                .append("@Schema(description = \"").append(escapeJava(table.comment())).append("视图\")\n")
+                .append("public record ").append(table.entityName()).append("VO(");
+        appendParamList(sb, all);
+        sb.append(") {\n\n    public static ").append(table.entityName()).append("VO fromEntity(")
+                .append(table.entityName()).append("Entity entity) {\n        return new ")
+                .append(table.entityName()).append("VO(");
+        for (int i = 0; i < all.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append("entity.get").append(upperFirst(all.get(i).fieldName())).append("()");
+        }
+        sb.append(");\n    }\n}\n");
+        return sb.toString();
+    }
+
+    private static String renderLayeredService(GenerationRequest req, TableModel table) {
+        String entity = table.entityName();
+        ColumnModel pk = table.primaryKeyColumn();
+        return "package " + req.basePackage() + ".service;\n\n"
+                + "import com.chaos.core.result.PageResult;\n"
+                + "import " + req.basePackage() + ".model.dto." + entity + "DTO;\n"
+                + "import " + req.basePackage() + ".model.dto.Update" + entity + "DTO;\n"
+                + "import " + req.basePackage() + ".model.query." + entity + "PageQuery;\n"
+                + "import " + req.basePackage() + ".model.vo." + entity + "VO;\n\n"
+                + "/**\n * " + table.comment() + "业务服务接口。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "public interface " + entity + "Service {\n\n"
+                + "    " + entity + "VO create(" + entity + "DTO dto);\n\n"
+                + "    " + entity + "VO update(Update" + entity + "DTO dto);\n\n"
+                + "    " + entity + "VO getById(" + pk.javaType() + " id);\n\n"
+                + "    PageResult<" + entity + "VO> page(" + entity + "PageQuery query);\n\n"
+                + "    void deleteById(" + pk.javaType() + " id);\n"
+                + "}\n";
+    }
+
+    private static String renderLayeredServiceImpl(GenerationRequest req, TableModel table) {
+        // 字段与变量名与类型名一致（开发规范 4）
+        String mapperVar = lowerFirst(table.entityName()) + "Mapper";
+        String entityVar = lowerFirst(table.entityName()) + "Entity";
+        String entity = table.entityName();
+        ColumnModel pk = table.primaryKeyColumn();
+        String pkGetter = "get" + upperFirst(pk.fieldName());
+        List<ColumnModel> bizCols = editableColumns(table);
+        StringBuilder setters = new StringBuilder();
+        for (ColumnModel col : bizCols) {
+            setters.append("        ").append(entityVar).append(".set").append(upperFirst(col.fieldName()))
+                    .append("(dto.").append(col.fieldName()).append("());\n");
+        }
+        String updateCall = table.hasVersionColumn()
+                ? "        int updated = " + mapperVar + ".updateById(" + entityVar + ");\n"
+                + "        if (updated == 0) {\n"
+                + "            throw new BizException(CommonErrorCode.CONFLICT);\n"
+                + "        }\n"
+                : "        " + mapperVar + ".updateById(" + entityVar + ");\n";
+        return "package " + req.basePackage() + ".service.impl;\n\n"
+                + "import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;\n"
+                + "import com.baomidou.mybatisplus.extension.plugins.pagination.Page;\n"
+                + "import com.chaos.audit.operation.OperationLog;\n"
+                + "import com.chaos.core.exception.BizException;\n"
+                + "import com.chaos.core.exception.CommonErrorCode;\n"
+                + "import com.chaos.core.result.PageQuery;\n"
+                + "import com.chaos.core.result.PageResult;\n"
+                + "import " + req.basePackage() + ".entity." + entity + "Entity;\n"
+                + "import " + req.basePackage() + ".mapper." + entity + "Mapper;\n"
+                + "import " + req.basePackage() + ".model.dto." + entity + "DTO;\n"
+                + "import " + req.basePackage() + ".model.dto.Update" + entity + "DTO;\n"
+                + "import " + req.basePackage() + ".model.query." + entity + "PageQuery;\n"
+                + "import " + req.basePackage() + ".model.vo." + entity + "VO;\n"
+                + "import " + req.basePackage() + ".service." + entity + "Service;\n"
+                + "import java.util.List;\n"
+                + "import org.springframework.stereotype.Service;\n"
+                + "import org.springframework.transaction.annotation.Transactional;\n\n"
+                + "/**\n * " + table.comment() + "传统分层业务服务实现。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "@Service\n"
+                + "public class " + entity + "ServiceImpl implements " + entity + "Service {\n\n"
+                + "    private final " + entity + "Mapper " + mapperVar + ";\n\n"
+                + "    public " + entity + "ServiceImpl(" + entity + "Mapper " + mapperVar + ") {\n"
+                + "        this." + mapperVar + " = " + mapperVar + ";\n"
+                + "    }\n\n"
+                + "    @Override\n"
+                + "    @Transactional(rollbackFor = Exception.class)\n"
+                + operationLog(table, "create", "新增" + table.comment() + " #{#result?." + pk.fieldName() + "()}")
+                + "    public " + entity + "VO create(" + entity + "DTO dto) {\n"
+                + "        " + entity + "Entity " + entityVar + " = new " + entity + "Entity();\n"
+                + setters
+                + "        " + mapperVar + ".insert(" + entityVar + ");\n"
+                + "        return " + entity + "VO.fromEntity(" + entityVar + ");\n"
+                + "    }\n\n"
+                + "    @Override\n"
+                + "    @Transactional(rollbackFor = Exception.class)\n"
+                + operationLog(table, "update", "更新" + table.comment() + " #{#dto." + pk.fieldName() + "()}")
+                + "    public " + entity + "VO update(Update" + entity + "DTO dto) {\n"
+                + "        " + entity + "Entity " + entityVar + " = " + mapperVar + ".selectById(dto." + pk.fieldName() + "());\n"
+                + "        if (" + entityVar + " == null) {\n"
+                + "            throw new BizException(CommonErrorCode.NOT_FOUND);\n"
+                + "        }\n"
+                + setters
+                + updateCall
+                + "        return " + entity + "VO.fromEntity(" + entityVar + ");\n"
+                + "    }\n\n"
+                + "    @Override\n"
+                + "    @Transactional(readOnly = true)\n"
+                + "    public " + entity + "VO getById(" + pk.javaType() + " id) {\n"
+                + "        " + entity + "Entity " + entityVar + " = " + mapperVar + ".selectById(id);\n"
+                + "        if (" + entityVar + " == null) {\n"
+                + "            throw new BizException(CommonErrorCode.NOT_FOUND);\n"
+                + "        }\n"
+                + "        return " + entity + "VO.fromEntity(" + entityVar + ");\n"
+                + "    }\n\n"
+                + "    @Override\n"
+                + "    @Transactional(readOnly = true)\n"
+                + "    public PageResult<" + entity + "VO> page(" + entity + "PageQuery query) {\n"
+                + "        PageQuery pageQuery = query.toPageQuery();\n"
+                + "        Page<" + entity + "Entity> resultPage = " + mapperVar + ".selectPage(\n"
+                + "                Page.of(pageQuery.pageNo(), pageQuery.pageSize()),\n"
+                + "                new LambdaQueryWrapper<" + entity + "Entity>().orderByDesc(" + entity + "Entity::" + pkGetter + "));\n"
+                + "        List<" + entity + "VO> records = resultPage.getRecords().stream()\n"
+                + "                .map(" + entity + "VO::fromEntity)\n"
+                + "                .toList();\n"
+                + "        return new PageResult<>(records, resultPage.getTotal(), resultPage.getCurrent(), resultPage.getSize());\n"
+                + "    }\n\n"
+                + "    @Override\n"
+                + "    @Transactional(rollbackFor = Exception.class)\n"
+                + operationLog(table, "delete", "删除" + table.comment() + " #{#id}")
+                + "    public void deleteById(" + pk.javaType() + " id) {\n"
+                + "        " + mapperVar + ".deleteById(id);\n"
+                + "    }\n\n"
+                + "    // @chaos-preserve-start:service-methods\n"
+                + "    // @chaos-preserve-end:service-methods\n"
+                + "}\n";
+    }
+
+    private static String renderLayeredController(GenerationRequest req, TableModel table) {
+        String entity = table.entityName();
+        ColumnModel pk = table.primaryKeyColumn();
+        String restPath = req.namingStrategy().entityToRestPath(entity);
+        String permPrefix = lowerFirst(entity);
+        // 字段名与类型名一致（开发规范 4：OrderService orderService）
+        String service = lowerFirst(entity) + "Service";
+        return "package " + req.basePackage() + ".controller;\n\n"
+                + "import com.chaos.core.request.IdRequest;\n"
+                + "import com.chaos.core.result.PageResult;\n"
+                + "import " + req.basePackage() + ".model.dto." + entity + "DTO;\n"
+                + "import " + req.basePackage() + ".model.dto.Update" + entity + "DTO;\n"
+                + "import " + req.basePackage() + ".model.query." + entity + "PageQuery;\n"
+                + "import " + req.basePackage() + ".model.vo." + entity + "VO;\n"
+                + "import " + req.basePackage() + ".service." + entity + "Service;\n"
+                + "import com.chaos.security.annotation.RequireAccess;\n"
+                + "import com.chaos.web.idempotent.Idempotent;\n"
+                + "import io.swagger.v3.oas.annotations.Operation;\n"
+                + "import io.swagger.v3.oas.annotations.tags.Tag;\n"
+                + "import jakarta.validation.Valid;\n"
+                + "import jakarta.validation.constraints.Max;\n"
+                + "import jakarta.validation.constraints.Positive;\n"
+                + "import org.springframework.validation.annotation.Validated;\n"
+                + "import org.springframework.web.bind.annotation.GetMapping;\n"
+                + "import org.springframework.web.bind.annotation.PostMapping;\n"
+                + "import org.springframework.web.bind.annotation.RequestBody;\n"
+                + "import org.springframework.web.bind.annotation.RequestMapping;\n"
+                + "import org.springframework.web.bind.annotation.RequestParam;\n"
+                + "import org.springframework.web.bind.annotation.RestController;\n\n"
+                + "/**\n * " + table.comment() + "分层 CRUD 控制器。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "@Tag(name = \"" + escapeJava(table.comment()) + "管理\")\n"
+                + "@Validated\n"
+                + "@RestController\n"
+                + "@RequestMapping(\"/api/" + restPath + "\")\n"
+                + "public class " + entity + "Controller {\n\n"
+                + "    private final " + entity + "Service " + service + ";\n\n"
+                + "    public " + entity + "Controller(" + entity + "Service " + service + ") {\n"
+                + "        this." + service + " = " + service + ";\n"
+                + "    }\n\n"
+                + "    @Operation(summary = \"新增" + escapeJava(table.comment()) + "\")\n"
+                + "    @PostMapping(\"/create\")\n"
+                + "    @Idempotent\n"
+                + "    @RequireAccess(action = \"" + permPrefix + ":create\", resourceType = \"" + permPrefix + "\")\n"
+                + "    public " + entity + "VO create(@Valid @RequestBody " + entity + "DTO dto) {\n"
+                + "        return " + service + ".create(dto);\n"
+                + "    }\n\n"
+                + "    @Operation(summary = \"更新" + escapeJava(table.comment()) + "\")\n"
+                + "    @PostMapping(\"/update\")\n"
+                + "    @Idempotent\n"
+                + "    @RequireAccess(action = \"" + permPrefix + ":update\", resourceType = \"" + permPrefix
+                + "\", resourceId = \"#dto." + pk.fieldName() + "\")\n"
+                + "    public " + entity + "VO update(@Valid @RequestBody Update" + entity + "DTO dto) {\n"
+                + "        return " + service + ".update(dto);\n"
+                + "    }\n\n"
+                + "    @Operation(summary = \"查询" + escapeJava(table.comment()) + "详情\")\n"
+                + "    @GetMapping(\"/detail\")\n"
+                + "    @RequireAccess(action = \"" + permPrefix + ":read\", resourceType = \"" + permPrefix + "\", resourceId = \"#id\")\n"
+                + "    public " + entity + "VO getById(@RequestParam " + pk.javaType() + " id) {\n"
+                + "        return " + service + ".getById(id);\n"
+                + "    }\n\n"
+                + "    @Operation(summary = \"分页查询" + escapeJava(table.comment()) + "\")\n"
+                + "    @GetMapping(\"/page\")\n"
+                + "    @RequireAccess(action = \"" + permPrefix + ":read\", resourceType = \"" + permPrefix + "\")\n"
+                + "    public PageResult<" + entity + "VO> page(\n"
+                + "            @RequestParam(defaultValue = \"1\") @Positive long current,\n"
+                + "            @RequestParam(defaultValue = \"20\") @Positive @Max(100) long size) {\n"
+                + "        return " + service + ".page(new " + entity + "PageQuery(current, size));\n"
+                + "    }\n\n"
+                + "    @Operation(summary = \"删除" + escapeJava(table.comment()) + "\")\n"
+                + "    @PostMapping(\"/delete\")\n"
+                + "    @Idempotent\n"
+                + "    @RequireAccess(action = \"" + permPrefix + ":delete\", resourceType = \"" + permPrefix + "\", resourceId = \"#request.id\")\n"
+                + "    public void deleteById(@RequestBody IdRequest<" + pk.javaType() + "> request) {\n"
+                + "        " + service + ".deleteById(request.id());\n"
+                + "    }\n\n"
+                + "    // @chaos-preserve-start:controller-endpoints\n"
+                + "    // @chaos-preserve-end:controller-endpoints\n"
+                + "}\n";
+    }
+
+    private static List<ColumnModel> editableColumns(TableModel table) {
+        List<ColumnModel> editable = table.columns().stream().filter(ColumnModel::isBusinessEditable).toList();
+        return editable.isEmpty()
+                ? table.columns().stream().filter(c -> !c.primaryKey()).toList()
+                : editable;
+    }
+
+    private static Set<String> collectImports(List<ColumnModel> columns) {
+        Set<String> imports = new TreeSet<>();
+        for (ColumnModel col : columns) {
+            if (!col.javaImport().isEmpty()) {
+                imports.add(col.javaImport());
+            }
+        }
+        return imports;
+    }
+
+    private static void appendImports(StringBuilder sb, Set<String> imports) {
+        for (String imp : imports) {
+            sb.append("import ").append(imp).append(";\n");
+        }
+        if (!imports.isEmpty()) {
+            sb.append('\n');
+        }
+    }
+
+    private static void appendParamList(StringBuilder sb, List<ColumnModel> cols) {
+        for (int i = 0; i < cols.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(cols.get(i).javaType()).append(' ').append(cols.get(i).fieldName());
+        }
+    }
+
+    private static String upperFirst(String s) {
+        return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private static String lowerFirst(String s) {
+        return s.isEmpty() ? s : Character.toLowerCase(s.charAt(0)) + s.substring(1);
+    }
+
+    /**
+     * 生成 {@code @OperationLog} 注解：模块取实体名首字母小写（与权限前缀一致），描述引用返回值或参数。
+     */
+    private static String operationLog(TableModel table, String action, String description) {
+        return "    @OperationLog(module = \"" + lowerFirst(table.entityName()) + "\", action = \"" + action
+                + "\", description = \"" + escapeJava(description) + "\")\n";
+    }
+
+    private static String escapeJava(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    /**
+     * 待生成文件：目标路径、可被自定义模板覆盖的模板名，以及延迟执行的内置渲染器。
+     */
+    private record PlannedFile(String relativePath, String templateName, Supplier<String> builtInRenderer) {
+    }
+}

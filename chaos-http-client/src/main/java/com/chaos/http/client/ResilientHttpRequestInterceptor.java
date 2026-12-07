@@ -12,6 +12,9 @@ import org.springframework.http.client.ClientHttpResponse;
 
 /**
  * 为 {@code RestTemplate} / {@link ServiceHttpClients} 提供按目标主机隔离的断路器、舱壁与超时预算保护。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ResilientHttpRequestInterceptor implements ClientHttpRequestInterceptor {
 

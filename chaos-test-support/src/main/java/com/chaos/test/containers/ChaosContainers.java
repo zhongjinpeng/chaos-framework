@@ -30,6 +30,8 @@ import org.testcontainers.utility.DockerImageName;
  *
  * <p>需要项目 test classpath 中存在 {@code org.testcontainers:testcontainers}；MySQL / PostgreSQL 工厂还分别需要
  * {@code org.testcontainers:mysql} / {@code org.testcontainers:postgresql}。</p>
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosContainers {
 

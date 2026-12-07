@@ -53,6 +53,12 @@
             <optional>true</optional>
         </dependency>
         <dependency>
+            <!-- RedisJwkSource 解析与共享 JWKSet 时使用。 -->
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>

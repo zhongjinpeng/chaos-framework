@@ -11,6 +11,9 @@ import java.util.Map;
  * 完全相同），现在统一到这里。</p>
  *
  * <p>属性按写入顺序保留，便于日志与审计表里字段顺序稳定。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class AuditAttributes {
 

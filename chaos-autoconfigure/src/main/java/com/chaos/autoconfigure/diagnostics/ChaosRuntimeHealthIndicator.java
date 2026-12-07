@@ -25,6 +25,9 @@ import org.springframework.context.ApplicationContext;
  * <p>组件 ID 为 {@code chaosRuntime}，所有诊断数据统一出现在 {@code /actuator/health} 的
  * {@code components.chaosRuntime.details} 中。是否向 HTTP 调用方展示组件和详情仍由 Spring Boot 的
  * {@code management.endpoint.health.show-components} 与 {@code show-details} 安全策略决定。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosRuntimeHealthIndicator implements HealthIndicator {
 

@@ -9,6 +9,9 @@ import org.springframework.security.oauth2.server.authorization.authentication.O
 
 /**
  * 自定义 grant_type 认证请求。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosGrantAuthenticationToken extends OAuth2AuthorizationGrantAuthenticationToken {
 

@@ -44,7 +44,7 @@ class ApplicationTests {
      */
     @Test
     void unauthenticatedRequestShouldBeRejected() throws Exception {
-        mockMvc.perform(get("/api/todos"))
+        mockMvc.perform(get("/api/todos/list"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -53,7 +53,7 @@ class ApplicationTests {
      */
     @Test
     void writerShouldCreateAndListTodos() throws Exception {
-        mockMvc.perform(post("/api/todos")
+        mockMvc.perform(post("/api/todos/create")
                         .with(ChaosMockMvcSecurity.loginUser(WRITER))
                         .header("Idempotency-Key", "create-todo-1")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -62,7 +62,7 @@ class ApplicationTests {
                 .andExpect(jsonPath("$.code").value("0"))
                 .andExpect(jsonPath("$.data.title").value("写第一个用例"));
 
-        mockMvc.perform(get("/api/todos").with(ChaosMockMvcSecurity.loginUser(READER)))
+        mockMvc.perform(get("/api/todos/list").with(ChaosMockMvcSecurity.loginUser(READER)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].title").value("写第一个用例"));
     }
@@ -72,7 +72,7 @@ class ApplicationTests {
      */
     @Test
     void readerShouldNotCreateTodos() throws Exception {
-        mockMvc.perform(post("/api/todos")
+        mockMvc.perform(post("/api/todos/create")
                         .with(ChaosMockMvcSecurity.loginUser(READER))
                         .header("Idempotency-Key", "create-todo-2")
                         .contentType(MediaType.APPLICATION_JSON)

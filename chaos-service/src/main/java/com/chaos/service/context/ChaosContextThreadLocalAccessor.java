@@ -17,6 +17,9 @@ import java.util.Deque;
  *
  * <p>实现要点：Micrometer 以 set/restore 成对调用，这里用线程内栈保存 chaos 作用域，
  * restore 时按后进先出关闭，保证嵌套传播后执行线程恢复原状态。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosContextThreadLocalAccessor implements ThreadLocalAccessor<ContextSnapshot> {
 

@@ -100,10 +100,16 @@ class DependencyDirectionArchitectureTest {
             Map.entry("chaos-storage", "com.chaos.storage"),
             Map.entry("chaos-autoconfigure", "com.chaos.autoconfigure"),
             Map.entry("chaos-test-support", "com.chaos.test"),
+            Map.entry("chaos-codegen", "com.chaos.codegen"),
+            Map.entry("chaos-cli", "com.chaos.cli"),
+            Map.entry("chaos-benchmarks", "com.chaos.benchmarks"),
             Map.entry("example-auth-server", "com.chaos.examples.auth"),
             Map.entry("example-gateway", "com.chaos.examples.gateway"),
-            Map.entry("example-order-api", "com.chaos.examples.order.api"),
-            Map.entry("example-order-service", "com.chaos.examples.order")
+            Map.entry("order-api", "com.chaos.examples.order.api"),
+            Map.entry("order-server", "com.chaos.examples.order"),
+            Map.entry("mall-server", "com.chaos.examples.mall"),
+            Map.entry("crm-api", "com.chaos.examples.crm.api"),
+            Map.entry("crm-server", "com.chaos.examples.crm")
     );
 
     private static ProjectModel project;

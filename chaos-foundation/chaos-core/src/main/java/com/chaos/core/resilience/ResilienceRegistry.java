@@ -13,8 +13,21 @@ import java.util.function.LongSupplier;
 
 /**
  * 断路器与并发舱壁注册中心。
+ *
+ * <p>按受保护资源标识维护断路器与舱壁实例，并内置最大槽位容量保护（{@value #MAX_GUARDS}），
+ * 防止高基数动态路径或异常资源名导致堆内存耗尽（超出上限时自动收敛到共享兜底守卫 {@value #OVERFLOW_RESOURCE}）。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ResilienceRegistry {
+
+    /**
+     * 单注册中心允许独立追踪的最大资源守卫数量。
+     */
+    public static final int MAX_GUARDS = 1024;
+
+    private static final String OVERFLOW_RESOURCE = "__overflow__";
 
     private final ResiliencePolicy defaultPolicy;
     private final Map<String, ResiliencePolicy> policyOverrides;
@@ -66,7 +79,14 @@ public class ResilienceRegistry {
         if (resourceName == null || resourceName.isBlank()) {
             throw new IllegalArgumentException("resourceName must not be blank");
         }
-        return guards.computeIfAbsent(resourceName, name -> {
+        ResourceGuard existing = guards.get(resourceName);
+        if (existing != null) {
+            return existing;
+        }
+        String effectiveName = (guards.size() >= MAX_GUARDS && !policyOverrides.containsKey(resourceName))
+                ? OVERFLOW_RESOURCE
+                : resourceName;
+        return guards.computeIfAbsent(effectiveName, name -> {
             ResiliencePolicy policy = policyOverrides.getOrDefault(name, defaultPolicy);
             SlidingWindowCircuitBreaker breaker = new SlidingWindowCircuitBreaker(
                     name,

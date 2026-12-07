@@ -12,6 +12,9 @@ import org.springframework.web.server.ServerWebExchange;
  *
  * <p>身份信息只通过 attribute 在网关内部传递，下游请求头由网关在认证成功后统一写入，
  * 避免任何过滤器误读客户端伪造的身份请求头。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class GatewayExchangeAttributes {
 
@@ -39,6 +42,26 @@ public final class GatewayExchangeAttributes {
      * 认证成功后 token 中携带的权限集合。
      */
     public static final String AUTHENTICATED_PERMISSIONS = GatewayExchangeAttributes.class.getName() + ".permissions";
+
+    /**
+     * token 已通过验签或 introspection 的标记（{@link Boolean#TRUE}）。
+     *
+     * <p>与 {@link #AUTHENTICATED_USER_ID} 分开记录：client_credentials 等 token 可能没有用户 claim，
+     * 但仍然是已认证请求，不能被当作匿名访问处理（例如不能自选租户）。</p>
+     */
+    public static final String AUTHENTICATED = GatewayExchangeAttributes.class.getName() + ".authenticated";
+
+    /**
+     * 携带了 Bearer token 但网关显式关闭了验签（由下游服务自行验签）时的标记（{@link Boolean#TRUE}）。
+     *
+     * <p>此模式下网关无法核实 token 内的租户声明，后续过滤器严禁将客户端请求头中的租户 ID 重新注入下游请求头。</p>
+     */
+    public static final String UNVERIFIED_BEARER = GatewayExchangeAttributes.class.getName() + ".unverifiedBearer";
+
+    /**
+     * 网关灰度过滤器解析后的有效灰度标签。
+     */
+    public static final String GRAY_TAG = GatewayExchangeAttributes.class.getName() + ".grayTag";
 
     private GatewayExchangeAttributes() {
     }
@@ -84,6 +107,14 @@ public final class GatewayExchangeAttributes {
     }
 
     /**
+     * 读取网关解析后的有效灰度标签；未命中灰度时返回空字符串。
+     */
+    public static String grayTag(ServerWebExchange exchange) {
+        String value = exchange.getAttribute(GRAY_TAG);
+        return value == null ? "" : value;
+    }
+
+    /**
      * 读取认证成功后的角色集合；未认证时返回空集合。
      */
     public static Set<String> authenticatedRoles(ServerWebExchange exchange) {
@@ -95,6 +126,25 @@ public final class GatewayExchangeAttributes {
      */
     public static Set<String> authenticatedPermissions(ServerWebExchange exchange) {
         return stringSet(exchange, AUTHENTICATED_PERMISSIONS);
+    }
+
+    /**
+     * 标记当前请求的 token 已通过验签或 introspection。
+     *
+     * @param exchange 当前请求
+     */
+    public static void markAuthenticated(ServerWebExchange exchange) {
+        exchange.getAttributes().put(AUTHENTICATED, Boolean.TRUE);
+    }
+
+    /**
+     * 判断当前请求是否携带了已通过校验的 token（无论 token 中是否有用户或租户 claim）。
+     *
+     * @param exchange 当前请求
+     * @return 已认证返回 {@code true}
+     */
+    public static boolean isAuthenticated(ServerWebExchange exchange) {
+        return Boolean.TRUE.equals(exchange.getAttribute(AUTHENTICATED));
     }
 
     /**

@@ -1,0 +1,21 @@
+# Prometheus Operator ServiceMonitor（统一采集 Chaos 微服务 Micrometer 与治理指标）
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: chaos-platform-monitor
+  namespace: chaos-system
+  labels:
+    app.kubernetes.io/part-of: chaos-framework
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - chaos-system
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: chaos-framework
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: 15s
+      scrapeTimeout: 10s

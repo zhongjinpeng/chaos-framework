@@ -2,6 +2,9 @@ package com.chaos.audit;
 
 /**
  * 审计事件结果。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum AuditOutcome {
 

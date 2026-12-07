@@ -24,6 +24,9 @@ import org.springframework.util.ClassUtils;
 
 /**
  * 收集启动报告中的运行环境、访问地址和配置明细。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class ChaosRuntimeReportCollector {
 

@@ -13,6 +13,9 @@ package com.chaos.core.metrics;
  *
  * <p>实现必须满足：调用方在请求路径上同步调用，因此不得阻塞、不得抛异常。
  * 没有 Micrometer 时使用 {@link NoopChaosMetrics}，调用点无需判空。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface ChaosMetrics {

@@ -1,15 +1,26 @@
 spring:
   application:
     name: example-gateway
+  autoconfigure:
+    # 本地单测与轻量启动默认排除 Redis 自动连接（回退内存限流）；prod / redis-token profile 下置空重新启用。
+    exclude: org.redisson.spring.starter.RedissonAutoConfigurationV2,org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration,org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration,org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
   cloud:
     gateway:
       server:
         webflux:
           routes:
             - id: example-order-service
-              uri: http://localhost:8081
+              uri: ${ORDER_SERVICE_URI:http://localhost:8081}
               predicates:
                 - Path=/api/orders/**
+            - id: example-mall-service
+              uri: ${MALL_SERVICE_URI:http://localhost:8082}
+              predicates:
+                - Path=/api/mall/**
+            - id: example-crm-service
+              uri: ${CRM_SERVICE_URI:http://localhost:8083}
+              predicates:
+                - Path=/api/crm/**
 
 server:
   port: 8080
@@ -41,9 +52,9 @@ chaos:
     jwt:
       validation-enabled: true
       revocation-check-enabled: false
-      jwk-set-uri: http://localhost:9000/oauth2/jwks
+      jwk-set-uri: ${AUTH_JWK_SET_URI:http://localhost:9000/oauth2/jwks}
       # 与授权服务器 issuer 保持一致；aud 默认是签发 token 的 OAuth2 client_id。
-      issuer-uri: http://localhost:9000
+      issuer-uri: ${AUTH_ISSUER_URI:http://localhost:9000}
       audiences:
         - chaos-client
     tenant:
@@ -59,12 +70,25 @@ chaos:
         - id: order-api
           path-pattern: /api/orders/**
           permits-per-second: 50
+        - id: mall-api
+          path-pattern: /api/mall/**
+          permits-per-second: 50
+        - id: crm-api
+          path-pattern: /api/crm/**
+          permits-per-second: 50
 
 ---
 spring:
   config:
     activate:
       on-profile: redis-token
+  autoconfigure:
+    exclude: ""
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
 
 chaos:
   gateway:

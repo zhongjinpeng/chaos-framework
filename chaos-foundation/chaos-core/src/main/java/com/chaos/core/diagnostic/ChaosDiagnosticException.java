@@ -10,6 +10,9 @@ import java.util.Objects;
  *
  * <p>为什么不用 {@code FailureAnalyzer}：Spring Boot 3.5 只从 {@code META-INF/spring.factories} 加载 FailureAnalyzer，
  * 而本项目禁止 spring.factories；把可操作的指引直接放进异常消息，效果等价且不需要额外注册。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosDiagnosticException extends IllegalStateException {
 

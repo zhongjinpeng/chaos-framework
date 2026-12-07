@@ -11,9 +11,9 @@ chaos-framework
 ├── pom.xml                           chaos-parent：构建插件、质量门禁、发布 profile（parent 为 chaos-dependencies）
 ├── chaos-dependencies                公共 BOM，也是全部依赖版本的唯一来源（无 parent）
 ├── chaos-foundation
-│   ├── chaos-core                    请求上下文、错误码、异常、幂等/锁/限流 SPI、可信代理 IP 解析（不依赖任何 chaos 模块）
-│   └── chaos-domain                  DDD 基础类型（domain.model）、分页（domain.dto）、缓存 key 策略（domain.cache）
-├── chaos-process                     流程契约、状态机内核及可选 JDBC/Redis 持久化引擎
+│   ├── chaos-core                    请求上下文、统一结果与分页契约（core.result）、错误码、异常、幂等/锁/限流 SPI、可信代理 IP 解析（不依赖任何 chaos 模块）
+│   └── chaos-domain                  仅 DDD 战术构造块：Entity/ValueObject/AggregateRoot、领域事件、仓储与规约、集成事件契约
+├── chaos-process                     状态机、流程引擎（内存 / JDBC 存储）与 Saga
 ├── chaos-trace                       W3C trace 上下文、MDC 与日志模板、Feign 透传、Micrometer 指标约定（trace.monitor）
 ├── chaos-audit                       审计事件端口、日志发布器及可选 JDBC 审计持久化
 ├── chaos-tenant                      租户生命周期、隔离契约与 servlet 适配
@@ -28,8 +28,8 @@ chaos-framework
 ├── chaos-service                     应用层：事务（含事务副作用）、重试、领域事件、异步上下文传播、分布式定时任务（DistributedJobRunner）
 ├── chaos-data
 │   ├── chaos-mybatis                 MyBatis-Plus 租户/数据权限/审计填充
-│   ├── chaos-redis                   Redisson 锁、幂等仓储、限流、布隆过滤器、延迟队列、Caffeine+Redis 两级缓存
-│   └── chaos-excel                   基于 Apache POI 的流式导入导出、文档签名/Office 安全校验
+│   └── chaos-redis                   Redisson 锁、幂等仓储、限流、布隆过滤器、延迟队列、Caffeine+Redis 两级缓存、缓存 key 策略
+├── chaos-excel                       基于 Apache POI 的流式导入导出、文档签名/Office 安全校验（文件处理，不属于数据访问）
 ├── chaos-mq                          消息与可靠投递（outbox）契约及可选 JDBC/Kafka/RocketMQ 适配器
 ├── chaos-gateway                     网关过滤器（只依赖 chaos-security-api）及可选 Nacos 动态路由
 ├── chaos-storage                     对象存储端口（com.chaos.storage）、本地存储及可选 OSS/MinIO 适配器
@@ -37,12 +37,15 @@ chaos-framework
 ├── chaos-boot-parent                 业务应用推荐 parent（继承 BOM；编译、测试、repackage 约定；不含框架治理插件）
 ├── chaos-starters
 │   ├── 场景 starter                  chaos-web-service-starter、chaos-gateway-starter、chaos-authorization-starter（一个应用选一个）
-│   └── 能力 starter                  application（原 service）, cloud, cloud-nacos, cloud-reactive, mq, mybatis,
-│                                     process, redis, security, storage, web
+│   └── 能力 starter                  application, audit, cloud, cloud-nacos, cloud-reactive, excel, mq, mybatis,
+│                                     observability, process, redis, security, storage, tenant, web
+├── chaos-codegen                     多模式代码生成器（DDD + 传统分层、JDBC/DDL 双输入、保护区防覆盖合并）
+├── chaos-cli                         开发者命令行工具（10 套项目模板初始化、代码生成、工程合规体检、K8s 清单生成）
+├── chaos-benchmarks                  核心热路径微基准压测套件（不发布）
 ├── chaos-archetypes                  项目脚手架：chaos-archetype-web-service / -gateway / -auth-server（发布，不进 BOM）
 ├── chaos-test-support                业务项目测试支持：上下文夹具、LoginUser/MockMvc、内存 RedisTemplate、Testcontainers（test scope 引入）
 ├── chaos-architecture-tests          仓库级架构测试与依赖方向规则（不发布）
-├── chaos-examples                    example-auth-server / example-order-api / example-order-service / example-gateway（不发布）
+├── chaos-examples                    example-gateway / example-auth-server / example-order（order-api+order-server）/ example-mall（DDD）/ example-crm（crm-api+crm-server）（不发布）
 ├── chaos-docs                        Markdown 文档（不发布）
 └── chaos-python/chaos-tracing        Python 服务使用的 W3C trace / gRPC 拦截器（独立 pip 包，不参与 Maven 构建）
 ```
@@ -134,7 +137,7 @@ flowchart TB
 
 | 历史名称 | 实际位置 |
 | --- | --- |
-| chaos-cache | 缓存 key 契约在 `chaos-domain`（`com.chaos.domain.cache`），两级缓存（Caffeine L1 + Redis L2）与 `CacheAsideTemplate` 在 `chaos-redis`（`com.chaos.redis.cache`） |
+| chaos-cache | 缓存 key 契约在 `chaos-domain`（`com.chaos.redis.key`），两级缓存（Caffeine L1 + Redis L2）与 `CacheAsideTemplate` 在 `chaos-redis`（`com.chaos.redis.cache`） |
 | chaos-lock | 契约在 `chaos-core` 的 `com.chaos.core.lock`，Redisson 实现在 `chaos-redis` |
 | chaos-idempotent | 契约在 `chaos-core` 的 `com.chaos.core.idempotent`，Redis 实现在 `chaos-redis`，`@Idempotent` 注解、key 生成与拦截器在 `chaos-web` |
 | chaos-feign | OpenFeign Trace 拦截器在 `chaos-trace`（`com.chaos.trace.feign`）；Result 解包、错误翻译与受限 HTTP 客户端在 `chaos-http-client`；统一由 `ChaosCloudAutoConfiguration` 注册（`chaos-cloud-starter`） |
@@ -151,9 +154,9 @@ flowchart TB
 | --- | --- |
 | chaos-dependencies | Public BOM and single source of truth for all dependency versions. |
 | chaos-foundation/chaos-core | Minimal constants (`ChaosHeaders`), request context, unified `ApiResult`/`DefaultApiResult`/`ApiResultJson`, exception contracts, idempotency/lock/rate-limit SPIs, metrics SPI and trusted-proxy client IP resolution. Depends on no chaos module. |
-| chaos-foundation/chaos-domain | DDD aggregate (`AggregateRoot`, `DomainEvent`, `DomainException`), page model (`domain.dto`) and cache key strategy (`domain.cache`). |
-| chaos-process | Framework-neutral process contracts (`com.chaos.process`), state-machine kernel (`com.chaos.process.statemachine`), development/test adapters (`com.chaos.process.support`), and optional JDBC/Redis persistence engines (`com.chaos.process.jdbc`, `com.chaos.process.redis`). |
-| chaos-trace | Trace context, W3C Trace Context compatibility, baggage, propagation headers, MDC keys and logging templates, OpenFeign trace interceptor, Micrometer observation filter and meter names. |
+| chaos-foundation/chaos-domain | DDD tactical building blocks only: `Entity`, `ValueObject`, `AggregateRoot`, `DomainEvent`, `DomainException`, `Repository`, `Specification`, `IntegrationEvent`. Paging contracts live in `chaos-core` (`core.result`), the cache key strategy in `chaos-redis` (`redis.key`). |
+| chaos-process | 状态机内核（`com.chaos.process.statemachine`）；流程引擎 `DefaultProcessEngine` 与存储端口 `ProcessStore`（内存 `support`、JDBC `jdbc`），支持条件网关、服务任务、会签、转办 / 委派、撤回、超时与流转历史；Saga 编排与崩溃恢复（`saga`）。 |
+| chaos-trace | Trace context, W3C Trace Context compatibility, baggage, propagation headers, MDC keys and logging templates, OpenFeign trace interceptor, Micrometer observation filter and the Micrometer implementation of `ChaosMetrics` (meter names live in `chaos-core` `ChaosMeterNames`). |
 | chaos-audit | Audit event model, sanitizer, default structured / async audit log publisher, and optional JDBC persistence adapter (`com.chaos.audit.jdbc`). |
 | chaos-tenant | Tenant lifecycle status, plan and isolation contracts, servlet access filter. |
 | chaos-security/chaos-security-api | Spring-Security-free contracts: `LoginUser`, JWT claims, revocation SPI, data scope SPI (`DataScopeContext`), RBAC/ABAC model. |
@@ -166,16 +169,55 @@ flowchart TB
 | chaos-service | Application layer utilities: transaction (`TransactionExecutor`, `TransactionalSideEffects`), retry, domain events, async & virtual-thread context propagation (`TraceContextTaskDecorator`, `SecurityContextPropagation`), and distributed scheduled jobs (`com.chaos.service.job.DistributedJobRunner`). |
 | chaos-data/chaos-mybatis | MyBatis Plus pagination, audit fill (`Clock`), tenant plugin, data scope, optimistic lock, logic delete base entity, snowflake ID generator. |
 | chaos-data/chaos-redis | Redisson lock, bloom filter, delay queue, Redis idempotency, cluster rate limit, Lua script, prefixed cache keys, Caffeine+Redis `TwoLevelCacheManager` and `CacheAsideTemplate`. |
-| chaos-data/chaos-excel | Apache POI based XLSX import/export, multi-sheet templates, error reports and document magic-number / ZIP guards (`FileSignatures`, `OfficeDocuments`). |
+| chaos-excel | Apache POI based XLSX import/export, multi-sheet templates, error reports and document magic-number / ZIP guards (`FileSignatures`, `OfficeDocuments`). |
 | chaos-mq | Message envelope, publisher, consumer, idempotent consumer, reliable outbox contracts (`OutboxHealth`), and optional JDBC/Kafka/RocketMQ adapters (`mq.jdbc`, `mq.kafka`, `mq.rocketmq`). |
 | chaos-gateway | Gateway filters for auth, RBAC/ABAC access control, tenant, rate limit, gray, blacklist, access log, trace, and optional Nacos dynamic route repository (`com.chaos.gateway.nacos`). |
 | chaos-storage | Object storage port, argument validation, upload policy, local storage, and optional Aliyun OSS / MinIO adapters (`com.chaos.storage.oss`, `com.chaos.storage.minio`). |
 | chaos-autoconfigure | All auto-configurations (one package per feature), startup diagnostics (`ChaosBuiltInDiagnosticRules`), runtime health and production safety checks; ArchUnit bytecode checks live in tests; every feature library is optional. |
 | chaos-starters/chaos-cloud-* | OpenFeign + `chaos-http-client` (`chaos-cloud-starter`), reactive load-balanced clients without Feign (`chaos-cloud-reactive-starter`) and Nacos discovery/config conventions (`chaos-cloud-nacos-starter`). |
-| chaos-archetypes | Maven archetypes generating ready-to-run web-service (incl. layered Dockerfile), gateway and auth-server projects on `chaos-boot-parent`; verified end to end by `scripts/verify-archetypes.sh`. Not in the BOM. |
+| chaos-archetypes | Maven archetypes generating ready-to-run web-service (incl. layered Dockerfile), gateway and auth-server projects on `chaos-boot-parent`; verified end to end by `scripts/verify-generated-projects.sh`. Not in the BOM. |
 | chaos-test-support | Test fixtures for business projects: context extension, LoginUser/MockMvc helpers, in-memory RedisTemplate, Testcontainers property registration, `DddArchitectureAssertions`, production-safety runner helpers. Test scope only. |
 | chaos-architecture-tests | Repository-level POM/source architecture governance tests; not published. |
+| chaos-boot-parent | Recommended parent for business applications: inherits the BOM, Java 21, `-parameters`, surefire/failsafe and `repackage`; carries no framework governance plugins. |
+| chaos-codegen | Spring-free code generator: SQL DDL / JDBC input, DDD or layered output, per-artifact template override, generation manifest that refuses to overwrite hand-edited files. Tooling only. |
+| chaos-cli | Developer CLI (`scripts/chaos`): project templates with design-doc templates, code generation, Docker/K8s manifests, `doctor` convention checks. Depends only on `chaos-codegen`. |
+| chaos-benchmarks | Hot-path micro-benchmarks run as tests; not published. |
+| chaos-examples | Runnable reference services (gateway, auth server, order, mall, crm); not published. |
+| chaos-docs | This documentation; not published. |
 | chaos-python/chaos-tracing | W3C trace context, ASGI/WSGI middleware and gRPC interceptors for Python services; built and tested by the CI `python` job. |
+
+### 2.1 Servlet 与 WebFlux 能力矩阵
+
+业务服务默认使用 Servlet 栈（`chaos-web-service-starter`）。`chaos-web-reactive` 只提供 WebFlux 的基础设施，下列能力**仅支持 Servlet**，
+在 WebFlux 应用中对应的自动装配不生效，也不会报错：
+
+| 能力 | Servlet | WebFlux | 说明 |
+| --- | --- | --- | --- |
+| 统一响应、异常、Trace、限流、幂等 | ✅ | ✅ | WebFlux 由 `chaos-web-reactive` 提供非阻塞实现 |
+| 字典翻译 `@Dict`、`/api/dicts/items` | ✅ | ❌ | `DictJacksonModule` 在 `chaos-web` 中注册 |
+| SSE 推送 `PushService` | ✅ | ❌ | 基于 `SseEmitter`；WebFlux 可直接返回 `Flux<ServerSentEvent>` |
+| 开放接口签名 `ApiSignatureFilter` | ✅ | ❌ | Servlet Filter；网关场景在网关侧校验 |
+| JWT 资源服务器、`@Permission`、数据权限 | ✅ | 部分 | WebFlux 由 `ReactiveBearerAuthenticationWebFilter` 校验 JWT/Opaque 令牌与撤销黑名单（`ReactiveSecurityWebFilter` 负责查询参数 XSS 与安全响应头）；`@Permission` / `@DataScope` 切面读取线程绑定的登录用户，在 WebFlux 中不可靠，不要使用 |
+| 特性开关、业务单号、通知、文件任务 | ✅ | ✅ | 与 Web 栈无关 |
+| 操作日志 `@OperationLog`、数据变更、MyBatis 租户行 | ✅ | 需桥接 | 这些能力读取线程绑定的 `RequestContext`，见下文 |
+
+WebFlux 中请求上下文保存在 Reactor `Context`（`ReactiveRequestContext.current()`），不在线程变量里。调用阻塞的 MyBatis 或带 `@OperationLog`
+的服务时，在切换到 `boundedElastic` 的同一段代码里恢复上下文，结束后清理：
+
+```java
+return ReactiveRequestContext.current()
+        .defaultIfEmpty(RequestContextSnapshot.empty())
+        .flatMap(snapshot -> Mono.fromCallable(() -> {
+            RequestContext.set(snapshot);
+            try {
+                return orderService.create(command);
+            } finally {
+                RequestContext.clear();
+            }
+        }).subscribeOn(Schedulers.boundedElastic()));
+```
+
+大量阻塞调用的业务服务建议直接使用 Servlet 栈（配合虚拟线程），不要在 WebFlux 中逐处桥接。
 
 ## 3. Version Matrix
 
@@ -271,390 +313,39 @@ com.chaos.{boundedContext}
     └── client
 ```
 
-## 7. Observability
-
-Actuator and Prometheus are enabled by starter dependencies. Business applications should expose:
-
-```yaml
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info,prometheus,metrics
-```
-
-Prometheus scrape:
-
-```yaml
-scrape_configs:
-  - job_name: chaos-services
-    metrics_path: /actuator/prometheus
-    static_configs:
-      - targets: ['example-auth-server:9000', 'example-order-service:8081', 'example-gateway:8080']
-```
-
-Grafana should use the Prometheus data source. Recommended dashboards: JVM, Spring Boot, Gateway, Nacos and business SLIs.
-
-## 8. Logging
-
-Required fields:
-
-```text
-traceId, spanId, userId, appName, uri, ip, cost
-```
-
-Use:
-
-```xml
-<include resource="com/chaos/trace/log/logback/logback-json.xml"/>
-```
-
-Trace filters populate MDC. Feign and Gateway forward trace headers.
-
-## 9. SkyWalking
-
-Run services with SkyWalking Java agent:
-
-```bash
-java -javaagent:/opt/skywalking/agent/skywalking-agent.jar \
-  -Dskywalking.agent.service_name=example-order-service \
-  -Dskywalking.collector.backend_service=skywalking-oap:11800 \
-  -jar example-order-service.jar
-```
-
-MDC trace fields remain useful for log search. SkyWalking owns distributed span collection.
-
-## 9.1 OpenTelemetry Compatibility
-
-`chaos-trace` provides a lightweight W3C propagation layer without binding framework code to the OpenTelemetry SDK. Its `trace.monitor` package adds a Micrometer Observation filter for low-cardinality framework and tenant tags. The framework consistently propagates:
-
-```text
-X-Trace-Id, X-Span-Id, traceparent, tracestate, baggage, X-User-Id, X-Tenant-Id
-```
-
-Web and Gateway prefer W3C `traceparent` when it is present, and fall back to `X-Trace-Id` for legacy callers. Feign and MQ create a new child span id for each outbound call while keeping the same trace id.
-
-Spring Boot applications can enable Micrometer/OpenTelemetry tracing through Boot configuration and dependencies:
-
-```yaml
-management:
-  tracing:
-    enabled: true
-    propagation:
-      type: w3c
-```
-
-When using an OpenTelemetry Java agent or SkyWalking Java agent, the agent still owns real span collection. Chaos keeps HTTP, Feign, MQ and log MDC propagation consistent so logs, metrics and traces can be correlated by trace id.
-
-## 10. Audit
-
-`chaos-audit` defines a framework-level audit event port:
-
-```text
-AuditEventPublisher
-```
-
-Default implementation writes structured `AUDIT_LOG`. Business systems can replace it with a Spring Bean that persists to database, sends MQ, or forwards to a security audit platform.
-
-`chaos-audit` also provides an optional JDBC persistence adapter (`com.chaos.audit.jdbc`). It is disabled by default and only replaces the logging publisher when `chaos.audit.jdbc.enabled=true` and `JdbcOperations` exists.
-
-Built-in audit events:
-
-```text
-auth.login.success
-auth.login.failure
-auth.token.revoke
-auth.refresh.success
-auth.refresh.replay
-auth.session.kickout
-security.permission.denied
-gateway.auth.denied
-gateway.blacklist.denied
-gateway.tenant.denied
-```
-
-Configuration:
-
-```yaml
-chaos:
-  audit:
-    enabled: true
-    jdbc:
-      enabled: true
-      table-name: chaos_audit_event
-      fail-fast: false
-      mask-value: "******"
-      sensitive-keywords:
-        - password
-        - token
-        - secret
-        - credential
-        - code
-        - authorization
-        - cookie
-```
-
-Custom publisher:
-
-```java
-@Bean
-AuditEventPublisher auditEventPublisher(AuditRepository repository) {
-    return repository::save;
-}
-```
-
-JDBC schema:
-
-```text
-classpath:db/chaos-audit-schema.sql
-```
-
-Sensitive values such as password, verification code, token, cookie and authorization headers must never be written as plaintext audit attributes. The JDBC adapter masks these keys by default; projects can replace `AuditAttributeSanitizer` for stricter compliance.
-
-## 11. Tenant Governance
-
-`chaos-tenant` defines SaaS tenant lifecycle contracts:
-
-```text
-TenantStatusProvider
-TenantAccessValidator
-TenantContext
-TenantDescriptor
-TenantPlan
-TenantIsolationMode
-```
-
-Default behavior treats a non-blank tenant ID as `ACTIVE` and missing tenant ID as `UNKNOWN`. Production systems should replace `TenantStatusProvider` with an implementation backed by a tenant center, database or configuration service.
-
-Configuration:
-
-```yaml
-chaos:
-  tenant:
-    enabled: true
-    fail-closed: true
-    header-name: X-Tenant-Id
-    default-isolation-mode: shared_schema
-  gateway:
-    tenant:
-      enabled: true
-      fail-closed: true
-      header-name: X-Tenant-Id
-```
-
-Gateway validates tenant status after JWT authentication and before business routing. Frozen, disabled, expired, deleted or unknown tenants are rejected with 403 in fail-closed mode. MyBatis tenant ID resolution reads `TenantContext` first and falls back to `RequestContext`.
-
-## 12. Reliable MQ
-
-`chaos-mq` defines reliable message contracts without depending on Kafka, RocketMQ or database APIs:
-
-```text
-ReliableMessage
-ReliableMessageStatus
-OutboxMessageRepository
-ReliableMessagePublisher
-ReliableMessageDispatcher
-RetryBackoffStrategy
-DeadLetterMessageHandler
-MessageSendResultHandler
-```
-
-Recommended flow:
-
-1. Business transaction writes business data and outbox message through `ReliableMessagePublisher`.
-2. Scheduler loads due messages from `OutboxMessageRepository`.
-3. `ReliableMessageDispatcher` sends the message through a concrete `MessagePublisher`.
-4. Success marks the message `SENT`; failure moves it to `RETRYING` or `DEAD_LETTER`.
-5. `DeadLetterMessageHandler` forwards unrecoverable messages to audit, alerting or manual compensation.
-
-## 13. Enterprise Practices
-
-1. Keep domain modules free from Spring, Redis, MQ and persistence APIs.
-2. Put interfaces in domain/application; put adapters in infrastructure.
-3. Add a starter only when multiple services need the same dependency policy.
-4. Never add a giant util/common bucket.
-5. Prefer typed properties and auto-configuration conditions over hard-coded behavior.
-6. Keep tenant, gray and observability headers stable across HTTP, Feign and MQ.
-7. Use dependency convergence checks before publishing releases.
-8. Treat chaos modules as product APIs: document, test and version them.
-9. Keep `chaos-architecture-tests` architecture rules green before merging framework changes.
-
-## 14. Integration Tests
-
-Real infrastructure tests are isolated behind the `chaos-integration-test` profile:
-
-```bash
-mvn -Pchaos-integration-test verify
-```
-
-Coverage:
-
-```text
-chaos-redis       -> Redis 7.2: lock, idempotent key, Lua, JWT blacklist
-chaos-mybatis     -> MySQL 8.4: tenant SQL rewrite
-chaos-mq          -> Kafka 3.8: trace headers in broker records
-```
-
-RocketMQ integration tests should use a separate profile because NameServer and Broker startup are slower and more environment-sensitive.
-
-## 15. Authorization
-
-`chaos-authorization-starter` is based on Spring Authorization Server. It registers custom `grant_type` support through Token Endpoint extension points:
-
-```text
-AuthenticationConverter -> ChaosGrantAuthenticationToken
-AuthenticationProvider  -> ChaosGrantAuthenticationHandler
-```
-
-Default grant types:
-
-```text
-password : username + password
-sms_code : mobile + code
-```
-
-Token endpoint examples:
-
-```bash
-curl -u chaos-client:chaos-secret \
-  -d 'grant_type=password&username=admin&password=123456&scope=read write' \
-  http://localhost:9000/oauth2/token
-
-curl -u chaos-client:chaos-secret \
-  -d 'grant_type=sms_code&mobile=13800000000&code=123456&scope=read' \
-  http://localhost:9000/oauth2/token
-```
-
-Business systems provide user lookup and validation:
-
-```java
-@Bean
-ChaosAuthorizationUserService authorizationUserService() {
-    return new ChaosAuthorizationUserService() {
-        @Override
-        public LoginUser authenticateByUsername(String username, String password) {
-            return new LoginUser("1", username, "tenant-1", Set.of("admin"), Set.of("system:user:list"));
-        }
-
-        @Override
-        public LoginUser loadByMobile(String mobile) {
-            return new LoginUser("1", mobile, "tenant-1", Set.of("user"), Set.of());
-        }
-    };
-}
-
-@Bean
-SmsCodeVerifier smsCodeVerifier() {
-    return (mobile, code) -> true;
-}
-```
-
-Custom grant type:
-
-```java
-@Bean
-ChaosGrantAuthenticationHandler socialGrantHandler() {
-    return new ChaosGrantAuthenticationHandler() {
-        @Override
-        public AuthorizationGrantType grantType() {
-            return new AuthorizationGrantType("social");
-        }
-
-        @Override
-        public LoginUser authenticate(Map<String, Object> parameters) {
-            String provider = (String) parameters.get("provider");
-            String openId = (String) parameters.get("openId");
-            return loadUser(provider, openId);
-        }
-    };
-}
-```
-
-The `RegisteredClient` must also allow custom grant types. Use `chaos.authorization.client.store-type=jdbc` for Spring Authorization Server JDBC storage, or override the `RegisteredClientRepository` bean for a custom client center.
-
-Token type configuration:
-
-```yaml
-chaos:
-  authorization:
-    token:
-      type: jwt
-    client:
-      store-type: jdbc
-```
-
-`jwt` uses Spring Authorization Server self-contained access tokens. It is stateless for resource servers. Immediate revocation requires resource-server blacklist checks through `JwtRevocationService`, or Redis reference token mode.
-
-Redis token mode:
-
-```yaml
-spring:
-  data:
-    redis:
-      host: localhost
-      port: 6379
-
-chaos:
-  authorization:
-    token:
-      type: redis
-      redis-key-prefix: chaos:authorization
-```
-
-`redis` uses Spring Authorization Server reference access tokens and stores `OAuth2Authorization` records in Redis. Resource servers should use opaque token introspection or call the authorization server, so removed tokens fail immediately.
-
-Resource-server opaque token mode:
-
-```yaml
-chaos:
-  security:
-    token:
-      type: opaque
-    opaque-token:
-      introspection-uri: http://auth-server:9000/oauth2/introspect
-      client-id: chaos-client
-      client-secret: chaos-secret
-```
-
-Gateway opaque token mode:
-
-```yaml
-chaos:
-  gateway:
-    token:
-      type: opaque
-    opaque-token:
-      introspection-uri: http://auth-server:9000/oauth2/introspect
-      client-id: chaos-client
-      client-secret: chaos-secret
-```
-
-Kickout:
-
-```yaml
-chaos:
-  authorization:
-    token:
-      type: redis
-    kickout:
-      enabled: true
-      scope: client
-```
-
-Kickout scopes:
-
-```text
-client : same user + same clientId are mutually exclusive
-device : same user + same clientId + same deviceId are mutually exclusive
-global : same user across all clients are mutually exclusive
-```
-
-Kickout is effective across instances in Redis token mode. In JWT mode, already issued self-contained access tokens are rejected immediately only when resource servers enable token introspection or `JwtRevocationService` blacklist checks.
-The token request can pass `device_id` as a form parameter or `X-Device-Id` as a header. The authorization server stores device ID, IP, User-Agent and grant type in the authorization session index for audit and troubleshooting.
-
-## 16. Evolution Roadmap
-
-1. Add RocketMQ isolated Testcontainers profile.
-2. Add gray release integration with Nacos metadata and Gateway route weights.
-3. Add framework BOM release automation and compatibility tests per Spring line.
-4. Extend architecture tests from source scanning to bytecode-level ArchUnit when module size grows.
+## 7. 模块粒度决策
+
+每个能力域拆成三层：核心契约（不依赖 Spring，放在 `chaos-core` 或对应功能库）、集中的自动装配（`chaos-autoconfigure`，功能库与三方框架均为 optional）、
+纯依赖聚合的 starter（无 Java 代码）。
+
+**为什么锁、幂等、缓存没有独立模块**：这些契约只有少量接口，独立成模块会让 BOM、starter 与文档的维护成本远大于收益。
+锁与幂等契约放在 `chaos-core`，Redis 实现与缓存 key 策略放在 `chaos-redis`，Web 幂等拦截器在 `chaos-web`；
+OpenFeign 透传拦截器与 MDC 日志模板在 `chaos-trace`，Nacos 约定在 `chaos-autoconfigure` 的 `cloud.nacos` 包。
+
+设计原则：
+
+- 核心契约不依赖 Spring，领域层可以独立测试与复用；`chaos-domain` 只放 DDD 战术构造块，分页等通用结果契约在 `chaos-core`。
+- 自动装配集中在一个模块，装配顺序、条件与可选依赖在一处治理；starter 按能力域拆分，业务方按需引入。
+- 目录按能力域分组（`chaos-foundation`、`chaos-security`、`chaos-data`、`chaos-starters` 等聚合目录只做归类，不产生坐标），目录名与 artifactId 一致。
+- 契约与实现分离：`chaos-security-api` 不依赖 Spring Security，网关、持久层与 Redis 适配只依赖它；Redis 版安全实现集中在 `chaos-security-redis`。
+- 面向使用方的测试支持（`chaos-test-support`，test scope）与仓库治理测试（`chaos-architecture-tests`）分开。
+- 开发工具（`chaos-cli`、`chaos-codegen`、`chaos-benchmarks`）不被任何运行时模块依赖。
+- 以上边界由 `DependencyDirectionArchitectureTest` 与 `LayerBoundaryArchitectureTest` 固化（见 [1.1 依赖方向规则](#11-依赖方向规则)），新增模块需要登记基础包。
+
+已合并或取消的模块：`chaos-audit-jdbc-starter`（JDBC 审计适配器并入 `chaos-audit`）、`chaos-gateway-nacos` 与其 starter（并入 `chaos-gateway` 与 `chaos-cloud-nacos-starter`）、
+`chaos-auth-server-starter`（并入 `chaos-authorization-starter`）、`chaos-process-*-starter`、`chaos-mq-jdbc-starter`、`chaos-job-starter`。
+
+## 8. 专题文档
+
+可观测性、审计、租户、可靠消息、授权等能力的完整说明在各自文档中，本文只描述架构与边界：
+
+| 主题 | 文档 |
+| --- | --- |
+| 链路追踪、日志、Prometheus / SkyWalking / OpenTelemetry 接入 | [chaos-trace](modules/chaos-trace.md)、[日志约定](capabilities/logging.md)、[指标](capabilities/metrics.md) |
+| 审计 | [chaos-audit](modules/chaos-audit.md) |
+| 多租户与数据权限 | [chaos-tenant](modules/chaos-tenant.md)、[多租户指南](guides/multi-tenant-guide.md) |
+| 可靠消息与 Outbox | [chaos-mq](modules/chaos-mq.md) |
+| 授权服务器与访问控制 | [chaos-authorization](modules/chaos-authorization.md)、[访问控制](capabilities/access-control.md) |
+| 测试与 CI | [测试与 CI](testing-and-ci.md) |
+| 业务项目规范 | [开发规范](standards/development-standards.md)、[设计文档规范](standards/design-document-standards.md) |
+| 待办与演进 | [优化路线](optimization-roadmap.md) |

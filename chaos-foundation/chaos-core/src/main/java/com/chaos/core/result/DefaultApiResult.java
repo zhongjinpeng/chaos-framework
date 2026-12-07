@@ -9,6 +9,8 @@ package com.chaos.core.result;
  * @param traceId 当前请求 traceId
  * @param timestamp 响应生成时间戳，单位毫秒
  * @param <T> 响应数据类型
+ * @author Michael
+ * @since 1.0.0
  */
 public record DefaultApiResult<T>(
         String code,

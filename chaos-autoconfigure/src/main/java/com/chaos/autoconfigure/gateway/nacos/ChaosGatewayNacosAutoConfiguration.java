@@ -19,12 +19,21 @@ import org.springframework.context.annotation.Bean;
 
 /**
  * Gateway Nacos 动态路由自动装配。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration(
         beforeName = "org.springframework.cloud.gateway.config.GatewayAutoConfiguration",
         afterName = "com.alibaba.cloud.nacos.NacosConfigAutoConfiguration"
 )
-@ConditionalOnClass(value = {RouteDefinitionRepository.class, NacosConfigManager.class, ConfigService.class}, name = "com.chaos.gateway.nacos.ChaosGatewayNacosRouteProperties")
+@ConditionalOnClass(
+        value = {RouteDefinitionRepository.class, NacosConfigManager.class, ConfigService.class},
+        name = {
+                "com.chaos.gateway.nacos.ChaosGatewayNacosRouteProperties",
+                "com.fasterxml.jackson.dataformat.yaml.YAMLFactory"
+        }
+)
 @ConditionalOnBean(NacosConfigManager.class)
 @ConditionalOnProperty(prefix = "chaos.gateway.nacos-routes", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(ChaosGatewayNacosRouteProperties.class)

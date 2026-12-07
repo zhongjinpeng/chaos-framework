@@ -15,6 +15,9 @@ import java.util.TreeMap;
  * 基于应用统一 {@link ObjectMapper} 的 JSON 编解码工具。
  *
  * <p>该类型由框架自动装配为单例 Bean，保留宿主应用注册的 Jackson 模块、命名策略和日期格式。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class JsonUtils {
 

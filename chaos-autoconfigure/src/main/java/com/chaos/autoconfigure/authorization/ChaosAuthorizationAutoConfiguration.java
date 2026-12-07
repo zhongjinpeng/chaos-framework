@@ -2,6 +2,7 @@ package com.chaos.autoconfigure.authorization;
 
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.NoopAuditEventPublisher;
+import com.chaos.authorization.actuate.AuthorizationSessionsEndpoint;
 import com.chaos.authorization.captcha.AwtCaptchaImageGenerator;
 import com.chaos.authorization.captcha.CaptchaController;
 import com.chaos.authorization.captcha.CaptchaImageGenerator;
@@ -17,6 +18,7 @@ import com.chaos.authorization.grant.ChaosGrantAuthenticationConverter;
 import com.chaos.authorization.grant.ChaosGrantAuthenticationHandler;
 import com.chaos.authorization.grant.ChaosGrantAuthenticationProvider;
 import com.chaos.authorization.kickout.AuthorizationKickoutService;
+import com.chaos.authorization.kickout.AuthorizationSessionOperations;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.AuthorizationTokenRevoker;
 import com.chaos.authorization.kickout.InMemoryAuthorizationSessionRegistry;
@@ -26,12 +28,19 @@ import com.chaos.authorization.logout.ChaosLogoutController;
 import com.chaos.authorization.password.InMemoryLoginFailureLimiter;
 import com.chaos.authorization.password.LoginFailureLimiter;
 import com.chaos.authorization.password.PasswordGrantAuthenticationHandler;
+import com.chaos.authorization.sms.DefaultSmsCodeService;
+import com.chaos.authorization.sms.InMemorySmsCodeStore;
 import com.chaos.authorization.sms.RejectingSmsCodeVerifier;
+import com.chaos.authorization.sms.SmsCodeController;
 import com.chaos.authorization.sms.SmsCodeGrantAuthenticationHandler;
+import com.chaos.authorization.sms.SmsCodeStore;
 import com.chaos.authorization.sms.SmsCodeVerifier;
+import com.chaos.authorization.sms.SmsSender;
 import com.chaos.authorization.token.ChaosRefreshTokenAuthenticationProvider;
 import com.chaos.authorization.token.ChaosTokenCustomizer;
 import com.chaos.authorization.token.ChaosTokenRevocationAuthenticationProvider;
+import com.chaos.authorization.token.InMemoryRefreshTokenTombstoneStore;
+import com.chaos.authorization.token.RefreshTokenTombstoneStore;
 import com.chaos.autoconfigure.redis.RedisSerializationSupport;
 import com.chaos.autoconfigure.security.ChaosSecurityAutoConfiguration;
 import com.chaos.security.api.token.JwtRevocationService;
@@ -61,6 +70,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -68,7 +78,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
 import org.springframework.security.config.Customizer;
@@ -93,6 +105,9 @@ import org.springframework.security.web.SecurityFilterChain;
  *
  * <p>显式声明先于资源服务器安全自动装配和 Spring Boot 默认安全/授权服务器自动装配执行，
  * 保证授权服务器端点过滤器链（{@code @Order(1)}）稳定优先注册，而不是依赖自动装配类名的字母顺序。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration(beforeName = {
         "com.chaos.autoconfigure.security.ChaosSecurityAutoConfiguration",
@@ -116,6 +131,9 @@ public class ChaosAuthorizationAutoConfiguration {
 
     private static final boolean JDBC_PRESENT =
             AuthorizationJdbcStores.isPresent(ChaosAuthorizationAutoConfiguration.class.getClassLoader());
+
+    @Autowired(required = false)
+    private BeanFactory autowiredBeanFactory;
 
     private static void requireRedis(String mode) {
         if (!REDIS_PRESENT) {
@@ -147,6 +165,13 @@ public class ChaosAuthorizationAutoConfiguration {
             ObjectProvider<AuditEventPublisher> auditEventPublisherProvider) throws Exception {
         AuditEventPublisher auditEventPublisher =
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new);
+        BeanFactory effectiveBeanFactory = resolveBeanFactory(http);
+        ChaosAuthorizationUserService userService = effectiveBeanFactory == null
+                ? null
+                : effectiveBeanFactory.getBeanProvider(ChaosAuthorizationUserService.class).getIfAvailable();
+        RefreshTokenTombstoneStore tombstoneStore = effectiveBeanFactory == null
+                ? null
+                : effectiveBeanFactory.getBeanProvider(RefreshTokenTombstoneStore.class).getIfAvailable();
         OAuth2AuthorizationServerConfigurer authorizationServerConfigurer =
                 OAuth2AuthorizationServerConfigurer.authorizationServer();
         http.securityMatcher(authorizationServerConfigurer.getEndpointsMatcher())
@@ -158,12 +183,16 @@ public class ChaosAuthorizationAutoConfiguration {
                                         authorizationService,
                                         tokenGenerator,
                                         kickoutService,
+                                        sessionRegistry,
                                         auditEventPublisher
                                 ))
                                 .authenticationProvider(new ChaosRefreshTokenAuthenticationProvider(
                                         authorizationService,
                                         tokenGenerator,
                                         sessionRegistry,
+                                        jwtRevocationService,
+                                        userService,
+                                        tombstoneStore,
                                         auditEventPublisher,
                                         properties
                                 ))
@@ -182,12 +211,91 @@ public class ChaosAuthorizationAutoConfiguration {
     }
 
     /**
+     * 授权服务器非 OAuth2 协议端点的默认安全过滤器链（{@code @Order(2)}）。
+     *
+     * <p>防止注册 {@code @Order(1)} 协议过滤器链后抑制 Spring Boot 默认安全链，导致管理接口无认证暴露；
+     * 同时动态读取并放行配置的图形验证码路径、退出登录路径（由 {@link ChaosLogoutController} 自行幂等解析 Bearer 头）、
+     * 可选短信发码路径以及基础健康与指标探针端点。</p>
+     */
+    @Bean
+    @Order(2)
+    @ConditionalOnMissingBean(name = {
+            "defaultSecurityFilterChain",
+            "chaosSecurityFilterChain",
+            "authorizationServerDefaultSecurityFilterChain"
+    })
+    public SecurityFilterChain authorizationServerDefaultSecurityFilterChain(HttpSecurity http) throws Exception {
+        ChaosAuthorizationProperties properties = resolveAuthorizationProperties(http);
+        String[] permitAllPaths = resolveDefaultChainPermitPaths(properties);
+        http.csrf(org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer::disable)
+                .httpBasic(org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(
+                        org.springframework.security.config.http.SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(permitAllPaths).permitAll()
+                        .anyRequest().authenticated());
+        return http.build();
+    }
+
+    static String[] resolveDefaultChainPermitPaths(ChaosAuthorizationProperties properties) {
+        ChaosAuthorizationProperties effective = properties == null ? new ChaosAuthorizationProperties() : properties;
+        List<String> paths = new ArrayList<>(List.of(
+                "/actuator/health/**",
+                "/actuator/info",
+                "/actuator/prometheus"
+        ));
+        String captchaPath = normalizePermitPath(effective.getCaptcha().getPath(), "/api/v1/auth/captcha");
+        paths.add(captchaPath);
+        if (!captchaPath.endsWith("/**")) {
+            paths.add(captchaPath.endsWith("/") ? captchaPath + "**" : captchaPath + "/**");
+        }
+        if (effective.getLogout().isEnabled()) {
+            paths.add(normalizePermitPath(effective.getLogout().getPath(), "/api/v1/auth/logout"));
+        }
+        if (effective.getSms().isSendEndpointEnabled()) {
+            paths.add(normalizePermitPath(effective.getSms().getSendPath(), "/api/v1/auth/sms/send"));
+        }
+        return paths.toArray(String[]::new);
+    }
+
+    private static String normalizePermitPath(String configured, String defaultPath) {
+        if (configured == null || configured.isBlank()) {
+            return defaultPath;
+        }
+        String trimmed = configured.trim();
+        return trimmed.startsWith("/") ? trimmed : "/" + trimmed;
+    }
+
+    private BeanFactory resolveBeanFactory(HttpSecurity http) {
+        if (http != null) {
+            ApplicationContext context = http.getSharedObject(ApplicationContext.class);
+            if (context != null) {
+                return context;
+            }
+        }
+        return autowiredBeanFactory;
+    }
+
+    private ChaosAuthorizationProperties resolveAuthorizationProperties(HttpSecurity http) {
+        BeanFactory effectiveBeanFactory = resolveBeanFactory(http);
+        if (effectiveBeanFactory != null) {
+            ChaosAuthorizationProperties bound = effectiveBeanFactory
+                    .getBeanProvider(ChaosAuthorizationProperties.class)
+                    .getIfAvailable();
+            if (bound != null) {
+                return bound;
+            }
+        }
+        return new ChaosAuthorizationProperties();
+    }
+
+    /**
      * 授权服务器即使不引入 chaos-redis-starter，也必须使用统一的 Redis key/value 序列化策略。
      */
     @Bean(name = "chaosAuthorizationRedisTemplateSerializationPostProcessor")
     @ConditionalOnClass(name = "org.springframework.data.redis.core.RedisTemplate")
     @ConditionalOnMissingBean(name = "chaosAuthorizationRedisTemplateSerializationPostProcessor")
-    public BeanPostProcessor chaosRedisTemplateSerializationPostProcessor() {
+    public static BeanPostProcessor chaosRedisTemplateSerializationPostProcessor() {
         return RedisSerializationSupport.postProcessor();
     }
 
@@ -251,12 +359,76 @@ public class ChaosAuthorizationAutoConfiguration {
     }
 
     /**
-     * 注册默认短信验证码校验器，业务系统未提供实现时拒绝所有验证码。
+     * 注册短信验证码存储（存在 {@code StringRedisTemplate} 时优先使用 Redis 共享存储，否则回退本地内存存储）。
      */
     @Bean
     @ConditionalOnMissingBean
+    public SmsCodeStore smsCodeStore(ChaosAuthorizationProperties properties, BeanFactory beanFactory) {
+        if (REDIS_PRESENT && AuthorizationRedisStores.hasStringRedisTemplate(beanFactory)) {
+            return AuthorizationRedisStores.smsCodeStore(beanFactory, properties);
+        }
+        return new InMemorySmsCodeStore(properties.getSms().getMaxLocalEntries());
+    }
+
+    /**
+     * 注册默认短信验证码校验器：当开启 {@code chaos.authorization.sms.enabled}、开启内置发码接口或注入 {@link SmsSender}
+     * 时自动启用 {@link DefaultSmsCodeService}；否则拒绝所有验证码。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public SmsCodeVerifier smsCodeVerifier(
+            ChaosAuthorizationProperties properties,
+            SmsCodeStore smsCodeStore,
+            ObjectProvider<SmsSender> smsSenderProvider,
+            ObjectProvider<CaptchaService> captchaServiceProvider) {
+        ChaosAuthorizationProperties.Sms sms = properties.getSms();
+        SmsSender smsSender = smsSenderProvider.getIfAvailable();
+        if (sms.isEnabled() || sms.isSendEndpointEnabled() || smsSender != null) {
+            return new DefaultSmsCodeService(
+                    smsCodeStore,
+                    smsSender,
+                    captchaServiceProvider.getIfAvailable(),
+                    sms.getCodeLength(),
+                    sms.getTtl(),
+                    sms.getSendCooldown(),
+                    sms.isRequireCaptcha()
+            );
+        }
+        return new RejectingSmsCodeVerifier();
+    }
+
+    /**
+     * 兼容 1.0.0 无参方法签名。
+     */
     public SmsCodeVerifier smsCodeVerifier() {
         return new RejectingSmsCodeVerifier();
+    }
+
+    /**
+     * 注册可选的短信验证码发送 HTTP 接口。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "chaos.authorization.sms", name = "send-endpoint-enabled", havingValue = "true")
+    public SmsCodeController smsCodeController(
+            SmsCodeVerifier smsCodeVerifier,
+            SmsCodeStore smsCodeStore,
+            ChaosAuthorizationProperties properties,
+            ObjectProvider<SmsSender> smsSenderProvider,
+            ObjectProvider<CaptchaService> captchaServiceProvider) {
+        if (smsCodeVerifier instanceof DefaultSmsCodeService service) {
+            return new SmsCodeController(service);
+        }
+        ChaosAuthorizationProperties.Sms sms = properties.getSms();
+        return new SmsCodeController(new DefaultSmsCodeService(
+                smsCodeStore,
+                smsSenderProvider.getIfAvailable(),
+                captchaServiceProvider.getIfAvailable(),
+                sms.getCodeLength(),
+                sms.getTtl(),
+                sms.getSendCooldown(),
+                sms.isRequireCaptcha()
+        ));
     }
 
     /**
@@ -346,6 +518,17 @@ public class ChaosAuthorizationAutoConfiguration {
      */
     @Bean
     @ConditionalOnProperty(prefix = "chaos.authorization.grant", name = "default-sms-enabled", havingValue = "true", matchIfMissing = true)
+    public SmsCodeGrantAuthenticationHandler smsCodeGrantAuthenticationHandler(
+            ChaosAuthorizationUserService userService,
+            SmsCodeVerifier smsCodeVerifier,
+            ObjectProvider<LoginFailureLimiter> loginFailureLimiterProvider) {
+        return new SmsCodeGrantAuthenticationHandler(
+                userService, smsCodeVerifier, loginFailureLimiterProvider.getIfAvailable());
+    }
+
+    /**
+     * 兼容 1.0.0 双参方法签名（供二进制兼容门禁与编程式调用复用）。
+     */
     public SmsCodeGrantAuthenticationHandler smsCodeGrantAuthenticationHandler(
             ChaosAuthorizationUserService userService,
             SmsCodeVerifier smsCodeVerifier) {
@@ -484,6 +667,56 @@ public class ChaosAuthorizationAutoConfiguration {
     }
 
     /**
+     * 注册已轮换 refresh token 重放检测墓碑存储（存在 {@code StringRedisTemplate} 时优先使用 Redis 跨节点共享存储）。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public RefreshTokenTombstoneStore refreshTokenTombstoneStore(
+            ChaosAuthorizationProperties properties,
+            BeanFactory beanFactory) {
+        if (REDIS_PRESENT && AuthorizationRedisStores.hasStringRedisTemplate(beanFactory)) {
+            return AuthorizationRedisStores.refreshTokenTombstoneStore(beanFactory, properties);
+        }
+        return new InMemoryRefreshTokenTombstoneStore(properties.getRefreshToken().getMaxLocalTombstones());
+    }
+
+    /**
+     * 注册编程式授权会话查询与按用户/租户强制下线操作门面。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AuthorizationSessionOperations authorizationSessionOperations(
+            OAuth2AuthorizationService authorizationService,
+            AuthorizationSessionRegistry sessionRegistry,
+            JwtRevocationService jwtRevocationService,
+            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider) {
+        return new AuthorizationSessionOperations(
+                authorizationService,
+                sessionRegistry,
+                jwtRevocationService,
+                auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new)
+        );
+    }
+
+    /**
+     * 存在 Actuator 时可选暴露授权会话管理端点 {@code chaosAuthSessions}（默认关闭）。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = {
+            "org.springframework.boot.actuate.endpoint.annotation.Endpoint",
+            "com.chaos.authorization.actuate.AuthorizationSessionsEndpoint"
+    })
+    @ConditionalOnProperty(prefix = "chaos.authorization.session-endpoint", name = "enabled", havingValue = "true")
+    static class AuthorizationSessionsEndpointConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        AuthorizationSessionsEndpoint chaosAuthSessionsEndpoint(AuthorizationSessionOperations sessionOperations) {
+            return new AuthorizationSessionsEndpoint(sessionOperations);
+        }
+    }
+
+    /**
      * 注册互踢服务。
      */
     @Bean
@@ -577,17 +810,31 @@ public class ChaosAuthorizationAutoConfiguration {
     }
 
     /**
-     * 注册默认 JWK 源。
+     * 注册默认 JWK 源（支持 {@code chaos.authorization.jwt.store-type=redis} 多实例共享与动态轮换）。
      */
     @Bean
     @ConditionalOnMissingBean
     public JWKSource<SecurityContext> jwkSource(ChaosAuthorizationProperties properties) {
-        List<JWK> keys = new ArrayList<>();
-        keys.add(loadOrGenerateRsa(properties.getJwk()));
+        List<JWK> previousKeys = new ArrayList<>();
         // 旧公钥只参与 JWKS 发布和验签，保证密钥轮换期间在途 token 仍可被资源服务器校验。
         for (ChaosAuthorizationProperties.PreviousKey previousKey : properties.getJwk().getPreviousPublicKeys()) {
-            keys.add(loadPublicRsa(previousKey));
+            previousKeys.add(loadPublicRsa(previousKey));
         }
+        if (properties.usesRedisJwkStore()) {
+            requireRedis("Redis JWK store mode");
+            if (autowiredBeanFactory == null) {
+                throw new IllegalStateException("BeanFactory is required for Redis JWK store mode");
+            }
+            return AuthorizationRedisStores.jwkSource(
+                    autowiredBeanFactory,
+                    properties,
+                    () -> new JWKSet(loadOrGenerateRsa(properties.getJwk())),
+                    previousKeys
+            );
+        }
+        List<JWK> keys = new ArrayList<>();
+        keys.add(loadOrGenerateRsa(properties.getJwk()));
+        keys.addAll(previousKeys);
         return new ImmutableJWKSet<>(new JWKSet(keys));
     }
 

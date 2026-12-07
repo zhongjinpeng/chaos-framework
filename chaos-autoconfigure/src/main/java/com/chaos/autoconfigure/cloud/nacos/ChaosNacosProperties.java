@@ -6,6 +6,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * Nacos 治理配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.nacos")

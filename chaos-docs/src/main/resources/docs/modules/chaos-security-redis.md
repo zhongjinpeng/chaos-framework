@@ -2,6 +2,8 @@
 
 ## 职责
 
+> 相关能力：[开放 API 签名与防重放](../capabilities/api-signature.md)（`RedisNonceStore` 多实例防重放）
+
 安全领域的 Redis 适配，集中在本模块而不是散落在各自动装配里：
 
 | 包 | 内容 |
@@ -28,6 +30,17 @@ Lettuce 与 Redisson 连接工厂都可用）。
 
 拉取失败（网络抖动、有人把 JSON 写坏）时保留上一份快照并打告警日志——策略是拒绝规则的载体，清空等于悄悄放行。
 详见[访问控制](../capabilities/access-control.md)。
+
+## 授权服务器会话存储
+
+- OAuth2 会话（`OAuth2Authorization`、`RegisteredClient`）使用独立的 `RedisTemplate`，值序列化器为带 `ObjectInputFilter`
+  白名单的 JDK 序列化器（`RedisSerializationSupport.AUTHORIZATION_FILTER_PATTERN`，只允许 `java.**`、Spring Security、Nimbus 与 `com.chaos.**`），
+  与业务 `RedisTemplate` 的 JSON 序列化互不影响。
+- token 索引 key 存 token 的 SHA-256 摘要而不是明文，通过 `SCAN` / `MONITOR` 无法直接拿到可用的 token；
+  读取时兼容升级前的明文 key，滚动升级期间已登录用户不会掉线。
+- 已轮换的 refresh token 被重放时（`chaos.authorization.refresh-token.security-enabled` 与 `audit-replay-enabled` 默认开启），
+  吊销该 token 族并写入 `AUTH_REFRESH_REPLAY` 审计事件。轮换记录保存在授权服务器实例内存中：多实例部署时，
+  重放请求落到未处理过该次轮换的实例只记录审计、不吊销。
 
 ## 使用
 

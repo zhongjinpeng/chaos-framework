@@ -22,6 +22,9 @@ import org.redisson.client.codec.StringCodec;
  *
  * <p>固定使用 {@link StringCodec}：快照由 {@link IdempotentRecordCodec} 编码成纯文本，不走 Redisson 默认编解码器。
  * 否则业务替换全局编解码器（例如换成 JSON 或 Kryo）时，滚动发布期间新旧实例读写格式不一致，回放会直接失败。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedissonIdempotentRecordStore implements IdempotentRecordStore {
 

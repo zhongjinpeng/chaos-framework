@@ -17,6 +17,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  * 改完策略不需要重启：由 {@code CachingAuthorizationPolicySource} 按 TTL 重新拉取。</p>
  *
  * <p>key 使用明文 {@link StringRedisTemplate}，可以直接用 redis-cli 查看和修改，也便于运维脚本灰度发布策略。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisAuthorizationPolicySource implements AuthorizationPolicySource {
 

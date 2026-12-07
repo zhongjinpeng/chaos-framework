@@ -9,6 +9,9 @@ import java.lang.annotation.Target;
  * 跳过统一响应包装。
  *
  * <p>可用于文件下载、原生字符串响应、第三方回调等不适合包装为 {@code Result} 的接口。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Target({ElementType.TYPE, ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)

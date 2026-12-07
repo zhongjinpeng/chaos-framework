@@ -3,7 +3,10 @@ package com.chaos.mq.consumer;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.mq.MessageEnvelope;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 
 /**
  * 带幂等保护的消息消费者包装器。
@@ -15,17 +18,20 @@ import java.util.Objects;
  *     <li>并发重复投递时抛出 {@link MessageRetryLaterException}，让 MQ 稍后重投，而不是直接 ack。</li>
  * </ul>
  *
- * <p>{@link IdempotentRepository} 只有 saveIfAbsent/remove 两个原语，没有 exists。检查 DONE 时用
- * “saveIfAbsent 后立即 remove”的方式探测；该操作在持有 PROCESSING 标记期间执行，不会与其他消费者竞争。
- * 剩余风险是探测写入后、remove 前进程崩溃，这条消息在幂等窗口内会被视为已完成。</p>
+ * <p>完成状态查询通过 {@link IdempotentRepository#exists(String)} 执行无副作用只读探测，
+ * 成功后通过 {@link IdempotentRepository#save(String, Duration)} 无条件写入完成标记，彻底消除探测阶段异常导致的丢消息风险。</p>
  *
  * @param <T> 消息体类型
+ * @author Michael
+ * @since 1.0.0
  */
 public class IdempotentMessageConsumer<T> implements MessageConsumer<T> {
 
     private static final Duration DEFAULT_TTL = Duration.ofDays(1);
 
     private static final Duration DEFAULT_PROCESSING_TTL = Duration.ofMinutes(5);
+
+    private static final ThreadLocal<Set<String>> OUTER_GUARDED_KEYS = new ThreadLocal<>();
 
     private final MessageConsumer<T> delegate;
 
@@ -78,34 +84,86 @@ public class IdempotentMessageConsumer<T> implements MessageConsumer<T> {
      */
     @Override
     public void consume(MessageEnvelope<T> message) {
-        String baseKey = baseKey(message);
+        Objects.requireNonNull(message, "message must not be null");
+        String baseKey = buildBaseKey(consumerGroup, message.topic(), message.messageId());
+        if (isOuterGuarded(baseKey)) {
+            delegate.consume(message);
+            return;
+        }
         String processingKey = baseKey + ":processing";
         String doneKey = baseKey + ":done";
-        if (!repository.saveIfAbsent(processingKey, processingTtl)) {
+        if (repository.exists(doneKey)) {
+            return;
+        }
+        Optional<String> processingOwner = repository.acquire(processingKey, processingTtl);
+        if (processingOwner.isEmpty()) {
             throw new MessageRetryLaterException("message is being processed by another consumer: " + message.messageId());
         }
         try {
-            if (isDone(doneKey)) {
+            if (repository.exists(doneKey)) {
                 return;
             }
             delegate.consume(message);
-            repository.saveIfAbsent(doneKey, ttl);
+            repository.save(doneKey, ttl);
         } finally {
-            repository.remove(processingKey);
+            // 按持有者令牌释放：处理时间超过 processingTtl 后标记可能已被其他消费者重新获取，不能误删。
+            repository.release(processingKey, processingOwner.get());
         }
     }
 
-    private boolean isDone(String doneKey) {
-        if (!repository.saveIfAbsent(doneKey, processingTtl)) {
-            return true;
+    /**
+     * 生成统一的消息消费幂等基础键，供容器拦截器与消费者包装器共享。
+     *
+     * @param consumerGroup 消费组
+     * @param topic 主题
+     * @param messageId 消息唯一 ID
+     * @return 幂等基础键
+     */
+    public static String buildBaseKey(String consumerGroup, String topic, String messageId) {
+        if (topic == null || topic.isBlank()) {
+            throw new IllegalArgumentException("message topic must not be blank");
         }
-        repository.remove(doneKey);
-        return false;
+        if (messageId == null || messageId.isBlank()) {
+            throw new IllegalArgumentException("messageId must not be blank for idempotent consumption");
+        }
+        String normalizedGroup = consumerGroup == null ? "" : consumerGroup.trim();
+        String groupPrefix = normalizedGroup.isEmpty() ? "" : normalizedGroup + ":";
+        return "mq:" + groupPrefix + topic.trim() + ":" + messageId.trim();
     }
 
-    private String baseKey(MessageEnvelope<T> message) {
-        String group = consumerGroup.isEmpty() ? "" : consumerGroup + ":";
-        return "mq:" + group + message.topic() + ":" + message.messageId();
+    /**
+     * 登记外层容器拦截器已接管当前线程上该消息键的幂等锁，防止内层重复包装时自锁冲突。
+     *
+     * @param baseKey 幂等基础键
+     */
+    public static void enterOuterGuard(String baseKey) {
+        Set<String> keys = OUTER_GUARDED_KEYS.get();
+        if (keys == null) {
+            keys = new HashSet<>();
+            OUTER_GUARDED_KEYS.set(keys);
+        }
+        keys.add(baseKey);
+    }
+
+    /**
+     * 退出外层容器拦截器在当前线程上的幂等保护登记。
+     *
+     * @param baseKey 幂等基础键
+     */
+    public static void exitOuterGuard(String baseKey) {
+        Set<String> keys = OUTER_GUARDED_KEYS.get();
+        if (keys == null) {
+            return;
+        }
+        keys.remove(baseKey);
+        if (keys.isEmpty()) {
+            OUTER_GUARDED_KEYS.remove();
+        }
+    }
+
+    private static boolean isOuterGuarded(String baseKey) {
+        Set<String> keys = OUTER_GUARDED_KEYS.get();
+        return keys != null && keys.contains(baseKey);
     }
 
     private static Duration positiveOrDefault(Duration value, Duration defaultValue) {

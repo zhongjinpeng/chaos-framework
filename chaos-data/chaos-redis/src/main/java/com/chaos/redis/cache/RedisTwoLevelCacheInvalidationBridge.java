@@ -15,6 +15,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  *
  * <p>写/淘汰/清空事件通过 {@link StringRedisTemplate#convertAndSend(String, Object)} 广播到指定 topic；
  * 订阅端收到消息并解码后交由本地回调执行本节点 L1 淘汰。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisTwoLevelCacheInvalidationBridge implements TwoLevelCacheInvalidator, MessageListener {
 

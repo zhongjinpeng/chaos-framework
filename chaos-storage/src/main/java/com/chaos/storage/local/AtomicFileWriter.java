@@ -8,6 +8,9 @@ import java.nio.file.StandardCopyOption;
 
 /**
  * 在目标文件所在目录暂存内容，全部写入成功后才发布文件名。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class AtomicFileWriter {
     private AtomicFileWriter() {}

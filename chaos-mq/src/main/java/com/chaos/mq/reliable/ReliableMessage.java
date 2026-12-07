@@ -14,6 +14,8 @@ import java.util.Objects;
  * @param lastError 最近一次错误信息，超过 {@link #MAX_LAST_ERROR_LENGTH} 会被截断
  * @param createdAt 创建时间
  * @param updatedAt 更新时间
+ * @author Michael
+ * @since 1.0.0
  */
 public record ReliableMessage(
         MessageEnvelope<?> message,

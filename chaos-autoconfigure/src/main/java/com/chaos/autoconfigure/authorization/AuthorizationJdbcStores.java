@@ -1,5 +1,7 @@
 package com.chaos.autoconfigure.authorization;
 
+import com.chaos.authorization.core.ChaosAuthorizationProperties;
+import java.util.List;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.security.oauth2.server.authorization.JdbcOAuth2AuthorizationConsentService;
@@ -7,6 +9,7 @@ import org.springframework.security.oauth2.server.authorization.JdbcOAuth2Author
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationConsentService;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.client.JdbcRegisteredClientRepository;
+import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.util.ClassUtils;
 
@@ -15,6 +18,9 @@ import org.springframework.util.ClassUtils;
  *
  * <p>spring-jdbc 是 chaos-autoconfigure 的可选依赖，引用 {@link JdbcOperations} 的代码集中在本类，原因同
  * {@link AuthorizationRedisStores}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class AuthorizationJdbcStores {
 
@@ -26,7 +32,27 @@ final class AuthorizationJdbcStores {
     }
 
     static RegisteredClientRepository registeredClientRepository(BeanFactory beanFactory) {
-        return new JdbcRegisteredClientRepository(requireJdbcOperations(beanFactory, "JDBC client store mode"));
+        ChaosAuthorizationProperties properties = beanFactory
+                .getBeanProvider(ChaosAuthorizationProperties.class)
+                .getIfAvailable();
+        return registeredClientRepository(beanFactory, properties);
+    }
+
+    static RegisteredClientRepository registeredClientRepository(
+            BeanFactory beanFactory,
+            ChaosAuthorizationProperties properties) {
+        JdbcRegisteredClientRepository repository =
+                new JdbcRegisteredClientRepository(requireJdbcOperations(beanFactory, "JDBC client store mode"));
+        if (properties != null && !properties.getClient().getRegistrations().isEmpty()) {
+            List<RegisteredClient> configured = AuthorizationRegisteredClients.configured(properties);
+            for (RegisteredClient client : configured) {
+                if (repository.findByClientId(client.getClientId()) == null
+                        && repository.findById(client.getId()) == null) {
+                    repository.save(client);
+                }
+            }
+        }
+        return repository;
     }
 
     static OAuth2AuthorizationService authorizationService(

@@ -2,6 +2,7 @@ package com.chaos.autoconfigure.gateway;
 
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.NoopAuditEventPublisher;
+import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
 import com.chaos.autoconfigure.security.ChaosResourceServerProperties;
@@ -38,6 +39,7 @@ import com.chaos.security.api.access.AuthorizationManagerBuilder;
 import com.chaos.security.api.access.AuthorizationPolicySource;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.tenant.TenantAccessValidator;
+import java.time.Clock;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,6 +76,9 @@ import reactor.core.scheduler.Schedulers;
 
 /**
  * Gateway starter 自动装配。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration(afterName = "com.chaos.autoconfigure.tenant.ChaosTenantAutoConfiguration")
 @ConditionalOnClass(value = GlobalFilter.class, name = {
@@ -306,11 +311,13 @@ public class ChaosGatewayAutoConfiguration {
         TenantGatewayFilter tenantGatewayFilter(
                 ChaosGatewayProperties properties,
                 TenantAccessValidator tenantAccessValidator,
-                ObjectProvider<AuditEventPublisher> auditEventPublisherProvider) {
+                ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
+                ObjectProvider<ChaosMetrics> metricsProvider) {
             return new TenantGatewayFilter(
                     properties,
                     tenantAccessValidator,
-                    auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new)
+                    auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
+                    metricsProvider.getIfAvailable()
             );
         }
     }
@@ -371,12 +378,14 @@ public class ChaosGatewayAutoConfiguration {
             ChaosGatewayProperties properties,
             AuthorizationManager authorizationManager,
             ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
-            ObjectProvider<ChaosMetrics> metricsProvider) {
+            ObjectProvider<ChaosMetrics> metricsProvider,
+            ObjectProvider<Clock> clockProvider) {
         return new AccessControlGatewayFilter(
                 properties,
                 authorizationManager,
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
-                metricsProvider.getIfAvailable()
+                metricsProvider.getIfAvailable(),
+                clockProvider.getIfAvailable(Clock::systemDefaultZone)
         );
     }
 
@@ -389,11 +398,13 @@ public class ChaosGatewayAutoConfiguration {
             ChaosGatewayProperties properties,
             ChaosResourceServerProperties resourceServerProperties,
             ObjectProvider<ReactiveOpaqueTokenIntrospector> opaqueTokenIntrospectorProvider,
-            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider) {
+            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
+            ObjectProvider<ChaosMetrics> metricsProvider) {
         return new OpaqueTokenAuthenticationGatewayFilter(
                 properties,
                 opaqueTokenIntrospectorProvider.getIfAvailable(),
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
+                metricsProvider.getIfAvailable(),
                 usesOpaque(properties, resourceServerProperties)
         );
     }
@@ -416,14 +427,21 @@ public class ChaosGatewayAutoConfiguration {
     @ConditionalOnMissingBean
     @ConditionalOnClass(NimbusReactiveJwtDecoder.class)
     @ConditionalOnProperty(prefix = "chaos.gateway.jwt", name = "jwk-set-uri")
-    public ReactiveJwtDecoder reactiveJwtDecoder(ChaosGatewayProperties properties) {
+    public ReactiveJwtDecoder reactiveJwtDecoder(ChaosGatewayProperties properties, Environment environment) {
         ChaosGatewayProperties.Jwt jwt = properties.getJwt();
         if (jwt.getIssuerUri() == null || jwt.getIssuerUri().isBlank() || jwt.getAudiences().isEmpty()) {
-            LOGGER.warn(ChaosDiagnostic.of(
-                    "网关 JWT 校验未限定签发方或受众",
-                    "chaos.gateway.jwt.issuer-uri 或 chaos.gateway.jwt.audiences 未配置，同一 JWKS 为其他客户端签发的 token 也能通过网关",
-                    "配置 chaos.gateway.jwt.issuer-uri（与授权服务器 chaos.authorization.issuer 一致）和 chaos.gateway.jwt.audiences"
-            ).format());
+            if (ProductionSafety.isProductionEnvironment(environment)) {
+                // 生产环境按生产安全策略处理（默认阻断启动，可用 chaos.production-safety.* 降级为告警）。
+                ProductionSafety.report(environment, List.of(
+                        "chaos-gateway: 生产环境必须配置 chaos.gateway.jwt.issuer-uri 与 chaos.gateway.jwt.audiences，"
+                                + "否则同一 JWKS 为其他客户端或受众签发的 token 也能通过网关"));
+            } else {
+                LOGGER.warn(ChaosDiagnostic.of(
+                        "网关 JWT 校验未限定签发方或受众",
+                        "chaos.gateway.jwt.issuer-uri 或 chaos.gateway.jwt.audiences 未配置，同一 JWKS 为其他客户端签发的 token 也能通过网关",
+                        "配置 chaos.gateway.jwt.issuer-uri（与授权服务器 chaos.authorization.issuer 一致）和 chaos.gateway.jwt.audiences"
+                ).format());
+            }
         }
         return GatewayJwtDecoders.create(jwt);
     }
@@ -437,7 +455,8 @@ public class ChaosGatewayAutoConfiguration {
     @Conditional(OpaqueTokenModeCondition.class)
     public ReactiveOpaqueTokenIntrospector reactiveOpaqueTokenIntrospector(
             ChaosGatewayProperties properties,
-            ChaosResourceServerProperties resourceServerProperties) {
+            ChaosResourceServerProperties resourceServerProperties,
+            ObjectProvider<ChaosMetrics> metricsProvider) {
         OpaqueTokenSettings opaqueToken = opaqueTokenSettings(properties, resourceServerProperties);
         if (opaqueToken.introspectionUri() == null || opaqueToken.introspectionUri().isBlank()
                 || opaqueToken.clientId() == null || opaqueToken.clientId().isBlank()
@@ -458,7 +477,8 @@ public class ChaosGatewayAutoConfiguration {
                 delegate,
                 opaqueToken.cacheTtl(),
                 opaqueToken.cacheMaxSize(),
-                opaqueToken.timeout()
+                opaqueToken.timeout(),
+                metricsProvider.getIfAvailable()
         );
     }
 
@@ -576,6 +596,67 @@ public class ChaosGatewayAutoConfiguration {
                 resilience.toPolicyOverrides(),
                 metricsProvider.getIfAvailable());
         return new GatewayResilienceFilter(registry);
+    }
+
+    /**
+     * 兼容 1.0.0 四参方法签名。
+     */
+    public AccessControlGatewayFilter accessControlGatewayFilter(
+            ChaosGatewayProperties properties,
+            AuthorizationManager authorizationManager,
+            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
+            ObjectProvider<ChaosMetrics> metricsProvider) {
+        return new AccessControlGatewayFilter(
+                properties,
+                authorizationManager,
+                auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
+                metricsProvider.getIfAvailable()
+        );
+    }
+
+    /**
+     * 兼容 1.0.0 四参方法签名。
+     */
+    public OpaqueTokenAuthenticationGatewayFilter opaqueTokenAuthenticationGatewayFilter(
+            ChaosGatewayProperties properties,
+            ChaosResourceServerProperties resourceServerProperties,
+            ObjectProvider<ReactiveOpaqueTokenIntrospector> opaqueTokenIntrospectorProvider,
+            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider) {
+        return new OpaqueTokenAuthenticationGatewayFilter(
+                properties,
+                opaqueTokenIntrospectorProvider.getIfAvailable(),
+                auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
+                usesOpaque(properties, resourceServerProperties)
+        );
+    }
+
+    /**
+     * 兼容 1.0.0 双参方法签名。
+     */
+    public ReactiveOpaqueTokenIntrospector reactiveOpaqueTokenIntrospector(
+            ChaosGatewayProperties properties,
+            ChaosResourceServerProperties resourceServerProperties) {
+        return reactiveOpaqueTokenIntrospector(properties, resourceServerProperties, new ObjectProvider<>() {
+            @Override
+            public ChaosMetrics getObject(Object... args) {
+                return null;
+            }
+
+            @Override
+            public ChaosMetrics getIfAvailable() {
+                return null;
+            }
+
+            @Override
+            public ChaosMetrics getIfUnique() {
+                return null;
+            }
+
+            @Override
+            public ChaosMetrics getObject() {
+                return null;
+            }
+        });
     }
 
     /**

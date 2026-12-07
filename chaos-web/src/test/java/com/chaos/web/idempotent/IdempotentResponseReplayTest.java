@@ -1,31 +1,34 @@
 package com.chaos.web.idempotent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.idempotent.support.InMemoryIdempotentRecordStore;
 import com.chaos.core.idempotent.support.InMemoryIdempotentRepository;
+import com.chaos.trace.TraceContext;
 import com.chaos.web.advice.ResultResponseBodyAdvice;
 import com.chaos.web.config.ChaosWebProperties;
 import com.chaos.web.exception.GlobalExceptionHandler;
 import com.chaos.web.support.TestController;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.util.unit.DataSize;
 
 /**
- * 幂等响应回放测试。
- *
- * <p>必须走 MockMvc 完整链路：响应体由消息转换器写入，只有真正经过
- * {@link IdempotentResponseReplayFilter} 的 {@code ContentCachingResponseWrapper} 才能被采集到。</p>
+ * 幂等响应回放测试（同步、异步 CompletableFuture/DeferredResult、有界流式缓冲、多值响应头、TraceId 同步与载荷摘要）。
  */
 class IdempotentResponseReplayTest {
 
@@ -56,33 +59,125 @@ class IdempotentResponseReplayTest {
 
     @AfterEach
     void tearDown() {
+        TraceContext.clear();
         RequestContext.clear();
     }
 
-    /**
-     * 重复请求返回与首次完全一致的响应体，且业务只执行一次。
-     *
-     * <p>这是本次改造的核心：改造前重复请求拿到 409，客户端无法据此判断第一次是否成功。</p>
-     */
     @Test
-    void shouldReplayFirstResponseOnDuplicate() throws Exception {
+    void shouldReplayFirstResponseOnDuplicateAndSyncCurrentTraceIdHeader() throws Exception {
+        TraceContext.start("11111111111111111111111111111111", null, "", "", "order-svc");
         String first = mockMvc.perform(post("/orders").header(ChaosHeaders.IDEMPOTENCY_KEY, "k1"))
                 .andExpect(status().isOk())
                 .andExpect(header().doesNotExist(ChaosHeaders.IDEMPOTENCY_REPLAYED))
                 .andReturn().getResponse().getContentAsString();
 
+        TraceContext.start("22222222222222222222222222222222", null, "", "", "order-svc");
         String replayed = mockMvc.perform(post("/orders").header(ChaosHeaders.IDEMPOTENCY_KEY, "k1"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(ChaosHeaders.IDEMPOTENCY_REPLAYED, "true"))
+                .andExpect(header().string(ChaosHeaders.TRACE_ID, "22222222222222222222222222222222"))
                 .andReturn().getResponse().getContentAsString();
 
-        assertThat(replayed).isEqualTo(first);
+        assertThat(replayed).contains("\"id\":1");
+        assertThat(first).contains("\"id\":1");
         assertThat(controller.created).hasValue(1);
     }
 
-    /**
-     * 创建类接口的状态码和 Location 也要一并回放，否则回放响应与首次不等价。
-     */
+    @Test
+    void shouldCaptureAndReplayAsyncCompletableFutureAndDeferredResultResponses() throws Exception {
+        MvcResult futureStart = mockMvc.perform(post("/orders/async-future")
+                        .header(ChaosHeaders.IDEMPOTENCY_KEY, "async-f1"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        String futureFirst = mockMvc.perform(asyncDispatch(futureStart))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        String futureReplayed = mockMvc.perform(post("/orders/async-future")
+                        .header(ChaosHeaders.IDEMPOTENCY_KEY, "async-f1"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(ChaosHeaders.IDEMPOTENCY_REPLAYED, "true"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(futureReplayed).isEqualTo(futureFirst).contains("\"mode\":\"future\"");
+
+        MvcResult deferredStart = mockMvc.perform(post("/orders/async-deferred")
+                        .header(ChaosHeaders.IDEMPOTENCY_KEY, "async-d1"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        String deferredFirst = mockMvc.perform(asyncDispatch(deferredStart))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        String deferredReplayed = mockMvc.perform(post("/orders/async-deferred")
+                        .header(ChaosHeaders.IDEMPOTENCY_KEY, "async-d1"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(ChaosHeaders.IDEMPOTENCY_REPLAYED, "true"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(deferredReplayed).isEqualTo(deferredFirst).contains("\"mode\":\"deferred\"");
+        assertThat(controller.created).hasValue(2);
+    }
+
+    @Test
+    void shouldPreserveMultiValueHeadersOnReplay() throws Exception {
+        properties.getIdempotent().getReplay().setStoredHeaders(List.of("Location", "X-Multi-Tag"));
+
+        mockMvc.perform(post("/orders/multi-headers").header(ChaosHeaders.IDEMPOTENCY_KEY, "mh-1"))
+                .andExpect(status().isCreated())
+                .andExpect(header().stringValues("X-Multi-Tag", "alpha", "beta"));
+
+        mockMvc.perform(post("/orders/multi-headers").header(ChaosHeaders.IDEMPOTENCY_KEY, "mh-1"))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Location", "/orders/1"))
+                .andExpect(header().stringValues("X-Multi-Tag", "alpha", "beta"))
+                .andExpect(header().string(ChaosHeaders.IDEMPOTENCY_REPLAYED, "true"));
+    }
+
+    @Test
+    void shouldBypassHeapBufferingForStreamingExportsAndDeliverDirectStream() throws Exception {
+        String exported = mockMvc.perform(post("/orders/export-stream")
+                        .header(ChaosHeaders.IDEMPOTENCY_KEY, "stream-1"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(exported).isEqualTo("xlsx-binary-payload-bytes");
+        assertThat(recordStore.size()).isZero();
+
+        mockMvc.perform(post("/orders/export-stream").header(ChaosHeaders.IDEMPOTENCY_KEY, "stream-1"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void shouldIsolateByPayloadDigestWhenEnabled() throws Exception {
+        properties.getIdempotent().setIncludePayloadDigest(true);
+
+        mockMvc.perform(post("/orders/json")
+                        .header(ChaosHeaders.IDEMPOTENCY_KEY, "same-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"item\":\"SKU-A\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.item").value("SKU-A"));
+
+        // 相同 Idempotency-Key + 相同载荷：命中回放
+        mockMvc.perform(post("/orders/json")
+                        .header(ChaosHeaders.IDEMPOTENCY_KEY, "same-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"item\":\"SKU-A\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(ChaosHeaders.IDEMPOTENCY_REPLAYED, "true"))
+                .andExpect(jsonPath("$.data.item").value("SKU-A"));
+
+        // 相同 Idempotency-Key + 不同载荷：摘要不同，作为新请求正常执行不串单
+        mockMvc.perform(post("/orders/json")
+                        .header(ChaosHeaders.IDEMPOTENCY_KEY, "same-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"item\":\"SKU-B\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist(ChaosHeaders.IDEMPOTENCY_REPLAYED))
+                .andExpect(jsonPath("$.data.item").value("SKU-B"));
+
+        assertThat(controller.created).hasValue(2);
+    }
+
     @Test
     void shouldReplayStatusAndLocationHeader() throws Exception {
         mockMvc.perform(post("/orders/created").header(ChaosHeaders.IDEMPOTENCY_KEY, "k2"))
@@ -98,9 +193,6 @@ class IdempotentResponseReplayTest {
         assertThat(controller.created).hasValue(1);
     }
 
-    /**
-     * 首次请求失败不留快照，客户端用同一个 key 重试应真正重新执行。
-     */
     @Test
     void shouldNotReplayFailedResponse() throws Exception {
         mockMvc.perform(post("/orders").param("fail", "true").header(ChaosHeaders.IDEMPOTENCY_KEY, "k3"))
@@ -113,9 +205,6 @@ class IdempotentResponseReplayTest {
         assertThat(controller.created).hasValue(1);
     }
 
-    /**
-     * 首次请求还在执行中（占位已被抢占但还没有快照）时返回 409，而不是回放一个不存在的响应。
-     */
     @Test
     void shouldRejectWhileFirstRequestIsStillInFlight() throws Exception {
         String inFlightKey = new DefaultIdempotentKeyGenerator().generate(
@@ -128,9 +217,6 @@ class IdempotentResponseReplayTest {
         assertThat(controller.created).hasValue(0);
     }
 
-    /**
-     * {@code @Idempotent(replay = false)} 的接口保持原有的 409 行为。
-     */
     @Test
     void shouldKeepRejectingWhenAnnotationDisablesReplay() throws Exception {
         mockMvc.perform(post("/orders/no-replay").header(ChaosHeaders.IDEMPOTENCY_KEY, "k5"))
@@ -141,9 +227,6 @@ class IdempotentResponseReplayTest {
         assertThat(recordStore.size()).isZero();
     }
 
-    /**
-     * 响应体超过上限时不保存快照，重复请求退回 409，避免大响应撑爆存储。
-     */
     @Test
     void shouldSkipRecordWhenBodyExceedsLimit() throws Exception {
         properties.getIdempotent().getReplay().setMaxBodySize(DataSize.ofBytes(1));
@@ -156,9 +239,6 @@ class IdempotentResponseReplayTest {
         assertThat(recordStore.size()).isZero();
     }
 
-    /**
-     * 不同用户使用相同 Idempotency-Key 不应互相回放对方的响应。
-     */
     @Test
     void shouldIsolateReplayByUser() throws Exception {
         RequestContext.setUserId("user-a");

@@ -21,6 +21,11 @@
             <groupId>com.chaos</groupId>
             <artifactId>chaos-gateway-starter</artifactId>
         </dependency>
+        <!-- 生产环境集群限流与分布式 JWT 黑名单所需能力 starter（本地默认排除自动连接，prod/redis-token 激活）。 -->
+        <dependency>
+            <groupId>com.chaos</groupId>
+            <artifactId>chaos-redis-starter</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

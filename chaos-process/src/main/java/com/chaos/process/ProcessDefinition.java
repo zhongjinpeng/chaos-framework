@@ -1,5 +1,6 @@
 package com.chaos.process;
 
+import com.chaos.core.annotation.Beta;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -7,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 已发布流程定义的不可变快照。
@@ -16,7 +18,10 @@ import java.util.Set;
  * @param version 已发布版本号；运行实例必须固定版本
  * @param nodes 节点列表
  * @param transitions 节点连线列表
+ * @author Michael
+ * @since 1.0.0
  */
+@Beta
 public record ProcessDefinition(
         String tenantId,
         String code,
@@ -100,8 +105,75 @@ public record ProcessDefinition(
         if (startTransitions.size() != 1 || !"START".equals(startTransitions.getFirst().event())) {
             throw new IllegalArgumentException("START node must define exactly one START transition");
         }
+        requireNodeSpecificRules(nodes, transitions);
         requireAllNodesReachable(nodesByKey.keySet(), startNode.key(), targetsBySource);
         requireAllNodesCanReachEnd(nodes, sourcesByTarget);
+    }
+
+    /**
+     * 按节点类型校验出线：条件只能用在网关出线；网关至多一个默认分支；服务任务只有一条出线；
+     * 会签节点的出线只能是通过或驳回事件，且两者都必须存在。
+     */
+    private static void requireNodeSpecificRules(List<ProcessNode> nodes, List<ProcessTransition> transitions) {
+        for (ProcessNode node : nodes) {
+            List<ProcessTransition> outgoing = transitions.stream()
+                    .filter(transition -> transition.sourceNodeKey().equals(node.key()))
+                    .toList();
+            boolean gateway = node.type() == ProcessNodeType.EXCLUSIVE_GATEWAY;
+            for (ProcessTransition transition : outgoing) {
+                if (!gateway && transition.condition() != null) {
+                    throw new IllegalArgumentException("Only EXCLUSIVE_GATEWAY transitions can have conditions: "
+                            + node.key() + " + " + transition.event());
+                }
+            }
+            if (gateway) {
+                if (outgoing.isEmpty()) {
+                    throw new IllegalArgumentException("EXCLUSIVE_GATEWAY must have outgoing transitions: " + node.key());
+                }
+                if (outgoing.stream().filter(transition -> transition.condition() == null).count() > 1) {
+                    throw new IllegalArgumentException("EXCLUSIVE_GATEWAY can have at most one default transition: "
+                            + node.key());
+                }
+            }
+            if (node.type() == ProcessNodeType.SERVICE_TASK && outgoing.size() != 1) {
+                throw new IllegalArgumentException("SERVICE_TASK must have exactly one outgoing transition: " + node.key());
+            }
+            if (node.type() == ProcessNodeType.USER_TASK && outgoing.isEmpty()) {
+                throw new IllegalArgumentException("USER_TASK must have outgoing transitions: " + node.key());
+            }
+            MultiInstance multiInstance = node.multiInstance();
+            if (multiInstance != null) {
+                Set<String> events = new HashSet<>();
+                outgoing.forEach(transition -> events.add(transition.event()));
+                if (!events.equals(Set.of(multiInstance.passEvent(), multiInstance.rejectEvent()))) {
+                    throw new IllegalArgumentException("Multi-instance node must have exactly the pass and reject "
+                            + "transitions (" + multiInstance.passEvent() + ", " + multiInstance.rejectEvent() + "): "
+                            + node.key());
+                }
+            }
+        }
+    }
+
+    /**
+     * 按标识查找节点。
+     *
+     * @param nodeKey 节点标识
+     * @return 节点
+     * @throws IllegalArgumentException 节点不存在
+     */
+    public ProcessNode node(String nodeKey) {
+        return nodes.stream().filter(node -> node.key().equals(nodeKey)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Process node not found: " + nodeKey));
+    }
+
+    /**
+     * 返回节点的出线（按定义顺序）。
+     *
+     * @param nodeKey 节点标识
+     * @return 出线
+     */
+    public List<ProcessTransition> outgoing(String nodeKey) {
+        return transitions.stream().filter(transition -> transition.sourceNodeKey().equals(nodeKey)).toList();
     }
 
     private static void requireAllNodesReachable(
@@ -122,12 +194,12 @@ public record ProcessDefinition(
         Set<String> endNodeKeys = nodes.stream()
                 .filter(node -> node.type() == ProcessNodeType.END)
                 .map(ProcessNode::key)
-                .collect(java.util.stream.Collectors.toSet());
+                .collect(Collectors.toSet());
         Set<String> canReachEnd = traverse(endNodeKeys, sourcesByTarget);
         Set<String> deadEnds = nodes.stream()
                 .map(ProcessNode::key)
                 .filter(nodeKey -> !canReachEnd.contains(nodeKey))
-                .collect(java.util.stream.Collectors.toSet());
+                .collect(Collectors.toSet());
         if (!deadEnds.isEmpty()) {
             throw new IllegalArgumentException("Process nodes cannot reach an END node: " + deadEnds);
         }

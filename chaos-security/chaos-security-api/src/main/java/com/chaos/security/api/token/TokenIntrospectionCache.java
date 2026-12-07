@@ -1,5 +1,8 @@
 package com.chaos.security.api.token;
 
+import com.chaos.core.metrics.ChaosMeterNames;
+import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.core.metrics.NoopChaosMetrics;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -27,6 +30,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>一致性说明：token 被撤销后，最多在 {@code ttl} 时间内仍可能命中缓存，对撤销实时性要求高时应把 ttl 设为 0。</p>
  *
  * @param <P> 认证主体类型
+ * @author Michael
+ * @since 1.0.0
  */
 public final class TokenIntrospectionCache<P> {
 
@@ -35,6 +40,8 @@ public final class TokenIntrospectionCache<P> {
     private final int maxSize;
 
     private final Clock clock;
+
+    private final ChaosMetrics metrics;
 
     private final Map<String, Entry<P>> entries = new ConcurrentHashMap<>();
 
@@ -46,9 +53,22 @@ public final class TokenIntrospectionCache<P> {
      * @param clock 时钟
      */
     public TokenIntrospectionCache(Duration ttl, int maxSize, Clock clock) {
+        this(ttl, maxSize, clock, null);
+    }
+
+    /**
+     * 创建带指标上报的缓存。
+     *
+     * @param ttl 缓存时长，null、0 或负数表示关闭缓存
+     * @param maxSize 最大条目数
+     * @param clock 时钟
+     * @param metrics 治理指标端口，可为 {@code null}
+     */
+    public TokenIntrospectionCache(Duration ttl, int maxSize, Clock clock, ChaosMetrics metrics) {
         this.ttl = ttl == null ? Duration.ZERO : ttl;
         this.maxSize = Math.max(maxSize, 1);
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
     }
 
     /**
@@ -59,7 +79,7 @@ public final class TokenIntrospectionCache<P> {
     }
 
     /**
-     * 读取未过期的缓存主体；过期条目会被顺带清除。
+     * 读取未过期的缓存主体；过期条目会被顺带清除，并记录命中/未命中治理指标。
      *
      * @param token 原始 token
      * @return 命中返回主体
@@ -71,13 +91,34 @@ public final class TokenIntrospectionCache<P> {
         String key = digest(token);
         Entry<P> entry = entries.get(key);
         if (entry == null) {
+            metrics.increment(ChaosMeterNames.SECURITY_INTROSPECTION_CACHE, ChaosMeterNames.TAG_OUTCOME, "miss");
             return Optional.empty();
         }
         if (entry.expiresAt().isAfter(clock.instant())) {
+            metrics.increment(ChaosMeterNames.SECURITY_INTROSPECTION_CACHE, ChaosMeterNames.TAG_OUTCOME, "hit");
             return Optional.of(entry.principal());
         }
         entries.remove(key, entry);
+        metrics.increment(ChaosMeterNames.SECURITY_INTROSPECTION_CACHE, ChaosMeterNames.TAG_OUTCOME, "miss");
         return Optional.empty();
+    }
+
+    /**
+     * 主动剔除指定令牌缓存。
+     *
+     * @param token 原始 token
+     */
+    public void evict(String token) {
+        if (token != null && !token.isBlank()) {
+            entries.remove(digest(token));
+        }
+    }
+
+    /**
+     * 清空全部缓存条目。
+     */
+    public void clear() {
+        entries.clear();
     }
 
     /**

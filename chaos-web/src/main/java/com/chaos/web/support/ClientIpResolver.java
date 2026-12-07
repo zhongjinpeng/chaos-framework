@@ -18,6 +18,9 @@ import java.util.Objects;
  *     可以使用 Spring Boot 的 {@code server.forward-headers-strategy=native}，由容器负责改写 remoteAddr。</li>
  *     <li>配置了可信代理：仅在 remoteAddr 命中白名单时解析转发头。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ClientIpResolver {
 

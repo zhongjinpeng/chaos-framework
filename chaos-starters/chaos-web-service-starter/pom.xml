@@ -16,11 +16,13 @@
         场景 starter：Servlet 业务服务的“一站式入口”。
 
         设计约束（chaos-architecture-tests 校验）：
-        - 聚合能力 starter 与无独立 starter 的横切能力模块（chaos-tenant / chaos-audit），不直接重复声明外置三方栈；
+        - 只聚合能力 starter（web / security / tenant / audit / observability / application），不直接声明功能库或外置三方栈；
+        - chaos-tenant-starter / chaos-audit-starter 同时作为独立能力 starter 保留，供不需要 Servlet 与安全栈的任务进程、MQ 消费者单独引入；
         - 不含 Java 代码。
 
         包含能力：统一响应/全局异常/Trace/日志模板（web）、JWT/opaque 资源服务器与 RBAC/ABAC（security）、
-        多租户上下文（tenant）、审计（audit）、事务/重试/领域事件/分布式定时任务/上下文传播/指标（application）。
+        多租户上下文（tenant）、审计（audit）、Actuator 与 Prometheus 指标（observability）、
+        事务/重试/领域事件/分布式定时任务/上下文传播/指标（application）。
 
         按需追加的能力 starter：chaos-mybatis-starter、chaos-redis-starter、chaos-mq-starter、
         chaos-process-starter、chaos-storage-starter、chaos-cloud-starter、chaos-cloud-nacos-starter。
@@ -36,11 +38,15 @@
         </dependency>
         <dependency>
             <groupId>com.chaos</groupId>
-            <artifactId>chaos-tenant</artifactId>
+            <artifactId>chaos-tenant-starter</artifactId>
         </dependency>
         <dependency>
             <groupId>com.chaos</groupId>
-            <artifactId>chaos-audit</artifactId>
+            <artifactId>chaos-audit-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.chaos</groupId>
+            <artifactId>chaos-observability-starter</artifactId>
         </dependency>
         <dependency>
             <groupId>com.chaos</groupId>

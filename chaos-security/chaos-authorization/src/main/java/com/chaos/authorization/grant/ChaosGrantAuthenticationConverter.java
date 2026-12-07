@@ -18,6 +18,9 @@ import org.springframework.util.MultiValueMap;
 
 /**
  * 自定义 grant_type token 请求转换器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosGrantAuthenticationConverter implements AuthenticationConverter {
 

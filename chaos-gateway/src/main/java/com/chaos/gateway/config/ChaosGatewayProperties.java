@@ -12,13 +12,18 @@ import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
 /**
  * Gateway 治理配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.gateway")
@@ -53,11 +58,12 @@ public class ChaosGatewayProperties {
     private List<String> trustedProxies = new ArrayList<>();
 
     /**
-     * 入站请求中需要无条件剔除的内部身份请求头。
+     * 入站请求中需要无条件剔除的内部身份与治理请求头。
      *
-     * <p>这些请求头只能由网关在认证成功后写入，客户端自带的值一律丢弃，防止伪造用户或租户身份。</p>
+     * <p>这些请求头只能由网关在认证与灰度打标后写入，客户端自带的值在入口处一律剥离（原始值仅暂存于交换属性），
+     * 防止伪造用户身份、租户身份或灰度流量标签。</p>
      */
-    private List<String> internalHeaders = new ArrayList<>(List.of("X-User-Id", "X-Tenant-Id"));
+    private List<String> internalHeaders = new ArrayList<>(List.of("X-User-Id", "X-Tenant-Id", "X-Gray-Tag"));
 
     /**
      * 是否拒绝包含路径穿越或歧义编码（{@code ..}、{@code %2e}、{@code %2f}、{@code ;}、反斜杠等）的请求。
@@ -138,6 +144,13 @@ public class ChaosGatewayProperties {
     @Valid
     @NotNull(message = "chaos.gateway.access must not be null")
     private Access access = new Access();
+
+    /**
+     * 灰度流量打标与外部请求头信任策略配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.gateway.gray must not be null")
+    private Gray gray = new Gray();
 
     /**
      * 是否输出请求耗时日志。
@@ -282,6 +295,14 @@ public class ChaosGatewayProperties {
         this.resilience = resilience == null ? new Resilience() : resilience;
     }
 
+    public Gray getGray() {
+        return gray;
+    }
+
+    public void setGray(Gray gray) {
+        this.gray = gray == null ? new Gray() : gray;
+    }
+
     public boolean isRequestTimingEnabled() {
         return requestTimingEnabled;
     }
@@ -332,9 +353,27 @@ public class ChaosGatewayProperties {
         private PolicyCombiningAlgorithm combiningAlgorithm = PolicyCombiningAlgorithm.DENY_OVERRIDES;
 
         /**
-         * ABAC 策略，属性引用可用 subject.*、resource.*、environment.*（含 clientIp、http.method、http.path）。
+         * ABAC 策略，属性引用可用 subject.*、resource.*、environment.*（含 clientIp、http.method、http.path、time、dayOfWeek、epochMillis）。
          */
         private List<AccessPolicyProperties> policies = List.of();
+
+        /**
+         * 策略来源：CONFIG 只用本配置文件里的 policies；REDIS 额外从 Redis 读取动态策略。
+         */
+        @NotNull(message = "chaos.gateway.access.policy-source must not be null")
+        private PolicySourceType policySource = PolicySourceType.CONFIG;
+
+        /**
+         * 远端策略的本地缓存时长，默认 30 秒。
+         */
+        @NotNull(message = "chaos.gateway.access.policy-cache-ttl must not be null")
+        private Duration policyCacheTtl = Duration.ofSeconds(30);
+
+        /**
+         * 远端策略在 Redis 中的 key，值为与 policies 结构一致的 JSON 数组。
+         */
+        @NotBlank(message = "chaos.gateway.access.policy-redis-key must not be blank")
+        private String policyRedisKey = "chaos:security:access:policies";
 
         public boolean isEnabled() {
             return enabled;
@@ -392,6 +431,32 @@ public class ChaosGatewayProperties {
 
         public void setPolicies(List<AccessPolicyProperties> policies) {
             this.policies = policies == null ? List.of() : List.copyOf(policies);
+        }
+
+        public PolicySourceType getPolicySource() {
+            return policySource;
+        }
+
+        public void setPolicySource(PolicySourceType policySource) {
+            this.policySource = policySource == null ? PolicySourceType.CONFIG : policySource;
+        }
+
+        public Duration getPolicyCacheTtl() {
+            return policyCacheTtl;
+        }
+
+        public void setPolicyCacheTtl(Duration policyCacheTtl) {
+            this.policyCacheTtl = policyCacheTtl == null ? Duration.ofSeconds(30) : policyCacheTtl;
+        }
+
+        public String getPolicyRedisKey() {
+            return policyRedisKey;
+        }
+
+        public void setPolicyRedisKey(String policyRedisKey) {
+            this.policyRedisKey = (policyRedisKey == null || policyRedisKey.isBlank())
+                    ? "chaos:security:access:policies"
+                    : policyRedisKey;
         }
 
         /**
@@ -516,6 +581,23 @@ public class ChaosGatewayProperties {
          */
         @NotBlank(message = "chaos.gateway.oauth2-clients.*.client-secret must not be blank")
         private String clientSecret;
+
+        /**
+         * 允许通过该路由代理的 OAuth2 {@code grant_type}。默认 password、refresh_token、authorization_code、sms_code，
+         * 不含 client_credentials：网关会为请求注入保密客户端凭据，如果放行 client_credentials，任何匿名调用方都能直接
+         * 以该客户端身份换取 token。请求的 grant_type 缺失、重复或不在列表内时返回 400。
+         */
+        @NotNull(message = "chaos.gateway.oauth2-clients.*.allowed-grant-types must not be null")
+        private Set<String> allowedGrantTypes = new LinkedHashSet<>(
+                List.of("password", "refresh_token", "authorization_code", "sms_code"));
+
+        public Set<String> getAllowedGrantTypes() {
+            return allowedGrantTypes;
+        }
+
+        public void setAllowedGrantTypes(Set<String> allowedGrantTypes) {
+            this.allowedGrantTypes = allowedGrantTypes == null ? new LinkedHashSet<>() : allowedGrantTypes;
+        }
 
         public String getClientId() {
             return clientId;
@@ -775,6 +857,21 @@ public class ChaosGatewayProperties {
          */
         @NotBlank(message = "chaos.gateway.tenant.header-name must not be blank")
         private String headerName = "X-Tenant-Id";
+
+        /**
+         * 已认证但 token 中没有租户 claim 的请求（平台用户、client_credentials 等）是否允许通过租户请求头选择租户。
+         * 默认 {@code false}：这类请求携带租户请求头时返回 403，防止任意选择租户并透传给下游。
+         * 开启前请确认下游服务会校验调用方对目标租户的访问权限（例如平台管理员权限）。
+         */
+        private boolean allowAuthenticatedTenantSelection = false;
+
+        public boolean isAllowAuthenticatedTenantSelection() {
+            return allowAuthenticatedTenantSelection;
+        }
+
+        public void setAllowAuthenticatedTenantSelection(boolean allowAuthenticatedTenantSelection) {
+            this.allowAuthenticatedTenantSelection = allowAuthenticatedTenantSelection;
+        }
 
         public boolean isEnabled() {
             return enabled;
@@ -1280,6 +1377,142 @@ public class ChaosGatewayProperties {
         public void setCallTimeout(Duration callTimeout) {
             this.callTimeout = callTimeout;
         }
+    }
+
+    /**
+     * Gateway 灰度流量打标与防伪配置。
+     */
+    public static class Gray {
+
+        /**
+         * 是否允许信任外部客户端直接传入的 {@code X-Gray-Tag} 请求头；默认 {@code false}，防止外部伪造灰度头刺探金丝雀节点。
+         */
+        private boolean allowExternalGrayTag = false;
+
+        /**
+         * 灰度流量染色规则列表，按配置顺序匹配，首条命中规则生效。
+         */
+        @Valid
+        @NotNull(message = "chaos.gateway.gray.rules must not be null")
+        private List<GrayRule> rules = new ArrayList<>();
+
+        public boolean isAllowExternalGrayTag() {
+            return allowExternalGrayTag;
+        }
+
+        public void setAllowExternalGrayTag(boolean allowExternalGrayTag) {
+            this.allowExternalGrayTag = allowExternalGrayTag;
+        }
+
+        public List<GrayRule> getRules() {
+            return rules;
+        }
+
+        public void setRules(List<GrayRule> rules) {
+            this.rules = rules == null ? new ArrayList<>() : rules;
+        }
+    }
+
+    /**
+     * Gateway 灰度染色匹配规则。同一条规则内配置的多个非空维度为逻辑与（AND）关系。
+     */
+    public static class GrayRule {
+
+        /**
+         * 规则标识（可选，用于排查与配置说明）。
+         */
+        private String id;
+
+        /**
+         * 命中规则后打入下游请求头 {@code X-Gray-Tag} 的目标灰度标签值。
+         */
+        @NotBlank(message = "chaos.gateway.gray.rules.tag must not be blank")
+        private String tag;
+
+        /**
+         * 可选的 Ant 风格路径匹配表达式；为空时匹配所有路径。
+         */
+        private String pathPattern;
+
+        /**
+         * 匹配的已认证/已解析租户 ID 集合；为空时不限制租户。
+         */
+        @NotNull(message = "chaos.gateway.gray.rules.tenants must not be null")
+        private List<String> tenants = new ArrayList<>();
+
+        /**
+         * 匹配的已认证用户 ID 集合；为空时不限制用户。
+         */
+        @NotNull(message = "chaos.gateway.gray.rules.users must not be null")
+        private List<String> users = new ArrayList<>();
+
+        /**
+         * 匹配的入站请求头键值对（期望值为 {@code *} 时仅校验非空白存在）；为空时不限制请求头。
+         */
+        @NotNull(message = "chaos.gateway.gray.rules.headers must not be null")
+        private Map<String, String> headers = new LinkedHashMap<>();
+
+        public String getId() {
+            return id;
+        }
+
+        public void setId(String id) {
+            this.id = id;
+        }
+
+        public String getTag() {
+            return tag;
+        }
+
+        public void setTag(String tag) {
+            this.tag = tag;
+        }
+
+        public String getPathPattern() {
+            return pathPattern;
+        }
+
+        public void setPathPattern(String pathPattern) {
+            this.pathPattern = pathPattern;
+        }
+
+        public List<String> getTenants() {
+            return tenants;
+        }
+
+        public void setTenants(List<String> tenants) {
+            this.tenants = tenants == null ? new ArrayList<>() : tenants;
+        }
+
+        public List<String> getUsers() {
+            return users;
+        }
+
+        public void setUsers(List<String> users) {
+            this.users = users == null ? new ArrayList<>() : users;
+        }
+
+        public Map<String, String> getHeaders() {
+            return headers;
+        }
+
+        public void setHeaders(Map<String, String> headers) {
+            this.headers = headers == null ? new LinkedHashMap<>() : new LinkedHashMap<>(headers);
+        }
+    }
+
+    /**
+     * Gateway ABAC 策略来源。
+     */
+    public enum PolicySourceType {
+        /**
+         * 只使用配置文件里的策略。
+         */
+        CONFIG,
+        /**
+         * 在配置文件策略之外，额外从 Redis 读取动态策略。
+         */
+        REDIS
     }
 
     /**

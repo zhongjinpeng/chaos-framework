@@ -2,6 +2,9 @@ package com.chaos.mq.reliable;
 
 /**
  * 可靠消息状态。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum ReliableMessageStatus {
 

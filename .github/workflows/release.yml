@@ -1,0 +1,158 @@
+name: chaos-examples-release
+
+# 构建示例服务镜像、推送到 GHCR，并部署到 Kubernetes；部署失败自动回滚。
+# 触发：推送 v* 标签（构建并部署到 staging），或手动触发（可选 production / 回滚）。
+# 部署前置：
+#   - 在仓库 Settings → Environments 中创建 staging / production 环境，production 配置人工审批；
+#   - 每个环境配置 Secret KUBE_CONFIG（kubeconfig 的 base64）；
+#   - 集群中的 chaos-platform-secrets 由 ExternalSecrets / Vault 等单独管理，流水线不会应用 deploy/k8s/secret.yaml。
+# 本工作流只发布示例服务；业务项目可复制本文件与 scripts/deploy-k8s.sh，替换服务清单。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: deploy 构建并部署；rollback 回滚到上一个版本（不构建镜像）
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+      environment:
+        description: 目标环境
+        type: choice
+        options: [staging, production]
+        default: staging
+      image-tag:
+        description: 镜像 tag，默认取 Maven revision
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # 同一环境同时只运行一次发布，后来的排队而不是取消，避免半途中断滚动更新。
+  group: release-${{ inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+env:
+  CHAOS_MAVEN_SETTINGS: -gs .mvn/settings-central.xml -s .mvn/settings-central.xml
+
+jobs:
+  images:
+    name: Build And Push Images
+    if: github.event_name == 'push' || inputs.action == 'deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      registry: ${{ steps.meta.outputs.registry }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Resolve image tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.image-tag }}
+        run: |
+          if [[ -n "${INPUT_TAG}" ]]; then
+            tag="${INPUT_TAG}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF#refs/tags/v}"
+          else
+            tag="$(sed -n 's/.*-Drevision=\([^ ]*\).*/\1/p' .mvn/maven.config)-${GITHUB_SHA::7}"
+          fi
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "registry=ghcr.io/${owner}" >> "$GITHUB_OUTPUT"
+
+      - name: Package example services
+        # 测试已在 CI 工作流中执行，这里只打包。
+        run: >
+          ./mvnw -B ${CHAOS_MAVEN_SETTINGS} -DskipTests package
+          -pl chaos-examples/example-auth-server,chaos-examples/example-order/order-server,chaos-examples/example-gateway -am
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          REGISTRY: ${{ steps.meta.outputs.registry }}
+        run: |
+          set -euo pipefail
+          while read -r module image; do
+            docker build -t "${REGISTRY}/${image}:${TAG}" -t "${REGISTRY}/${image}:sha-${GITHUB_SHA::7}" "${module}"
+            docker push --all-tags "${REGISTRY}/${image}"
+          done <<'SERVICES'
+          chaos-examples/example-auth-server chaos-example-auth-server
+          chaos-examples/example-order/order-server chaos-example-order-service
+          chaos-examples/example-gateway chaos-example-gateway
+          SERVICES
+
+  deploy:
+    name: Deploy (${{ inputs.environment || 'staging' }})
+    needs: images
+    if: github.event_name == 'push' || inputs.action == 'deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.environment || 'staging' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubeconfig
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          mkdir -p ~/.kube
+          echo "${KUBE_CONFIG}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Deploy with automatic rollback
+        env:
+          IMAGE_REGISTRY: ${{ needs.images.outputs.registry }}
+        run: scripts/deploy-k8s.sh deploy "${{ needs.images.outputs.tag }}"
+
+  rollback:
+    name: Rollback (${{ inputs.environment }})
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubeconfig
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          mkdir -p ~/.kube
+          echo "${KUBE_CONFIG}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Roll back to previous revision
+        run: scripts/deploy-k8s.sh rollback

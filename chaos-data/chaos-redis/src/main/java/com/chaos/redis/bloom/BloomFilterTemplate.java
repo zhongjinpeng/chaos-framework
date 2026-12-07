@@ -12,6 +12,9 @@ import org.redisson.api.RedissonClient;
  *
  * <p>必须先调用 {@link #create} 初始化容量和误判率。旧实现在未初始化时调用 {@link #add} 会抛出 Redisson 内部异常，
  * 当前实现给出明确提示；{@link #mightContain} 对不存在的过滤器返回 {@code false}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class BloomFilterTemplate {
 

@@ -15,6 +15,9 @@ import java.util.Set;
  *
  * <p>拼装结果固定为：配置/动态策略在前、RBAC 在后，顶层用拒绝优先合并——
  * 配置里的 DENY 策略因此总能否决 RBAC 的放行，{@code combiningAlgorithm} 只作用于配置策略之间。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AuthorizationManagerBuilder {
 

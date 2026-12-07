@@ -1,6 +1,6 @@
 # 缓存 key 策略与两级缓存（chaos-domain + chaos-redis）
 
-> 仓库中不存在独立的 `chaos-cache` 模块。缓存 key 策略接口位于 `chaos-domain`（包 `com.chaos.domain.cache`），带前缀实现、Caffeine L1 + Redis L2 两级缓存以及 `CacheAsideTemplate` 均位于 `chaos-redis`（包 `com.chaos.redis.key`、`com.chaos.redis.cache`）。
+> 仓库中不存在独立的 `chaos-cache` 模块。缓存 key 策略接口位于 `chaos-domain`（包 `com.chaos.redis.key`），带前缀实现、Caffeine L1 + Redis L2 两级缓存以及 `CacheAsideTemplate` 均位于 `chaos-redis`（包 `com.chaos.redis.key`、`com.chaos.redis.cache`）。
 
 ## 组成
 

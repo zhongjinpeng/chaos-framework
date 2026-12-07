@@ -15,6 +15,8 @@ import java.util.Set;
  * @param actions 适用的动作编码，为空表示全部动作
  * @param conditions 属性条件，全部满足才算命中
  * @param enabled 是否启用
+ * @author Michael
+ * @since 1.0.0
  */
 public record PolicyDefinition(
         String id,

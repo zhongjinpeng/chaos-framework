@@ -12,6 +12,9 @@ import java.util.Set;
  *
  * <p>放在 chaos-security-api 而不是各自的配置包：资源服务器（chaos-security）与网关（chaos-gateway）
  * 都要绑定同一套策略配置，网关只能看到 chaos-security-api。本类是普通 JavaBean，不依赖 Spring。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AccessPolicyProperties {
 

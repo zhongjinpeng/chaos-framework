@@ -5,13 +5,18 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
 
 /**
  * Web 模块配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.web")
@@ -95,6 +100,155 @@ public class ChaosWebProperties {
     @Valid
     @NotNull(message = "chaos.web.open-api must not be null")
     private OpenApi openApi = new OpenApi();
+
+    /**
+     * 字典翻译配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.web.dict must not be null")
+    private Dict dict = new Dict();
+
+    /**
+     * 服务端推送（SSE）配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.web.push must not be null")
+    private Push push = new Push();
+
+    public Push getPush() {
+        return push;
+    }
+
+    public void setPush(Push push) {
+        this.push = push == null ? new Push() : push;
+    }
+
+    /**
+     * 服务端推送（SSE）配置。
+     */
+    public static class Push {
+
+        /**
+         * 是否开启 SSE 推送：注册 GET /api/push/connect 与 PushService。多实例部署需要 chaos-redis-starter 转发消息。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 单个连接的最长时长，到期后浏览器 EventSource 自动重连。
+         */
+        private Duration connectionTimeout = Duration.ofMinutes(30);
+
+        /**
+         * 心跳间隔，应小于网关、Nginx、负载均衡的空闲超时。
+         */
+        private Duration heartbeatInterval = Duration.ofSeconds(25);
+
+        /**
+         * 同一用户在本实例上的最大连接数（多个标签页），超过时关闭最早的连接。
+         */
+        @Min(value = 1, message = "chaos.web.push.max-connections-per-user must be positive")
+        private int maxConnectionsPerUser = 5;
+
+        /**
+         * 本实例允许同时保持的全局最大 SSE 连接数，超出时拒绝新连接返回 429。
+         */
+        @Min(value = 1, message = "chaos.web.push.max-total-connections must be positive")
+        private int maxTotalConnections = 10_000;
+
+        /**
+         * 一次性短期 SSE 连接票据（{@code POST /api/push/tickets}）的有效期。
+         */
+        @NotNull(message = "chaos.web.push.ticket-ttl must not be null")
+        private Duration ticketTtl = Duration.ofSeconds(30);
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getConnectionTimeout() {
+            return connectionTimeout;
+        }
+
+        public void setConnectionTimeout(Duration connectionTimeout) {
+            this.connectionTimeout = connectionTimeout == null ? Duration.ofMinutes(30) : connectionTimeout;
+        }
+
+        public Duration getHeartbeatInterval() {
+            return heartbeatInterval;
+        }
+
+        public void setHeartbeatInterval(Duration heartbeatInterval) {
+            this.heartbeatInterval = heartbeatInterval == null ? Duration.ofSeconds(25) : heartbeatInterval;
+        }
+
+        public int getMaxConnectionsPerUser() {
+            return maxConnectionsPerUser;
+        }
+
+        public void setMaxConnectionsPerUser(int maxConnectionsPerUser) {
+            this.maxConnectionsPerUser = maxConnectionsPerUser;
+        }
+
+        public int getMaxTotalConnections() {
+            return maxTotalConnections;
+        }
+
+        public void setMaxTotalConnections(int maxTotalConnections) {
+            this.maxTotalConnections = maxTotalConnections;
+        }
+
+        public Duration getTicketTtl() {
+            return ticketTtl;
+        }
+
+        public void setTicketTtl(Duration ticketTtl) {
+            this.ticketTtl = ticketTtl == null ? Duration.ofSeconds(30) : ticketTtl;
+        }
+    }
+
+    public Dict getDict() {
+        return dict;
+    }
+
+    public void setDict(Dict dict) {
+        this.dict = dict == null ? new Dict() : dict;
+    }
+
+    /**
+     * 字典翻译配置。
+     */
+    public static class Dict {
+
+        /**
+         * 枚举字典：字典类型 → 实现 DictEnum 的枚举类全名，如 order_status: com.acme.order.OrderStatus。
+         */
+        private Map<String, String> enums = new LinkedHashMap<>();
+
+        /**
+         * 是否开放字典查询接口 GET /api/dicts/items?type=，供前端渲染选项；需要登录访问。
+         */
+        private boolean endpointEnabled = false;
+
+        public Map<String, String> getEnums() {
+            return enums;
+        }
+
+        public void setEnums(Map<String, String> enums) {
+            this.enums = enums == null ? new LinkedHashMap<>() : enums;
+        }
+
+        public boolean isEndpointEnabled() {
+            return endpointEnabled;
+        }
+
+        public void setEndpointEnabled(boolean endpointEnabled) {
+            this.endpointEnabled = endpointEnabled;
+        }
+    }
 
     public boolean isResponseWrapEnabled() {
         return responseWrapEnabled;
@@ -244,6 +398,14 @@ public class ChaosWebProperties {
          */
         private boolean trustIdentityHeaders = false;
 
+        /**
+         * 是否无条件信任入站 {@code X-Gray-Tag} 灰度请求头（即使直连对端未配置在 {@link #trustedProxies} 中）。
+         *
+         * <p>默认 {@code false}：默认仅当请求来自 {@link #trustedProxies} 中的可信代理时才采纳灰度头；
+         * 内网直连调试或全链路灰度联调时可显式开启。</p>
+         */
+        private boolean trustGrayHeader = false;
+
         public List<String> getTrustedProxies() {
             return trustedProxies;
         }
@@ -258,6 +420,14 @@ public class ChaosWebProperties {
 
         public void setTrustIdentityHeaders(boolean trustIdentityHeaders) {
             this.trustIdentityHeaders = trustIdentityHeaders;
+        }
+
+        public boolean isTrustGrayHeader() {
+            return trustGrayHeader;
+        }
+
+        public void setTrustGrayHeader(boolean trustGrayHeader) {
+            this.trustGrayHeader = trustGrayHeader;
         }
     }
 
@@ -327,6 +497,11 @@ public class ChaosWebProperties {
         @Min(value = 1, message = "chaos.web.rate-limit.max-local-keys must be positive")
         private int maxLocalKeys = 10_000;
 
+        /**
+         * 底层限流存储（如 Redis）异常时是否降级放行，默认开启以保护核心业务可用性。
+         */
+        private boolean failOpen = true;
+
         public boolean isEnabled() {
             return enabled;
         }
@@ -366,6 +541,14 @@ public class ChaosWebProperties {
         public void setMaxLocalKeys(int maxLocalKeys) {
             this.maxLocalKeys = maxLocalKeys;
         }
+
+        public boolean isFailOpen() {
+            return failOpen;
+        }
+
+        public void setFailOpen(boolean failOpen) {
+            this.failOpen = failOpen;
+        }
     }
 
     /**
@@ -386,6 +569,11 @@ public class ChaosWebProperties {
         private int maxLocalKeys = 10_000;
 
         /**
+         * 是否将请求查询参数与请求体摘要纳入幂等键计算，默认关闭以保持向后兼容。
+         */
+        private boolean includePayloadDigest = false;
+
+        /**
          * 重复请求响应回放配置。
          */
         @Valid
@@ -397,7 +585,7 @@ public class ChaosWebProperties {
         }
 
         public void setTtl(Duration ttl) {
-            this.ttl = ttl;
+            this.ttl = ttl == null ? Duration.ofMinutes(5) : ttl;
         }
 
         public int getMaxLocalKeys() {
@@ -406,6 +594,14 @@ public class ChaosWebProperties {
 
         public void setMaxLocalKeys(int maxLocalKeys) {
             this.maxLocalKeys = maxLocalKeys;
+        }
+
+        public boolean isIncludePayloadDigest() {
+            return includePayloadDigest;
+        }
+
+        public void setIncludePayloadDigest(boolean includePayloadDigest) {
+            this.includePayloadDigest = includePayloadDigest;
         }
 
         public Replay getReplay() {

@@ -12,6 +12,9 @@ import java.lang.annotation.Target;
  * <p>配合 {@link ProductionSafetyEnforcer} 使用，当应用运行在生产模式时，
  * 如果容器中存在被标记类型的 Bean 实例，默认阻断启动；配置 {@code chaos.production-safety.fail-fast=false}
  * 时降级为告警。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)

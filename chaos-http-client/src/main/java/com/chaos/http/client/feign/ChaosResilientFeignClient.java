@@ -14,6 +14,9 @@ import java.util.Objects;
  *
  * <p>以目标 Feign 服务名作为隔离键，仅将传输异常（{@link IOException}）、调用超时与 {@code 5xx}
  * 响应计入断路器失败率；{@code 4xx} 等客户端/业务拒绝不触发熔断。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosResilientFeignClient implements Client {
 

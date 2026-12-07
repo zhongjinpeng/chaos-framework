@@ -22,6 +22,9 @@ import reactor.core.publisher.Mono;
  * <p>文案按请求的 {@code Accept-Language} 解析，与 chaos-web 共用 chaos-core 中的 {@code chaos.error.common.*} 消息 key。
  * 这里不复用 chaos-web 的 {@code MessageSourceErrorMessageResolver}：那是 spring-context 的 Servlet 侧组件，
  * 网关不应为了几条固定文案引入它；直接读 {@link ResourceBundle} 即可，代价只有一次缓存查找。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class GatewayErrorResponseWriter {
 

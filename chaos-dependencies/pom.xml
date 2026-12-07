@@ -386,6 +386,37 @@
                 <artifactId>chaos-web-starter</artifactId>
                 <version>${revision}</version>
             </dependency>
+            <dependency>
+                <groupId>com.chaos</groupId>
+                <artifactId>chaos-tenant-starter</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.chaos</groupId>
+                <artifactId>chaos-audit-starter</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.chaos</groupId>
+                <artifactId>chaos-excel-starter</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.chaos</groupId>
+                <artifactId>chaos-observability-starter</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <!-- 开发者效率工具模块：代码生成器与命令行工具，仅在开发期或离线构建期引入 -->
+            <dependency>
+                <groupId>com.chaos</groupId>
+                <artifactId>chaos-codegen</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.chaos</groupId>
+                <artifactId>chaos-cli</artifactId>
+                <version>${revision}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 

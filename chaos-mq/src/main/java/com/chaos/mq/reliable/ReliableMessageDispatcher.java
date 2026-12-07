@@ -22,6 +22,9 @@ import org.slf4j.LoggerFactory;
  *     <li>逐条发送，单条异常不会影响同批其他消息；</li>
  *     <li>用 {@link OutboxMessageRepository#completeClaim} 按 claim owner 回写结果，防止迟到结果覆盖其他实例的状态。</li>
  * </ol>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ReliableMessageDispatcher {
 
@@ -178,7 +181,12 @@ public class ReliableMessageDispatcher {
         metrics.increment(ChaosMeterNames.MQ_OUTBOX_DISPATCHED, ChaosMeterNames.TAG_OUTCOME, "dead");
         ReliableMessage deadLetter = message.deadLetter(error);
         if (repository.completeClaim(deadLetter)) {
-            deadLetterMessageHandler.handle(deadLetter);
+            try {
+                deadLetterMessageHandler.handle(deadLetter);
+            } catch (RuntimeException handlerEx) {
+                log.error("DeadLetterMessageHandler failed after marking message DEAD, messageId={}",
+                        messageId(message), handlerEx);
+            }
         } else {
             log.warn("Outbox dead letter ignored because claim was taken over, messageId={}", messageId(message));
         }

@@ -14,6 +14,8 @@ import java.util.Objects;
  * @param target 转换后状态
  * @param guards 转换前置条件
  * @param action 转换成功后的动作
+ * @author Michael
+ * @since 1.0.0
  */
 public record StateMachineTransition<S, E, C>(
         S source,

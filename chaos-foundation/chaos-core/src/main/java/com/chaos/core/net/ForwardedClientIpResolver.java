@@ -21,6 +21,9 @@ import java.util.Objects;
  * </ol>
  *
  * <p>只接受字面量 IP，不做 DNS 解析；最多检查 {@value #MAX_FORWARDED_ENTRIES} 跳，防止超长请求头消耗 CPU。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ForwardedClientIpResolver {
 

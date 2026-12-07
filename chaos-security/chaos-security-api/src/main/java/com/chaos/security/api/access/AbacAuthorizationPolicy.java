@@ -7,6 +7,9 @@ import java.util.stream.Collectors;
 
 /**
  * 基于属性条件的 ABAC 策略。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AbacAuthorizationPolicy implements AuthorizationPolicy {
 
@@ -62,7 +65,11 @@ public class AbacAuthorizationPolicy implements AuthorizationPolicy {
         if (request == null || actions.stream().noneMatch(action -> action.matches(request.action()))) {
             return AuthorizationDecision.abstain("action not matched");
         }
-        boolean matched = conditions.stream().allMatch(condition -> condition.matches(request));
+        // DENY 策略的否定型条件在属性缺失时视为命中（fail-closed），避免漏传属性让 DENY 静默失效。
+        boolean matched = effect == AccessEffect.DENY
+                ? conditions.stream().allMatch(condition -> condition.matches(request)
+                        || condition.isIndeterminateNegation(request))
+                : conditions.stream().allMatch(condition -> condition.matches(request));
         if (!matched) {
             return AuthorizationDecision.abstain("attribute conditions not matched");
         }

@@ -272,3 +272,26 @@ ChaosDiagnosticRule orderTimeoutRule() {
 Spring Boot 3.5 只从 `META-INF/spring.factories` 加载 `FailureAnalyzer`，而本项目禁止 `spring.factories`（结构检查与架构测试都会拦截）。
 可操作的指引已经写进 `ChaosDiagnosticException` 的消息，Spring Boot 启动失败时会原样输出在日志中，效果与 FailureAnalyzer 等价，
 也不需要为此开例外。第三方代码可以通过 `ChaosDiagnosticException#getDiagnostic()` 拿到结构化的问题、原因与修复建议。
+
+## 5. 常见问题
+
+### 启动失败：`生产安全检查未通过，容器中存在 N 个只适用于开发环境的实现`
+
+以生产 profile（默认 `prod` / `production` / `prd`，由 `chaos.production-safety.profiles` 决定）启动时，仍在使用内存限流、内存幂等或空操作 JWT 撤销等单机实现。异常消息逐项列出了需要替换的 Bean。
+引入 `chaos-redis-starter` 并配置 `spring.data.redis.*`，自动装配会改用 Redis 实现；逐项核对 [生产检查清单](checklists/web-service.md)。
+
+### SQL 执行报错：`Missing tenant id for MyBatis tenant SQL rewrite`
+
+开启了多租户隔离且 `chaos.mybatis.tenant.missing-tenant-behavior` 为默认的 `DENY`，当前线程没有租户上下文，常见于定时任务、MQ 消费与自建线程池。
+异常消息中已列出修复方式：任务使用 `DistributedJobRunner`，消息消费使用 `ContextRestoringMessageConsumer`，异步任务使用框架装配的线程池
+（`TraceContextTaskDecorator` 传播上下文）；确实不需要租户隔离的表加入 `chaos.mybatis.tenant.ignore-tables`。
+
+### 返回 `String`、文件流或 `ResponseEntity` 时被包装成 `Result`？
+
+不会。统一响应包装只在选中 Jackson 转换器时生效，`String`、`StreamingResponseBody`、`ResponseEntity` 与已经是 `Result` 的返回值保持原样。
+
+### 多实例部署时雪花 ID 重复？
+
+未显式配置 `worker-id` / `datacenter-id` 时，开发环境按本机网卡推断节点号，多个 Pod 可能冲突。
+生产环境配置 `chaos.mybatis.id-generator.node-allocation=redis`，由 `RedissonSnowflakeNodeAllocator` 通过 Redis 租约分配节点号。
+

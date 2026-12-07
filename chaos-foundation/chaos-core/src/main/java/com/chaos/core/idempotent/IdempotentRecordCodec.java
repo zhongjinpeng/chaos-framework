@@ -20,6 +20,9 @@ import java.util.Objects;
  *
  * <p>自由文本一律使用无填充的 URL-safe Base64，字符集为 {@code A-Za-z0-9-_}，
  * 因此 {@code |}、{@code ,}、{@code :} 可以安全地作为分隔符。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class IdempotentRecordCodec {
 

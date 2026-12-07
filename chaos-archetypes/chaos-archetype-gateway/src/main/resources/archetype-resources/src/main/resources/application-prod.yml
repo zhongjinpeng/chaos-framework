@@ -32,6 +32,10 @@ chaos:
       # Redis 故障时：true 放行（优先可用性）/ false 拒绝（优先保护后端）。无论哪种，都要为 Redis 配置告警。
       fail-open: true
     tenant:
+      # 单租户项目默认关闭网关租户拦截；多租户 SaaS 项目改为 true 并提供真实 TenantStatusProvider Bean。
+      enabled: false
       fail-closed: true
+  tenant:
+    enabled: false
   redis:
     key-prefix: ${spring.application.name}

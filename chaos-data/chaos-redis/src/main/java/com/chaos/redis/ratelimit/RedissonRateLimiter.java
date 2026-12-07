@@ -17,6 +17,9 @@ import org.redisson.client.codec.StringCodec;
  *
  * <p>当前实现在一个 Lua 脚本中完成“读当前/上一窗口计数 → 按上一窗口剩余比例加权估算 → 未超限才自增并设置过期”，
  * 时间取自 Redis 服务端 {@code TIME}。窗口 key 使用 hash tag，保证 Redis Cluster 下同一限流 key 落在同一 slot。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedissonRateLimiter implements RateLimiter {
 

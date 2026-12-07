@@ -11,6 +11,8 @@ import java.util.Set;
  * @param tenantId 当前租户 ID
  * @param roles 用户角色编码集合
  * @param permissions 用户权限编码集合
+ * @author Michael
+ * @since 1.0.0
  */
 public record LoginUser(
         String userId,

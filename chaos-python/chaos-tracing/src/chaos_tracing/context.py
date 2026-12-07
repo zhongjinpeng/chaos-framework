@@ -11,6 +11,9 @@ from dataclasses import dataclass
 TRACE_ID_HEADER = "x-trace-id"
 SPAN_ID_HEADER = "x-span-id"
 REQUEST_ID_HEADER = "x-request-id"
+TENANT_ID_HEADER = "x-tenant-id"
+USER_ID_HEADER = "x-user-id"
+GRAY_TAG_HEADER = "x-gray-tag"
 TRACEPARENT_HEADER = "traceparent"
 TRACESTATE_HEADER = "tracestate"
 BAGGAGE_HEADER = "baggage"
@@ -24,6 +27,8 @@ _TRACE_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 # Legacy trace ids and request ids come from untrusted clients and are echoed into
 # response metadata and logs, so only a conservative character set is accepted.
 _LEGACY_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Context identifiers (tenantId, userId, grayTag) match Java ContextIdentifiers rules.
+_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9_.:@-]{1,128}$")
 _MAX_PROPAGATION_VALUE_LENGTH = 8192
 _CURRENT_TRACE_CONTEXT: ContextVar[TraceContext | None] = ContextVar(
     "chaos_trace_context",
@@ -44,6 +49,9 @@ class TraceContext:
     trace_state: str = ""
     baggage: str = ""
     request_id: str = ""
+    tenant_id: str = ""
+    user_id: str = ""
+    gray_tag: str = ""
 
     @property
     def traceparent(self) -> str:
@@ -74,6 +82,9 @@ def resolve_inbound_trace_context(metadata: Metadata | None) -> TraceContext:
         trace_state=_sanitize_propagation_value(values.get(TRACESTATE_HEADER, "")),
         baggage=_sanitize_propagation_value(values.get(BAGGAGE_HEADER, "")),
         request_id=request_id,
+        tenant_id=_sanitize_identifier(values.get(TENANT_ID_HEADER, "")),
+        user_id=_sanitize_identifier(values.get(USER_ID_HEADER, "")),
+        gray_tag=_sanitize_identifier(values.get(GRAY_TAG_HEADER, "")),
     )
 
 
@@ -92,14 +103,31 @@ def reset_trace_context(token: Token[TraceContext | None]) -> None:
     _CURRENT_TRACE_CONTEXT.reset(token)
 
 
-def build_outgoing_metadata(context: TraceContext | None = None) -> tuple[tuple[str, str], ...]:
-    """Build metadata for a downstream call using a new client propagation SpanId."""
+def build_outgoing_metadata(
+    context: TraceContext | None = None,
+    *,
+    strict: bool = False,
+) -> tuple[tuple[str, str], ...]:
+    """Build metadata for a downstream call using a new client propagation SpanId.
+
+    When no inbound context is bound (for example in background jobs or CLI tasks),
+    a fresh W3C trace id and span id are generated automatically unless ``strict=True``.
+    """
     active_context = context or current_trace_context()
     if active_context is None:
-        raise RuntimeError("No trace context is bound")
+        if strict:
+            raise RuntimeError("No trace context is bound")
+        generated_trace_id = _new_trace_id()
+        generated_span_id = _new_span_id()
+        return (
+            (TRACE_ID_HEADER, generated_trace_id),
+            (SPAN_ID_HEADER, generated_span_id),
+            (REQUEST_ID_HEADER, generated_trace_id),
+            (TRACEPARENT_HEADER, f"00-{generated_trace_id}-{generated_span_id}-01"),
+        )
 
     outgoing_span_id = _new_span_id()
-    metadata = [
+    metadata: list[tuple[str, str]] = [
         (TRACE_ID_HEADER, active_context.trace_id),
         (SPAN_ID_HEADER, outgoing_span_id),
         (REQUEST_ID_HEADER, active_context.request_id or active_context.trace_id),
@@ -115,6 +143,12 @@ def build_outgoing_metadata(context: TraceContext | None = None) -> tuple[tuple[
         metadata.append((TRACESTATE_HEADER, active_context.trace_state))
     if active_context.baggage:
         metadata.append((BAGGAGE_HEADER, active_context.baggage))
+    if active_context.tenant_id:
+        metadata.append((TENANT_ID_HEADER, active_context.tenant_id))
+    if active_context.user_id:
+        metadata.append((USER_ID_HEADER, active_context.user_id))
+    if active_context.gray_tag:
+        metadata.append((GRAY_TAG_HEADER, active_context.gray_tag))
     return tuple(metadata)
 
 
@@ -167,6 +201,12 @@ def _sanitize_legacy_id(value: str) -> str:
     """Accept only safe legacy identifiers; invalid values are treated as missing."""
     candidate = value.strip()
     return candidate if _LEGACY_ID_PATTERN.fullmatch(candidate) else ""
+
+
+def _sanitize_identifier(value: str) -> str:
+    """Accept only safe tenant, user, or gray-tag identifiers matching Java rules."""
+    candidate = value.strip()
+    return candidate if _IDENTIFIER_PATTERN.fullmatch(candidate) else ""
 
 
 def _sanitize_propagation_value(value: str) -> str:

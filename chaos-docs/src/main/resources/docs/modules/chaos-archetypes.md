@@ -51,21 +51,15 @@ mvn archetype:generate -B \
 ## 端到端验证
 
 ```bash
-scripts/verify-archetypes.sh
+ONLY=archetypes scripts/verify-generated-projects.sh
 ```
 
-脚本会：
-
-1. `./mvnw install -DskipTests`：**把当前版本的全部 chaos 构件安装到本机 `~/.m2`**（生成的独立项目只能从本地仓库解析 chaos 坐标）；
-2. 用本地构建的 archetype 分别生成三个项目到 `target/archetype-it/`；
-3. 在每个生成项目中放置空 `.mvn` 目录（避免继承本仓库的 `.mvn/maven.config`），执行 `mvn verify`。
-
-环境变量：`ARCHETYPE_SKIP_INSTALL=true` 跳过安装、`ARCHETYPE_OFFLINE=true` 离线构建、`ARCHETYPES="web-service"` 只验证部分、
-`ARCHETYPE_IT_DIR` 自定义输出目录。CI 的 `archetypes` job 执行同一脚本。
+脚本先 `./mvnw install -DskipTests`（**写入本机 `~/.m2`**），再用本地构建的 archetype 生成三个项目到 `target/archetype-it/`，
+在每个生成项目中执行 `mvn verify`。不带 `ONLY` 时同时验证 CLI 模板；环境变量说明见 [测试与 CI](../testing-and-ci.md#5-生成工程验证)。
 
 ## 修改 archetype 时
 
 - 改配置：先改 `chaos-docs/src/main/resources/docs/templates/`，再同步到 archetype（架构测试会指出不一致）。
 - 改 Java 模板：包名使用 `${package}`；不要在 Java 中写 `@Value("${...}")`，改用 `Environment` 或 `@ConfigurationProperties`。
-- 本地快速验证单个 archetype：`ARCHETYPE_SKIP_INSTALL=true ARCHETYPES=web-service scripts/verify-archetypes.sh`
+- 本地快速验证单个 archetype：`SKIP_INSTALL=true ONLY=archetypes ARCHETYPES=web-service scripts/verify-generated-projects.sh`
   （前提是已 install 过其余模块，且只改动了 archetype 本身时需先 `./mvnw -pl chaos-archetypes/chaos-archetype-web-service install`）。

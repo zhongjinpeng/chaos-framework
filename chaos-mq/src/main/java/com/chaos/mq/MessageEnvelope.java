@@ -18,6 +18,8 @@ import java.util.Map;
  * @param headers 需要随消息透传的请求头
  * @param createdAt 消息创建时间
  * @param <T> 业务消息体类型
+ * @author Michael
+ * @since 1.0.0
  */
 public record MessageEnvelope<T>(
         String messageId,

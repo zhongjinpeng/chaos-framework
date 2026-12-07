@@ -24,7 +24,7 @@ SMOKE_WAIT_ATTEMPTS="${SMOKE_WAIT_ATTEMPTS:-150}"
 SMOKE_WAIT_INTERVAL="${SMOKE_WAIT_INTERVAL:-2}"
 SMOKE_SKIP_BUILD="${SMOKE_SKIP_BUILD:-false}"
 SMOKE_HEALTH_PATH="${SMOKE_HEALTH_PATH:-/actuator/health/readiness}"
-EXAMPLE_MODULES="chaos-examples/example-auth-server,chaos-examples/example-order-service,chaos-examples/example-gateway"
+EXAMPLE_MODULES="chaos-examples/example-auth-server,chaos-examples/example-order/order-server,chaos-examples/example-gateway"
 
 mkdir -p "${LOG_DIR}"
 
@@ -100,7 +100,7 @@ start_service "chaos-examples/example-auth-server" "${LOG_DIR}/auth-server.log" 
 wait_for_http "http://localhost:${AUTH_PORT}${SMOKE_HEALTH_PATH}" "auth-server"
 
 echo "启动 example-order-service"
-start_service "chaos-examples/example-order-service" "${LOG_DIR}/order-service.log" --spring.profiles.active=jwt-token --server.port="${ORDER_PORT}"
+start_service "chaos-examples/example-order/order-server" "${LOG_DIR}/order-service.log" --server.port="${ORDER_PORT}"
 wait_for_http "http://localhost:${ORDER_PORT}${SMOKE_HEALTH_PATH}" "order-service"
 
 echo "启动 example-gateway"
@@ -125,10 +125,10 @@ echo "验证 Gateway 订单查询"
 curl -fsS \
   -H "Authorization: Bearer ${access_token}" \
   -H 'X-Tenant-Id: tenant-a' \
-  "http://localhost:${GATEWAY_PORT}/api/orders" >/dev/null
+  "http://localhost:${GATEWAY_PORT}/api/orders/page" >/dev/null
 
 echo "验证 Gateway 订单创建"
-curl -fsS -X POST "http://localhost:${GATEWAY_PORT}/api/orders" \
+curl -fsS -X POST "http://localhost:${GATEWAY_PORT}/api/orders/create" \
   -H "Authorization: Bearer ${access_token}" \
   -H 'X-Tenant-Id: tenant-a' \
   -H "Idempotency-Key: smoke-$(date +%s)" \
@@ -137,7 +137,7 @@ curl -fsS -X POST "http://localhost:${GATEWAY_PORT}/api/orders" \
 
 echo "验证 ABAC 策略：大额订单被拒绝"
 large_order_status="$(
-  curl -s -o /dev/null -w '%{http_code}' -X POST "http://localhost:${GATEWAY_PORT}/api/orders" \
+  curl -s -o /dev/null -w '%{http_code}' -X POST "http://localhost:${GATEWAY_PORT}/api/orders/create" \
     -H "Authorization: Bearer ${access_token}" \
     -H 'X-Tenant-Id: tenant-a' \
     -H "Idempotency-Key: smoke-large-$(date +%s)" \

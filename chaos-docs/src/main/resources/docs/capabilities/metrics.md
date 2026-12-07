@@ -8,8 +8,6 @@
 框架替业务做了大量治理决策——限流、幂等、租户准入、权限校验、token 撤销、消息投递——但这些决策此前只写日志。
 线上出现"下单成功率下跌"时，无法回答究竟是被限流挡了、被幂等挡了，还是租户被停用，只能翻日志。
 
-另外 `MeterNames` 里声明过 `chaos.mq.publish.total`、`chaos.lock.acquire.total` 两个指标名，
-但全仓没有任何代码引用它们——声明了指标名却从不发射，比没有指标更有误导性。该类已删除。
 
 ## 组成
 
@@ -41,6 +39,19 @@
 | `chaos.mq.outbox.dispatched` | counter | `outcome`（sent/retry/dead） | outbox 派发结果 |
 | `chaos.mq.outbox.pending` | gauge | — | outbox 待派发条数 |
 | `chaos.audit.events` | counter | `outcome`（queued/published/failed/dropped） | 审计事件投递情况 |
+| `chaos.security.introspection.cache` | counter | `outcome`（hit/miss） | opaque token introspection 缓存访问 |
+| `chaos.lock.acquire` | counter | `outcome`（acquired/missed） | 分布式锁获取结果 |
+| `chaos.cache.gets` | counter | `cache`、`outcome`（l1_hit/l2_hit/miss） | 两级缓存读取，用于计算命中率 |
+| `chaos.resilience.calls` | counter | `source`（gateway/feign/http-client）、`outcome`（success/failure/circuit-open/bulkhead-full/timeout） | 熔断与舱壁调用决策 |
+| `chaos.resilience.state.transitions` | counter | `source`、`outcome`（目标状态，小写） | 断路器状态切换 |
+| `chaos.process.state.transitions` | counter | `outcome` | 状态机转换 |
+| `chaos.process.instances.started` / `tasks.claimed` / `tasks.completed` | counter | `outcome` | 流程实例与任务 |
+| `chaos.process.saga.executions` | counter | `saga`、`outcome`（completed/compensated/compensation_failed/taken_over） | Saga 执行结果 |
+| `chaos.process.saga.recoveries` | counter | `saga`、`outcome`（compensated/compensation_failed/definition_missing） | Saga 崩溃恢复 |
+| `chaos.mybatis.slow.sql` | counter | `command`（SELECT/INSERT/UPDATE/DELETE） | 慢 SQL 次数 |
+
+Prometheus 中点号转为下划线，counter 追加 `_total`（如 `chaos_cache_gets_total`）。
+现成的 Grafana 看板与告警规则在仓库 `deploy/observability/`，见 [chaos-trace：接入监控与链路系统](../modules/chaos-trace.md#接入监控与链路系统)。
 
 ### 标签基数
 

@@ -23,3 +23,12 @@ Servlet 全局异常处理器将 Spring DAO 的 `DuplicateKeyException`、`Pessi
 框架仅以 `"0"` 表示成功；失败响应使用 `COMMON_*`，HTTP 状态不变。内置码优先使用框架的显式 HTTP 映射，不能被业务后缀映射误判（例如限流和内部故障不能变成 400）。应用自定义错误码仍经应用映射；旧应用自定义的数字码保持原有 HTTP 映射，但框架自身不再产生数字失败码。
 
 Spring ErrorResponse 中其他标准 4xx 状态使用 `COMMON_<HTTP 枚举名>`（例如 410 对应 `COMMON_GONE`）；未命名状态使用 `COMMON_HTTP_ERROR`，实际状态保留在 HTTP 层。未单独列出的 5xx 使用 `COMMON_INTERNAL_ERROR`。不把异常消息或未知状态原因原文回显。完整清单和客户端迁移要求见 modules/chaos-core.md。
+
+## 业务拒绝与内部故障
+
+- 业务拒绝：`BizException` 及其子类 `DomainException`、`PermissionDeniedException`、`ImportRejectedException`。HTTP 状态由错误码语义后缀决定，
+  无匹配后缀时为 400；错误消息返回给调用方。
+- 内部故障：其他 `ChaosException`、未分类异常（含 `IllegalArgumentException`）。返回 500 与通用提示，详情只写日志。
+- 错误码到 HTTP 状态（`ErrorCodeConventions.httpStatus`）以及框架层 HTTP 错误到错误码（`ErrorCodeConventions.forHttpStatus`，
+  如 405 为 `COMMON_METHOD_NOT_ALLOWED`）由 `chaos-core` 统一定义，Servlet 与 WebFlux 两套异常处理共用，同一错误在两种技术栈返回相同的状态与错误码。
+

@@ -19,6 +19,9 @@ import reactor.core.publisher.Mono;
  * Gateway 统一降级异常处理器。
  *
  * <p>WebFlux 网关转发、过滤链或下游连接异常时，由该处理器统一输出 JSON，避免把底层异常泄漏给调用方。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class GatewayFallbackExceptionHandler implements ErrorWebExceptionHandler, Ordered {
 

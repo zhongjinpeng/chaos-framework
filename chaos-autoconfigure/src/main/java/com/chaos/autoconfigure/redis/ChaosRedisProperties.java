@@ -5,11 +5,16 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
 /**
  * Redis starter 配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.redis")
@@ -25,6 +30,16 @@ public class ChaosRedisProperties {
     private String keyPrefix = "";
 
     /**
+     * 是否开启缓存 key 与两级缓存的多租户作用域隔离（默认开启）。
+     */
+    private boolean tenantIsolationEnabled = true;
+
+    /**
+     * 跨租户全局共享的缓存命名空间白名单（例如公共字典、行政区划等不区分租户的缓存名）。
+     */
+    private Set<String> globalCacheNames = new LinkedHashSet<>();
+
+    /**
      * Caffeine（L1）+ Redis（L2）两级缓存配置。
      */
     @Valid
@@ -37,6 +52,22 @@ public class ChaosRedisProperties {
 
     public void setKeyPrefix(String keyPrefix) {
         this.keyPrefix = keyPrefix == null ? "" : keyPrefix;
+    }
+
+    public boolean isTenantIsolationEnabled() {
+        return tenantIsolationEnabled;
+    }
+
+    public void setTenantIsolationEnabled(boolean tenantIsolationEnabled) {
+        this.tenantIsolationEnabled = tenantIsolationEnabled;
+    }
+
+    public Set<String> getGlobalCacheNames() {
+        return globalCacheNames;
+    }
+
+    public void setGlobalCacheNames(Set<String> globalCacheNames) {
+        this.globalCacheNames = globalCacheNames == null ? new LinkedHashSet<>() : new LinkedHashSet<>(globalCacheNames);
     }
 
     public TwoLevelCache getTwoLevelCache() {
@@ -74,6 +105,17 @@ public class ChaosRedisProperties {
          */
         @NotNull(message = "chaos.redis.two-level-cache.l2-ttl must not be null")
         private Duration l2Ttl = Duration.ofMinutes(30);
+
+        /**
+         * 缓存空值占位符的独立短过期时间（默认 30 秒），避免使用长 {@code l2-ttl} 导致新增数据长时间不可见。
+         */
+        @NotNull(message = "chaos.redis.two-level-cache.null-value-ttl must not be null")
+        private Duration nullValueTtl = Duration.ofSeconds(30);
+
+        /**
+         * L2 过期时间随机抖动比例（范围 {@code 0.0} 至 {@code 0.5}，默认 {@code 0.10} 即 ±10%），防止大批量 key 同秒集中过期引发缓存雪崩。
+         */
+        private double l2TtlJitterFactor = 0.10;
 
         /**
          * 是否缓存 {@code null} 查询结果以防止缓存穿透。
@@ -126,6 +168,24 @@ public class ChaosRedisProperties {
 
         public void setL2Ttl(Duration l2Ttl) {
             this.l2Ttl = l2Ttl == null ? Duration.ofMinutes(30) : l2Ttl;
+        }
+
+        public Duration getNullValueTtl() {
+            return nullValueTtl;
+        }
+
+        public void setNullValueTtl(Duration nullValueTtl) {
+            this.nullValueTtl = (nullValueTtl == null || nullValueTtl.isZero() || nullValueTtl.isNegative())
+                    ? Duration.ofSeconds(30)
+                    : nullValueTtl;
+        }
+
+        public double getL2TtlJitterFactor() {
+            return l2TtlJitterFactor;
+        }
+
+        public void setL2TtlJitterFactor(double l2TtlJitterFactor) {
+            this.l2TtlJitterFactor = Math.max(0.0, Math.min(0.5, l2TtlJitterFactor));
         }
 
         public boolean isCacheNullValues() {

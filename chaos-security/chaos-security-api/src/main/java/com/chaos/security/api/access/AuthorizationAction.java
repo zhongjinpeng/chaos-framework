@@ -6,6 +6,8 @@ import java.util.Objects;
  * 授权动作。
  *
  * @param code 动作编码
+ * @author Michael
+ * @since 1.0.0
  */
 public record AuthorizationAction(String code) {
 

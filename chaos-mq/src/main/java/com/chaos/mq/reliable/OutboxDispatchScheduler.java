@@ -1,7 +1,10 @@
 package com.chaos.mq.reliable;
 
+import com.chaos.core.lock.DistributedLock;
+import com.chaos.core.lock.LockHandle;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -16,14 +19,23 @@ import org.slf4j.LoggerFactory;
  *
  * <p>多实例部署时每个实例都会运行调度器，依赖仓储的原子 claim 保证同一消息只被一个实例发送。
  * 一轮派发满批时立即进入下一轮，避免积压时仍按固定间隔慢慢消化。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class OutboxDispatchScheduler implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxDispatchScheduler.class);
 
+    private static final String CLEANUP_LOCK_KEY = "chaos:periodic:outbox-cleanup";
+
+    private static final Duration CLEANUP_LOCK_LEASE = Duration.ofMinutes(10);
+
     private final ReliableMessageDispatcher dispatcher;
 
     private final Settings settings;
+
+    private final DistributedLock cleanupLock;
 
     private ScheduledExecutorService executor;
 
@@ -31,8 +43,23 @@ public class OutboxDispatchScheduler implements AutoCloseable {
      * 创建调度器。
      */
     public OutboxDispatchScheduler(ReliableMessageDispatcher dispatcher, Settings settings) {
+        this(dispatcher, settings, null);
+    }
+
+    /**
+     * 创建带可选清理分布式锁的调度器。
+     *
+     * @param dispatcher 消息派发器
+     * @param settings 调度参数
+     * @param cleanupLock 可选分布式锁；提供时每轮仅一个实例执行 SENT 消息清理
+     */
+    public OutboxDispatchScheduler(
+            ReliableMessageDispatcher dispatcher,
+            Settings settings,
+            DistributedLock cleanupLock) {
         this.dispatcher = Objects.requireNonNull(dispatcher, "dispatcher must not be null");
         this.settings = Objects.requireNonNull(settings, "settings must not be null");
+        this.cleanupLock = cleanupLock;
     }
 
     /**
@@ -92,7 +119,8 @@ public class OutboxDispatchScheduler implements AutoCloseable {
     void dispatchSafely() {
         try {
             int rounds = 0;
-            while (dispatcher.dispatchDueMessages(settings.batchSize()) >= settings.batchSize()
+            int minContinueThreshold = Math.max(1, settings.batchSize() / 2);
+            while (dispatcher.dispatchDueMessages(settings.batchSize()) >= minContinueThreshold
                     && ++rounds < settings.maxRoundsPerTick()) {
                 if (Thread.currentThread().isInterrupted()) {
                     return;
@@ -105,10 +133,18 @@ public class OutboxDispatchScheduler implements AutoCloseable {
     }
 
     /**
-     * 执行一次已发送消息清理。
+     * 执行一次已发送消息清理；配置了分布式锁时仅由持锁实例执行。
      */
     void cleanupSafely() {
+        Optional<LockHandle> handle = Optional.empty();
         try {
+            if (cleanupLock != null) {
+                handle = cleanupLock.tryLock(CLEANUP_LOCK_KEY, Duration.ZERO, CLEANUP_LOCK_LEASE);
+                if (handle.isEmpty()) {
+                    log.debug("Outbox cleanup skipped: another instance holds lock {}", CLEANUP_LOCK_KEY);
+                    return;
+                }
+            }
             int deleted;
             int rounds = 0;
             do {
@@ -116,6 +152,8 @@ public class OutboxDispatchScheduler implements AutoCloseable {
             } while (deleted >= settings.cleanupBatchSize() && ++rounds < settings.maxRoundsPerTick());
         } catch (RuntimeException ex) {
             log.warn("Outbox cleanup failed: {}", ex.getMessage(), ex);
+        } finally {
+            handle.ifPresent(LockHandle::unlock);
         }
     }
 

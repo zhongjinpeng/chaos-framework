@@ -13,6 +13,8 @@ import java.util.Map;
  * @param variables 流程变量；不得放入密码、token 等敏感信息
  * @param requestId 调用幂等键
  * @param operatorId 发起人
+ * @author Michael
+ * @since 1.0.0
  */
 public record ProcessInstanceCommand(
         String tenantId,

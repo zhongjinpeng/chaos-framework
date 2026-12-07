@@ -15,6 +15,9 @@ import java.util.regex.Pattern;
  *     <li>普通值中的 {@code password=...}、{@code -Dclient.secret=...} 和 Bearer token 也会被清理；</li>
  *     <li>URL 去掉 userinfo、查询参数和 fragment，避免连接串中的凭据泄露。</li>
  * </ol>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosSettingMasker {
 

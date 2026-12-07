@@ -1,0 +1,125 @@
+# Chaos Framework 告警规则示例。阈值按业务量调整后再上线。
+# 加载方式：prometheus.yml 的 rule_files 引用本文件；使用 Prometheus Operator 时放入 PrometheusRule 的 spec.groups。
+groups:
+  - name: chaos-framework
+    rules:
+      - alert: ChaosHttp5xxRatioHigh
+        expr: |
+          sum by (job) (rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+            / sum by (job) (rate(http_server_requests_seconds_count[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} 5xx 比例超过 5%"
+          description: "业务拒绝（4xx）不计入；5xx 表示系统故障，先看该服务 ERROR 日志中的 traceId。"
+
+      - alert: ChaosRateLimiterFailOpen
+        expr: sum by (job, source) (rate(chaos_ratelimit_errors_total{outcome="fail-open"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 限流器故障，请求被放行"
+          description: "chaos.gateway.rate-limit.fail-open=true 时 Redis 不可用会放行全部请求，限流实际失效。"
+
+      - alert: ChaosCircuitOpened
+        expr: sum by (job, source) (increase(chaos_resilience_state_transitions_total{outcome="open"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 断路器打开（{{ $labels.source }}）"
+
+      - alert: ChaosOutboxBacklog
+        expr: max by (job) (chaos_mq_outbox_pending) > 10000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} outbox 积压超过 1 万条"
+          description: "检查 MQ 连通性与派发器日志；与 chaos.mq.outbox.health.pending-threshold 保持一致。"
+
+      - alert: ChaosOutboxNotMonitored
+        expr: max by (job) (chaos_mq_outbox_pending) < 0
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.job }} outbox 仓储不支持积压统计（gauge 为 -1）"
+
+      - alert: ChaosOutboxDeadLetter
+        expr: sum by (job) (increase(chaos_mq_outbox_dispatched_total{outcome="dead"}[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} outbox 出现死信，消息已停止重试"
+
+      - alert: ChaosSagaCompensationFailed
+        expr: |
+          sum by (job, saga) (increase(chaos_process_saga_executions_total{outcome="compensation_failed"}[15m]))
+            + sum by (job, saga) (increase(chaos_process_saga_recoveries_total{outcome="compensation_failed"}[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} Saga {{ $labels.saga }} 补偿失败"
+          description: "查询 chaos_saga_instance 中 status=COMPENSATION_FAILED 的实例；超过 max-attempts 后需人工处理。"
+
+      - alert: ChaosSagaDefinitionMissing
+        expr: sum by (job, saga) (increase(chaos_process_saga_recoveries_total{outcome="definition_missing"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 存在无法恢复的 Saga 实例（{{ $labels.saga }} 未注册）"
+
+      - alert: ChaosCacheHitRatioLow
+        expr: |
+          sum by (job, cache) (rate(chaos_cache_gets_total{outcome=~"l1_hit|l2_hit"}[15m]))
+            / sum by (job, cache) (rate(chaos_cache_gets_total[15m])) < 0.5
+          and sum by (job, cache) (rate(chaos_cache_gets_total[15m])) > 1
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.job }} 缓存 {{ $labels.cache }} 命中率低于 50%"
+
+      - alert: ChaosAuthFailureSpike
+        expr: sum by (job, source) (rate(chaos_security_auth_failed_total[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 认证失败持续偏高（{{ $labels.source }}）"
+
+      - alert: ChaosBusinessNumberFailed
+        expr: sum by (job, rule) (increase(chaos_number_generated_total{outcome="failure"}[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} 业务单号生成失败（规则 {{ $labels.rule }}）"
+          description: "计数器存储（Redis / 数据库）不可用时依赖单号的下单、申请会全部失败；检查 chaos.number.store 对应的连接。"
+
+      - alert: ChaosFileTaskErrors
+        expr: sum by (job, type) (increase(chaos_file_tasks_total{outcome="error"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 文件任务出现非业务异常（{{ $labels.type }}）"
+          description: "outcome=error 是程序或存储异常（业务校验失败为 failed，不告警）；按任务 ID 查 ERROR 日志。"
+
+      - alert: ChaosFileTaskRejected
+        expr: sum by (job) (increase(chaos_file_tasks_total{outcome="rejected"}[15m])) > 10
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.job }} 文件任务排队已满，提交被拒绝"
+          description: "调整 chaos.service.file-task.concurrency / queue-capacity，或把大任务拆分。"
+
+      - alert: ChaosNotificationFailureRatioHigh
+        expr: |
+          sum by (job, channel) (rate(chaos_notifications_total{outcome="failed"}[10m]))
+            / sum by (job, channel) (rate(chaos_notifications_total[10m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 通知渠道 {{ $labels.channel }} 失败率超过 10%"

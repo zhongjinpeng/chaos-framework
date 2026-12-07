@@ -1,6 +1,6 @@
 # chaos-excel
 
-> 重构方案与选型依据见 [chaos-excel 重构方案](../proposals/chaos-excel-refactor.md)。
+> 重构方案与选型依据见 [chaos-excel 采用 POI 单引擎的决策记录](../decisions/chaos-excel-poi-engine.md)。
 > 本文描述当前已实现的行为。
 
 ## 职责

@@ -9,6 +9,9 @@ import reactor.core.publisher.Mono;
  * <p>限流上下文与算法 SPI 复用 chaos-core 的 {@link RateLimitContext} / {@code RateLimiter}：
  * 同一个 Redis 限流实现可以同时服务 Servlet 应用与网关，默认实现通过 {@link RateLimiterGatewayAdapter}
  * 把阻塞式 {@code RateLimiter} 适配为 {@link Mono}。需要原生响应式实现（如 Reactive Redis）时直接实现本接口。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface GatewayRateLimiter {

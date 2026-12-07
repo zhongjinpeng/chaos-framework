@@ -10,6 +10,9 @@ import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
 
 /**
  * opaque token 模式下承载 {@link LoginUser} 的认证主体。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class LoginUserOpaqueTokenPrincipal implements OAuth2AuthenticatedPrincipal, Serializable {
 

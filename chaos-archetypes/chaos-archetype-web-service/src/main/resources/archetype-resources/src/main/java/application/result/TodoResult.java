@@ -8,6 +8,8 @@ import ${package}.domain.todo.Todo;
  * @param id 待办 ID
  * @param title 标题
  * @param completed 是否完成
+ * @author Michael
+ * @since 1.0.0
  */
 public record TodoResult(String id, String title, boolean completed) {
 

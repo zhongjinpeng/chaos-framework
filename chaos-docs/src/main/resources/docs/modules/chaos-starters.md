@@ -30,7 +30,11 @@ starter 分两层：
 | Redis | `chaos-redis-starter` | Redisson、分布式锁、集群限流、幂等存储、布隆过滤器、延迟队列、两级缓存（可选 Caffeine L1 + Redis L2）与 `CacheAsideTemplate`；**多实例 / 生产环境必需** |
 | 可靠消息与 Outbox | `chaos-mq-starter` | `chaos-mq` 抽象 + Kafka / RocketMQ / JDBC outbox 自动装配（带 `spring-boot-starter-jdbc` 时自动激活 outbox 落库与定时派发） |
 | 状态机与流程 | `chaos-process-starter` | 无 Spring 依赖的状态机内核、流程端口及可选 JDBC / Redis 引擎（开发环境内存引擎在生产阻断启动） |
-| 对象存储 | `chaos-storage-starter` | MinIO / OSS 适配器（按 `chaos.storage.provider` 启用） |
+| 对象存储 | `chaos-storage-starter` | Local / MinIO / OSS 适配器（按 `chaos.storage.provider` 启用） |
+| Excel 导入导出 | `chaos-excel-starter` | Apache POI 流式导入导出、文档魔数与 ZIP 炸弹安全守卫 |
+| 多租户治理 | `chaos-tenant-starter` | 独立多租户上下文、Servlet 状态门禁与 `@RequireTenantAccess` 套餐策略拦截（`chaos-web-service-starter` 已默认内含） |
+| 审计日志 | `chaos-audit-starter` | 独立结构化脱敏审计、有界异步发布与可选 JDBC 落库（`chaos-web-service-starter` 已默认内含） |
+| 可观测性 | `chaos-observability-starter` | W3C Trace、MDC 日志模板、Actuator 与 Micrometer Prometheus 指标集 |
 | 服务间调用 | `chaos-cloud-starter` | `chaos-http-client`（`ServiceHttpClient`、Feign `Result` 解包/错误翻译、熔断舱壁）+ OpenFeign + LoadBalancer + trace 透传（Servlet） |
 | 响应式服务栈 | `chaos-cloud-reactive-starter` | `chaos-web-reactive`（WebFlux 统一 `ApiResult`、全局异常、Trace、非阻塞限流/幂等、XSS）+ `chaos-trace` + WebFlux + LoadBalancer + Actuator（不带 Feign） |
 | Nacos | `chaos-cloud-nacos-starter` | 注册、配置约定及网关动态路由（`nacos-config` + `nacos-discovery`） |

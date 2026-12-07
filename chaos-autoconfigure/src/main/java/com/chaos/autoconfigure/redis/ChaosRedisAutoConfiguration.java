@@ -1,27 +1,36 @@
 package com.chaos.autoconfigure.redis;
 
-import com.chaos.autoconfigure.gateway.ChaosGatewayAutoConfiguration;
 import com.chaos.autoconfigure.security.redis.ChaosSecurityRedisAutoConfiguration;
-import com.chaos.autoconfigure.web.ChaosWebAutoConfiguration;
-import com.chaos.domain.cache.CacheKeyStrategy;
-import com.chaos.domain.cache.DefaultCacheKeyStrategy;
 import com.chaos.core.idempotent.IdempotentRecordStore;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.core.lock.DistributedLock;
+import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.core.push.PushRelay;
+import com.chaos.core.push.PushTicketStore;
 import com.chaos.core.ratelimit.RateLimiter;
+import com.chaos.redis.batch.RedisBatchOperations;
 import com.chaos.redis.bloom.BloomFilterTemplate;
 import com.chaos.redis.cache.RedisTwoLevelCacheInvalidationBridge;
 import com.chaos.redis.cache.TwoLevelCacheManager;
 import com.chaos.redis.delay.DelayQueueTemplate;
 import com.chaos.redis.idempotent.RedissonIdempotentRecordStore;
 import com.chaos.redis.idempotent.RedissonIdempotentRepository;
+import com.chaos.redis.key.CacheKeyStrategy;
+import com.chaos.redis.key.DefaultCacheKeyStrategy;
 import com.chaos.redis.key.PrefixedCacheKeyStrategy;
 import com.chaos.redis.key.RedisKeyPrefix;
+import com.chaos.redis.key.TenantAwareCacheKeyStrategy;
 import com.chaos.redis.lock.RedissonDistributedLock;
 import com.chaos.redis.lua.LuaScriptExecutor;
+import com.chaos.redis.push.RedisPushRelay;
+import com.chaos.redis.push.RedisPushTicketStore;
 import com.chaos.redis.ratelimit.RedissonRateLimiter;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.Duration;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.cache.RedisCacheManagerBuilderCustomizer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -29,8 +38,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.support.NullValue;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.cache.CacheKeyPrefix;
@@ -43,8 +52,11 @@ import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 /**
  * Redis starter 自动装配。
  *
- * <p>必须先于 Web 与 Gateway 自动装配执行：否则它们的 {@code @ConditionalOnMissingBean} 会先注册内存限流器和内存幂等存储。
+ * <p>必须先于 Web 与 Gateway 自动装配执行：否则它们的 {@code @ConditionalOnMissingBean} 会先注册内存限流器、内存幂等存储与内存 SSE 票据存储。
  * JWT 黑名单等安全领域的 Redis 实现不在这里装配，见 {@link ChaosSecurityRedisAutoConfiguration}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration(
         afterName = {
@@ -58,7 +70,6 @@ import org.springframework.data.redis.listener.RedisMessageListenerContainer;
         })
 @ConditionalOnClass(value = RedissonClient.class, name = "com.chaos.redis.lock.RedissonDistributedLock")
 @EnableConfigurationProperties(ChaosRedisProperties.class)
-
 public class ChaosRedisAutoConfiguration {
 
     /**
@@ -71,10 +82,20 @@ public class ChaosRedisAutoConfiguration {
     }
 
     /**
-     * 注册默认缓存 key 策略，自动带上 key 前缀。
+     * 注册默认缓存 key 策略，默认启用租户感知与全局命名空间白名单并自动叠加应用级 key 前缀。
      */
     @Bean
     @ConditionalOnMissingBean
+    public CacheKeyStrategy cacheKeyStrategy(RedisKeyPrefix redisKeyPrefix, ChaosRedisProperties properties) {
+        if (properties.isTenantIsolationEnabled()) {
+            return new TenantAwareCacheKeyStrategy(redisKeyPrefix, properties.getGlobalCacheNames());
+        }
+        return new PrefixedCacheKeyStrategy(new DefaultCacheKeyStrategy(), redisKeyPrefix);
+    }
+
+    /**
+     * 兼容 1.0.0 单参方法签名（供编程式直接调用与二进制兼容检查复用）。
+     */
     public CacheKeyStrategy cacheKeyStrategy(RedisKeyPrefix redisKeyPrefix) {
         return new PrefixedCacheKeyStrategy(new DefaultCacheKeyStrategy(), redisKeyPrefix);
     }
@@ -85,7 +106,7 @@ public class ChaosRedisAutoConfiguration {
     @Bean(name = "chaosRedisTemplateSerializationPostProcessor")
     @ConditionalOnClass(name = "org.springframework.data.redis.core.RedisTemplate")
     @ConditionalOnMissingBean(name = "chaosRedisTemplateSerializationPostProcessor")
-    public BeanPostProcessor chaosRedisTemplateSerializationPostProcessor() {
+    public static BeanPostProcessor chaosRedisTemplateSerializationPostProcessor() {
         return RedisSerializationSupport.postProcessor();
     }
 
@@ -95,8 +116,28 @@ public class ChaosRedisAutoConfiguration {
     @Bean
     @ConditionalOnBean(RedissonClient.class)
     @ConditionalOnMissingBean
+    public DistributedLock distributedLock(
+            RedissonClient redissonClient,
+            RedisKeyPrefix redisKeyPrefix,
+            ObjectProvider<ChaosMetrics> metricsProvider) {
+        return new RedissonDistributedLock(redissonClient, redisKeyPrefix, metricsProvider.getIfAvailable());
+    }
+
+    /**
+     * 兼容 1.0.0 双参方法签名（供编程式直接调用与二进制兼容检查复用）。
+     */
     public DistributedLock distributedLock(RedissonClient redissonClient, RedisKeyPrefix redisKeyPrefix) {
         return new RedissonDistributedLock(redissonClient, redisKeyPrefix);
+    }
+
+    /**
+     * 注册基于 Redisson Pipeline 的批量操作组件。
+     */
+    @Bean
+    @ConditionalOnBean(RedissonClient.class)
+    @ConditionalOnMissingBean
+    public RedisBatchOperations redisBatchOperations(RedissonClient redissonClient, RedisKeyPrefix redisKeyPrefix) {
+        return new RedisBatchOperations(redissonClient, redisKeyPrefix);
     }
 
     /**
@@ -174,6 +215,12 @@ public class ChaosRedisAutoConfiguration {
     })
     static class RedisCachePrefixConfiguration {
 
+        /**
+         * 为 Spring Cache 的 {@code RedisCacheManager} 统一追加应用级 Key 前缀。
+         *
+         * @param redisKeyPrefix 应用级 Redis Key 前缀
+         * @return 缓存管理器构建定制器
+         */
         @Bean(name = "chaosRedisCachePrefixCustomizer")
         @ConditionalOnMissingBean(name = "chaosRedisCachePrefixCustomizer")
         public RedisCacheManagerBuilderCustomizer chaosRedisCachePrefixCustomizer(RedisKeyPrefix redisKeyPrefix) {
@@ -210,17 +257,36 @@ public class ChaosRedisAutoConfiguration {
     @ConditionalOnProperty(prefix = "chaos.redis.two-level-cache", name = "enabled", havingValue = "true")
     static class TwoLevelCacheConfiguration {
 
+        /**
+         * 注册 Caffeine L1 + Redis L2 两级缓存管理器。
+         *
+         * <p>L2 正常条目按 {@code l2-ttl} + 抖动过期，空值占位按独立短 {@code null-value-ttl} + 抖动过期；
+         * L1 与 L2 同时按 {@code tenant-isolation-enabled} 与 {@code global-cache-names} 隔离多租户缓存数据。</p>
+         *
+         * @param connectionFactory Redis 连接工厂
+         * @param redisKeyPrefix 应用级 Redis Key 前缀
+         * @param properties {@code chaos.redis.*} 配置
+         * @param metricsProvider 指标记录器提供方
+         * @return 两级缓存管理器
+         */
         @Bean
         @ConditionalOnBean(RedisConnectionFactory.class)
         @ConditionalOnMissingBean(CacheManager.class)
         public TwoLevelCacheManager cacheManager(
                 RedisConnectionFactory connectionFactory,
                 RedisKeyPrefix redisKeyPrefix,
-                ChaosRedisProperties properties) {
+                ChaosRedisProperties properties,
+                ObjectProvider<ChaosMetrics> metricsProvider) {
             ChaosRedisProperties.TwoLevelCache twoLevel = properties.getTwoLevelCache();
+            Duration baseTtl = twoLevel.getL2Ttl();
+            Duration nullTtl = twoLevel.getNullValueTtl();
+            double jitter = twoLevel.getL2TtlJitterFactor();
             org.springframework.data.redis.cache.RedisCacheConfiguration redisConfig =
                     org.springframework.data.redis.cache.RedisCacheConfiguration.defaultCacheConfig()
-                            .entryTtl(twoLevel.getL2Ttl());
+                            .serializeValuesWith(
+                                    org.springframework.data.redis.serializer.RedisSerializationContext.SerializationPair
+                                            .fromSerializer(RedisSerializationSupport.defaultBusinessValueSerializer()))
+                            .entryTtl((key, value) -> resolveEntryTtl(value, baseTtl, nullTtl, jitter));
             if (!twoLevel.isCacheNullValues()) {
                 redisConfig = redisConfig.disableCachingNullValues();
             }
@@ -229,7 +295,10 @@ public class ChaosRedisAutoConfiguration {
                 CacheKeyPrefix base = redisConfig.getKeyPrefix();
                 redisConfig = redisConfig.computePrefixWith(cacheName -> prefix + base.compute(cacheName));
             }
-            RedisCacheManager l2 = RedisCacheManager.builder(connectionFactory)
+            RedisCacheManager l2 = RedisCacheManager.builder(
+                            org.springframework.data.redis.cache.RedisCacheWriter.nonLockingRedisCacheWriter(
+                                    connectionFactory,
+                                    org.springframework.data.redis.cache.BatchStrategies.scan(500)))
                     .cacheDefaults(redisConfig)
                     .build();
             l2.initializeCaches();
@@ -237,8 +306,14 @@ public class ChaosRedisAutoConfiguration {
                     l2,
                     twoLevel.getL1MaxSize(),
                     twoLevel.getL1Ttl(),
+                    nullTtl,
                     twoLevel.isCacheNullValues(),
-                    twoLevel.isSingleFlight());
+                    twoLevel.isSingleFlight(),
+                    properties.isTenantIsolationEnabled(),
+                    properties.getGlobalCacheNames(),
+                    null,
+                    null,
+                    metricsProvider.getIfAvailable());
         }
 
         /**
@@ -272,6 +347,113 @@ public class ChaosRedisAutoConfiguration {
             RedisMessageListenerContainer container = new RedisMessageListenerContainer();
             container.setConnectionFactory(connectionFactory);
             container.addMessageListener(bridge, ChannelTopic.of(resolvedTopic));
+            return container;
+        }
+
+        static Duration resolveEntryTtl(
+                Object value,
+                Duration baseTtl,
+                Duration nullValueTtl,
+                double jitterFactor) {
+            boolean nullPlaceholder = value == null || value instanceof NullValue;
+            Duration target = nullPlaceholder ? nullValueTtl : baseTtl;
+            return applyJitter(target, jitterFactor);
+        }
+
+        private static Duration applyJitter(Duration baseTtl, double jitterFactor) {
+            if (baseTtl == null || baseTtl.isZero() || baseTtl.isNegative() || jitterFactor <= 0.0) {
+                return baseTtl == null ? Duration.ofMinutes(30) : baseTtl;
+            }
+            long millis = baseTtl.toMillis();
+            double factor = 1.0 + java.util.concurrent.ThreadLocalRandom.current()
+                    .nextDouble(-jitterFactor, jitterFactor);
+            return Duration.ofMillis(Math.max(100L, Math.round(millis * factor)));
+        }
+    }
+
+    /**
+     * 多实例 SSE 一次性连接票据 Redis 存储：优先于 {@code ChaosWebAutoConfiguration} 默认内存实现注册。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({
+            RedisConnectionFactory.class,
+            StringRedisTemplate.class,
+            RedisPushTicketStore.class,
+            PushTicketStore.class
+    })
+    static class PushTicketRedisConfiguration {
+
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnBean(StringRedisTemplate.class)
+        static class TemplateBackedConfiguration {
+
+            @Bean
+            @ConditionalOnMissingBean(PushTicketStore.class)
+            PushTicketStore redisPushTicketStoreFromTemplate(
+                    StringRedisTemplate stringRedisTemplate,
+                    RedisKeyPrefix redisKeyPrefix,
+                    ObjectProvider<Clock> clockProvider) {
+                return new RedisPushTicketStore(
+                        stringRedisTemplate,
+                        redisKeyPrefix,
+                        clockProvider.getIfAvailable(Clock::systemUTC));
+            }
+        }
+
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnBean(RedisConnectionFactory.class)
+        static class ConnectionFactoryBackedConfiguration {
+
+            @Bean
+            @ConditionalOnMissingBean(PushTicketStore.class)
+            PushTicketStore pushTicketStore(
+                    RedisConnectionFactory connectionFactory,
+                    ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider,
+                    RedisKeyPrefix redisKeyPrefix,
+                    ObjectProvider<Clock> clockProvider) {
+                StringRedisTemplate template = stringRedisTemplateProvider.getIfAvailable(() -> {
+                    StringRedisTemplate created = new StringRedisTemplate(connectionFactory);
+                    created.afterPropertiesSet();
+                    return created;
+                });
+                return new RedisPushTicketStore(
+                        template,
+                        redisKeyPrefix,
+                        clockProvider.getIfAvailable(Clock::systemUTC));
+            }
+        }
+    }
+
+    /**
+     * 多实例 SSE 推送转发：{@code chaos.web.push.enabled=true} 时用 Redis Pub/Sub 把消息转发到所有实例。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({RedisMessageListenerContainer.class, RedisPushRelay.class, ObjectMapper.class})
+    @ConditionalOnProperty(prefix = "chaos.web.push", name = "enabled", havingValue = "true")
+    static class PushRelayConfiguration {
+
+        @Bean
+        @ConditionalOnBean(RedisConnectionFactory.class)
+        @ConditionalOnMissingBean(PushRelay.class)
+        RedisPushRelay redisPushRelay(RedisConnectionFactory connectionFactory,
+                ObjectProvider<StringRedisTemplate> stringRedisTemplate, ObjectProvider<ObjectMapper> objectMapper,
+                RedisKeyPrefix redisKeyPrefix) {
+            StringRedisTemplate template = stringRedisTemplate.getIfAvailable(() -> {
+                StringRedisTemplate created = new StringRedisTemplate(connectionFactory);
+                created.afterPropertiesSet();
+                return created;
+            });
+            return new RedisPushRelay(template, redisKeyPrefix.apply("chaos:push"),
+                    objectMapper.getIfAvailable(ObjectMapper::new));
+        }
+
+        @Bean(name = "chaosPushListenerContainer")
+        @ConditionalOnBean(RedisPushRelay.class)
+        RedisMessageListenerContainer chaosPushListenerContainer(RedisConnectionFactory connectionFactory,
+                RedisPushRelay redisPushRelay) {
+            RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+            container.setConnectionFactory(connectionFactory);
+            container.addMessageListener(redisPushRelay, ChannelTopic.of(redisPushRelay.channel()));
             return container;
         }
     }

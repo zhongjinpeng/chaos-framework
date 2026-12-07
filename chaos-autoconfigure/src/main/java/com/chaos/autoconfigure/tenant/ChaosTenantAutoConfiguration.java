@@ -1,18 +1,26 @@
 package com.chaos.autoconfigure.tenant;
 
 import com.chaos.autoconfigure.support.ProductionSafety;
+import com.chaos.core.exception.BizException;
+import com.chaos.core.exception.CommonErrorCode;
+import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.tenant.NoopTenantStatusProvider;
 import com.chaos.tenant.TenantAccessValidator;
 import com.chaos.tenant.TenantStatusProvider;
+import com.chaos.tenant.access.TenantAccessAuthorizer;
+import com.chaos.tenant.access.TenantAccessDeniedHandler;
+import com.chaos.tenant.reactive.ReactiveTenantAccessWebFilter;
 import com.chaos.tenant.servlet.TenantAccessServletFilter;
-import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.tenant.servlet.TenantPolicyAccessInterceptor;
 import java.util.Map;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -20,9 +28,14 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * 租户治理自动装配。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration
 @ConditionalOnClass(TenantStatusProvider.class)
@@ -95,6 +108,76 @@ public class ChaosTenantAutoConfiguration {
                             metricsProvider.getIfAvailable()));
             registration.setOrder(TENANT_FILTER_ORDER);
             return registration;
+        }
+    }
+
+    /**
+     * WebFlux 响应式服务租户状态校验（排除网关 {@code GlobalFilter}，避免与网关入口过滤器重复执行）。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
+    @ConditionalOnClass(name = {
+            "org.springframework.web.server.WebFilter",
+            "com.chaos.tenant.reactive.ReactiveTenantAccessWebFilter"
+    })
+    @ConditionalOnMissingClass("org.springframework.cloud.gateway.filter.GlobalFilter")
+    @ConditionalOnProperty(prefix = "chaos.tenant.reactive-filter", name = "enabled", havingValue = "true")
+    static class TenantReactiveFilterConfiguration {
+
+        /**
+         * 注册响应式租户状态校验过滤器。
+         */
+        @Bean
+        @ConditionalOnMissingBean(ReactiveTenantAccessWebFilter.class)
+        ReactiveTenantAccessWebFilter reactiveTenantAccessWebFilter(
+                TenantAccessValidator validator,
+                ChaosTenantProperties properties,
+                ObjectProvider<ChaosMetrics> metricsProvider) {
+            return new ReactiveTenantAccessWebFilter(
+                    validator,
+                    properties.getReactiveFilter().getExcludePaths(),
+                    metricsProvider.getIfAvailable());
+        }
+    }
+
+    /**
+     * 基于 {@code @RequireTenantAccess} 的租户访问策略 MVC 拦截器自动装配。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    @ConditionalOnClass(name = {
+            "org.springframework.web.servlet.config.annotation.WebMvcConfigurer",
+            "com.chaos.tenant.servlet.TenantPolicyAccessInterceptor"
+    })
+    @ConditionalOnBean(TenantAccessAuthorizer.class)
+    static class TenantPolicyMvcConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(TenantAccessDeniedHandler.class)
+        TenantAccessDeniedHandler chaosTenantAccessDeniedHandler() {
+            return (policy, tenantId) -> new BizException(
+                    CommonErrorCode.FORBIDDEN,
+                    "Tenant policy '" + policy + "' denied access for tenant '" + tenantId + "'");
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosTenantPolicyWebMvcConfigurer")
+        WebMvcConfigurer chaosTenantPolicyWebMvcConfigurer(
+                TenantAccessAuthorizer authorizer,
+                TenantAccessDeniedHandler deniedHandler,
+                ChaosTenantProperties properties,
+                ObjectProvider<ChaosMetrics> metricsProvider) {
+            TenantPolicyAccessInterceptor interceptor = new TenantPolicyAccessInterceptor(
+                    authorizer,
+                    deniedHandler,
+                    properties.isFailClosed(),
+                    metricsProvider.getIfAvailable());
+            return new WebMvcConfigurer() {
+                @Override
+                public void addInterceptors(InterceptorRegistry registry) {
+                    registry.addInterceptor(interceptor);
+                }
+            };
         }
     }
 }

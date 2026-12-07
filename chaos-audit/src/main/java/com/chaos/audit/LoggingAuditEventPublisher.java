@@ -12,8 +12,11 @@ import org.slf4j.LoggerFactory;
  *
  * <p>默认实现不依赖数据库和 MQ，适合作为平台兜底能力。生产环境可以按需替换为持久化发布器。</p>
  *
- * <p>输出前必须经过 {@link AuditAttributeSanitizer} 脱敏：原实现直接打印 attributes，
- * 登录失败等事件中的密码、验证码会原样进入日志平台。</p>
+ * <p>输出前必须经过 {@link AuditAttributeSanitizer} 脱敏并执行单行化清洗，防止密码、令牌泄露以及
+ * 通过请求 URI、客户端标识或扩展属性注入换行符伪造 SIEM 审计日志。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class LoggingAuditEventPublisher implements AuditEventPublisher {
 
@@ -47,16 +50,16 @@ public class LoggingAuditEventPublisher implements AuditEventPublisher {
             MdcSupport.putIfNotBlank(MdcKeys.TRACE_ID, event.traceId());
             auditLog.info(
                     "action={} outcome={} principalId={} tenantId={} clientId={} traceId={} ip={} uri={} reason={} attributes={}",
-                    event.action(),
+                    oneLine(event.action()),
                     event.outcome(),
-                    event.principalId(),
-                    event.tenantId(),
-                    event.clientId(),
-                    event.traceId(),
-                    event.ip(),
-                    event.uri(),
+                    oneLine(event.principalId()),
+                    oneLine(event.tenantId()),
+                    oneLine(event.clientId()),
+                    oneLine(event.traceId()),
+                    oneLine(event.ip()),
+                    oneLine(event.uri()),
                     oneLine(event.reason()),
-                    attributeSanitizer.sanitize(event.attributes())
+                    oneLine(String.valueOf(attributeSanitizer.sanitize(event.attributes())))
             );
         } finally {
             MdcSupport.restore(previousMdc);

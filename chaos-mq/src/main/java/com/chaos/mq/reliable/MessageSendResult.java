@@ -11,6 +11,8 @@ import java.util.Objects;
  * @param brokerMessageId MQ broker 返回的消息 ID
  * @param reason 失败原因
  * @param confirmedAt 确认时间
+ * @author Michael
+ * @since 1.0.0
  */
 public record MessageSendResult(
         String messageId,

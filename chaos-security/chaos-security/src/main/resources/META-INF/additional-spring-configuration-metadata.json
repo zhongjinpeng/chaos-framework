@@ -171,5 +171,55 @@
         }
       ]
     }
+  ],
+  "properties": [
+    {
+      "name": "chaos.security.api-signature.enabled",
+      "type": "java.lang.Boolean",
+      "sourceType": "com.chaos.security.api.signature.ApiSignatureProperties",
+      "defaultValue": false,
+      "description": "是否启用开放 API 签名校验。"
+    },
+    {
+      "name": "chaos.security.api-signature.paths",
+      "type": "java.util.List<java.lang.String>",
+      "sourceType": "com.chaos.security.api.signature.ApiSignatureProperties",
+      "defaultValue": [
+        "/open/**"
+      ],
+      "description": "需要签名的路径（Spring PathPattern），命中的请求以签名代替 Bearer token 认证。"
+    },
+    {
+      "name": "chaos.security.api-signature.window",
+      "type": "java.time.Duration",
+      "sourceType": "com.chaos.security.api.signature.ApiSignatureProperties",
+      "defaultValue": "5m",
+      "description": "允许的时间偏差（前后各算）；nonce 保留两倍窗口。"
+    },
+    {
+      "name": "chaos.security.api-signature.max-body-bytes",
+      "type": "java.lang.Long",
+      "sourceType": "com.chaos.security.api.signature.ApiSignatureProperties",
+      "defaultValue": 1048576,
+      "description": "参与签名的请求体最大字节数，超过时直接拒绝。"
+    },
+    {
+      "name": "chaos.security.api-signature.clients",
+      "type": "java.util.List<com.chaos.security.api.signature.ApiSignatureProperties$Client>",
+      "sourceType": "com.chaos.security.api.signature.ApiSignatureProperties",
+      "description": "基于配置的调用方列表（app-key、secret、tenant-id、permissions、enabled）；调用方较多时注册自己的 ApiCredentialProvider Bean 代替。"
+    },
+    {
+      "name": "chaos.security.api-signature.credential-source",
+      "type": "java.lang.String",
+      "defaultValue": "config",
+      "description": "开放 API 调用方凭据来源：config（默认，读取 clients 配置）或 redis（由 RedisApiCredentialProvider 从 Redis 动态读取）。"
+    },
+    {
+      "name": "chaos.security.api-signature.credential-redis-key-prefix",
+      "type": "java.lang.String",
+      "defaultValue": "chaos:security:api-signature:credential:",
+      "description": "credential-source=redis 时开放 API 凭据在 Redis 中的键前缀。"
+    }
   ]
 }

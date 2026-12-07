@@ -7,6 +7,12 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * 访问控制模型内部不可变集合归一化工具。
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
 final class AccessCollections {
 
     private AccessCollections() {

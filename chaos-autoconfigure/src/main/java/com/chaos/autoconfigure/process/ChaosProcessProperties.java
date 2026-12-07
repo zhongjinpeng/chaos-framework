@@ -1,10 +1,16 @@
 package com.chaos.autoconfigure.process;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
 /**
  * 流程引擎自动装配配置。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.process")
@@ -16,9 +22,94 @@ public class ChaosProcessProperties {
     private boolean enabled = true;
 
     /**
-     * 自动创建的流程引擎类型。内存实现仅用于开发和测试；生产环境必须提供持久化实现。
+     * 流程存储：memory（默认，仅开发和测试）、jdbc（生产）或 none（不注册引擎，由应用提供 ProcessEngine）。
      */
     private EngineType engine = EngineType.MEMORY;
+
+    /**
+     * JDBC 存储的表名前缀。
+     */
+    private String tablePrefix = "chaos_process_";
+
+    /**
+     * 任务超时扫描配置。
+     */
+    private Overdue overdue = new Overdue();
+
+    /**
+     * Saga 协调器配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.process.saga must not be null")
+    private Saga saga = new Saga();
+
+    /**
+     * 流程引擎与 Saga 运维 Actuator 端点配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.process.ops-endpoint must not be null")
+    private OpsEndpoint opsEndpoint = new OpsEndpoint();
+
+    public String getTablePrefix() {
+        return tablePrefix;
+    }
+
+    public void setTablePrefix(String tablePrefix) {
+        this.tablePrefix = tablePrefix;
+    }
+
+    public Overdue getOverdue() {
+        return overdue;
+    }
+
+    public void setOverdue(Overdue overdue) {
+        this.overdue = overdue == null ? new Overdue() : overdue;
+    }
+
+    /**
+     * 任务超时扫描配置。节点设置了办理时限（dueIn）时，超时后发出 ProcessTaskOverdueEvent。
+     */
+    public static class Overdue {
+
+        /**
+         * 是否运行超时扫描。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 扫描间隔，决定超时事件最晚延迟多久发出。
+         */
+        private Duration interval = Duration.ofMinutes(1);
+
+        /**
+         * 每轮最多处理的任务数。
+         */
+        private int batchSize = 200;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getInterval() {
+            return interval;
+        }
+
+        public void setInterval(Duration interval) {
+            this.interval = interval;
+        }
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+    }
 
     public boolean isEnabled() {
         return enabled;
@@ -36,6 +127,161 @@ public class ChaosProcessProperties {
         this.engine = engine == null ? EngineType.NONE : engine;
     }
 
+    public Saga getSaga() {
+        return saga;
+    }
+
+    public void setSaga(Saga saga) {
+        this.saga = saga == null ? new Saga() : saga;
+    }
+
+    public OpsEndpoint getOpsEndpoint() {
+        return opsEndpoint;
+    }
+
+    public void setOpsEndpoint(OpsEndpoint opsEndpoint) {
+        this.opsEndpoint = opsEndpoint == null ? new OpsEndpoint() : opsEndpoint;
+    }
+
+    /**
+     * 流程引擎与 Saga 运维 Actuator 端点配置。
+     */
+    public static class OpsEndpoint {
+
+        /**
+         * 是否启用 {@code chaosProcessOps} Actuator 运维端点（默认关闭）。
+         */
+        private boolean enabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+    }
+
+    /**
+     * Saga 协调器配置。
+     */
+    public static class Saga {
+
+        /**
+         * Saga 状态存储。none 不持久化，进程在两步之间崩溃时不会补偿；jdbc 使用 chaos_saga_instance 表并启用崩溃恢复。
+         */
+        private SagaStore store = SagaStore.NONE;
+
+        /**
+         * JDBC 存储的表名。
+         */
+        private String tableName = "chaos_saga_instance";
+
+        /**
+         * 实例多久未更新视为执行进程已崩溃并由恢复任务接管。必须大于单步最长耗时，否则仍在执行的实例会被误接管。
+         */
+        private Duration staleAfter = Duration.ofMinutes(5);
+
+        /**
+         * 补偿失败后恢复任务的最大重试次数，超过后需要人工处理。
+         */
+        private int maxAttempts = 5;
+
+        /**
+         * 每轮恢复最多处理的实例数。
+         */
+        private int batchSize = 50;
+
+        /**
+         * 是否运行定时恢复任务；关闭后可自行调用 SagaCoordinator#recover。
+         */
+        private boolean recoveryEnabled = true;
+
+        /**
+         * 启动后首次恢复的延迟。
+         */
+        private Duration recoveryInitialDelay = Duration.ofSeconds(30);
+
+        /**
+         * 两轮恢复的间隔。
+         */
+        private Duration recoveryInterval = Duration.ofSeconds(30);
+
+        public SagaStore getStore() {
+            return store;
+        }
+
+        public void setStore(SagaStore store) {
+            this.store = store == null ? SagaStore.NONE : store;
+        }
+
+        public String getTableName() {
+            return tableName;
+        }
+
+        public void setTableName(String tableName) {
+            this.tableName = tableName;
+        }
+
+        public Duration getStaleAfter() {
+            return staleAfter;
+        }
+
+        public void setStaleAfter(Duration staleAfter) {
+            this.staleAfter = staleAfter;
+        }
+
+        public int getMaxAttempts() {
+            return maxAttempts;
+        }
+
+        public void setMaxAttempts(int maxAttempts) {
+            this.maxAttempts = maxAttempts;
+        }
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+
+        public boolean isRecoveryEnabled() {
+            return recoveryEnabled;
+        }
+
+        public void setRecoveryEnabled(boolean recoveryEnabled) {
+            this.recoveryEnabled = recoveryEnabled;
+        }
+
+        public Duration getRecoveryInitialDelay() {
+            return recoveryInitialDelay;
+        }
+
+        public void setRecoveryInitialDelay(Duration recoveryInitialDelay) {
+            this.recoveryInitialDelay = recoveryInitialDelay;
+        }
+
+        public Duration getRecoveryInterval() {
+            return recoveryInterval;
+        }
+
+        public void setRecoveryInterval(Duration recoveryInterval) {
+            this.recoveryInterval = recoveryInterval;
+        }
+    }
+
+    /**
+     * Saga 状态存储类型。
+     */
+    public enum SagaStore {
+        /** 不持久化。 */
+        NONE,
+        /** JDBC 持久化并启用崩溃恢复。 */
+        JDBC
+    }
+
     /**
      * 可由框架自动创建的流程引擎类型。
      */
@@ -45,8 +291,6 @@ public class ChaosProcessProperties {
         /** 使用单进程内存实现，仅适用于开发和测试。 */
         MEMORY,
         /** 使用 JDBC 持久化实现。 */
-        JDBC,
-        /** 使用 Redis 持久化实现。 */
-        REDIS
+        JDBC
     }
 }

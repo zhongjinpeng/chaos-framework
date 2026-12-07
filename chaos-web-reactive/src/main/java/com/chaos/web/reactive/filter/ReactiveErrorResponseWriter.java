@@ -16,6 +16,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * WebFlux 过滤器边界统一 {@code ApiResult} JSON 错误响应写入器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ReactiveErrorResponseWriter {
 

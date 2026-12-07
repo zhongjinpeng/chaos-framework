@@ -5,6 +5,9 @@ package com.chaos.core.exception;
  *
  * <p>所有可预期的业务异常和框架异常都应携带 {@link ErrorCode}，
  * 便于 Web 层转换为统一响应结构，并保持错误码稳定。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosException extends RuntimeException {
 

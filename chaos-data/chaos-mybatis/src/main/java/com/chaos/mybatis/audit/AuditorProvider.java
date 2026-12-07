@@ -5,6 +5,9 @@ package com.chaos.mybatis.audit;
  *
  * <p>抽象出来是为了让审计填充不再强依赖 chaos-security：旧版本在没有 security 时整个 MetaObjectHandler 不注册，
  * {@code deleted}、{@code createdAt} 都不会填充，表没有默认值时逻辑删除查询 {@code deleted = 0} 会查不到新数据。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface AuditorProvider {

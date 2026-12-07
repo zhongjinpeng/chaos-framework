@@ -20,6 +20,9 @@ import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProc
  * <p>仅开启 {@code @EnableScheduling} 无法解决多实例重复执行。本装配额外注册 {@link DistributedJobRunner}，
  * 业务在 {@code @Scheduled} 方法内通过它执行任务，获得分布式互斥、独立 traceId 和 MDC 任务名。
  * 需要在 Redis 自动装配之后执行，才能拿到 Redisson 分布式锁。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration(afterName = "com.chaos.autoconfigure.redis.ChaosRedisAutoConfiguration")
 @ConditionalOnClass(

@@ -121,4 +121,61 @@ class ServiceDelegationFilterTest {
     private static java.util.Set<String> SetOfScopes(List<String> scopes) {
         return java.util.Set.copyOf(scopes);
     }
+
+    /**
+     * 回归：前缀曾按字符串 startsWith 匹配，/internal/orders 会放行 /internal/orders-admin。
+     */
+    @Test
+    void callerPathPrefixShouldMatchWholeSegmentsAndRejectAmbiguousPaths() {
+        ServiceDelegationFilter.Caller caller = new ServiceDelegationFilter.Caller("order", java.util.List.of("/internal/orders"));
+
+        org.assertj.core.api.Assertions.assertThat(caller.allows("/internal/orders")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(caller.allows("/internal/orders/1")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(caller.allows("/internal/orders-admin")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(caller.allows("/internal/orders/../admin")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(caller.allows("/internal/orders//x")).isFalse();
+    }
+
+    @Test
+    void shouldSyncMdcAndRequestAttributesAndSupportOptionalRequireOperatorAndPathPatterns() throws Exception {
+        ServiceDelegationFilter tenantOnlyFilter = new ServiceDelegationFilter(
+                "internal.delegate",
+                Map.of("gateway-client", new ServiceDelegationFilter.Caller("gateway", List.of("/internal/orders"))),
+                "X-Delegated-Tenant",
+                "X-Delegated-User",
+                64,
+                false,
+                List.of("/internal/**"));
+
+        // 非 /internal/** 路径由 shouldNotFilter 直接跳过
+        MockHttpServletRequest publicReq = new MockHttpServletRequest("GET", "/api/orders");
+        MockHttpServletResponse publicResp = new MockHttpServletResponse();
+        AtomicReference<Boolean> bypassed = new AtomicReference<>(false);
+        tenantOnlyFilter.doFilter(publicReq, publicResp, (req, res) -> bypassed.set(true));
+        assertThat(bypassed.get()).isTrue();
+        assertThat(publicResp.getStatus()).isEqualTo(200);
+
+        // requireOperator=false 时可不传操作人头，自动同步租户到 RequestContext、MDC 和 RequestContextAttributes
+        SecurityContextHolder.getContext().setAuthentication(bearerAuth("gateway-client", List.of("internal.delegate")));
+        MockHttpServletRequest internalReq = new MockHttpServletRequest("POST", "/internal/orders/batch");
+        internalReq.addHeader("X-Delegated-Tenant", "tenant-bg");
+        MockHttpServletResponse internalResp = new MockHttpServletResponse();
+        AtomicReference<String> seenMdcTenant = new AtomicReference<>();
+        AtomicReference<Object> seenAttrTenant = new AtomicReference<>();
+        AtomicReference<String> seenCaller = new AtomicReference<>();
+
+        tenantOnlyFilter.doFilter(internalReq, internalResp, (req, res) -> {
+            seenMdcTenant.set(org.slf4j.MDC.get("tenantId"));
+            seenAttrTenant.set(req.getAttribute(com.chaos.core.context.RequestContextAttributes.TENANT_ID));
+            seenCaller.set(ServiceCaller.required());
+            ServiceCaller.requireTenant("tenant-bg");
+        });
+
+        assertThat(internalResp.getStatus()).isEqualTo(200);
+        assertThat(seenMdcTenant.get()).isEqualTo("tenant-bg");
+        assertThat(seenAttrTenant.get()).isEqualTo("tenant-bg");
+        assertThat(seenCaller.get()).isEqualTo("gateway");
+        assertThat(org.slf4j.MDC.get("tenantId")).isNull();
+        assertThat(internalReq.getAttribute(com.chaos.core.context.RequestContextAttributes.TENANT_ID)).isNull();
+    }
 }

@@ -11,7 +11,7 @@ TraceId/SpanId 创建、MDC 桥接、W3C Trace Context 兼容和出站 Header �
 
 | 类型 | 说明 |
 | --- | --- |
-| `MeterNames` | 框架统一指标名称常量 |
+| `MicrometerChaosMetrics` | `ChaosMetrics` 的 Micrometer 实现；指标名称常量在 `chaos-core` 的 `ChaosMeterNames` |
 | `ChaosObservationFilter` | Micrometer Observation 过滤器，为观测数据补充 `framework=chaos` 低基数标签，可选补充 tenant 标签 |
 
 `micrometer-observation` 在本模块中是 optional 依赖：只有引入 Micrometer（通常经 `chaos-application-starter` 或 Actuator）的应用才会加载
@@ -119,6 +119,41 @@ MessageEnvelope<OrderCreated> envelope = new MessageEnvelope<>(
         Instant.now()
 ).withTraceHeaders();
 ```
+
+## 接入监控与链路系统
+
+Prometheus 抓取各服务的 `/actuator/prometheus`（端点暴露见上文配置）：
+
+```yaml
+scrape_configs:
+  - job_name: chaos-services
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['example-auth-server:9000', 'example-order-service:8081', 'example-gateway:8080']
+```
+
+SkyWalking 以 Java agent 方式采集 span，框架的 MDC 字段继续用于日志检索：
+
+```bash
+java -javaagent:/opt/skywalking/agent/skywalking-agent.jar \
+  -Dskywalking.agent.service_name=example-order-service \
+  -Dskywalking.collector.backend_service=skywalking-oap:11800 \
+  -jar order-server.jar
+```
+
+使用 OpenTelemetry 时，引入 `micrometer-tracing-bridge-otel` 与 `opentelemetry-exporter-otlp`，按
+[addons/observability.yml](../templates/addons/observability.yml) 配置 OTLP 导出地址、采样率与 W3C 传播。
+`chaos-web` 检测到 Micrometer `Tracer` 时直接沿用其当前 span 的 ID，日志 MDC 中的 traceId 与链路系统中的一致。
+
+仓库 `deploy/observability/` 提供：
+
+| 文件 | 内容 |
+| --- | --- |
+| `grafana/chaos-overview.json` | 服务总览看板：QPS、5xx、P99、限流、熔断、outbox 积压、Saga、缓存命中率、认证与租户拒绝、JVM |
+| `prometheus/chaos-alerts.yml` | 告警规则：5xx 比例、限流 fail-open、断路器打开、outbox 积压与死信、Saga 补偿失败、缓存命中率、认证失败 |
+
+看板按 Prometheus 的 `job` 标签筛选服务，导入时选择 Prometheus 数据源；P99 面板需要开启
+`management.metrics.distribution.percentiles-histogram.http.server.requests=true`。告警阈值是示例值，按业务量调整后再上线。
 
 ## 扩展点
 

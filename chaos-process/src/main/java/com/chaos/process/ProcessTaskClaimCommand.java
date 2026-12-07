@@ -10,6 +10,8 @@ import java.util.Set;
  * @param operatorId 领取人
  * @param operatorRoleCodes 领取人当前角色编码
  * @param expectedVersion 调用方读取到的任务版本
+ * @author Michael
+ * @since 1.0.0
  */
 public record ProcessTaskClaimCommand(
         String tenantId,

@@ -11,6 +11,9 @@ import org.springframework.web.server.ServerWebExchange;
 
 /**
  * Gateway 限流 key 解析器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class GatewayRateLimitKeyResolver {
 
@@ -68,13 +71,18 @@ public class GatewayRateLimitKeyResolver {
     }
 
     private String routeId(ServerWebExchange exchange) {
-        Object routeId = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_PREDICATE_MATCHED_PATH_ATTR);
-        if (routeId instanceof String value && !value.isBlank()) {
+        Object route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
+        if (route instanceof org.springframework.cloud.gateway.route.Route gatewayRoute
+                && gatewayRoute.getId() != null
+                && !gatewayRoute.getId().isBlank()) {
+            return gatewayRoute.getId();
+        }
+        Object matchedPath = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_PREDICATE_MATCHED_PATH_ATTR);
+        if (matchedPath instanceof String value && !value.isBlank()) {
             return value;
         }
-        Object route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
-        if (route != null) {
-            return route.toString();
+        if (route instanceof CharSequence text) {
+            return text.toString();
         }
         return "";
     }

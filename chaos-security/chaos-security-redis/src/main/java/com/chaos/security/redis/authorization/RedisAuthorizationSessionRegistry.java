@@ -11,10 +11,13 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 
 /**
- * 基于 Redis 的授权会话索引。
+ * 基于 Redis 的授权会话索引（同时支持多租户隔离维度索引与无租户兼容查询）。
  *
  * <p>JWT token 模式下，授权对象可能存储在 JDBC 或内存中，Redis 索引用于跨实例定位旧授权 ID，
- * 从而实现多授权服务器实例下的登录互踢。</p>
+ * 从而实现多授权服务器实例下的登录互踢以及按用户/租户批量强制下线。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRegistry {
 
@@ -34,8 +37,13 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
         this.prefix = RedisKeyPrefixes.normalize(properties.getKickout().getRedisKeyPrefix(), "chaos:authorization:kickout");
     }
 
+    @Override
+    public boolean isTenantIndexed() {
+        return true;
+    }
+
     /**
-     * 保存用户全局索引和用户加客户端索引。
+     * 保存租户维度、用户全局索引和用户加客户端索引。
      */
     @Override
     public void save(OAuth2Authorization authorization) {
@@ -60,6 +68,75 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
         }
         redisTemplate.expire(clientKey, ttl);
         redisTemplate.expire(globalKey, ttl);
+
+        String tenantId = session.tenantId();
+        if (!tenantId.isEmpty()) {
+            String tKey = tenantKey(tenantId);
+            String tpGlobalKey = tenantPrincipalGlobalKey(tenantId, session.principalName());
+            String tpClientKey = tenantPrincipalClientKey(tenantId, session.principalName(), session.registeredClientId());
+            redisTemplate.opsForSet().add(tKey, session.authorizationId());
+            redisTemplate.opsForSet().add(tpGlobalKey, session.authorizationId());
+            redisTemplate.opsForSet().add(tpClientKey, session.authorizationId());
+            redisTemplate.expire(tKey, ttl);
+            redisTemplate.expire(tpGlobalKey, ttl);
+            redisTemplate.expire(tpClientKey, ttl);
+            if (session.deviceId() != null && !session.deviceId().isBlank()) {
+                String tpDeviceKey = tenantPrincipalClientDeviceKey(
+                        tenantId,
+                        session.principalName(),
+                        session.registeredClientId(),
+                        session.deviceId()
+                );
+                redisTemplate.opsForSet().add(tpDeviceKey, session.authorizationId());
+                redisTemplate.expire(tpDeviceKey, ttl);
+            }
+        }
+    }
+
+    @Override
+    public Set<AuthorizationSession> findByTenant(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return Set.of();
+        }
+        return readSessions(tenantKey(tenantId.trim()));
+    }
+
+    @Override
+    public Set<AuthorizationSession> findByTenantAndPrincipal(String tenantId, String principalName) {
+        if (principalName == null || principalName.isBlank()) {
+            return Set.of();
+        }
+        if (tenantId == null || tenantId.isBlank()) {
+            return findByPrincipal(principalName);
+        }
+        return readSessions(tenantPrincipalGlobalKey(tenantId.trim(), principalName));
+    }
+
+    @Override
+    public Set<AuthorizationSession> findByTenantPrincipalAndClient(
+            String tenantId,
+            String principalName,
+            String registeredClientId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return findByPrincipalAndClient(principalName, registeredClientId);
+        }
+        return readSessions(tenantPrincipalClientKey(tenantId.trim(), principalName, registeredClientId));
+    }
+
+    @Override
+    public Set<AuthorizationSession> findByTenantPrincipalClientAndDevice(
+            String tenantId,
+            String principalName,
+            String registeredClientId,
+            String deviceId) {
+        if (deviceId == null || deviceId.isBlank()) {
+            return Set.of();
+        }
+        if (tenantId == null || tenantId.isBlank()) {
+            return findByPrincipalClientAndDevice(principalName, registeredClientId, deviceId);
+        }
+        return readSessions(tenantPrincipalClientDeviceKey(
+                tenantId.trim(), principalName, registeredClientId, deviceId));
     }
 
     /**
@@ -100,14 +177,16 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
         if (authorization == null) {
             return;
         }
-        remove(authorization.getPrincipalName(), authorization.getRegisteredClientId(), authorization.getId());
+        remove(
+                AuthorizationSession.resolveTenantId(authorization),
+                authorization.getPrincipalName(),
+                authorization.getRegisteredClientId(),
+                authorization.getId()
+        );
     }
 
-    /**
-     * 删除指定授权 ID 的索引。
-     */
     @Override
-    public void remove(String principalName, String registeredClientId, String authorizationId) {
+    public void remove(String tenantId, String principalName, String registeredClientId, String authorizationId) {
         if (principalName == null || principalName.isBlank()
                 || authorizationId == null || authorizationId.isBlank()) {
             return;
@@ -118,14 +197,44 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
         if (registeredClientId != null && !registeredClientId.isBlank()) {
             redisTemplate.opsForSet().remove(principalClientKey(principalName, registeredClientId), authorizationId);
         }
-        if (session instanceof AuthorizationSession authorizationSession
-                && authorizationSession.deviceId() != null
-                && !authorizationSession.deviceId().isBlank()) {
-            redisTemplate.opsForSet().remove(
-                    principalClientDeviceKey(principalName, registeredClientId, authorizationSession.deviceId()),
-                    authorizationId
-            );
+        String deviceId = "";
+        String effectiveTenant = tenantId == null ? "" : tenantId.trim();
+        if (session instanceof AuthorizationSession authorizationSession) {
+            if (authorizationSession.deviceId() != null && !authorizationSession.deviceId().isBlank()) {
+                deviceId = authorizationSession.deviceId();
+                redisTemplate.opsForSet().remove(
+                        principalClientDeviceKey(principalName, registeredClientId, deviceId),
+                        authorizationId
+                );
+            }
+            if (effectiveTenant.isEmpty() && !authorizationSession.tenantId().isEmpty()) {
+                effectiveTenant = authorizationSession.tenantId();
+            }
         }
+        if (!effectiveTenant.isEmpty()) {
+            redisTemplate.opsForSet().remove(tenantKey(effectiveTenant), authorizationId);
+            redisTemplate.opsForSet().remove(tenantPrincipalGlobalKey(effectiveTenant, principalName), authorizationId);
+            if (registeredClientId != null && !registeredClientId.isBlank()) {
+                redisTemplate.opsForSet().remove(
+                        tenantPrincipalClientKey(effectiveTenant, principalName, registeredClientId),
+                        authorizationId
+                );
+                if (!deviceId.isEmpty()) {
+                    redisTemplate.opsForSet().remove(
+                            tenantPrincipalClientDeviceKey(effectiveTenant, principalName, registeredClientId, deviceId),
+                            authorizationId
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * 删除指定授权 ID 的索引。
+     */
+    @Override
+    public void remove(String principalName, String registeredClientId, String authorizationId) {
+        remove("", principalName, registeredClientId, authorizationId);
     }
 
     private Set<AuthorizationSession> readSessions(String key) {
@@ -176,8 +285,28 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
         return prefix + ":session:principal:" + principalName + ":client:" + registeredClientId + ":device:" + deviceId;
     }
 
+    private String tenantKey(String tenantId) {
+        return prefix + ":session:tenant:" + tenantId;
+    }
+
+    private String tenantPrincipalGlobalKey(String tenantId, String principalName) {
+        return prefix + ":session:tenant:" + tenantId + ":principal:" + principalName + ":global";
+    }
+
+    private String tenantPrincipalClientKey(String tenantId, String principalName, String registeredClientId) {
+        return prefix + ":session:tenant:" + tenantId + ":principal:" + principalName + ":client:" + registeredClientId;
+    }
+
+    private String tenantPrincipalClientDeviceKey(
+            String tenantId,
+            String principalName,
+            String registeredClientId,
+            String deviceId) {
+        return prefix + ":session:tenant:" + tenantId + ":principal:" + principalName
+                + ":client:" + registeredClientId + ":device:" + deviceId;
+    }
+
     private String sessionKey(String authorizationId) {
         return prefix + ":session:id:" + authorizationId;
     }
-
 }

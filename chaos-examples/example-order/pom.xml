@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.chaos</groupId>
+        <artifactId>chaos-examples</artifactId>
+        <version>${revision}</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+    <artifactId>example-order-parent</artifactId>
+    <packaging>pom</packaging>
+    <name>example-order</name>
+    <description>订单微服务聚合工程：内含对外契约子模块 order-api 与服务端运行子模块 order-server。</description>
+
+    <modules>
+        <module>order-api</module>
+        <module>order-server</module>
+    </modules>
+</project>

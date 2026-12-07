@@ -3,20 +3,27 @@ package com.chaos.mybatis.datascope;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.chaos.mybatis.tenant.ChaosMybatisProperties;
+import com.baomidou.mybatisplus.annotation.DbType;
+import com.chaos.core.context.RequestContext;
+import com.chaos.mybatis.config.ChaosMybatisProperties;
+import com.chaos.mybatis.config.ChaosMybatisProperties.ScopeMapping;
+import com.chaos.mybatis.config.ChaosMybatisProperties.StandardProvider;
+import com.chaos.mybatis.config.ChaosMybatisProperties.StandardScopeType;
 import com.chaos.security.api.access.AccessSubject;
+import com.chaos.security.api.datascope.DataScopeContext;
 import com.chaos.security.api.datascope.DataScopeRequest;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import net.sf.jsqlparser.expression.Expression;
+import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.schema.Table;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * 数据权限 SQL 条件处理器测试。
+ * 数据权限 SQL 条件处理器与 {@link StandardDataScopeProvider} 测试。
  */
 class ChaosDataPermissionHandlerTest {
 
@@ -25,7 +32,8 @@ class ChaosDataPermissionHandlerTest {
      */
     @AfterEach
     void clearContext() {
-        com.chaos.security.api.datascope.DataScopeContext.clear();
+        DataScopeContext.clear();
+        RequestContext.clear();
     }
 
     /**
@@ -35,7 +43,7 @@ class ChaosDataPermissionHandlerTest {
     void emptyConditionShouldDenyByDefault() {
         ChaosMybatisProperties properties = new ChaosMybatisProperties();
         ChaosDataPermissionHandler handler = new ChaosDataPermissionHandler(scope -> Optional.empty(), properties);
-        com.chaos.security.api.datascope.DataScopeContext.set("dept");
+        DataScopeContext.set("dept");
 
         Expression expression = handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList");
 
@@ -50,7 +58,7 @@ class ChaosDataPermissionHandlerTest {
         ChaosMybatisProperties properties = new ChaosMybatisProperties();
         ChaosDataPermissionHandler handler = new ChaosDataPermissionHandler(
                 scope -> Optional.of(DataScopeCondition.in("dept_id", List.of("d1' OR '1'='1", "d2\\"))), properties);
-        com.chaos.security.api.datascope.DataScopeContext.set("dept");
+        DataScopeContext.set("dept");
 
         Expression expression = handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList");
 
@@ -65,7 +73,7 @@ class ChaosDataPermissionHandlerTest {
         ChaosMybatisProperties properties = new ChaosMybatisProperties();
         properties.getDataScope().setEmptyConditionBehavior(ChaosMybatisProperties.EmptyConditionBehavior.IGNORE);
         ChaosDataPermissionHandler handler = new ChaosDataPermissionHandler(scope -> Optional.empty(), properties);
-        com.chaos.security.api.datascope.DataScopeContext.set("dept");
+        DataScopeContext.set("dept");
 
         Expression expression = handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList");
 
@@ -82,7 +90,7 @@ class ChaosDataPermissionHandlerTest {
                 scope -> Optional.of(new DataScopeCondition("dept_id", List.of("100", "101"))),
                 properties
         );
-        com.chaos.security.api.datascope.DataScopeContext.set("dept");
+        DataScopeContext.set("dept");
 
         Expression expression = handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList");
 
@@ -119,7 +127,7 @@ class ChaosDataPermissionHandlerTest {
             }
         };
         ChaosDataPermissionHandler handler = new ChaosDataPermissionHandler(provider, properties);
-        com.chaos.security.api.datascope.DataScopeContext.set(DataScopeRequest.of("owner", subject));
+        DataScopeContext.set(DataScopeRequest.of("owner", subject));
 
         Expression expression = handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList");
 
@@ -136,7 +144,7 @@ class ChaosDataPermissionHandlerTest {
                 scope -> Optional.of(new DataScopeCondition(List.of(DataScopeCondition.Rule.eq("o", "owner_id", "1001")))),
                 properties
         );
-        com.chaos.security.api.datascope.DataScopeContext.set("owner");
+        DataScopeContext.set("owner");
 
         Expression expression = handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList");
 
@@ -153,7 +161,7 @@ class ChaosDataPermissionHandlerTest {
                 scope -> Optional.of(DataScopeCondition.like("region_code", "3301%")),
                 properties
         );
-        com.chaos.security.api.datascope.DataScopeContext.set("region");
+        DataScopeContext.set("region");
 
         Expression expression = handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList");
 
@@ -170,7 +178,7 @@ class ChaosDataPermissionHandlerTest {
                 scope -> Optional.of(DataScopeCondition.between("created_month", "202601", "202612")),
                 properties
         );
-        com.chaos.security.api.datascope.DataScopeContext.set("month");
+        DataScopeContext.set("month");
 
         Expression expression = handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList");
 
@@ -190,13 +198,140 @@ class ChaosDataPermissionHandlerTest {
                 ))),
                 properties
         );
-        com.chaos.security.api.datascope.DataScopeContext.set("mixed");
+        DataScopeContext.set("mixed");
 
         Expression expression = handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList");
 
         assertThat(expression.toString()).isEqualTo(
-                "biz_order.dept_id IN ('100', '101') AND biz_order.owner_id = '1001'"
+                "(biz_order.dept_id IN ('100', '101') AND biz_order.owner_id = '1001')"
         );
+    }
+
+    /**
+     * PostgreSQL 方言下纯整数条件应输出数值字面量（LongValue），字符串、前导零编码与 LIKE 保持字符串字面量。
+     */
+    @Test
+    void shouldEmitNumericLiteralsOnPostgreSqlWithoutBreakingStringsOrLike() {
+        ChaosMybatisProperties properties = new ChaosMybatisProperties();
+        properties.setDbType(DbType.POSTGRE_SQL);
+        ChaosDataPermissionHandler handler = new ChaosDataPermissionHandler(
+                scope -> switch (scope) {
+                    case "eq_num" -> Optional.of(DataScopeCondition.eq("owner_id", "1001"));
+                    case "in_num" -> Optional.of(DataScopeCondition.in("dept_id", List.of("100", "101")));
+                    case "between_num" -> Optional.of(DataScopeCondition.between("seq_no", "10", "20"));
+                    case "leading_zero" -> Optional.of(DataScopeCondition.eq("org_code", "0012"));
+                    case "mixed_in" -> Optional.of(DataScopeCondition.in("dept_code", List.of("100", "D200")));
+                    case "like_num" -> Optional.of(DataScopeCondition.like("region_code", "3301"));
+                    default -> Optional.empty();
+                },
+                properties);
+
+        DataScopeContext.set("eq_num");
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("biz_order.owner_id = 1001");
+
+        DataScopeContext.set("in_num");
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("biz_order.dept_id IN (100, 101)");
+
+        DataScopeContext.set("between_num");
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("biz_order.seq_no BETWEEN 10 AND 20");
+
+        DataScopeContext.set("leading_zero");
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("biz_order.org_code = '0012'");
+
+        DataScopeContext.set("mixed_in");
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("biz_order.dept_code IN ('100', 'D200')");
+
+        DataScopeContext.set("like_num");
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("biz_order.region_code LIKE '3301'");
+    }
+
+    /**
+     * 内置 StandardDataScopeProvider 应支持 ALL、SELF、DEPT、DEPT_IN、角色最宽范围及缺失属性拒绝兜底。
+     */
+    @Test
+    void standardDataScopeProviderShouldResolveRolesAttributesAndCustomMappings() {
+        ChaosMybatisProperties properties = new ChaosMybatisProperties();
+        properties.setDbType(DbType.POSTGRE_SQL);
+        StandardProvider config = properties.getDataScope().getStandardProvider();
+        config.setRoleScopes(Map.of(
+                "staff", StandardScopeType.SELF,
+                "director", StandardScopeType.DEPT_IN));
+        ScopeMapping orderMapping = new ScopeMapping();
+        orderMapping.setTableAlias("o");
+        orderMapping.setDeptColumn("org_id");
+        orderMapping.setSelfColumn("buyer_id");
+        config.setScopes(Map.of("order", orderMapping));
+
+        StandardDataScopeProvider provider = new StandardDataScopeProvider(config);
+        ChaosDataPermissionHandler handler = new ChaosDataPermissionHandler(provider, properties);
+
+        // 1. 超级管理员角色：在 DENY 模式下显式放行 ALL（返回 null 增量条件，不产生 1 = 0）
+        AccessSubject admin = new AccessSubject("1", "admin", "t1", Set.of("SUPER_ADMIN"), Set.of(), Map.of());
+        DataScopeContext.set(DataScopeRequest.of("order", admin));
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList")).isNull();
+
+        // 2. 多角色并存（staff + director）时取最宽范围 DEPT_IN，并应用 order 映射的表别名与 org_id 列
+        AccessSubject manager = new AccessSubject(
+                "1002",
+                "bob",
+                "t1",
+                Set.of("staff", "director"),
+                Set.of(),
+                Map.of("deptIds", List.of(201L, 202L)));
+        DataScopeContext.set(DataScopeRequest.of("order", manager));
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("o.org_id IN (201, 202)");
+
+        // 3. 显式 DEPT 与主体属性驱动的 SELF
+        AccessSubject deptUser = new AccessSubject(
+                "1003", "carol", "t1", Set.of("user"), Set.of(), Map.of("deptId", "305"));
+        DataScopeContext.set(DataScopeRequest.of("DEPT", deptUser));
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("biz_order.dept_id = 305");
+
+        AccessSubject selfAttrUser = new AccessSubject(
+                "1004", "dave", "t1", Set.of("user"), Set.of(), Map.of("dataScope", "SELF"));
+        DataScopeContext.set(DataScopeRequest.of("order", selfAttrUser));
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("o.buyer_id = 1004");
+
+        // 4. 缺失部门属性时 fail-closed 返回 1 = 0
+        AccessSubject missingDeptUser = new AccessSubject(
+                "1005", "eve", "t1", Set.of("user"), Set.of(), Map.of());
+        DataScopeContext.set(DataScopeRequest.of("DEPT", missingDeptUser));
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("1 = 0");
+    }
+
+    /**
+     * 回归测试：存在原 WHERE 参数占位符时，getSqlSegment 只能返回增量条件或 null，不能复制原 WHERE。
+     */
+    @Test
+    void shouldNotDuplicateExistingParameterizedWhereClause() throws Exception {
+        ChaosMybatisProperties properties = new ChaosMybatisProperties();
+        ChaosDataPermissionHandler handler = new ChaosDataPermissionHandler(
+                scope -> Optional.of(DataScopeCondition.eq("owner_id", "1001")),
+                properties
+        );
+        Expression existingWhere = CCJSqlParserUtil.parseCondExpression("biz_order.id = ?");
+
+        // 未开启 DataScopeContext 时必须返回 null，不能原样返回 existingWhere
+        assertThat(handler.getSqlSegment(new Table("biz_order"), existingWhere, "OrderMapper.selectById")).isNull();
+
+        // 开启 DataScopeContext 时只返回增量表达式，不包裹 existingWhere
+        DataScopeContext.set("owner");
+        Expression segment = handler.getSqlSegment(new Table("biz_order"), existingWhere, "OrderMapper.selectById");
+        assertThat(segment.toString()).isEqualTo("biz_order.owner_id = '1001'");
+
+        // 被忽略系统表（含反引号与 schema 前缀）返回 null
+        properties.getDataScope().setIgnoreTablePrefixes(List.of("sys_"));
+        assertThat(handler.getSqlSegment(new Table("public.`SYS_DICT`"), existingWhere, "DictMapper.select")).isNull();
     }
 
     /**
@@ -209,7 +344,7 @@ class ChaosDataPermissionHandlerTest {
                 scope -> Optional.of(DataScopeCondition.eq("dept_id;drop table user", "100")),
                 properties
         );
-        com.chaos.security.api.datascope.DataScopeContext.set("unsafe");
+        DataScopeContext.set("unsafe");
 
         assertThatThrownBy(() -> handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList"))
                 .isInstanceOf(IllegalArgumentException.class)

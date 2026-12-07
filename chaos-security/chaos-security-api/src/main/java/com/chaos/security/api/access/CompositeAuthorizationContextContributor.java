@@ -9,6 +9,9 @@ import java.util.Objects;
  *
  * <p>按顺序执行，后面的贡献者可以覆盖前面写入的属性；调用方只依赖单个
  * {@link AuthorizationContextContributor}，不必关心实际有几个。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class CompositeAuthorizationContextContributor implements AuthorizationContextContributor {
 

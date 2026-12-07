@@ -16,6 +16,9 @@ import org.springframework.web.server.ServerWebExchange;
  *
  * <p>网关可信代理可能通过配置中心动态刷新，因此使用 {@link CidrMatcher#lenient} 跳过非法条目，
  * 并按配置内容缓存解析器，避免每个请求重复解析 CIDR。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ClientIpResolver {
 

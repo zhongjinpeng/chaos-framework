@@ -12,8 +12,11 @@ import reactor.core.publisher.Mono;
 /**
  * 将认证成功后的 Gateway exchange 身份同步到当前日志 MDC。
  *
- * <p>认证过滤器把 token 身份写入 exchange attributes；本过滤器在其后包裹下游链路，保证网关
- * 内部业务日志可以读取用户和租户，同时在响应结束后恢复 Reactor 工作线程原有 MDC。</p>
+ * <p>采用 {@link Mono#defer} 在订阅线程同步组装下游过滤器链期间临时绑定用户与租户 MDC，
+ * 并在组装返回后立即恢复当前线程原有 MDC，避免跨 Reactor 线程切换时污染 EventLoop 线程的 {@code ThreadLocal}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class GatewayIdentityMdcFilter implements GlobalFilter, Ordered {
 
@@ -27,10 +30,16 @@ public class GatewayIdentityMdcFilter implements GlobalFilter, Ordered {
         if (userId.isBlank() && tenantId.isBlank()) {
             return chain.filter(exchange);
         }
-        Map<String, String> previousMdc = MdcSupport.copy();
-        MdcSupport.putIfNotBlank(MdcKeys.USER_ID, userId);
-        MdcSupport.putIfNotBlank(MdcKeys.TENANT_ID, tenantId);
-        return chain.filter(exchange).doFinally(signal -> MdcSupport.restore(previousMdc));
+        return Mono.defer(() -> {
+            Map<String, String> previousMdc = MdcSupport.copy();
+            try {
+                MdcSupport.putIfNotBlank(MdcKeys.USER_ID, userId);
+                MdcSupport.putIfNotBlank(MdcKeys.TENANT_ID, tenantId);
+                return chain.filter(exchange);
+            } finally {
+                MdcSupport.restore(previousMdc);
+            }
+        });
     }
 
     /**

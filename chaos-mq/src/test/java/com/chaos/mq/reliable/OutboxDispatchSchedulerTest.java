@@ -2,13 +2,19 @@ package com.chaos.mq.reliable;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.chaos.core.lock.DistributedLock;
+import com.chaos.core.lock.LockHandle;
 import java.time.Duration;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -56,6 +62,34 @@ class OutboxDispatchSchedulerTest {
         scheduler.stop();
         scheduler.stop();
         assertThat(scheduler.isRunning()).isFalse();
+    }
+
+    /**
+     * 配置分布式锁时，抢锁失败应跳过清理，抢锁成功应在清理后释放锁。
+     */
+    @Test
+    void shouldCoordinateCleanupWithOptionalDistributedLock() {
+        DistributedLock missedLock = (key, waitTime, leaseTime) -> Optional.empty();
+        OutboxDispatchScheduler skippedScheduler = new OutboxDispatchScheduler(dispatcher, settings(), missedLock);
+        skippedScheduler.cleanupSafely();
+        verify(dispatcher, never()).purgeSentMessages(any(), anyInt());
+
+        AtomicBoolean unlocked = new AtomicBoolean();
+        DistributedLock acquiredLock = (key, waitTime, leaseTime) -> Optional.of(new LockHandle() {
+            @Override
+            public void unlock() {
+                unlocked.set(true);
+            }
+
+            @Override
+            public boolean isHeldByCurrentThread() {
+                return !unlocked.get();
+            }
+        });
+        OutboxDispatchScheduler activeScheduler = new OutboxDispatchScheduler(dispatcher, settings(), acquiredLock);
+        activeScheduler.cleanupSafely();
+        verify(dispatcher, times(1)).purgeSentMessages(Duration.ofDays(7), 100);
+        assertThat(unlocked).isTrue();
     }
 
     private static OutboxDispatchScheduler.Settings settings() {

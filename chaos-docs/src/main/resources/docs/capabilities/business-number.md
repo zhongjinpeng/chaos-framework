@@ -1,0 +1,49 @@
+# 业务单号
+
+生成给人看的业务单号，如 `ORD20261205000123`（前缀 + 日期 + 定长流水）。主键仍用雪花 ID（`chaos-core` 的 `IdGenerator`，`chaos-mybatis` 提供实现），
+单号作为业务字段，并在表上加唯一约束兜底。
+
+## 配置
+
+```yaml
+chaos:
+  number:
+    store: redis               # memory（仅开发）| redis | jdbc
+    zone: Asia/Shanghai        # 日期与重置周期按此时区计算，所有实例必须一致
+    rules:
+      order:
+        prefix: ORD
+        date-pattern: yyyyMMdd # 为空表示不含日期
+        sequence-length: 6     # 不足左补 0，超出时按实际位数输出
+        reset: daily           # never | daily | monthly | yearly
+        tenant-scoped: true    # 按租户分别计数
+      contract:
+        prefix: HT-
+        date-pattern: ""
+        reset: never
+```
+
+```java
+String orderNo = businessNumberGenerator.next("order");           // 使用当前请求的租户
+String orderNo = businessNumberGenerator.next("order", tenantId); // 定时任务、MQ 消费中显式传租户
+```
+
+## 计数器存储
+
+| 存储 | 实现 | 连续性 | 前提 |
+| --- | --- | --- | --- |
+| `redis` | `RedisSequenceStore`，`INCR`，周期结束后 key 自动过期 | 连续 | `chaos-redis-starter`；Redis 必须开启 AOF，否则 Redis 重启后从 1 开始会重复 |
+| `jdbc` | `JdbcSequenceStore`，按号段（默认 100 个）在独立事务中分配 | 重启后跳号，不重复；`step: 1` 时连续 | `chaos-sequence` 表（chaos-service 的 `db/chaos-sequence-schema-*.sql`） |
+| `memory` | `InMemorySequenceStore` | — | 仅开发；生产模式下启动失败 |
+
+计数器 key 为 `bizno:<规则>[:<租户>]:<周期>`，周期由 `reset` 决定（每天为 `20261205`），跨周期自动从 1 开始。
+
+## 边界
+
+- 单号不保证全局严格递增（多个实例并发取号时先取到的未必先落库）；需要严格顺序的场景按落库时间排序。
+- JDBC 号段表中旧周期的行不会自动删除，数量是“规则数 × 租户数 × 周期数”，量大时定期清理。
+- 选择的存储缺少基础设施（如 `store: redis` 却没有 Redis 连接）时启动失败并说明原因。
+
+## 示例
+
+`chaos-examples/example-crm` 的积分发放申请单号（`PointsApprovalServiceImpl`，规则 `chaos.number.rules.points-grant`）：`PG` + 日期 + 4 位流水，按租户、按天重置。

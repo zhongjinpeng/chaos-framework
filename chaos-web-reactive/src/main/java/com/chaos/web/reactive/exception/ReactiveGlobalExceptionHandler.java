@@ -1,8 +1,10 @@
 package com.chaos.web.reactive.exception;
 
+import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.ChaosException;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.exception.ErrorCode;
+import com.chaos.core.exception.ErrorCodeConventions;
 import com.chaos.core.exception.SafeExceptionDiagnostics;
 import com.chaos.core.result.ApiResult;
 import com.chaos.core.result.DefaultApiResult;
@@ -30,6 +32,9 @@ import reactor.core.publisher.Mono;
  *
  * <p>将框架统一异常、参数绑定校验异常、数据冲突与未知异常转换为统一 {@link ApiResult} 结构，
  * 与 Servlet 侧 {@code GlobalExceptionHandler} 保持一致的错误码、状态码与敏感信息防泄漏约束。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @RestControllerAdvice
 public class ReactiveGlobalExceptionHandler {
@@ -51,7 +56,7 @@ public class ReactiveGlobalExceptionHandler {
     @ExceptionHandler(ChaosException.class)
     public Mono<ResponseEntity<ApiResult<Void>>> handleChaosException(
             ChaosException ex, ServerWebExchange exchange) {
-        HttpStatus status = resolveStatus(ex.errorCode());
+        HttpStatus status = resolveStatus(ex);
         if (status.is5xxServerError()) {
             log.error("Reactive server error: code={} diagnostic={}",
                     ex.errorCode().code(), SafeExceptionDiagnostics.describe(ex));
@@ -124,11 +129,13 @@ public class ReactiveGlobalExceptionHandler {
         if (ex instanceof ErrorResponse errorResponse) {
             HttpStatus resolved = HttpStatus.resolve(errorResponse.getStatusCode().value());
             HttpStatus status = resolved == null ? HttpStatus.INTERNAL_SERVER_ERROR : resolved;
-            ErrorCode code = status.is4xxClientError() ? CommonErrorCode.BAD_REQUEST : CommonErrorCode.INTERNAL_ERROR;
+            // 与 Servlet 栈共用同一映射：404 / 405 / 415 等返回对应的 COMMON_* 错误码，而不是一律 BAD_REQUEST
+            ErrorCode code = ErrorCodeConventions.forHttpStatus(status.value(), status.name(), status.getReasonPhrase());
             return Mono.just(ResponseEntity.status(status).body(
                     failure(code, ReactiveErrorResponseWriter.localize(code, exchange), exchange)));
         }
-        log.error("Unhandled reactive exception: diagnostic={}", SafeExceptionDiagnostics.describe(ex), ex);
+        // 与 Servlet 栈相同：只记录安全堆栈（类型与堆栈帧），不把异常对象交给日志框架，避免消息原文中的 SQL 与参数落盘
+        log.error("Unhandled reactive exception: diagnostic={}", SafeExceptionDiagnostics.describe(ex));
         return Mono.just(ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(
                 failure(CommonErrorCode.INTERNAL_ERROR,
                         ReactiveErrorResponseWriter.localize(CommonErrorCode.INTERNAL_ERROR, exchange),
@@ -144,37 +151,12 @@ public class ReactiveGlobalExceptionHandler {
                 Instant.now().toEpochMilli());
     }
 
-    private static HttpStatus resolveStatus(ErrorCode errorCode) {
-        if (errorCode == null) {
-            return HttpStatus.INTERNAL_SERVER_ERROR;
-        }
-        String code = errorCode.code();
-        if (CommonErrorCode.BAD_REQUEST.code().equals(code)) {
-            return HttpStatus.BAD_REQUEST;
-        }
-        if (CommonErrorCode.UNAUTHORIZED.code().equals(code)) {
-            return HttpStatus.UNAUTHORIZED;
-        }
-        if (CommonErrorCode.FORBIDDEN.code().equals(code)) {
-            return HttpStatus.FORBIDDEN;
-        }
-        if (CommonErrorCode.NOT_FOUND.code().equals(code)) {
-            return HttpStatus.NOT_FOUND;
-        }
-        if (CommonErrorCode.TOO_MANY_REQUESTS.code().equals(code)) {
-            return HttpStatus.TOO_MANY_REQUESTS;
-        }
-        if (CommonErrorCode.CONFLICT.code().equals(code)
-                || CommonErrorCode.IDEMPOTENT_REJECTED.code().equals(code)) {
-            return HttpStatus.CONFLICT;
-        }
-        if (CommonErrorCode.SERVICE_UNAVAILABLE.code().equals(code)) {
-            return HttpStatus.SERVICE_UNAVAILABLE;
-        }
-        if (CommonErrorCode.INTERNAL_ERROR.code().equals(code)) {
-            return HttpStatus.INTERNAL_SERVER_ERROR;
-        }
-        return HttpStatus.BAD_REQUEST;
+    private static HttpStatus resolveStatus(ChaosException ex) {
+        ErrorCode errorCode = ex.errorCode();
+        // 与 Servlet 栈共用同一约定，保证同一错误码在两种技术栈返回相同 HTTP 状态
+        HttpStatus status = HttpStatus.resolve(ErrorCodeConventions.httpStatus(
+                errorCode == null ? null : errorCode.code(), ex instanceof BizException));
+        return status == null ? HttpStatus.INTERNAL_SERVER_ERROR : status;
     }
 
     private static boolean isInstanceOfAny(Throwable ex, Set<String> classNames) {

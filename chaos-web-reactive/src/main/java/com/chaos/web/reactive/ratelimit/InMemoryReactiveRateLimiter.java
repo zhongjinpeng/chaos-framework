@@ -6,6 +6,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * 基于内存计数器的响应式限流默认实现（仅适用于单实例或开发测试）。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class InMemoryReactiveRateLimiter implements ReactiveRateLimiter {
 

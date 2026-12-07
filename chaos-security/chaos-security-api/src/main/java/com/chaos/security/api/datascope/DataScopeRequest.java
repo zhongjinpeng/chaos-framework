@@ -16,6 +16,8 @@ import java.util.Objects;
  * @param mappedStatementId MyBatis mapped statement ID
  * @param tableName 当前 SQL 表名
  * @param environment 环境属性
+ * @author Michael
+ * @since 1.0.0
  */
 public record DataScopeRequest(
         String scope,

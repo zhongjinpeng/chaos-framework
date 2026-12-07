@@ -9,6 +9,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * Chaos 启动诊断配置。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.diagnostics")

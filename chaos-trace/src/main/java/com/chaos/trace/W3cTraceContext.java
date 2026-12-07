@@ -13,6 +13,8 @@ import java.util.regex.Pattern;
  * @param traceId 32 位小写十六进制 trace id
  * @param spanId 16 位小写十六进制 span id
  * @param traceFlags 2 位十六进制 trace flags
+ * @author Michael
+ * @since 1.0.0
  */
 public record W3cTraceContext(
         String traceId,

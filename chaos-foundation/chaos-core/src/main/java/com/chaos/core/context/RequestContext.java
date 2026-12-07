@@ -4,10 +4,49 @@ import java.util.Optional;
 
 /**
  * 跨 Web、RPC 与 MQ 边界传播的请求级业务上下文。
+ *
+ * <p>自身注册到 {@link ContextPropagation}，确保即使未引入 {@code chaos-trace}，
+ * 业务侧的用户 ID、租户 ID 等请求上下文也能在异步线程池与虚拟线程间自动传播并在请求结束时兜底清理。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class RequestContext {
 
     private static final ThreadLocal<RequestContextSnapshot> CONTEXT = new ThreadLocal<>();
+
+    private static final ContextAccessor<RequestContextSnapshot> ACCESSOR = new ContextAccessor<>() {
+        @Override
+        public RequestContextSnapshot capture() {
+            return CONTEXT.get();
+        }
+
+        @Override
+        public Scope restore(RequestContextSnapshot snapshot) {
+            RequestContextSnapshot previous = CONTEXT.get();
+            if (snapshot != null) {
+                CONTEXT.set(snapshot);
+            } else {
+                CONTEXT.remove();
+            }
+            return () -> {
+                if (previous != null) {
+                    CONTEXT.set(previous);
+                } else {
+                    CONTEXT.remove();
+                }
+            };
+        }
+
+        @Override
+        public void clear() {
+            CONTEXT.remove();
+        }
+    };
+
+    static {
+        ContextPropagation.register(ACCESSOR);
+    }
 
     private RequestContext() {
     }
@@ -27,7 +66,7 @@ public final class RequestContext {
      * @param userId 用户 ID
      */
     public static void setUserId(String userId) {
-        RequestContextSnapshot snapshot = current().orElse(new RequestContextSnapshot("", "", "", "", ""));
+        RequestContextSnapshot snapshot = current().orElseGet(RequestContextSnapshot::empty);
         CONTEXT.set(snapshot.withUserId(userId));
     }
 
@@ -37,8 +76,18 @@ public final class RequestContext {
      * @param tenantId 租户 ID
      */
     public static void setTenantId(String tenantId) {
-        RequestContextSnapshot snapshot = current().orElse(new RequestContextSnapshot("", "", "", "", ""));
+        RequestContextSnapshot snapshot = current().orElseGet(RequestContextSnapshot::empty);
         CONTEXT.set(snapshot.withTenantId(tenantId));
+    }
+
+    /**
+     * 更新当前线程灰度标签，并保留其余请求上下文信息。
+     *
+     * @param grayTag 灰度标签
+     */
+    public static void setGrayTag(String grayTag) {
+        RequestContextSnapshot snapshot = current().orElseGet(RequestContextSnapshot::empty);
+        CONTEXT.set(snapshot.withGrayTag(grayTag));
     }
 
     /**
@@ -60,6 +109,13 @@ public final class RequestContext {
      */
     public static String userId() {
         return current().map(RequestContextSnapshot::userId).orElse("");
+    }
+
+    /**
+     * 获取当前灰度流量标签；不存在时返回空字符串。
+     */
+    public static String grayTag() {
+        return current().map(RequestContextSnapshot::grayTag).orElse("");
     }
 
     /**

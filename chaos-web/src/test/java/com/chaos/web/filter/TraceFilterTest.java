@@ -6,7 +6,9 @@ import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.context.ContextAccessor;
 import com.chaos.core.context.ContextPropagation;
 import com.chaos.core.context.RequestContext;
+import com.chaos.core.context.RequestContextAttributes;
 import com.chaos.trace.TraceContext;
+import com.chaos.trace.log.MdcKeys;
 import com.chaos.web.support.ClientIpResolver;
 import jakarta.servlet.FilterChain;
 import java.util.List;
@@ -14,6 +16,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -26,17 +29,11 @@ class TraceFilterTest {
 
     private static final String UPSTREAM_SPAN_ID = "00f067aa0ba902b7";
 
-    /**
-     * 每个用例结束后清理上下文，避免线程复用污染后续测试。
-     */
     @AfterEach
     void tearDown() {
         TraceContext.clear();
     }
 
-    /**
-     * trace 过滤器应解析 W3C 请求头并写回响应头。
-     */
     @Test
     void shouldReadAndWriteW3cTraceHeaders() throws Exception {
         TraceFilter filter = new TraceFilter("order-service");
@@ -63,30 +60,68 @@ class TraceFilterTest {
         assertThat(response.getHeader(ChaosHeaders.TRACESTATE)).isEqualTo("vendor=state");
     }
 
-    /**
-     * 默认不信任身份请求头，伪造的 X-User-Id / X-Tenant-Id 不能进入上下文。
-     */
     @Test
     void shouldIgnoreIdentityHeadersByDefault() throws Exception {
         TraceFilter filter = new TraceFilter("order-service");
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/orders");
         request.addHeader(ChaosHeaders.USER_ID, "1");
         request.addHeader(ChaosHeaders.TENANT_ID, "tenant-b");
+        request.addHeader(ChaosHeaders.GRAY_TAG, "canary-v2");
         AtomicReference<String> userId = new AtomicReference<>();
         AtomicReference<String> tenantId = new AtomicReference<>();
+        AtomicReference<String> grayTag = new AtomicReference<>();
 
         filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
             userId.set(RequestContext.userId());
             tenantId.set(RequestContext.tenantId());
+            grayTag.set(RequestContext.grayTag());
         });
 
         assertThat(userId).hasValue("");
         assertThat(tenantId).hasValue("");
+        assertThat(grayTag).hasValue("");
     }
 
-    /**
-     * 开启信任且直连对端命中可信代理时才采纳身份请求头；非可信来源仍然忽略。
-     */
+    @Test
+    void shouldPropagateAndCleanGrayTagFromTrustedProxyOrExplicitSwitch() throws Exception {
+        TraceFilter proxyFilter = new TraceFilter(
+                "order-service", new ClientIpResolver(List.of("10.0.0.0/8")), false, false, CurrentSpanProvider.NONE);
+        MockHttpServletRequest proxyReq = new MockHttpServletRequest("GET", "/api/orders");
+        proxyReq.setRemoteAddr("10.1.2.3");
+        proxyReq.addHeader(ChaosHeaders.GRAY_TAG, "canary-2026");
+
+        AtomicReference<String> observedContextGray = new AtomicReference<>();
+        AtomicReference<String> observedMdcGray = new AtomicReference<>();
+        AtomicReference<Object> observedAttrGray = new AtomicReference<>();
+
+        proxyFilter.doFilter(proxyReq, new MockHttpServletResponse(), (req, res) -> {
+            observedContextGray.set(RequestContext.grayTag());
+            observedMdcGray.set(MDC.get(MdcKeys.GRAY_TAG));
+            observedAttrGray.set(req.getAttribute(RequestContextAttributes.GRAY_TAG));
+        });
+
+        assertThat(observedContextGray).hasValue("canary-2026");
+        assertThat(observedMdcGray).hasValue("canary-2026");
+        assertThat(observedAttrGray).hasValue("canary-2026");
+        assertThat(RequestContext.grayTag()).isEmpty();
+        assertThat(MDC.get(MdcKeys.GRAY_TAG)).isNull();
+
+        TraceFilter explicitGrayFilter = new TraceFilter(
+                "order-service", new ClientIpResolver(), false, true, CurrentSpanProvider.NONE);
+        MockHttpServletRequest directReq = new MockHttpServletRequest("GET", "/api/orders");
+        directReq.setRemoteAddr("203.0.113.5");
+        directReq.addHeader(ChaosHeaders.GRAY_TAG, "blue");
+        explicitGrayFilter.doFilter(directReq, new MockHttpServletResponse(),
+                (req, res) -> observedContextGray.set(RequestContext.grayTag()));
+        assertThat(observedContextGray).hasValue("blue");
+
+        MockHttpServletRequest maliciousReq = new MockHttpServletRequest("GET", "/api/orders");
+        maliciousReq.addHeader(ChaosHeaders.GRAY_TAG, "bad\nheader");
+        explicitGrayFilter.doFilter(maliciousReq, new MockHttpServletResponse(),
+                (req, res) -> observedContextGray.set(RequestContext.grayTag()));
+        assertThat(observedContextGray).hasValue("");
+    }
+
     @Test
     void shouldTrustIdentityHeadersOnlyFromTrustedProxy() throws Exception {
         TraceFilter filter = new TraceFilter(
@@ -106,9 +141,6 @@ class TraceFilterTest {
         assertThat(userId).hasValue("");
     }
 
-    /**
-     * 可信来源透传的非法租户 ID 仍然会被白名单拒绝，杜绝 SQL 注入。
-     */
     @Test
     void shouldRejectMaliciousTenantEvenFromTrustedProxy() throws Exception {
         TraceFilter filter = new TraceFilter(
@@ -122,9 +154,6 @@ class TraceFilterTest {
         assertThat(tenantId).hasValue("");
     }
 
-    /**
-     * 请求结束后应清理所有注册的线程上下文，防止线程复用串号。
-     */
     @Test
     void shouldClearAllRegisteredContextsAfterRequest() throws Exception {
         ContextPropagation.register(new LeakyAccessor());
@@ -137,9 +166,6 @@ class TraceFilterTest {
         assertThat(RequestContext.current()).isEmpty();
     }
 
-    /**
-     * 存在外部追踪系统时沿用其 traceId/spanId。
-     */
     @Test
     void shouldAdoptExternalSpanWhenAvailable() throws Exception {
         String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
@@ -158,9 +184,6 @@ class TraceFilterTest {
         assertThat(response.getHeader(ChaosHeaders.TRACEPARENT)).isEqualTo("00-" + traceId + "-" + spanId + "-01");
     }
 
-    /**
-     * 非法旧版 X-Trace-Id 不能被原样写回响应头。
-     */
     @Test
     void shouldRegenerateIllegalLegacyTraceId() throws Exception {
         TraceFilter filter = new TraceFilter("svc");

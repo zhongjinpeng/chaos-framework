@@ -9,6 +9,9 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
  * 默认拒绝所有登录的用户服务。
  *
  * <p>业务系统启用授权服务器时必须提供自己的 {@link ChaosAuthorizationUserService} Bean。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RejectingChaosAuthorizationUserService implements ChaosAuthorizationUserService {
 

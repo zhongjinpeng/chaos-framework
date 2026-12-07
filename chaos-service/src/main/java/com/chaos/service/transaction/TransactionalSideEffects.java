@@ -10,6 +10,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  *
  * <p>提交后的动作在独立于业务事务的时机执行，默认异常只记录日志，不影响已经提交的业务；
  * 回滚动作只在当前事务确实回滚时执行，用于清理本次已经写入的外部对象（例如先存储后入库的临时文件）。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class TransactionalSideEffects {
 

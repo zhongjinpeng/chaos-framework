@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.server.ServerWebExchange;
@@ -30,7 +32,8 @@ class OAuth2ClientAuthenticationGatewayFilterFactoryTest {
         ServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.post("/api/v1/auth/web/token")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer caller-token")
-                        .build());
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .body("grant_type=password&username=alice&password=p"));
         AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
 
         filter.filter(exchange, nextExchange -> {
@@ -42,6 +45,57 @@ class OAuth2ClientAuthenticationGatewayFilterFactoryTest {
                 "web-client:secret%3Avalue".getBytes(StandardCharsets.UTF_8));
         assertThat(forwarded.get().getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION))
                 .isEqualTo(expected);
+        // 网关读取过表单体后必须原样转发给授权服务器。
+        String forwardedBody = forwarded.get().getRequest().getBody()
+                .map(buffer -> buffer.toString(StandardCharsets.UTF_8))
+                .reduce(String::concat)
+                .block();
+        assertThat(forwardedBody).isEqualTo("grant_type=password&username=alice&password=p");
+    }
+
+    /**
+     * 回归：过滤器曾对任何请求注入保密客户端凭据，匿名调用方可以用 client_credentials 直接换取客户端 token。
+     */
+    @Test
+    void shouldRejectClientCredentialsGrantByDefault() {
+        GatewayFilter filter = webFilter();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/auth/web/token")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .body("grant_type=client_credentials&scope=internal"));
+
+        filter.filter(exchange, next -> {
+            throw new AssertionError("client_credentials must not reach the authorization server");
+        }).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    /**
+     * grant_type 缺失或在查询参数与表单体中出现两个不同取值时拒绝，防止用参数污染绕过检查。
+     */
+    @Test
+    void shouldRejectMissingOrConflictingGrantType() {
+        GatewayFilter filter = webFilter();
+        MockServerWebExchange missing = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/auth/web/token").build());
+        MockServerWebExchange conflicting = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/auth/web/token?grant_type=password")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .body("grant_type=client_credentials"));
+
+        filter.filter(missing, next -> Mono.error(new AssertionError("must be rejected"))).block();
+        filter.filter(conflicting, next -> Mono.error(new AssertionError("must be rejected"))).block();
+
+        assertThat(missing.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(conflicting.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    private static GatewayFilter webFilter() {
+        OAuth2ClientAuthenticationGatewayFilterFactory.Config config =
+                new OAuth2ClientAuthenticationGatewayFilterFactory.Config();
+        config.setRegistration("web");
+        return factory("web", "web-client", "secret").apply(config);
     }
 
     @Test

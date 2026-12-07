@@ -23,6 +23,9 @@ import java.util.regex.Pattern;
  *     <li><b>值特征</b>：属性值形如 {@code Bearer xxx}、{@code Basic xxx} 或 JWT，
  *     即便属性名不敏感也脱敏。原实现只看属性名，{@code detail=Bearer eyJ...} 会原样落库。</li>
  * </ol>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class DefaultAuditAttributeSanitizer implements AuditAttributeSanitizer {
 
@@ -111,7 +114,12 @@ public class DefaultAuditAttributeSanitizer implements AuditAttributeSanitizer {
                 return;
             }
             String text = Objects.toString(value, "");
-            sanitized.put(trimmedKey, isSensitiveKey(trimmedKey) || isSensitiveValue(text) ? maskValue : text);
+            if (isSensitiveKey(trimmedKey) || isSensitiveValue(text)) {
+                sanitized.put(trimmedKey, maskValue);
+            } else {
+                sanitized.put(trimmedKey, JsonValueSanitizer.sanitizeIfJson(
+                        text, this::isSensitiveKey, DefaultAuditAttributeSanitizer::isSensitiveValue, maskValue));
+            }
         });
         return Collections.unmodifiableMap(sanitized);
     }

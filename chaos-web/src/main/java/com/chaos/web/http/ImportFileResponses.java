@@ -10,6 +10,9 @@ import org.springframework.http.ResponseEntity;
  *
  * <p>所有导入接口遵循同一约定：存在错误文件时返回 XLSX 附件，否则返回业务 JSON。
  * Controller 不再重复判断附件分支或自行拼装响应头。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ImportFileResponses {
 

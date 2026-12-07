@@ -194,6 +194,29 @@ class PasswordGrantAuthenticationHandlerTest {
         assertThat(userService.calls).isEqualTo(2);
     }
 
+    /**
+     * 回归：锁定 key 曾只按"客户端传入的租户 + 用户名"计数，每次换一个租户值就能绕开锁定。
+     */
+    @Test
+    void shouldLockAccountEvenWhenAttackerRotatesTenantParameter() {
+        FailingUserService userService = new FailingUserService();
+        PasswordGrantAuthenticationHandler handler = new PasswordGrantAuthenticationHandler(
+                userService, null, new InMemoryLoginFailureLimiter(2, java.time.Duration.ofMinutes(15), 100));
+
+        for (int i = 0; i < 2; i++) {
+            Map<String, Object> attempt = passwordParameters();
+            attempt.put("tenant_id", "random-tenant-" + i);
+            assertThatThrownBy(() -> handler.authenticate(attempt)).isInstanceOf(OAuth2AuthenticationException.class);
+        }
+        Map<String, Object> next = passwordParameters();
+        next.put("tenant_id", "random-tenant-99");
+
+        assertThatThrownBy(() -> handler.authenticate(next))
+                .isInstanceOfSatisfying(OAuth2AuthenticationException.class,
+                        ex -> assertThat(ex.getError().getDescription()).contains("too many failed login attempts"));
+        assertThat(userService.calls).isEqualTo(2);
+    }
+
     private static class FailingUserService implements ChaosAuthorizationUserService {
 
         private int calls;

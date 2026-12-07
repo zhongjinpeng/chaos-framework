@@ -23,7 +23,8 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  *
  * <p>客户端注册信息不设 TTL：它是配置而不是会话，过期没有意义。
  *
- * @author michael
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisRegisteredClientRepository implements RegisteredClientRepository {
 

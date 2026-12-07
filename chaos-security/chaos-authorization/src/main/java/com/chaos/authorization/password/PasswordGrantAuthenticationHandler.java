@@ -18,6 +18,9 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 
 /**
  * 默认用户名密码 grant_type 处理器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticationHandler {
 
@@ -96,8 +99,10 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
         verifyCaptcha(parameters);
         String tenant = optionalTenant(parameters);
         String lockKey = lockKey(tenant, username);
+        String accountLockKey = accountLockKey(username);
         // 锁定检查放在密码校验之前：锁定期内不再调用业务身份服务，攻击者无法继续通过响应差异试探密码。
-        if (loginFailureLimiter != null && loginFailureLimiter.isLocked(lockKey)) {
+        if (loginFailureLimiter != null
+                && (loginFailureLimiter.isLocked(lockKey) || loginFailureLimiter.isLocked(accountLockKey))) {
             throw new OAuth2AuthenticationException(new OAuth2Error(
                     OAuth2ErrorCodes.INVALID_GRANT,
                     "too many failed login attempts, please try again later",
@@ -111,6 +116,7 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
             if (loginFailureLimiter != null
                     && (ex instanceof BadCredentialsException || ex instanceof UsernameNotFoundException)) {
                 loginFailureLimiter.recordFailure(lockKey);
+                loginFailureLimiter.recordFailure(accountLockKey);
             }
             if (ex instanceof AuthenticationServiceException) {
                 throw new OAuth2AuthenticationException(new OAuth2Error(
@@ -128,6 +134,7 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
         }
         if (loginFailureLimiter != null) {
             loginFailureLimiter.reset(lockKey);
+            loginFailureLimiter.reset(accountLockKey);
         }
         return user;
     }
@@ -137,6 +144,17 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
      */
     private String lockKey(String tenant, String username) {
         return tenant + ":" + username.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * 只按用户名生成的锁定 key。
+     *
+     * <p>租户取自客户端参数（{@code tenant_id}/{@code tenantCode} 等任意一个），攻击者每次换一个租户值就能得到全新的
+     * "租户 + 用户名"计数器，单租户部署或业务身份服务宽松处理租户时锁定完全失效。同时累计用户名维度的失败次数，
+     * 任一维度达到阈值都会锁定。</p>
+     */
+    private String accountLockKey(String username) {
+        return "*:" + username.trim().toLowerCase(Locale.ROOT);
     }
 
     private void verifyCaptcha(Map<String, Object> parameters) {

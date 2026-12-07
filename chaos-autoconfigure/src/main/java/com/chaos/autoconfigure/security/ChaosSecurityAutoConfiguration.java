@@ -3,8 +3,10 @@ package com.chaos.autoconfigure.security;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.NoopAuditEventPublisher;
 import com.chaos.autoconfigure.support.ProductionSafety;
+import com.chaos.autoconfigure.support.UnsafeForProduction;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.security.access.AccessExpressionEvaluator;
 import com.chaos.security.access.AccessSubjectFactory;
 import com.chaos.security.access.ClaimsPermissionResolver;
@@ -14,18 +16,28 @@ import com.chaos.security.access.SubjectAttributeResolver;
 import com.chaos.security.access.env.RequestContextContributor;
 import com.chaos.security.access.env.ServletRequestContextContributor;
 import com.chaos.security.access.env.TimeContextContributor;
+import com.chaos.security.annotation.DataScope;
+import com.chaos.security.annotation.Permission;
+import com.chaos.security.annotation.RequireAccess;
+import com.chaos.security.aop.SecurityAnnotationAdvisor;
 import com.chaos.security.api.access.AccessPolicyFactory;
 import com.chaos.security.api.access.AuthorizationContextContributor;
 import com.chaos.security.api.access.AuthorizationManager;
+import com.chaos.security.api.access.AuthorizationPolicy;
 import com.chaos.security.api.access.CompositeAuthorizationContextContributor;
 import com.chaos.security.api.access.CompositeAuthorizationPolicy;
-import com.chaos.security.api.access.MapRoleHierarchy;
-import com.chaos.security.api.access.AuthorizationPolicy;
 import com.chaos.security.api.access.DefaultAuthorizationManager;
+import com.chaos.security.api.access.MapRoleHierarchy;
 import com.chaos.security.api.access.PermissionAuthorizationService;
 import com.chaos.security.api.access.RbacAuthorizationPolicy;
 import com.chaos.security.api.auth.LoginUserProvider;
 import com.chaos.security.api.datascope.DataScopeAuthorizationService;
+import com.chaos.security.api.signature.ApiCredentialProvider;
+import com.chaos.security.api.signature.ApiSignatureProperties;
+import com.chaos.security.api.signature.ApiSignatureVerifier;
+import com.chaos.security.api.signature.InMemoryNonceStore;
+import com.chaos.security.api.signature.NonceStore;
+import com.chaos.security.api.signature.StaticApiCredentialProvider;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
 import com.chaos.security.auth.SecurityContextLoginUserProvider;
@@ -33,20 +45,25 @@ import com.chaos.security.auth.SecurityUtils;
 import com.chaos.security.config.ChaosSecurityProperties;
 import com.chaos.security.context.SecurityContextRequestFilter;
 import com.chaos.security.oauth2.CachingOpaqueTokenIntrospector;
+import com.chaos.security.oauth2.ChaosBearerTokenAuthenticationEntryPoint;
 import com.chaos.security.oauth2.LoginUserJwtAuthenticationConverter;
 import com.chaos.security.oauth2.LoginUserOpaqueTokenAuthenticationConverter;
 import com.chaos.security.permission.DataScopeAspect;
 import com.chaos.security.permission.DefaultPermissionCheckService;
 import com.chaos.security.permission.PermissionAspect;
 import com.chaos.security.permission.PermissionCheckService;
+import com.chaos.security.service.ServiceDelegationFilter;
+import com.chaos.security.signature.ApiSignatureFilter;
 import com.chaos.security.token.JwtRevocationFilter;
-import com.chaos.core.metrics.ChaosMetrics;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.aop.Advisor;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -56,6 +73,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Role;
+import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.http.client.support.BasicAuthenticationInterceptor;
@@ -66,6 +85,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.introspection.NimbusOpaqueTokenIntrospector;
 import org.springframework.security.oauth2.server.resource.introspection.OpaqueTokenIntrospector;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.client.RestTemplate;
 
@@ -74,6 +94,9 @@ import org.springframework.web.client.RestTemplate;
  *
  * <p>显式声明先于 Spring Boot 默认安全自动装配执行：本类以 {@code @ConditionalOnMissingBean(SecurityFilterChain)}
  * 注册资源服务器过滤器链，如果晚于 Boot 默认配置，Boot 的表单登录过滤器链会先注册，导致本链被跳过。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration(beforeName = {
         "org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration",
@@ -82,17 +105,27 @@ import org.springframework.web.client.RestTemplate;
 @ConditionalOnClass(value = HttpSecurity.class, name = "com.chaos.security.config.ChaosSecurityProperties")
 @ConditionalOnProperty(prefix = "chaos.security", name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(ChaosSecurityProperties.class)
-
 public class ChaosSecurityAutoConfiguration {
+
+    /**
+     * 安全注解 Advisor 的顺序：在事务等默认最低优先级 Advisor 之外执行，权限不足时不会开启事务。
+     */
+    static final int SECURITY_ADVISOR_ORDER = Ordered.LOWEST_PRECEDENCE - 100;
 
     /**
      * 访问主体工厂，由本类的 {@link #chaosAccessSubjectFactory} 注册，业务侧可以覆盖。
      *
-     * <p>用字段注入而不是给 {@code permissionAuthorizationService} 加参数：已发布的 {@code @Bean} 方法签名
+     * <p>用字段注入而不是给已发布的 {@code @Bean} 方法加参数：已发布的 {@code @Bean} 方法签名
      * 属于公开 API，MINOR 版本改签名会被 japicmp 兼容门禁拦下。</p>
      */
     @Autowired
     private ObjectProvider<AccessSubjectFactory> accessSubjectFactoryProvider;
+
+    @Autowired
+    private ObjectProvider<AuditEventPublisher> auditEventPublisherProvider;
+
+    @Autowired
+    private ObjectProvider<ChaosMetrics> metricsProvider;
 
     /**
      * 注册 JWT 到 LoginUser 的转换器。
@@ -125,14 +158,21 @@ public class ChaosSecurityAutoConfiguration {
             LoginUserOpaqueTokenAuthenticationConverter opaqueTokenConverter,
             ObjectProvider<OpaqueTokenIntrospector> opaqueTokenIntrospectorProvider,
             JwtRevocationFilter jwtRevocationFilter,
-            SecurityContextRequestFilter securityContextRequestFilter) throws Exception {
+            SecurityContextRequestFilter securityContextRequestFilter,
+            ObjectProvider<ApiSignatureVerifier> apiSignatureVerifier) throws Exception {
+        ChaosMetrics metrics = resolveMetrics();
+        AuditEventPublisher auditPublisher = resolveAuditEventPublisher();
+        AuthenticationEntryPoint resourceServerEntryPoint = new ChaosBearerTokenAuthenticationEntryPoint(metrics);
         http.csrf(AbstractHttpConfigurer::disable)
+                .cors(Customizer.withDefaults())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(properties.getPermitAll()).permitAll()
                         .anyRequest().authenticated()
                 )
+                .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(resourceServerEntryPoint))
                 .oauth2ResourceServer(resourceServer -> {
+                    resourceServer.authenticationEntryPoint(resourceServerEntryPoint);
                     if (properties.getToken().getType() == ChaosSecurityProperties.TokenType.OPAQUE) {
                         resourceServer.opaqueToken(opaque -> {
                             opaque.authenticationConverter(opaqueTokenConverter);
@@ -147,6 +187,32 @@ public class ChaosSecurityAutoConfiguration {
                 })
                 .addFilterAfter(jwtRevocationFilter, BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(securityContextRequestFilter, JwtRevocationFilter.class);
+        ChaosSecurityProperties.ServiceDelegation delegation = properties.getServiceDelegation();
+        if (delegation.isEnabled()) {
+            // 不注册为顶层 Servlet Filter Bean，只在安全链内按顺序挂载。
+            ServiceDelegationFilter delegationFilter = new ServiceDelegationFilter(
+                    delegation.getRequiredScope(),
+                    delegation.toCallerMap(),
+                    delegation.getTenantHeader(),
+                    delegation.getOperatorHeader(),
+                    delegation.getMaxBodyBytes(),
+                    delegation.isRequireOperator(),
+                    delegation.getPaths());
+            http.addFilterAfter(delegationFilter, SecurityContextRequestFilter.class);
+        }
+        ApiSignatureVerifier verifier = apiSignatureVerifier.getIfAvailable();
+        if (verifier != null) {
+            // 不注册为 Bean：避免 Spring Boot 把它再注册成一个容器级 Filter。
+            ApiSignatureProperties apiSignature = properties.getApiSignature();
+            http.addFilterBefore(
+                    new ApiSignatureFilter(
+                            verifier,
+                            apiSignature.getPaths(),
+                            apiSignature.getMaxBodyBytes(),
+                            auditPublisher,
+                            metrics),
+                    BearerTokenAuthenticationFilter.class);
+        }
         if (properties.isHttpBasicEnabled()) {
             http.httpBasic(Customizer.withDefaults());
         } else {
@@ -189,7 +255,11 @@ public class ChaosSecurityAutoConfiguration {
                 opaqueToken.getIntrospectionUri(),
                 restTemplate
         );
-        return new CachingOpaqueTokenIntrospector(remote, opaqueToken.getCacheTtl(), opaqueToken.getCacheMaxSize());
+        return new CachingOpaqueTokenIntrospector(
+                remote,
+                opaqueToken.getCacheTtl(),
+                opaqueToken.getCacheMaxSize(),
+                resolveMetrics());
     }
 
     /**
@@ -223,6 +293,42 @@ public class ChaosSecurityAutoConfiguration {
     }
 
     /**
+     * 开放 API 签名校验装配，{@code chaos.security.api-signature.enabled=true} 时生效。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(prefix = "chaos.security.api-signature", name = "enabled", havingValue = "true")
+    static class ApiSignatureConfiguration {
+
+        /**
+         * 基于配置的调用方凭据；调用方较多时注册自己的 {@link ApiCredentialProvider}。
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        ApiCredentialProvider apiCredentialProvider(ChaosSecurityProperties properties) {
+            return new StaticApiCredentialProvider(properties.getApiSignature().toCredentials());
+        }
+
+        /**
+         * 单进程内存 nonce 存储，仅用于开发；引入 chaos-redis-starter 后使用 Redis 实现。
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        @UnsafeForProduction(value = InMemoryNonceStore.class,
+                message = "chaos-security: 生产环境不能使用 InMemoryNonceStore，多实例时无法阻止跨实例重放，请引入 chaos-redis-starter")
+        NonceStore inMemoryNonceStore() {
+            return new InMemoryNonceStore();
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        ApiSignatureVerifier apiSignatureVerifier(ApiCredentialProvider apiCredentialProvider, NonceStore nonceStore,
+                ChaosSecurityProperties properties, ObjectProvider<Clock> clock) {
+            return new ApiSignatureVerifier(apiCredentialProvider, nonceStore, properties.getApiSignature().getWindow(),
+                    clock.getIfAvailable(Clock::systemUTC));
+        }
+    }
+
+    /**
      * 生产环境禁止使用空 JWT 撤销服务。
      */
     @Bean
@@ -249,7 +355,11 @@ public class ChaosSecurityAutoConfiguration {
     public JwtRevocationFilter jwtRevocationFilter(
             JwtRevocationService revocationService,
             ChaosSecurityProperties properties) {
-        return new JwtRevocationFilter(revocationService, properties);
+        return new JwtRevocationFilter(
+                revocationService,
+                properties,
+                resolveAuditEventPublisher(),
+                resolveMetrics());
     }
 
     /**
@@ -342,24 +452,28 @@ public class ChaosSecurityAutoConfiguration {
     }
 
     /**
-     * 注册 RequireAccess 统一授权切面。
+     * 注册 {@code @RequireAccess} 统一授权 Advisor。
+     *
+     * <p>按运行时 Bean 类匹配类级注解，继承自未加注解父类的方法同样受保护；拦截器在第一次调用时才创建，
+     * 避免提前初始化授权相关 Bean。业务侧声明自己的 {@link RequireAccessAspect} Bean 时让位。</p>
      */
     @Bean
-    @ConditionalOnMissingBean
-    public RequireAccessAspect requireAccessAspect(
-            AuthorizationManager authorizationManager,
-            AccessSubjectFactory accessSubjectFactory,
-            AccessExpressionEvaluator accessExpressionEvaluator,
-            CompositeAuthorizationContextContributor authorizationContextContributor,
+    @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+    @ConditionalOnMissingBean(value = RequireAccessAspect.class, name = "chaosRequireAccessAdvisor")
+    public static Advisor chaosRequireAccessAdvisor(
+            ObjectProvider<AuthorizationManager> authorizationManagerProvider,
+            ObjectProvider<AccessSubjectFactory> accessSubjectFactoryProvider,
+            ObjectProvider<AccessExpressionEvaluator> accessExpressionEvaluatorProvider,
+            ObjectProvider<CompositeAuthorizationContextContributor> authorizationContextContributorProvider,
             ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
             ObjectProvider<ChaosMetrics> metricsProvider) {
-        return new RequireAccessAspect(
-                authorizationManager,
-                accessSubjectFactory,
-                accessExpressionEvaluator,
-                authorizationContextContributor,
+        return new SecurityAnnotationAdvisor(RequireAccess.class, () -> new RequireAccessAspect(
+                authorizationManagerProvider.getObject(),
+                accessSubjectFactoryProvider.getIfAvailable(),
+                accessExpressionEvaluatorProvider.getIfAvailable(),
+                authorizationContextContributorProvider.getIfAvailable(),
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
-                metricsProvider.getIfAvailable());
+                metricsProvider.getIfAvailable()), SECURITY_ADVISOR_ORDER);
     }
 
     /**
@@ -379,7 +493,9 @@ public class ChaosSecurityAutoConfiguration {
     public PermissionAuthorizationService permissionAuthorizationService(AuthorizationManager authorizationManager) {
         return new PermissionAuthorizationService(
                 authorizationManager,
-                accessSubjectFactoryProvider.getIfAvailable(() -> new AccessSubjectFactory(null)));
+                accessSubjectFactoryProvider == null
+                        ? new AccessSubjectFactory(null)
+                        : accessSubjectFactoryProvider.getIfAvailable(() -> new AccessSubjectFactory(null)));
     }
 
     /**
@@ -412,10 +528,67 @@ public class ChaosSecurityAutoConfiguration {
     }
 
     /**
-     * 注册 Permission 方法权限切面。
+     * 注册 {@code @Permission} 方法权限 Advisor。
+     *
+     * <p>按运行时 Bean 类匹配类级注解，继承方法同样受保护；空权限编码 fail-closed。
+     * 业务侧声明自己的 {@link PermissionAspect} Bean 时让位。</p>
      */
     @Bean
-    @ConditionalOnMissingBean
+    @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+    @ConditionalOnMissingBean(value = PermissionAspect.class, name = "chaosPermissionAdvisor")
+    public static Advisor chaosPermissionAdvisor(
+            ObjectProvider<PermissionCheckService> permissionCheckServiceProvider,
+            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
+            ObjectProvider<ChaosMetrics> metricsProvider) {
+        return new SecurityAnnotationAdvisor(Permission.class, () -> new PermissionAspect(
+                permissionCheckServiceProvider.getObject(),
+                auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
+                metricsProvider.getIfAvailable()), SECURITY_ADVISOR_ORDER);
+    }
+
+    /**
+     * 确保容器中存在 AOP 自动代理创建器，使 {@code @Permission}/{@code @RequireAccess} 等安全 Advisor 生效。
+     *
+     * <p>声明为 {@code static} 是因为 {@code BeanDefinitionRegistryPostProcessor} 在常规 Bean 之前实例化，
+     * 非静态方法会迫使本配置类过早初始化。业务未引入 {@code spring-boot-starter-aop} 时安全切面依然可用。</p>
+     *
+     * @return 注册自动代理创建器的后置处理器
+     */
+    @Bean
+    @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+    @ConditionalOnMissingBean(name = "chaosSecurityAutoProxyRegistrar")
+    public static org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor chaosSecurityAutoProxyRegistrar() {
+        return new org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor() {
+            @Override
+            public void postProcessBeanDefinitionRegistry(
+                    org.springframework.beans.factory.support.BeanDefinitionRegistry registry) {
+                org.springframework.aop.config.AopConfigUtils.registerAutoProxyCreatorIfNecessary(registry);
+            }
+        };
+    }
+
+    /**
+     * 兼容 1.0.0 方法签名（供编程式构造与二进制兼容门禁复用）。
+     */
+    public RequireAccessAspect requireAccessAspect(
+            AuthorizationManager authorizationManager,
+            AccessSubjectFactory accessSubjectFactory,
+            AccessExpressionEvaluator accessExpressionEvaluator,
+            CompositeAuthorizationContextContributor authorizationContextContributor,
+            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
+            ObjectProvider<ChaosMetrics> metricsProvider) {
+        return new RequireAccessAspect(
+                authorizationManager,
+                accessSubjectFactory,
+                accessExpressionEvaluator,
+                authorizationContextContributor,
+                auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
+                metricsProvider.getIfAvailable());
+    }
+
+    /**
+     * 兼容 1.0.0 方法签名（供编程式构造与二进制兼容门禁复用）。
+     */
     public PermissionAspect permissionAspect(
             PermissionCheckService permissionCheckService,
             ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
@@ -423,17 +596,52 @@ public class ChaosSecurityAutoConfiguration {
         return new PermissionAspect(
                 permissionCheckService,
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
-                metricsProvider.getIfAvailable()
-        );
+                metricsProvider.getIfAvailable());
     }
 
     /**
-     * 注册 DataScope 数据权限上下文切面。
+     * 兼容 1.0.0 方法签名（供编程式构造与二进制兼容门禁复用）。
      */
-    @Bean
-    @ConditionalOnMissingBean
     public DataScopeAspect dataScopeAspect() {
         return new DataScopeAspect();
+    }
+
+    /**
+     * 兼容 1.0.0 方法签名（供编程式构造与二进制兼容门禁复用）。
+     */
+    public static Advisor chaosDataScopeAdvisor() {
+        return new SecurityAnnotationAdvisor(DataScope.class, DataScopeAspect::new, SECURITY_ADVISOR_ORDER + 10);
+    }
+
+    /**
+     * 注册 {@code @DataScope} 数据权限上下文 Advisor。
+     *
+     * <p>顺序在权限 Advisor 之内：先通过权限校验，再通过 {@link AccessSubjectFactory} 解析部门等扩展主体属性并设置数据权限上下文。</p>
+     */
+    @Bean(name = "chaosDataScopeAdvisor")
+    @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+    @ConditionalOnMissingBean(value = DataScopeAspect.class, name = "chaosDataScopeAdvisor")
+    public static Advisor chaosDataScopeAdvisor(
+            ObjectProvider<AccessSubjectFactory> accessSubjectFactoryProvider,
+            ObjectProvider<DataScopeAuthorizationService> dataScopeAuthorizationServiceProvider,
+            ObjectProvider<ChaosMetrics> metricsProvider) {
+        return new SecurityAnnotationAdvisor(
+                DataScope.class,
+                () -> new DataScopeAspect(
+                        accessSubjectFactoryProvider::getIfAvailable,
+                        dataScopeAuthorizationServiceProvider::getIfAvailable,
+                        metricsProvider.getIfAvailable()),
+                SECURITY_ADVISOR_ORDER + 10);
+    }
+
+    private AuditEventPublisher resolveAuditEventPublisher() {
+        return auditEventPublisherProvider == null
+                ? new NoopAuditEventPublisher()
+                : auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new);
+    }
+
+    private ChaosMetrics resolveMetrics() {
+        return metricsProvider == null ? null : metricsProvider.getIfAvailable();
     }
 
     /**

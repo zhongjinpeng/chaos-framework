@@ -19,7 +19,7 @@
     <dependencies>
         <dependency>
             <groupId>com.chaos</groupId>
-            <artifactId>chaos-domain</artifactId>
+            <artifactId>chaos-core</artifactId>
         </dependency>
         <dependency>
             <groupId>org.redisson</groupId>
@@ -32,8 +32,18 @@
             <optional>true</optional>
         </dependency>
         <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
             <optional>true</optional>
         </dependency>
         <dependency>

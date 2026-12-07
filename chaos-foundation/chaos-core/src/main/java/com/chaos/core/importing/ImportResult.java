@@ -13,6 +13,8 @@ import java.util.List;
  * @param errors 有界错误明细，条数达到上限后由框架截断
  * @param errorsTruncated 是否因为错误条数上限而截断
  * @param errorFile 错误文件；没有错误行时为 {@code null}
+ * @author Michael
+ * @since 1.0.0
  */
 public record ImportResult(
         long totalRows,

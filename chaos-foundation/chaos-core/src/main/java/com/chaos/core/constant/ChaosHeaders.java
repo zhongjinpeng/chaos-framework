@@ -2,6 +2,9 @@ package com.chaos.core.constant;
 
 /**
  * chaos 模块使用的标准 HTTP 与消息请求头。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosHeaders {
 
@@ -67,6 +70,26 @@ public final class ChaosHeaders {
      * 代理转发的客户端 IP 链路请求头。
      */
     public static final String X_FORWARDED_FOR = "X-Forwarded-For";
+
+    /**
+     * 开放 API 调用方标识（AppKey）。
+     */
+    public static final String APP_KEY = "X-App-Key";
+
+    /**
+     * 开放 API 请求时间戳（毫秒）。
+     */
+    public static final String TIMESTAMP = "X-Timestamp";
+
+    /**
+     * 开放 API 请求随机数，同一 AppKey 在时间窗口内不能重复。
+     */
+    public static final String NONCE = "X-Nonce";
+
+    /**
+     * 开放 API 请求签名（Base64 编码的 HMAC-SHA256）。
+     */
+    public static final String SIGNATURE = "X-Signature";
 
     private ChaosHeaders() {
     }

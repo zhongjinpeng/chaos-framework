@@ -8,6 +8,8 @@ package com.chaos.process.statemachine;
  * @param source 转换前状态
  * @param event 触发事件
  * @param target 转换后状态
+ * @author Michael
+ * @since 1.0.0
  */
 public record StateMachineResult<S, E>(S source, E event, S target) {
 }

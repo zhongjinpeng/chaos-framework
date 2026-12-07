@@ -3,11 +3,13 @@ package com.chaos.security.oauth2;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.chaos.core.metrics.ChaosMeterNames;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -118,6 +120,35 @@ class CachingOpaqueTokenIntrospectorTest {
 
         assertThat(second).isNotNull();
         assertThat(introspector.cacheSize()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldReportIntrospectionCacheMetricsAndSupportEvictAndClear() {
+        List<String> recorded = new ArrayList<>();
+        AtomicInteger calls = new AtomicInteger();
+        OpaqueTokenIntrospector delegate = token -> {
+            calls.incrementAndGet();
+            return principal(NOW.plusSeconds(3600));
+        };
+        CachingOpaqueTokenIntrospector introspector = new CachingOpaqueTokenIntrospector(
+                delegate,
+                Duration.ofSeconds(30),
+                10,
+                fixedClock(NOW),
+                (name, tags) -> recorded.add(name + ":" + String.join(",", tags)));
+
+        introspector.introspect("tok-1");
+        introspector.introspect("tok-1");
+        introspector.evict("tok-1");
+        introspector.introspect("tok-1");
+        introspector.clear();
+
+        assertThat(introspector.cacheSize()).isZero();
+        assertThat(calls).hasValue(2);
+        assertThat(recorded).containsExactly(
+                ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,miss",
+                ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,hit",
+                ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,miss");
     }
 
     private static OAuth2AuthenticatedPrincipal principal(Instant expiresAt) {

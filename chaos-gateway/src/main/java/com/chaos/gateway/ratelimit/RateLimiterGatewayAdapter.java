@@ -15,6 +15,9 @@ import reactor.core.scheduler.Schedulers;
  *
  * <p>远程实现（Redis 等）会阻塞调用线程，必须切换到 {@link Schedulers#boundedElastic()}，
  * 否则会阻塞 Netty 事件循环；纯内存实现耗时极短，可以使用 {@link Schedulers#immediate()} 避免线程切换开销。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RateLimiterGatewayAdapter implements GatewayRateLimiter {
 

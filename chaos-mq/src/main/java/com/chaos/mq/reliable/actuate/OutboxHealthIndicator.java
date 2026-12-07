@@ -14,6 +14,9 @@ import org.springframework.boot.actuate.health.HealthIndicator;
  *
  * <p>单独放在 {@code reliable.actuate} 适配器包：chaos-mq 是契约模块，主包不允许出现 Spring 类型。
  * 只有引入 Actuator 的应用才会加载本类，{@code OutboxHealth} 的判定逻辑本身保持框架无关。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class OutboxHealthIndicator implements HealthIndicator {
 

@@ -55,6 +55,17 @@ class GatewayJwtDecodersTest {
     }
 
     /**
+     * 回归：JwtTimestampValidator 只在 token 带 exp 时检查过期，不带 exp 的 token 曾被永久接受。
+     */
+    @Test
+    void shouldRejectTokenWithoutExpiration() {
+        OAuth2TokenValidator<Jwt> validator = GatewayJwtDecoders.validator(new ChaosGatewayProperties.Jwt());
+        Jwt neverExpires = new Jwt("t", Instant.now(), null, Map.of("alg", "RS256"), Map.of("sub", "1001"));
+
+        assertThat(validator.validate(neverExpires).hasErrors()).isTrue();
+    }
+
+    /**
      * 非法签名算法配置应在启动时失败。
      */
     @Test

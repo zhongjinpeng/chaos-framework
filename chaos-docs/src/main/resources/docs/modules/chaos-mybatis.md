@@ -222,6 +222,30 @@ chaos:
 ./mvnw -pl chaos-data/chaos-mybatis -am -Pchaos-integration-test verify
 ```
 
+## 读写分离
+
+```yaml
+chaos:
+  mybatis:
+    read-write:
+      enabled: true
+      replicas:
+        - url: jdbc:mysql://mysql-replica:3306/order
+          username: ${DB_READONLY_USER}
+          password: ${DB_READONLY_PASSWORD}
+          maximum-pool-size: 10
+```
+
+- 主库仍由 `spring.datasource` 配置。开启后主数据源（Bean 名 `dataSource`）被包装为 Spring 的 `LazyConnectionDataSourceProxy`：
+  **只读事务**（`@Transactional(readOnly = true)`）的连接取自副本，多个副本轮询；普通事务与没有事务的访问都走主库。
+- 规则只看事务是否只读：没有事务的查询不会走副本，避免写后立即读到主从复制延迟中的旧数据。
+  需要分流的查询放在只读事务的应用服务方法里。
+- 连接在第一条 SQL 执行时才获取，事务已标记为只读，因此路由可靠；副本连接池以 `read-only=true` 创建。
+- 副本不做健康检查与故障摘除：某个副本不可用时轮询到它的请求会失败。需要故障摘除时在数据库前放负载均衡，这里只配一个地址。
+- 与 `@DataSourceRoute` 多数据源路由是两套机制：后者按注解切换到其他逻辑库（归档库、分析库），读写分离只区分主库与副本。
+
+另见 [数据库字段加密](../capabilities/field-encryption.md)。
+
 ## 扩展点
 
 - 优先注册 Spring Bean 覆盖默认实现。

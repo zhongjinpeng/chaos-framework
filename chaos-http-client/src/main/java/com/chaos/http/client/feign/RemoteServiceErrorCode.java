@@ -5,6 +5,9 @@ import java.util.Objects;
 
 /**
  * 透传下游微服务错误码的轻量 {@link ErrorCode} 实现。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class RemoteServiceErrorCode implements ErrorCode {
 

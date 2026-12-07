@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -54,7 +57,12 @@ class LayerBoundaryArchitectureTest {
      */
     private static final List<String> CONTRACT_ADAPTER_PACKAGES = List.of(
             "chaos-audit/src/main/java/com/chaos/audit/jdbc",
+            "chaos-audit/src/main/java/com/chaos/audit/actuate",
+            // 操作日志拦截器依赖可选的 spring-aop / spring-expression，与 jdbc 适配器同理
+            "chaos-audit/src/main/java/com/chaos/audit/operation",
+            "chaos-audit/src/main/java/com/chaos/audit/tx",
             "chaos-tenant/src/main/java/com/chaos/tenant/servlet",
+            "chaos-tenant/src/main/java/com/chaos/tenant/reactive",
             "chaos-mq/src/main/java/com/chaos/mq/reliable/actuate",
             "chaos-mq/src/main/java/com/chaos/mq/jdbc",
             "chaos-mq/src/main/java/com/chaos/mq/kafka",
@@ -180,7 +188,7 @@ class LayerBoundaryArchitectureTest {
         String importsPath = "src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports";
         List<String> violations = new ArrayList<>();
 
-        try (Stream<Path> paths = Files.walk(root)) {
+        try (Stream<Path> paths = walkWorkspaceFiles(root)) {
             for (Path path : paths
                     .filter(Files::isRegularFile)
                     .filter(path -> !path.toString().contains(File.separator + "target" + File.separator))
@@ -256,7 +264,7 @@ class LayerBoundaryArchitectureTest {
     @Test
     void packageInfoFilesShouldNotExist() throws IOException {
         List<String> violations = new ArrayList<>();
-        try (Stream<Path> paths = Files.walk(projectRoot())) {
+        try (Stream<Path> paths = walkWorkspaceFiles(projectRoot())) {
             paths.filter(Files::isRegularFile)
                     .filter(path -> Objects.equals(path.getFileName().toString(), "package-info.java"))
                     .map(path -> projectRoot().relativize(path).toString())
@@ -569,13 +577,20 @@ class LayerBoundaryArchitectureTest {
     void examplesShouldProvideRunnableServiceChainAndDependOnStartersOnly() throws IOException {
         ProjectModel project = ProjectModel.load();
         List<String> violations = new ArrayList<>();
+        List<String> requiredExamples = List.of(
+                "example-auth-server",
+                "example-gateway",
+                "order-api",
+                "order-server",
+                "mall-server",
+                "crm-api",
+                "crm-server");
         assertTrue(
-                project.modules().keySet().containsAll(List.of(
-                        "example-auth-server", "example-gateway", "example-order-api", "example-order-service")),
-                "示例工程必须包含 auth-server、gateway、order-api、order-service 模块"
+                project.modules().keySet().containsAll(requiredExamples),
+                "示例工程必须包含网关、授权中心、DDD 样板（order + mall）及 LAYERED 样板（crm）完整链路"
         );
 
-        for (String example : List.of("example-auth-server", "example-gateway", "example-order-api", "example-order-service")) {
+        for (String example : requiredExamples) {
             ProjectModel.Module module = project.module(example);
             boolean directAutoConfigure = module.dependencies().stream()
                     .anyMatch(dep -> dep.artifactId().endsWith("-autoconfigure"));
@@ -610,7 +625,7 @@ class LayerBoundaryArchitectureTest {
     @Test
     void dataScopeEmptyConditionShouldDenyByDefault() throws IOException {
         Path properties = projectRoot().resolve(
-                "chaos-data/chaos-mybatis/src/main/java/com/chaos/mybatis/tenant/ChaosMybatisProperties.java"
+                "chaos-data/chaos-mybatis/src/main/java/com/chaos/mybatis/config/ChaosMybatisProperties.java"
         );
         String source = ProjectModel.codeWithoutComments(properties);
 
@@ -626,7 +641,7 @@ class LayerBoundaryArchitectureTest {
     @Test
     void tenantMissingTenantShouldDenyByDefault() throws IOException {
         Path properties = projectRoot().resolve(
-                "chaos-data/chaos-mybatis/src/main/java/com/chaos/mybatis/tenant/ChaosMybatisProperties.java"
+                "chaos-data/chaos-mybatis/src/main/java/com/chaos/mybatis/config/ChaosMybatisProperties.java"
         );
         Path autoConfiguration = projectRoot().resolve(
                 "chaos-autoconfigure/src/main/java/com/chaos/autoconfigure/mybatis/ChaosMybatisAutoConfiguration.java"
@@ -1030,7 +1045,7 @@ class LayerBoundaryArchitectureTest {
     @Test
     void configurationPropertiesShouldBeValidated() throws IOException {
         List<String> violations = new ArrayList<>();
-        try (Stream<Path> paths = Files.walk(projectRoot())) {
+        try (Stream<Path> paths = walkWorkspaceFiles(projectRoot())) {
             for (Path sourceFile : paths
                     .filter(Files::isRegularFile)
                     .filter(path -> path.getFileName().toString().endsWith("Properties.java"))
@@ -1052,7 +1067,7 @@ class LayerBoundaryArchitectureTest {
     @Test
     void nestedConfigurationPropertiesShouldGuardNullValues() throws IOException {
         List<String> violations = new ArrayList<>();
-        try (Stream<Path> paths = Files.walk(projectRoot())) {
+        try (Stream<Path> paths = walkWorkspaceFiles(projectRoot())) {
             for (Path sourceFile : paths
                     .filter(Files::isRegularFile)
                     .filter(path -> path.getFileName().toString().endsWith("Properties.java"))
@@ -1192,7 +1207,7 @@ class LayerBoundaryArchitectureTest {
         assertTrue(hasIntegrationSourceDir && hasFailsafePlugin,
                 "chaos-integration-test profile 必须挂载 src/integration-test/java 并使用 maven-failsafe-plugin");
 
-        try (Stream<Path> paths = Files.walk(projectRoot())) {
+        try (Stream<Path> paths = walkWorkspaceFiles(projectRoot())) {
             for (Path sourceFile : paths
                     .filter(Files::isRegularFile)
                     .filter(path -> path.getFileName().toString().endsWith(".java"))
@@ -1574,7 +1589,7 @@ class LayerBoundaryArchitectureTest {
         Path workflow = root.resolve(".github/workflows/ci.yml");
         Path structureScript = root.resolve("scripts/verify-structure.sh");
         Path smokeScript = root.resolve("scripts/smoke-examples-jwt.sh");
-        Path doc = root.resolve("chaos-docs/src/main/resources/docs/ci-and-smoke.md");
+        Path doc = root.resolve("chaos-docs/src/main/resources/docs/testing-and-ci.md");
 
         assertTrue(Files.exists(workflow), "工程必须提供 GitHub Actions CI workflow");
         Object parsedWorkflow = new Yaml().load(Files.readString(workflow, StandardCharsets.UTF_8));
@@ -1607,8 +1622,37 @@ class LayerBoundaryArchitectureTest {
         assertTrue(Files.exists(doc), "工程必须提供 CI 与 smoke 文档");
     }
 
+    /**
+     * 全仓主源码必须具备类级中文 JavaDoc 注释且作者标签统一为 {@code @author Michael}，
+     * 任何源码文件中均不得出现其他作者名或大小写不一致的 {@code @author}。
+     */
+    @Test
+    void javaSourcesShouldFollowUnifiedAuthorMichaelConvention() throws IOException {
+        Path root = projectRoot();
+        Pattern authorLine = Pattern.compile("(?m)^[ \\t]*\\*[ \\t]*@author[ \\t]+([^\\r\\n]+)$");
+        List<String> violations = new ArrayList<>();
+        for (Path javaFile : javaFiles(root)) {
+            String relative = root.relativize(javaFile).toString().replace(File.separatorChar, '/');
+            String content = Files.readString(javaFile, StandardCharsets.UTF_8);
+            Matcher matcher = authorLine.matcher(content);
+            boolean hasMichael = false;
+            while (matcher.find()) {
+                String author = matcher.group(1).trim();
+                if (!"Michael".equals(author)) {
+                    violations.add(relative + " 存在非标准作者标签 @author " + author + "（必须统一为 @author Michael）");
+                } else {
+                    hasMichael = true;
+                }
+            }
+            if (relative.contains("/src/main/java/") && !relative.contains("/archetype-resources/") && !hasMichael) {
+                violations.add(relative + " 缺少类级 @author Michael 标准注释");
+            }
+        }
+        assertTrue(violations.isEmpty(), () -> "JavaDoc 作者规范检查不通过:\n" + String.join("\n", violations));
+    }
+
     private static List<Path> javaFiles(Path root) throws IOException {
-        try (Stream<Path> paths = Files.walk(root)) {
+        try (Stream<Path> paths = walkWorkspaceFiles(root)) {
             return paths.filter(Files::isRegularFile)
                     .filter(path -> path.getFileName().toString().endsWith(".java"))
                     .toList();
@@ -1616,7 +1660,7 @@ class LayerBoundaryArchitectureTest {
     }
 
     private static List<Path> pomFiles(Path root) throws IOException {
-        try (Stream<Path> paths = Files.walk(root)) {
+        try (Stream<Path> paths = walkWorkspaceFiles(root)) {
             return paths.filter(Files::isRegularFile)
                     .filter(path -> Objects.equals(path.getFileName().toString(), "pom.xml"))
                     .filter(path -> !path.toString().contains("/target/"))
@@ -1655,6 +1699,7 @@ class LayerBoundaryArchitectureTest {
                 || Objects.equals(relativePath, "chaos-starters/pom.xml")
                 || Objects.equals(relativePath, "chaos-docs/pom.xml")
                 || Objects.equals(relativePath, "chaos-architecture-tests/pom.xml")
+                || Objects.equals(relativePath, "chaos-benchmarks/pom.xml")
                 || relativePath.startsWith("chaos-examples/")
                 // archetype 是项目生成器而不是运行时依赖，使用方通过 archetype:generate 直接引用坐标。
                 || relativePath.startsWith("chaos-archetypes/");
@@ -1753,5 +1798,29 @@ class LayerBoundaryArchitectureTest {
             return current.getParent();
         }
         return current;
+    }
+
+    private static Stream<Path> walkWorkspaceFiles(Path start) throws IOException {
+        List<Path> collected = new ArrayList<>();
+        Files.walkFileTree(start, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                Path fileName = dir.getFileName();
+                if (fileName != null) {
+                    String name = fileName.toString();
+                    if ("target".equals(name) || ".git".equals(name) || "node_modules".equals(name) || ".venv".equals(name)) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                collected.add(file);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        return collected.stream();
     }
 }

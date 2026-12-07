@@ -6,11 +6,16 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
 /**
  * Spring Cloud 与跨服务调用自动装配配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.cloud")
@@ -118,7 +123,14 @@ public class ChaosCloudProperties {
         private Duration callTimeout;
 
         /**
-         * 转换为内核弹性策略对象。
+         * 按目标服务名（Feign 客户端名或 {@code host[:port]}）覆盖弹性策略。
+         */
+        @Valid
+        @NotNull(message = "chaos.cloud.resilience.services must not be null")
+        private Map<String, ServiceResilienceRule> services = new LinkedHashMap<>();
+
+        /**
+         * 转换为内核默认弹性策略对象。
          */
         public ResiliencePolicy toPolicy() {
             return new ResiliencePolicy(
@@ -129,6 +141,19 @@ public class ChaosCloudProperties {
                     permittedNumberOfCallsInHalfOpenState,
                     maxConcurrentCalls,
                     callTimeout);
+        }
+
+        /**
+         * 将按目标服务名配置的覆盖规则转换为策略映射。
+         */
+        public Map<String, ResiliencePolicy> toPolicyOverrides() {
+            Map<String, ResiliencePolicy> result = new LinkedHashMap<>();
+            services.forEach((serviceName, rule) -> {
+                if (serviceName != null && !serviceName.isBlank() && rule != null) {
+                    result.put(serviceName.trim(), rule.toPolicy(this));
+                }
+            });
+            return result;
         }
 
         public boolean isEnabled() {
@@ -186,6 +211,109 @@ public class ChaosCloudProperties {
         }
 
         public void setMaxConcurrentCalls(int maxConcurrentCalls) {
+            this.maxConcurrentCalls = maxConcurrentCalls;
+        }
+
+        public Duration getCallTimeout() {
+            return callTimeout;
+        }
+
+        public void setCallTimeout(Duration callTimeout) {
+            this.callTimeout = callTimeout;
+        }
+
+        public Map<String, ServiceResilienceRule> getServices() {
+            return services;
+        }
+
+        public void setServices(Map<String, ServiceResilienceRule> services) {
+            this.services = services == null ? new LinkedHashMap<>() : new LinkedHashMap<>(services);
+        }
+    }
+
+    /**
+     * 按目标服务名覆盖熔断、并发舱壁与超时预算配置。未显式指定的字段继承全局 {@code chaos.cloud.resilience} 默认值。
+     */
+    public static class ServiceResilienceRule {
+
+        @Min(value = 1, message = "chaos.cloud.resilience.services.failure-rate-threshold-pct must be >= 1")
+        @Max(value = 100, message = "chaos.cloud.resilience.services.failure-rate-threshold-pct must be <= 100")
+        private Integer failureRateThresholdPct;
+
+        @Min(value = 1, message = "chaos.cloud.resilience.services.sliding-window-size must be >= 1")
+        private Integer slidingWindowSize;
+
+        @Min(value = 1, message = "chaos.cloud.resilience.services.minimum-number-of-calls must be >= 1")
+        private Integer minimumNumberOfCalls;
+
+        private Duration waitDurationInOpenState;
+
+        @Min(value = 1, message = "chaos.cloud.resilience.services.permitted-number-of-calls-in-half-open-state must be >= 1")
+        private Integer permittedNumberOfCallsInHalfOpenState;
+
+        @Min(value = 0, message = "chaos.cloud.resilience.services.max-concurrent-calls must be >= 0")
+        private Integer maxConcurrentCalls;
+
+        private Duration callTimeout;
+
+        ResiliencePolicy toPolicy(Resilience defaults) {
+            return new ResiliencePolicy(
+                    failureRateThresholdPct != null ? failureRateThresholdPct : defaults.getFailureRateThresholdPct(),
+                    slidingWindowSize != null ? slidingWindowSize : defaults.getSlidingWindowSize(),
+                    minimumNumberOfCalls != null ? minimumNumberOfCalls : defaults.getMinimumNumberOfCalls(),
+                    waitDurationInOpenState != null ? waitDurationInOpenState : defaults.getWaitDurationInOpenState(),
+                    permittedNumberOfCallsInHalfOpenState != null
+                            ? permittedNumberOfCallsInHalfOpenState
+                            : defaults.getPermittedNumberOfCallsInHalfOpenState(),
+                    maxConcurrentCalls != null ? maxConcurrentCalls : defaults.getMaxConcurrentCalls(),
+                    callTimeout != null ? callTimeout : defaults.getCallTimeout());
+        }
+
+        public Integer getFailureRateThresholdPct() {
+            return failureRateThresholdPct;
+        }
+
+        public void setFailureRateThresholdPct(Integer failureRateThresholdPct) {
+            this.failureRateThresholdPct = failureRateThresholdPct;
+        }
+
+        public Integer getSlidingWindowSize() {
+            return slidingWindowSize;
+        }
+
+        public void setSlidingWindowSize(Integer slidingWindowSize) {
+            this.slidingWindowSize = slidingWindowSize;
+        }
+
+        public Integer getMinimumNumberOfCalls() {
+            return minimumNumberOfCalls;
+        }
+
+        public void setMinimumNumberOfCalls(Integer minimumNumberOfCalls) {
+            this.minimumNumberOfCalls = minimumNumberOfCalls;
+        }
+
+        public Duration getWaitDurationInOpenState() {
+            return waitDurationInOpenState;
+        }
+
+        public void setWaitDurationInOpenState(Duration waitDurationInOpenState) {
+            this.waitDurationInOpenState = waitDurationInOpenState;
+        }
+
+        public Integer getPermittedNumberOfCallsInHalfOpenState() {
+            return permittedNumberOfCallsInHalfOpenState;
+        }
+
+        public void setPermittedNumberOfCallsInHalfOpenState(Integer permittedNumberOfCallsInHalfOpenState) {
+            this.permittedNumberOfCallsInHalfOpenState = permittedNumberOfCallsInHalfOpenState;
+        }
+
+        public Integer getMaxConcurrentCalls() {
+            return maxConcurrentCalls;
+        }
+
+        public void setMaxConcurrentCalls(Integer maxConcurrentCalls) {
             this.maxConcurrentCalls = maxConcurrentCalls;
         }
 

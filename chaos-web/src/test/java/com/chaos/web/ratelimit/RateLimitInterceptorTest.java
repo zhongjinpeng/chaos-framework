@@ -3,12 +3,14 @@ package com.chaos.web.ratelimit;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.chaos.core.context.RequestContext;
 import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
 import com.chaos.web.config.ChaosWebProperties;
 import com.chaos.web.exception.GlobalExceptionHandler;
 import com.chaos.web.support.ClientIpResolver;
 import com.chaos.web.support.TestController;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
@@ -33,27 +35,23 @@ class RateLimitInterceptorTest {
                 .build();
     }
 
-    /**
-     * 超出注解许可数后返回 429。
-     */
+    @AfterEach
+    void tearDown() {
+        RequestContext.clear();
+    }
+
     @Test
     void shouldRejectWhenPermitsExhausted() throws Exception {
         mockMvc.perform(get("/limited")).andExpect(status().isOk());
         mockMvc.perform(get("/limited")).andExpect(status().isTooManyRequests());
     }
 
-    /**
-     * 非可信来源伪造 X-Forwarded-For 不能换取新的限流额度。
-     */
     @Test
     void shouldNotBypassLimitWithForgedForwardedFor() throws Exception {
         mockMvc.perform(get("/limited").header("X-Forwarded-For", "1.1.1.1")).andExpect(status().isOk());
         mockMvc.perform(get("/limited").header("X-Forwarded-For", "2.2.2.2")).andExpect(status().isTooManyRequests());
     }
 
-    /**
-     * 来自可信代理时按真实客户端 IP 分别计数。
-     */
     @Test
     void shouldLimitPerRealClientBehindTrustedProxy() throws Exception {
         mockMvc.perform(get("/limited").with(request -> {
@@ -66,9 +64,6 @@ class RateLimitInterceptorTest {
         }).header("X-Forwarded-For", "198.51.100.2")).andExpect(status().isOk());
     }
 
-    /**
-     * 默认 ANNOTATION_ONLY 模式下未标注 @RateLimit 的接口不触发限流。
-     */
     @Test
     void shouldNotLimitUnannotatedEndpointsByDefault() throws Exception {
         ChaosWebProperties properties = new ChaosWebProperties();
@@ -84,9 +79,6 @@ class RateLimitInterceptorTest {
         mvc.perform(get("/map")).andExpect(status().isOk());
     }
 
-    /**
-     * 显式切换为 GLOBAL 模式后，未标注 @RateLimit 的接口也受 default-permits-per-second 约束。
-     */
     @Test
     void shouldLimitUnannotatedEndpointsWhenGlobalModeEnabled() throws Exception {
         ChaosWebProperties properties = new ChaosWebProperties();
@@ -101,5 +93,34 @@ class RateLimitInterceptorTest {
 
         mvc.perform(get("/map")).andExpect(status().isOk());
         mvc.perform(get("/map")).andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    void shouldSupportFailOpenAndFailClosedWhenRateLimiterThrows() throws Exception {
+        ChaosWebProperties openProps = new ChaosWebProperties();
+        openProps.getRateLimit().setFailOpen(true);
+        MockMvc openMvc = MockMvcBuilders.standaloneSetup(new TestController())
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .addInterceptors(new RateLimitInterceptor(
+                        openProps,
+                        ctx -> {
+                            throw new IllegalStateException("redis unreachable");
+                        },
+                        new DefaultRateLimitKeyResolver()))
+                .build();
+        openMvc.perform(get("/limited")).andExpect(status().isOk());
+
+        ChaosWebProperties closedProps = new ChaosWebProperties();
+        closedProps.getRateLimit().setFailOpen(false);
+        MockMvc closedMvc = MockMvcBuilders.standaloneSetup(new TestController())
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .addInterceptors(new RateLimitInterceptor(
+                        closedProps,
+                        ctx -> {
+                            throw new IllegalStateException("redis unreachable");
+                        },
+                        new DefaultRateLimitKeyResolver()))
+                .build();
+        closedMvc.perform(get("/limited")).andExpect(status().isTooManyRequests());
     }
 }

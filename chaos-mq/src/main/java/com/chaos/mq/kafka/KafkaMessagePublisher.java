@@ -18,6 +18,9 @@ import org.springframework.kafka.core.KafkaTemplate;
  *
  * <p>{@code KafkaTemplate#send} 是异步的，旧实现丢弃返回的 future，broker 不可用时 outbox 仍会被标记为 SENT。
  * 当前实现同步等待 broker 确认，失败或超时抛出 {@link MessagePublishException}，由调用方决定重试。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class KafkaMessagePublisher implements MessagePublisher {
 

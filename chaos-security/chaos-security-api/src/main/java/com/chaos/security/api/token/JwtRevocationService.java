@@ -8,6 +8,9 @@ import java.time.Duration;
  * <p>授权服务器写入、资源服务器与网关读取同一份黑名单，因此接口只以 token 标识（jti 或 token 摘要）为参数，
  * 不依赖 Spring Security 的 {@code Jwt} 类型：网关（WebFlux）、资源服务（Servlet）和持久层都可以直接依赖本接口，
  * 而不必把 chaos-security 的 Servlet 过滤器、AOP 等实现带进 classpath。token 标识统一由 {@link JwtTokenIds} 生成。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface JwtRevocationService {
 

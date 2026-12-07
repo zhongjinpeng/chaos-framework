@@ -103,4 +103,38 @@ class IndexedAuthorizationKickoutServiceTest {
         service.kickout(user, client, new AuthorizationLoginContext("password", "", "10.0.0.1", "ua"));
         verify(registry).findByPrincipalAndClient("1001", "client-1");
     }
+
+    @Test
+    void shouldNotKickoutSameUserIdInAnotherTenant() {
+        org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService authService =
+                new org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService();
+        InMemoryAuthorizationSessionRegistry registry = new InMemoryAuthorizationSessionRegistry();
+        ChaosAuthorizationProperties properties = new ChaosAuthorizationProperties();
+        properties.getKickout().setEnabled(true);
+        properties.getKickout().setScope(ChaosAuthorizationProperties.Scope.GLOBAL);
+
+        OAuth2Authorization tenantAAuth = OAuth2Authorization.withRegisteredClient(client)
+                .id("auth-tenant-a")
+                .principalName("1001")
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
+                .attribute(com.chaos.security.api.auth.ChaosJwtClaims.TENANT_ID, "tenant-a")
+                .build();
+        OAuth2Authorization tenantBAuth = OAuth2Authorization.withRegisteredClient(client)
+                .id("auth-tenant-b")
+                .principalName("1001")
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
+                .attribute(com.chaos.security.api.auth.ChaosJwtClaims.TENANT_ID, "tenant-b")
+                .build();
+        authService.save(tenantAAuth);
+        authService.save(tenantBAuth);
+        registry.save(tenantAAuth);
+        registry.save(tenantBAuth);
+
+        IndexedAuthorizationKickoutService service = new IndexedAuthorizationKickoutService(
+                authService, registry, mock(JwtRevocationService.class), properties, event -> { });
+        service.kickout(user, client, AuthorizationLoginContext.empty());
+
+        assertThat(authService.findById("auth-tenant-a")).isNull();
+        assertThat(authService.findById("auth-tenant-b")).isNotNull();
+    }
 }

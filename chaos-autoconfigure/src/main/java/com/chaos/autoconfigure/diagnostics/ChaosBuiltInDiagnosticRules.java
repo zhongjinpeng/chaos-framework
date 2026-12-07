@@ -12,6 +12,9 @@ import org.springframework.util.ClassUtils;
  *
  * <p>每条规则只针对"很常见、启动时就能判断、但不值得阻断启动"的配置遗漏；必须阻断的问题
  * （例如生产环境使用内存实现）由生产安全检查负责，这里只做上线前的提前提示。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosBuiltInDiagnosticRules {
 

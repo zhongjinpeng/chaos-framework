@@ -1,5 +1,6 @@
 package com.chaos.audit;
 
+import com.chaos.audit.tx.TransactionalAuditDeferral;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
@@ -27,6 +28,9 @@ import org.slf4j.LoggerFactory;
  * 此时阻塞业务只会把下游故障放大成全站故障。丢弃的事件计入 {@code chaos.audit.events{outcome="dropped"}}
  * 并按固定间隔打告警日志，运维据此扩容或降级，而不是靠请求超时来发现。合规场景要求零丢失时，
  * 应把 {@code chaos.audit.async.enabled} 关掉走同步写入，或换成 MQ 实现。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AsyncAuditEventPublisher implements AuditEventPublisher, AutoCloseable {
 
@@ -71,12 +75,24 @@ public class AsyncAuditEventPublisher implements AuditEventPublisher, AutoClosea
 
     /**
      * 入队；队列满时丢弃并计数，绝不阻塞调用线程。
+     *
+     * <p>SUCCESS 事件在调用线程处于业务事务中时，延迟到事务提交后再入队；事务回滚时不产生 SUCCESS 审计。
+     * FAILURE/DENIED 事件立即入队，不受业务回滚影响。</p>
      */
     @Override
     public void publish(AuditEvent event) {
         if (event == null) {
             return;
         }
+        if (event.outcome() == AuditOutcome.SUCCESS
+                && TransactionalAuditDeferral.isAvailable()
+                && TransactionalAuditDeferral.deferIfInTransaction(event, this::enqueue)) {
+            return;
+        }
+        enqueue(event);
+    }
+
+    private void enqueue(AuditEvent event) {
         if (!running || !queue.offer(event)) {
             recordDrop();
             return;
@@ -99,18 +115,20 @@ public class AsyncAuditEventPublisher implements AuditEventPublisher, AutoClosea
     }
 
     /**
-     * 停止工作线程，尽量把队列中剩余事件写完。
+     * 优雅停止工作线程，等待在途与排队审计事件排空后再兜底补写剩余事件。
      */
     @Override
     public void close() {
         running = false;
-        worker.interrupt();
         try {
             worker.join(SHUTDOWN_TIMEOUT.toMillis());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
         }
-        // 关闭期间仍在队列里的事件在当前线程补写一次，避免优雅停机丢掉最后一批审计。
+        if (worker.isAlive()) {
+            worker.interrupt();
+        }
+        // 超时后仍在队列里的事件在当前线程兜底补写，避免优雅停机丢掉最后一批审计。
         List<AuditEvent> remaining = new ArrayList<>();
         queue.drainTo(remaining);
         remaining.forEach(this::publishSafely);

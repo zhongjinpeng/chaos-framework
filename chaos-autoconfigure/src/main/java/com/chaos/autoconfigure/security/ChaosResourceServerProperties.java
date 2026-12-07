@@ -12,6 +12,9 @@ import org.springframework.validation.annotation.Validated;
  *
  * <p>完整前缀沿用 {@code chaos.security}。Gateway 的路由、限流等专属配置仍位于
  * {@code chaos.gateway}，token 类型和 introspection 凭据不再重复定义。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.security")

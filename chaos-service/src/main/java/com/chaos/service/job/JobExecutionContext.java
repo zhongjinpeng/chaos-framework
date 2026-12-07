@@ -10,6 +10,8 @@ import java.util.Map;
  * @param executionId 本次执行 ID
  * @param parameters 任务参数
  * @param fireTime 触发时间
+ * @author Michael
+ * @since 1.0.0
  */
 public record JobExecutionContext(
         String jobName,

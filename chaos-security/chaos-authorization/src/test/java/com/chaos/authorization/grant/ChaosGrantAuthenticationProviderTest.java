@@ -10,6 +10,8 @@ import static org.mockito.Mockito.when;
 import com.chaos.audit.AuditAction;
 import com.chaos.audit.AuditEvent;
 import com.chaos.authorization.kickout.AuthorizationKickoutService;
+import com.chaos.authorization.kickout.InMemoryAuthorizationSessionRegistry;
+import com.chaos.authorization.kickout.NoopAuthorizationKickoutService;
 import com.chaos.authorization.session.AuthorizationLoginContext;
 import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.auth.LoginUser;
@@ -154,5 +156,62 @@ class ChaosGrantAuthenticationProviderTest {
                 .isInstanceOf(BadCredentialsException.class);
         assertThat(events).hasSize(2);
         assertThat(events.get(1).action()).isEqualTo(AuditAction.AUTH_LOGIN_FAILURE);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldIndexActiveSessionEvenWhenKickoutDisabled() {
+        LoginUser loginUser = new LoginUser("1001", "alice", "tenant-a", Set.of("user"), Set.of());
+        ChaosGrantAuthenticationHandler handler = new ChaosGrantAuthenticationHandler() {
+            @Override
+            public AuthorizationGrantType grantType() {
+                return ChaosAuthorizationGrantTypes.PASSWORD;
+            }
+
+            @Override
+            public LoginUser authenticate(Map<String, Object> parameters) {
+                return loginUser;
+            }
+        };
+        InMemoryOAuth2AuthorizationService authService = new InMemoryOAuth2AuthorizationService();
+        InMemoryAuthorizationSessionRegistry sessionRegistry = new InMemoryAuthorizationSessionRegistry();
+        OAuth2TokenGenerator<OAuth2Token> tokenGenerator = mock(OAuth2TokenGenerator.class);
+        when(tokenGenerator.generate(any(OAuth2TokenContext.class))).thenReturn(
+                new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, "access-1",
+                        Instant.now(), Instant.now().plusSeconds(300)));
+
+        ChaosGrantAuthenticationProvider provider = new ChaosGrantAuthenticationProvider(
+                List.of(handler),
+                authService,
+                tokenGenerator,
+                new NoopAuthorizationKickoutService(),
+                sessionRegistry,
+                event -> { });
+
+        RegisteredClient client = RegisteredClient.withId("client-1")
+                .clientId("chaos-client")
+                .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                .clientSecret("{noop}secret")
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
+                .scope("read")
+                .build();
+        OAuth2ClientAuthenticationToken clientPrincipal = new OAuth2ClientAuthenticationToken(
+                client, ClientAuthenticationMethod.CLIENT_SECRET_BASIC, "{noop}secret");
+        AuthorizationServerContextHolder.setContext(new AuthorizationServerContext() {
+            @Override
+            public String getIssuer() {
+                return "https://auth.example.com";
+            }
+
+            @Override
+            public AuthorizationServerSettings getAuthorizationServerSettings() {
+                return AuthorizationServerSettings.builder().build();
+            }
+        });
+
+        provider.authenticate(new ChaosGrantAuthenticationToken(
+                ChaosAuthorizationGrantTypes.PASSWORD, clientPrincipal, Map.of("scope", "read")));
+
+        assertThat(sessionRegistry.findByTenantAndPrincipal("tenant-a", "1001")).hasSize(1);
     }
 }

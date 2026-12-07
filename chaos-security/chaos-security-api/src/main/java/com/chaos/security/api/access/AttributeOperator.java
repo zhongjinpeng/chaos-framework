@@ -6,6 +6,9 @@ package com.chaos.security.api.access;
  * <p>每个常量自带匹配实现（{@link AttributeMatcher}）和对比较值的要求（{@link ComparandSpec}）：
  * 匹配逻辑不再是 {@code AttributeCondition} 里的一个大 switch，配置校验规则也不再是
  * {@code AccessPolicyFactory} 里的几张硬编码表——新增操作符只需在这里加一个常量。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum AttributeOperator {
     /**

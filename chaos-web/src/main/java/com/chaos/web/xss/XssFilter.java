@@ -14,6 +14,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *
  * <p>通过包装请求对象对参数和请求头做最小 HTML 转义。复杂富文本场景应由业务侧采用专门清洗策略，
  * 或通过 {@code chaos.web.xss-exclude-paths} 配置排除路径。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class XssFilter extends OncePerRequestFilter {
 

@@ -72,16 +72,27 @@ app = Flask(__name__)
 app.wsgi_app = TraceContextWSGIMiddleware(app.wsgi_app)
 ```
 
-中间件会解析入站 `traceparent`（缺失时新建），在整个请求期间绑定到 `contextvars`，
-并在响应上回写 `X-Trace-Id` / `X-Span-Id`。
+中间件会解析入站 `traceparent` 与 `x-tenant-id` / `x-user-id` / `x-gray-tag`（缺失时自动新建 TraceId/SpanId），
+在整个请求（含 WSGI 流式响应 / SSE）期间绑定到 `contextvars` 与 `RequestTiming`，并在响应上回写 `x-trace-id` / `x-request-id`
+（与网关 `GatewayTraceFilter` 对齐，不向外部暴露内部 `x-span-id`）。
 
-调用下游时带上当前 trace：
+标准库结构化日志接入（对齐 Java `logback-json.xml` 的 `traceId`、`spanId`、`tenantId`、`userId`、`grayTag` 字段）：
+
+```python
+import logging
+from chaos_tracing import TraceContextLoggingFilter
+
+logging.getLogger().addFilter(TraceContextLoggingFilter())
+```
+
+调用下游（或无入站上下文的后台任务）时自动传播或创建 trace：
 
 ```python
 import httpx
-from chaos_tracing import build_outgoing_headers
+from chaos_tracing import async_httpx_request_hook, build_outgoing_headers
 
 httpx.get("http://order-service/orders", headers=build_outgoing_headers())
+client = httpx.AsyncClient(event_hooks={"request": [async_httpx_request_hook]})
 ```
 
 ## 版本对应

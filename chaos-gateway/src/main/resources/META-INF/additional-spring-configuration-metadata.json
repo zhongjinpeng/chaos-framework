@@ -73,6 +73,23 @@
         {
           "value": "X-Tenant-Id",
           "description": "租户 ID（默认剥离）。"
+        },
+        {
+          "value": "X-Gray-Tag",
+          "description": "灰度路由标签（默认剥离，由网关规则或显式开启外部信任后统一写入）。"
+        }
+      ]
+    },
+    {
+      "name": "chaos.gateway.access.policy-source",
+      "values": [
+        {
+          "value": "config",
+          "description": "仅使用本地配置文件中的 chaos.gateway.access.policies（默认）。"
+        },
+        {
+          "value": "redis",
+          "description": "额外从 Redis 拉取动态 ABAC 策略（需引入 chaos-redis-starter）。"
         }
       ]
     },

@@ -11,6 +11,9 @@ import java.util.function.Supplier;
  *
  * <p>统一必填文本、可选文本和文本集合的空白处理规则。所有规范化操作都使用
  * {@link String#strip()}，确保判断与清理 Unicode 空白字符时语义一致。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class DomainTexts {
 
@@ -63,7 +66,7 @@ public final class DomainTexts {
             Function<String, ? extends RuntimeException> errorFactory
     ) {
         String normalized = requireText(value, () -> errorFactory.apply(label + "不能为空"));
-        if (normalized.length() > maxLength) {
+        if (normalized.codePointCount(0, normalized.length()) > maxLength) {
             throw errorFactory.apply(label + "不能超过 " + maxLength + " 个字符");
         }
         return normalized;

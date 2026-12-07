@@ -1,16 +1,20 @@
 # chaos-process
 
-> 跨模块设计、状态机 DSL 与生产安全约束详见 [状态机与流程引擎能力](../capabilities/process-engine.md)。
-
 ## 职责
 
-提供框架无关的状态机内核与工作流引擎核心契约（包 `com.chaos.process`、`com.chaos.process.statemachine`、`com.chaos.process.support`）：
+> 用法、规则与示例见 [状态机、流程引擎与 Saga](../capabilities/process-engine.md)。
 
-- **状态机内核（`com.chaos.process.statemachine`）**：`StateMachineEngine`、`StateMachineDefinition`、`StateMachineTransition`、`StateMachineGuard`、`StateMachineAction`、`StateMachineResult`；
-- **流程引擎端口与领域模型（`com.chaos.process`）**：`ProcessEngine`、`ProcessDefinition`、`ProcessInstance`、`ProcessTask`、`ProcessNode`、`ProcessTransition`、`ProcessInstanceCommand`、`ProcessTaskClaimCommand`、`ProcessTaskCompletionCommand`；
-- **开发/测试内存适配（`com.chaos.process.support`）**：`InMemoryProcessEngine`（标有 `@UnsafeForProduction`，生产环境会被 `ProductionSafetyEnforcer` 默认阻断启动）。
+| 包 | 内容 |
+| --- | --- |
+| `com.chaos.process.statemachine` | `StateMachineEngine`、`StateMachineDefinition`、Guard、Action |
+| `com.chaos.process` | 流程模型（`ProcessDefinition`、`ProcessNode`、`ProcessTransition`、`MultiInstance`、`ProcessCondition`）、`ProcessEngine` 与实现 `DefaultProcessEngine`、存储端口 `ProcessStore`、`ProcessServiceTask`、错误码 `ProcessErrorCode` |
+| `com.chaos.process.event` | 流程事件与 `ProcessEventListener` |
+| `com.chaos.process.support` | `InMemoryProcessStore`（仅开发和测试） |
+| `com.chaos.process.jdbc` | `JdbcProcessStore`、`JdbcSagaStateRepository` |
+| `com.chaos.process.saga` | `SagaCoordinator`、`SagaDefinition`、`SagaStateRepository` |
 
-本模块仅依赖 `chaos-core`（`spring-jdbc`、`spring-data-redis`、`jackson-databind`、`jackson-datatype-jsr310` 均为 `optional`）。
+流转规则全部在 `DefaultProcessEngine`，存储只负责读写；新增存储实现 `ProcessStore` 即可。
+本模块只依赖 `chaos-core`（`spring-jdbc`、`jackson-databind`、`jackson-datatype-jsr310` 为 optional）。
 
 ## 依赖方式
 
@@ -21,7 +25,7 @@
 </dependency>
 ```
 
-纯领域/应用接口模块也可直接依赖 `com.chaos:chaos-process`。若切换 JDBC/Redis 引擎，保证应用已引入 `spring-boot-starter-jdbc` 或 `spring-boot-starter-data-redis`（如 `chaos-mybatis-starter` / `chaos-redis-starter`）即可，无需单独添加适配器 starter。
+只使用模型与接口的模块可以直接依赖 `com.chaos:chaos-process`。
 
 ## 配置
 
@@ -31,17 +35,23 @@
 chaos:
   process:
     enabled: true
-    # memory | jdbc | redis | none（生产不得使用 memory）
-    engine: memory
+    engine: memory            # memory（仅开发）| jdbc | none
+    table-prefix: chaos_process_
+    overdue:
+      enabled: true
+      interval: 1m
+      batch-size: 200
+    saga:
+      store: none             # none | jdbc
 ```
 
-## 扩展点与持久化实现
-
-- `chaos.process.engine=jdbc`：启用内置 `JdbcProcessEngine`（包 `com.chaos.process.jdbc`）。将 `ProcessDefinition` 与聚合作快照序列化为 JSON 落库，同时将 `tenant_id`、`process_code`、`definition_version`、`status`、`claim_expires_at`、`version` 建索引字段，支持多实例认领租约与乐观锁；建表 SQL 参考 `classpath:db/chaos-process-schema-h2.sql`（含 `chaos_process_definition`、`chaos_process_instance`、`chaos_process_task`、`chaos_process_request`）。
-- `chaos.process.engine=redis`：启用内置 `RedisProcessEngine`（包 `com.chaos.process.redis`），基于 `StringRedisTemplate` 与 Lua CAS 原子校验 `"version":N` 覆写，支持幂等重放与租约过期重认领；默认 key 前缀 `chaos:process`。
-- `chaos.process.engine=none`：由业务自行提供 `ProcessEngine` Bean。
+自动装配注册：`StateMachineEngine`、`SagaCoordinator`、按 `engine` 选择的 `ProcessStore`、`DefaultProcessEngine`
+（汇总 `ProcessEventListener` 与 `ProcessServiceTask` Bean，并把事件转发为 Spring 事件）、启动时注册全部 `ProcessDefinition` Bean、
+超时扫描任务；`saga.store=jdbc` 时注册 Saga 状态存储与恢复任务。
 
 ## 注意事项
 
-- `StateMachineEngine` 是无状态对象，状态转换持久化与并发控制应由外层事务协调。
-- 生产环境启用内存实现 `InMemoryProcessEngine` 将在启动时被生产安全检查拒绝。
+- 建表脚本：`db/chaos-process-schema-{h2,mysql,postgresql}.sql`（流程与 Saga 的表），引擎不自动建表。
+- `engine=jdbc` 需要容器中有 `JdbcOperations` 与 `PlatformTransactionManager`，缺少时不注册引擎。
+- 生产模式使用 `InMemoryProcessStore` 会在启动时被生产安全检查拒绝。
+- 应用自己提供 `ProcessEngine` Bean 时自动装配回退。

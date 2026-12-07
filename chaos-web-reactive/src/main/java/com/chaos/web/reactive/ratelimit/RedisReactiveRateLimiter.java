@@ -9,6 +9,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * 基于 {@link ReactiveStringRedisTemplate} 与 Lua 脚本的集群非阻塞响应式限流实现。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisReactiveRateLimiter implements ReactiveRateLimiter {
 

@@ -2,10 +2,15 @@ package com.chaos.security.token;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.chaos.audit.AuditAction;
+import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.config.ChaosSecurityProperties;
+import com.chaos.test.audit.CapturingAuditEventPublisher;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
@@ -31,12 +36,29 @@ class JwtRevocationFilterTest {
      * 已撤销 token 返回 401 JSON 错误体。
      */
     @Test
-    void shouldWriteJsonBodyWhenRevoked() throws Exception {
-        MockHttpServletResponse response = run(service(true, null), new ChaosSecurityProperties(), new AtomicBoolean());
+    void shouldWriteJsonBodyAndPublishMetricAndAuditWhenRevoked() throws Exception {
+        CapturingAuditEventPublisher auditPublisher = new CapturingAuditEventPublisher();
+        List<String> recorded = new ArrayList<>();
+        Jwt jwt = new Jwt("t", Instant.now(), Instant.now().plusSeconds(60),
+                Map.of("alg", "RS256"), Map.of("sub", "1001", "tenantId", "tenant-a"));
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        new JwtRevocationFilter(
+                service(true, null),
+                new ChaosSecurityProperties(),
+                auditPublisher,
+                (name, tags) -> recorded.add(name + ":" + String.join(",", tags)))
+                .doFilter(new MockHttpServletRequest("GET", "/api/orders"), response, new MockFilterChain());
 
         assertThat(response.getStatus()).isEqualTo(401);
         assertThat(response.getContentAsString()).contains("\"code\":\"COMMON_UNAUTHORIZED\"");
         assertThat(response.getHeader("WWW-Authenticate")).contains("invalid_token");
+        assertThat(recorded).containsExactly(ChaosMeterNames.SECURITY_TOKEN_REVOKED + ":source,resource-server");
+        assertThat(auditPublisher.events()).singleElement().satisfies(event -> {
+            assertThat(event.action()).isEqualTo(AuditAction.AUTH_TOKEN_REVOKE);
+            assertThat(event.principalId()).isEqualTo("1001");
+            assertThat(event.tenantId()).isEqualTo("tenant-a");
+        });
     }
 
     /**

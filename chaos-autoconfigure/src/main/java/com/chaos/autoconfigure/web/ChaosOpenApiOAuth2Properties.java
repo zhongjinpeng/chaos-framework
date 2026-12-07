@@ -10,6 +10,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * OpenAPI OAuth2 密码登录配置。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.openapi.oauth2")

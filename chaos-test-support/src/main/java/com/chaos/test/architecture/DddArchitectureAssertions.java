@@ -18,6 +18,9 @@ import java.util.stream.Stream;
  *
  * <p>该断言不要求业务项目引入字节码扫描框架，适用于模块化单体和普通 Maven 服务。
  * 业务项目在测试中传入 {@code src/main/java} 与业务根包即可。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class DddArchitectureAssertions {
 
@@ -139,24 +142,73 @@ public final class DddArchitectureAssertions {
         for (Path file : javaFiles(interfaces, violations)) {
             String normalized = file.toString().replace('\\', '/');
             String name = typeName(file);
+            String source = read(file, violations);
+            String codeOnly = stripCommentsAndStrings(source);
             if (normalized.contains("/request/") && !name.endsWith("Request")) {
                 violations.add(file + " request 包类型应以 Request 结尾");
             }
             if (normalized.contains("/response/") && !name.endsWith("Response")) {
                 violations.add(file + " response 包类型应以 Response 结尾");
             }
-            if (name.endsWith("Controller") && read(file, violations).contains(" record ")) {
+            if (name.endsWith("Controller") && codeOnly.contains(" record ")) {
                 violations.add(file + " Controller 不应内嵌声明 Request/Response");
             }
+            source.lines().map(String::trim).filter(line -> line.startsWith("import ")).forEach(line -> {
+                if (line.contains(".infrastructure.")) {
+                    violations.add(file + " 接口层禁止直接依赖基础设施层实现: " + line);
+                }
+            });
         }
     }
 
     private static void inspectApplicationServices(Path application, List<String> violations) {
         for (Path file : javaFiles(application, violations)) {
-            if (typeName(file).endsWith("ApplicationService") && read(file, violations).contains(" record ")) {
+            String codeOnly = stripCommentsAndStrings(read(file, violations));
+            if (typeName(file).endsWith("ApplicationService") && codeOnly.contains(" record ")) {
                 violations.add(file + " ApplicationService 不应内嵌声明 Command/Query/Result 或辅助记录");
             }
         }
+    }
+
+    private static String stripCommentsAndStrings(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int i = 0;
+        int len = source.length();
+        while (i < len) {
+            char c = source.charAt(i);
+            if (c == '/' && i + 1 < len && source.charAt(i + 1) == '/') {
+                while (i < len && source.charAt(i) != '\n') {
+                    i++;
+                }
+            } else if (c == '/' && i + 1 < len && source.charAt(i + 1) == '*') {
+                i += 2;
+                while (i + 1 < len && !(source.charAt(i) == '*' && source.charAt(i + 1) == '/')) {
+                    if (source.charAt(i) == '\n') {
+                        out.append('\n');
+                    }
+                    i++;
+                }
+                i += 2;
+            } else if (c == '"') {
+                out.append('"');
+                i++;
+                while (i < len && source.charAt(i) != '"') {
+                    if (source.charAt(i) == '\\' && i + 1 < len) {
+                        i += 2;
+                    } else {
+                        i++;
+                    }
+                }
+                if (i < len) {
+                    out.append('"');
+                    i++;
+                }
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
     }
 
     private static void inspectPersistencePackage(Path persistence, List<String> violations) {

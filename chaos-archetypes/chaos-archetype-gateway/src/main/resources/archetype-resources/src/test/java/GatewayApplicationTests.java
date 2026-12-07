@@ -34,7 +34,7 @@ class GatewayApplicationTests {
      */
     @Test
     void protectedRouteWithoutTokenShouldBeRejected() {
-        webTestClient.get().uri("/api/todos")
+        webTestClient.get().uri("/api/todos/list")
                 .exchange()
                 .expectStatus().isUnauthorized();
     }

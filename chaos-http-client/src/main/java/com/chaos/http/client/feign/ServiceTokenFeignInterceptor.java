@@ -7,6 +7,9 @@ import java.util.Objects;
 
 /**
  * 将 {@link ServiceTokenProvider} 桥接到 OpenFeign 请求头，统一出站服务令牌透传或凭证申请。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ServiceTokenFeignInterceptor implements RequestInterceptor {
 

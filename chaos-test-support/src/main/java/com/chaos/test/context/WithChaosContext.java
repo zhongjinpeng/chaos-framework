@@ -22,6 +22,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * }</pre>
  *
  * <p>上下文只写入执行测试方法的线程；测试内自行创建的线程池需要通过框架的上下文传播机制传递。</p>
+ * @author Michael
+ * @since 1.0.0
  */
 @Documented
 @Inherited

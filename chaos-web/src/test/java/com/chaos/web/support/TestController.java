@@ -5,16 +5,24 @@ import com.chaos.core.exception.ChaosException;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.web.idempotent.Idempotent;
 import com.chaos.web.ratelimit.RateLimit;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.async.DeferredResult;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
@@ -32,6 +40,45 @@ public class TestController {
             throw new BizException(CommonErrorCode.BAD_REQUEST, "invalid order");
         }
         return Map.of("id", created.incrementAndGet());
+    }
+
+    @Idempotent
+    @PostMapping(path = "/orders/json", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Map<String, Object> createJson(@RequestBody Map<String, Object> body) {
+        return Map.of("id", created.incrementAndGet(), "item", String.valueOf(body.get("item")));
+    }
+
+    @Idempotent
+    @PostMapping("/orders/async-future")
+    public CompletableFuture<Map<String, Object>> createAsyncFuture() {
+        return CompletableFuture.completedFuture(Map.of("id", created.incrementAndGet(), "mode", "future"));
+    }
+
+    @Idempotent
+    @PostMapping("/orders/async-deferred")
+    public DeferredResult<Map<String, Object>> createAsyncDeferred() {
+        DeferredResult<Map<String, Object>> deferred = new DeferredResult<>();
+        deferred.setResult(Map.of("id", created.incrementAndGet(), "mode", "deferred"));
+        return deferred;
+    }
+
+    @Idempotent
+    @PostMapping("/orders/multi-headers")
+    public ResponseEntity<Map<String, Object>> createWithMultiHeaders() {
+        int id = created.incrementAndGet();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setLocation(URI.create("/orders/" + id));
+        headers.add("X-Multi-Tag", "alpha");
+        headers.add("X-Multi-Tag", "beta");
+        return new ResponseEntity<>(Map.of("id", id), headers, HttpStatus.CREATED);
+    }
+
+    @Idempotent
+    @PostMapping("/orders/export-stream")
+    public void exportBinaryStream(HttpServletResponse response) throws IOException {
+        created.incrementAndGet();
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.getOutputStream().write("xlsx-binary-payload-bytes".getBytes(StandardCharsets.UTF_8));
     }
 
     @Idempotent(requireKey = false)
@@ -62,6 +109,12 @@ public class TestController {
     @RateLimit(permitsPerSecond = 1)
     @GetMapping("/limited")
     public String limited() {
+        return "ok";
+    }
+
+    @RateLimit(permitsPerSecond = 1, dimension = RateLimit.Dimension.TENANT)
+    @GetMapping("/limited-tenant")
+    public String limitedByTenant() {
         return "ok";
     }
 

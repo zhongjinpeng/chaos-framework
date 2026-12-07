@@ -4,18 +4,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.chaos.core.dict.DictEnum;
+import com.chaos.core.dict.EnumDictionaryProvider;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.idempotent.IdempotentRecordStore;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.core.idempotent.support.InMemoryIdempotentRecordStore;
+import com.chaos.core.metrics.ChaosMeterNames;
+import com.chaos.core.push.InMemoryPushTicketStore;
+import com.chaos.core.push.LocalPushRelay;
+import com.chaos.core.push.PushRelay;
+import com.chaos.core.push.PushTicketStore;
 import com.chaos.core.ratelimit.RateLimiter;
+import com.chaos.security.config.ChaosSecurityProperties;
 import com.chaos.web.config.ChaosWebProperties;
+import com.chaos.web.dict.DictJacksonModule;
+import com.chaos.web.dict.DictionaryController;
 import com.chaos.web.filter.CurrentSpanProvider;
 import com.chaos.web.filter.TraceFilter;
 import com.chaos.web.i18n.ErrorMessageResolver;
 import com.chaos.web.i18n.MessageSourceErrorMessageResolver;
 import com.chaos.web.idempotent.IdempotentResponseReplayFilter;
+import com.chaos.web.push.PushController;
+import com.chaos.web.push.PushService;
+import com.chaos.web.push.SseConnectionRegistry;
 import com.chaos.web.support.ClientIpResolver;
+import io.micrometer.core.instrument.binder.MeterBinder;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
@@ -39,9 +54,6 @@ class ChaosWebAutoConfigurationTest {
     private final WebApplicationContextRunner contextRunner = new WebApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(ChaosWebAutoConfiguration.class));
 
-    /**
-     * 开发模式默认保留本地限流和幂等实现。
-     */
     @Test
     void shouldRegisterLocalDefaultsInDevelopmentMode() {
         contextRunner.run(context -> {
@@ -53,18 +65,12 @@ class ChaosWebAutoConfigurationTest {
         });
     }
 
-    /**
-     * 耗时统计要能一个开关整体关掉，排查性能问题时不用逐个过滤器去关。
-     */
     @Test
     void shouldDisableRequestTimingWithTheSingleSwitch() {
         contextRunner.withPropertyValues("chaos.web.request-timing-enabled=false")
                 .run(context -> assertThat(context).doesNotHaveBean("accessLogFilter"));
     }
 
-    /**
-     * 非 Servlet 应用（例如 WebFlux 网关）不应注册 Servlet 过滤器。
-     */
     @Test
     void shouldNotApplyToNonServletApplications() {
         new ApplicationContextRunner()
@@ -72,9 +78,6 @@ class ChaosWebAutoConfigurationTest {
                 .run(context -> assertThat(context).doesNotHaveBean(ChaosWebProperties.class));
     }
 
-    /**
-     * XSS 输入转义默认关闭，需要显式开启。
-     */
     @Test
     void shouldDisableXssFilterByDefault() {
         contextRunner.run(context -> assertThat(context).doesNotHaveBean("xssFilter"));
@@ -82,9 +85,6 @@ class ChaosWebAutoConfigurationTest {
                 .run(context -> assertThat(context).hasBean("xssFilter"));
     }
 
-    /**
-     * 生产模式发现本地限流和幂等实现时默认阻断启动。
-     */
     @Test
     void shouldRejectLocalDefaultsInProductionMode() {
         contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
@@ -92,9 +92,6 @@ class ChaosWebAutoConfigurationTest {
                         .getFailure().hasStackTraceContaining("InMemoryRateLimiter"));
     }
 
-    /**
-     * 显式关闭 fail-fast 时只告警。
-     */
     @Test
     void shouldOnlyWarnWhenFailFastDisabled() {
         contextRunner.withPropertyValues(
@@ -103,9 +100,6 @@ class ChaosWebAutoConfigurationTest {
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
-    /**
-     * 迁移期可以显式放行危险默认实现。
-     */
     @Test
     void shouldAllowLocalDefaultsWhenMigrationOverrideIsEnabled() {
         contextRunner.withPropertyValues(
@@ -119,27 +113,21 @@ class ChaosWebAutoConfigurationTest {
                 });
     }
 
-    /**
-     * 幂等响应回放默认关闭，不注册快照存储与采集过滤器。
-     *
-     * <p>默认关闭是刻意的：开启后每个写请求的响应体都会多缓存一份，且每个幂等请求多一次快照查询，
-     * 这个成本应该由使用方显式接受。</p>
-     */
     @Test
     void shouldNotRegisterReplayComponentsByDefault() {
         contextRunner.run(context -> {
             assertThat(context).doesNotHaveBean(IdempotentRecordStore.class);
             assertThat(context).doesNotHaveBean("idempotentResponseReplayFilter");
+            assertThat(context).doesNotHaveBean("idempotentPayloadCachingFilter");
         });
     }
 
-    /**
-     * 开启回放后注册内存快照存储和采集过滤器，且过滤器排在安全过滤器链之后。
-     */
     @Test
     @SuppressWarnings("unchecked")
-    void shouldRegisterReplayComponentsWhenEnabled() {
-        contextRunner.withPropertyValues("chaos.web.idempotent.replay.enabled=true")
+    void shouldRegisterReplayAndPayloadDigestComponentsWhenEnabled() {
+        contextRunner.withPropertyValues(
+                        "chaos.web.idempotent.replay.enabled=true",
+                        "chaos.web.idempotent.include-payload-digest=true")
                 .run(context -> {
                     assertThat(context).hasSingleBean(IdempotentRecordStore.class);
                     assertThat(context.getBean(IdempotentRecordStore.class))
@@ -147,12 +135,10 @@ class ChaosWebAutoConfigurationTest {
                     FilterRegistrationBean<IdempotentResponseReplayFilter> registration =
                             context.getBean("idempotentResponseReplayFilter", FilterRegistrationBean.class);
                     assertThat(registration.getOrder()).isGreaterThan(SecurityProperties.DEFAULT_FILTER_ORDER);
+                    assertThat(context).hasBean("idempotentPayloadCachingFilter");
                 });
     }
 
-    /**
-     * 生产模式下内存快照存储同样被生产安全检查阻断：快照只在单个实例上，集群里回放会静默失效。
-     */
     @Test
     void shouldRejectInMemoryRecordStoreInProductionMode() {
         contextRunner.withPropertyValues(
@@ -162,9 +148,15 @@ class ChaosWebAutoConfigurationTest {
                         .getFailure().hasStackTraceContaining("InMemoryIdempotentRecordStore"));
     }
 
-    /**
-     * 默认注册国际化解析器；显式关闭后退化为错误码默认文案。
-     */
+    @Test
+    void shouldRejectInMemoryIdempotentRepositoryInProductionModeEvenWithDistributedRateLimiter() {
+        contextRunner.withBean(RateLimiter.class, () -> context -> true)
+                .withPropertyValues("chaos.production-safety.production-mode=true")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .hasStackTraceContaining("InMemoryIdempotentRepository"));
+    }
+
     @Test
     void shouldRegisterErrorMessageResolver() {
         contextRunner.run(context -> {
@@ -178,9 +170,6 @@ class ChaosWebAutoConfigurationTest {
         });
     }
 
-    /**
-     * 固定语言配置生效，且下划线写法（{@code zh_CN}）与标准语言标签（{@code zh-CN}）都能识别。
-     */
     @Test
     void shouldHonourFixedLocale() {
         contextRunner.withPropertyValues("chaos.web.i18n.default-locale=zh_CN").run(context -> {
@@ -194,9 +183,6 @@ class ChaosWebAutoConfigurationTest {
         });
     }
 
-    /**
-     * 存在 Micrometer Tracer 时注册 span 提供者，并把 TraceFilter 排到 Observation 过滤器之后。
-     */
     @Test
     @SuppressWarnings("unchecked")
     void shouldIntegrateWithMicrometerTracer() {
@@ -212,9 +198,6 @@ class ChaosWebAutoConfigurationTest {
                 });
     }
 
-    /**
-     * 没有外部追踪时 TraceFilter 位于最外层。
-     */
     @Test
     @SuppressWarnings("unchecked")
     void traceFilterShouldBeOutermostWithoutTracer() {
@@ -239,5 +222,98 @@ class ChaosWebAutoConfigurationTest {
             when(tracer.currentSpan()).thenReturn(span);
             return tracer;
         }
+    }
+
+    @Test
+    void dictionaryShouldBeConfigurable() {
+        contextRunner.withPropertyValues(
+                        "chaos.web.dict.enums.demo_status=" + DemoStatus.class.getName(),
+                        "chaos.web.dict.endpoint-enabled=true")
+                .run(context -> {
+                    assertThat(context.getBean(EnumDictionaryProvider.class).label("demo_status", "ON"))
+                            .contains("启用");
+                    assertThat(context).hasSingleBean(DictJacksonModule.class);
+                    assertThat(context).hasSingleBean(DictionaryController.class);
+                });
+        contextRunner.run(context -> assertThat(context).doesNotHaveBean(DictionaryController.class));
+    }
+
+    @Test
+    void unknownDictionaryEnumShouldFailWithDiagnostic() {
+        contextRunner.withPropertyValues("chaos.web.dict.enums.demo_status=com.example.Missing")
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("chaos.web.dict.enums"));
+    }
+
+    enum DemoStatus implements DictEnum {
+        ON;
+
+        @Override
+        public String code() {
+            return "ON";
+        }
+
+        @Override
+        public String label() {
+            return "启用";
+        }
+    }
+
+    @Test
+    void pushShouldWireTicketStoreFilterAndPermitConnectPathInSecurity() {
+        contextRunner.run(context -> assertThat(context).doesNotHaveBean(PushService.class));
+        contextRunner
+                .withBean(ChaosSecurityProperties.class, ChaosSecurityProperties::new)
+                .withPropertyValues(
+                        "chaos.web.push.enabled=true",
+                        "chaos.web.push.max-total-connections=256",
+                        "chaos.web.push.ticket-ttl=45s")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(PushService.class);
+                    assertThat(context).hasSingleBean(PushController.class);
+                    assertThat(context.getBean(PushRelay.class)).isInstanceOf(LocalPushRelay.class);
+                    assertThat(context.getBean(PushTicketStore.class)).isInstanceOf(InMemoryPushTicketStore.class);
+                    assertThat(context).hasBean("pushTicketAuthenticationFilter");
+                    assertThat(context.getBean(SseConnectionRegistry.class).maxTotalConnections()).isEqualTo(256);
+                    assertThat(context.getBean(ChaosSecurityProperties.class).getPermitAll())
+                            .contains("/actuator/health/**", "/api/push/connect");
+                });
+
+        // 生产模式下未替换 InMemoryPushTicketStore 时阻断启动
+        contextRunner
+                .withBean(RateLimiter.class, () -> ctx -> true)
+                .withBean(IdempotentRepository.class, () -> new IdempotentRepository() {
+                    @Override
+                    public boolean saveIfAbsent(String key, java.time.Duration ttl) {
+                        return true;
+                    }
+                })
+                .withBean(PushRelay.class, () -> new PushRelay() {
+                    @Override
+                    public void publish(com.chaos.core.push.PushMessage message) {
+                    }
+
+                    @Override
+                    public void subscribe(java.util.function.Consumer<com.chaos.core.push.PushMessage> subscriber) {
+                    }
+                })
+                .withPropertyValues(
+                        "chaos.web.push.enabled=true",
+                        "chaos.production-safety.production-mode=true")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .hasStackTraceContaining("InMemoryPushTicketStore"));
+    }
+
+    @Test
+    void pushConnectionGaugeShouldReportOpenConnections() {
+        contextRunner.withPropertyValues("chaos.web.push.enabled=true")
+                .run(context -> {
+                    SimpleMeterRegistry registry = new SimpleMeterRegistry();
+                    context.getBean("chaosPushConnectionsMeterBinder", MeterBinder.class).bindTo(registry);
+                    context.getBean(SseConnectionRegistry.class).connect("t1", "u1");
+
+                    assertThat(registry.get(ChaosMeterNames.PUSH_CONNECTIONS).gauge().value()).isEqualTo(1.0);
+                });
     }
 }

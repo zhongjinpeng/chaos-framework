@@ -36,10 +36,6 @@
         </dependency>
         <dependency>
             <groupId>com.chaos</groupId>
-            <artifactId>chaos-domain</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.chaos</groupId>
             <artifactId>chaos-trace</artifactId>
         </dependency>
         <dependency>

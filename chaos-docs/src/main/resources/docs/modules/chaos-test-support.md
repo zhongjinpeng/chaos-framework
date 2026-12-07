@@ -58,7 +58,7 @@ class OrderApplicationServiceTest {
 ```java
 LoginUser reader = TestLoginUsers.user("1001").tenant("tenant-a").permissions("order:read").build();
 
-mockMvc.perform(get("/api/orders").with(ChaosMockMvcSecurity.loginUser(reader)))
+mockMvc.perform(get("/api/orders/page").with(ChaosMockMvcSecurity.loginUser(reader)))
        .andExpect(status().isOk());
 
 try (ChaosSecurityTestSupport.Scope ignored = ChaosSecurityTestSupport.withLoginUser(reader)) {

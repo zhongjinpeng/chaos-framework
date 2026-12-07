@@ -10,6 +10,9 @@ import java.util.function.Supplier;
  * <p>策略顺序执行，按 {@link PolicyCombiningAlgorithm} 合并结果；全部策略都未放行时默认拒绝。</p>
  *
  * <p>策略列表可以是固定集合，也可以来自 {@link AuthorizationPolicySource}（动态策略来源）。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class DefaultAuthorizationManager implements AuthorizationManager {
 

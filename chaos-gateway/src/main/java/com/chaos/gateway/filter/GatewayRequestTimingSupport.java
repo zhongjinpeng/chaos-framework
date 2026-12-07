@@ -4,7 +4,12 @@ import com.chaos.trace.RequestTiming;
 import java.util.concurrent.atomic.AtomicBoolean;
 import reactor.core.publisher.Mono;
 
-/** Shared reactive timing operator used by Gateway filters. */
+/**
+ * Shared reactive timing operator used by Gateway filters.
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
 final class GatewayRequestTimingSupport {
 
     private GatewayRequestTimingSupport() {

@@ -19,6 +19,9 @@ import java.util.Optional;
  *
  * <p>classpath 中存在 chaos-tenant 时，会同步设置 {@code TenantContext}（状态为 ACTIVE）；否则只设置 RequestContext。
  * 租户/用户 ID 仍会经过 {@code RequestContextSnapshot} 的白名单校验，非法值会被置空，与生产行为一致。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosTestContext {
 

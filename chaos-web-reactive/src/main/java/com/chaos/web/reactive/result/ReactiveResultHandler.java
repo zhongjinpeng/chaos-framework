@@ -16,7 +16,10 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.HttpMessageWriter;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.util.AntPathMatcher;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.reactive.HandlerResult;
 import org.springframework.web.reactive.accept.RequestedContentTypeResolver;
 import org.springframework.web.reactive.result.method.annotation.ResponseBodyResultHandler;
@@ -30,6 +33,9 @@ import reactor.core.publisher.Mono;
  * <p>在默认 {@link ResponseBodyResultHandler}（order=100）之前执行，将非 {@link ApiResult}、
  * 非 {@link HttpEntity}、非二进制与非流式控制器返回值统一封装为 {@link ApiResult}；
  * 支持 {@link IgnoreReactiveWrap} 注解与路径白名单跳过包装。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ReactiveResultHandler extends ResponseBodyResultHandler {
 
@@ -81,13 +87,14 @@ public class ReactiveResultHandler extends ResponseBodyResultHandler {
         return !HttpEntity.class.isAssignableFrom(resolved)
                 && !Resource.class.isAssignableFrom(resolved)
                 && !byte[].class.isAssignableFrom(resolved)
+                && !ServerSentEvent.class.isAssignableFrom(resolved)
                 && !ApiResult.class.isAssignableFrom(resolved);
     }
 
     @Override
     public Mono<Void> handleResult(ServerWebExchange exchange, HandlerResult result) {
         String path = exchange.getRequest().getPath().value();
-        if (isExcludedPath(path) || isStreamingAccept(exchange)) {
+        if (isExcludedPath(path) || isStreamingResponse(exchange, result)) {
             return super.handleResult(exchange, result);
         }
         String traceId = ReactiveRequestContext.traceId(exchange);
@@ -130,13 +137,30 @@ public class ReactiveResultHandler extends ResponseBodyResultHandler {
         return false;
     }
 
-    private static boolean isStreamingAccept(ServerWebExchange exchange) {
+    private static boolean isStreamingResponse(ServerWebExchange exchange, HandlerResult result) {
         String accept = exchange.getRequest().getHeaders().getFirst(HttpHeaders.ACCEPT);
-        if (accept == null || accept.isBlank()) {
-            return false;
+        if (accept != null && (accept.contains(MediaType.TEXT_EVENT_STREAM_VALUE)
+                || accept.contains(MediaType.APPLICATION_NDJSON_VALUE))) {
+            return true;
         }
-        return accept.contains(MediaType.TEXT_EVENT_STREAM_VALUE)
-                || accept.contains(MediaType.APPLICATION_NDJSON_VALUE);
+        MediaType contentType = exchange.getResponse().getHeaders().getContentType();
+        if (contentType != null && (MediaType.TEXT_EVENT_STREAM.isCompatibleWith(contentType)
+                || MediaType.APPLICATION_NDJSON.isCompatibleWith(contentType))) {
+            return true;
+        }
+        if (result.getReturnTypeSource().getMethod() != null) {
+            RequestMapping mapping = AnnotatedElementUtils.findMergedAnnotation(
+                    result.getReturnTypeSource().getMethod(), RequestMapping.class);
+            if (mapping != null) {
+                for (String produced : mapping.produces()) {
+                    if (produced.contains(MediaType.TEXT_EVENT_STREAM_VALUE)
+                            || produced.contains(MediaType.APPLICATION_NDJSON_VALUE)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static ApiResult<Object> wrapIfNeeded(Object value, String traceId) {

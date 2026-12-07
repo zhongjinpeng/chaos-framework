@@ -21,6 +21,9 @@ import org.springframework.util.ReflectionUtils;
  *
  * <p>各 autoconfigure 模块只需在 @Bean 方法上标注 {@code @UnsafeForProduction}，
  * 无需手写 {@link SmartInitializingSingleton}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ProductionSafetyEnforcer implements SmartInitializingSingleton {
 

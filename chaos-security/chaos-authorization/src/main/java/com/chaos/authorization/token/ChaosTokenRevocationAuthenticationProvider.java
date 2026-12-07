@@ -21,6 +21,9 @@ import org.springframework.security.oauth2.server.authorization.authentication.O
  *
  * <p>官方 Provider 负责客户端校验和授权存储失效标记；本实现额外把 access token 写入
  * JWT 撤销服务，并清理登录互踢会话索引。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosTokenRevocationAuthenticationProvider implements AuthenticationProvider {
 
