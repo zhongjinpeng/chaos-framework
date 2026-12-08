@@ -92,7 +92,7 @@ API 兼容检查使用 `japicmp-maven-plugin`，绑定在 `chaos-release` profil
 `com.chaos.core.annotation.Beta` 标记首版、仍可能调整的公开类型。japicmp 通过 `<exclude>@com.chaos.core.annotation.Beta</exclude>` 不检查这些类型，
 因此它们可以在 MINOR 版本中做不兼容修改；业务可以使用，升级时需阅读 CHANGELOG 中对应能力的说明。能力经过生产验证、接口稳定后移除注解，从此纳入兼容检查。
 
-当前版本标注 `@Beta` 的全部 **60 个**公开类型：
+当前版本标注 `@Beta` 的全部 **62 个**公开类型：
 
 | 能力域 | 数量 | 标注 `@Beta` 的公开类型 |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ API 兼容检查使用 `japicmp-maven-plugin`，绑定在 `chaos-release` profil
 | 字段加密与盲索引 | 5 | `FieldEncryptor`、`EncryptedStringTypeHandler`、`BlindIndex`、`BlindIndexMybatisInterceptor`、`FieldReencryptionService` |
 | 业务单号 | 3 | `BusinessNumberGenerator`、`BusinessNumberRule`、`SequenceStore` |
 | 字典与特性开关 | 6 | `Dict`、`DictionaryProvider`、`DictEnum`、`ContextAwareCompositeDictionaryProvider`、`FeatureFlags`、`FeatureRule` |
-| 服务端推送（SSE 与一次性票据） | 10 | `PushRelay`、`PushMessage`、`PushTicket`、`PushTicketStore`、`InMemoryPushTicketStore`、`RedisPushTicketStore`、`PushService`、`PushReplayHandler`、`PushTicketAuthenticationFilter`、`PushTicketResponse` |
+| 服务端推送（SSE 与一次性票据） | 12 | `PushRelay`、`PushMessage`、`PushTicket`、`PushTicketStore`、`InMemoryPushTicketStore`、`RedisPushTicketStore`、`PushService`、`PushReplayHandler`、`PushTicketAuthenticationFilter`、`PushTicketResponse`、`ReactivePushService`、`ReactivePushReplayHandler` |
 | 数据变更追踪 | 2 | `TrackChanges`、`DataChange` |
 | 异步文件任务与消息通知 | 8 | `FileTaskService`、`FileTaskJob`、`FileTaskContext`、`FileTaskRepository`、`ExcelFileTaskHelper`、`NotificationService`、`NotificationChannel`、`Notification` |
 | 操作日志 / 审计查询 / 消费端幂等 | 3 | `OperationLog`、`JdbcAuditEventRepository`、`ReliableMessageConsumerFactory` |

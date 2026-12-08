@@ -11,7 +11,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 /**
- * 审计表升级脚本测试：在 1.0.0 的表结构上执行后应补齐新索引且保留数据。
+ * 审计表升级脚本测试：在早期 1.0.0 构建的表结构上执行后应补齐新索引且保留数据。
  */
 class AuditSchemaUpgradeTest {
 
@@ -26,7 +26,7 @@ class AuditSchemaUpgradeTest {
         jdbc.update("insert into chaos_audit_event (tenant_id, occurred_at) values ('t1', current_timestamp)");
 
         new ResourceDatabasePopulator(
-                new ClassPathResource("db/upgrade/chaos-audit-upgrade-from-1.0.0-" + dialect + ".sql"))
+                new ClassPathResource("db/upgrade/chaos-audit-upgrade-from-early-1.0.0-" + dialect + ".sql"))
                 .execute(dataSource);
 
         assertThat(jdbc.queryForObject("select count(*) from information_schema.indexes"

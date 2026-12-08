@@ -30,7 +30,7 @@
 
 | 事项 | 现状 |
 | --- | --- |
-| CI 首次完整运行 | CI、CodeQL、Dependabot、dependency-review 与发布流水线 `release.yml` 的实际行为有待在 GitHub 上首次运行验证；发布流水线还需要真实集群与 `KUBE_CONFIG` |
+| 发布流水线首次运行 | CI、CodeQL 与 dependency-review 已在 GitHub 上完整通过；`release.yml` 的镜像构建与部署尚未运行过，需要真实集群、`staging` 环境与 `KUBE_CONFIG` |
 | 集成测试覆盖面 | Testcontainers `*IT` 已覆盖 MySQL（流程/Saga/审计/单号/多租户/数据变更与字段加密/JDBC Outbox）、PostgreSQL（流程引擎）、Redis（`chaos-redis` 锁/幂等/限流/单号/SSE、`chaos-security-redis` JWT 黑名单/动态策略/签名 Nonce/授权会话存储、`chaos-web-reactive` 响应式限流与幂等、`chaos-gateway` 网关限流与动态鉴权）、Kafka（端到端收发）与 MinIO（`chaos-storage` 对象存储）；RocketMQ 容器链路、阿里云 OSS 云端网关、Nacos 动态路由容器联调及真实主从复制延迟下的读写分离仍有待按需补充 |
 | 示例链路冒烟 | `scripts/smoke-examples-jwt.sh` 需要 Redis，只在主干 push 时由 CI 运行 |
 | 服务级性能 | 只有组件微基准（见 [chaos-benchmarks](modules/chaos-benchmarks.md)），没有接口吞吐、GC 与连接池压测 |

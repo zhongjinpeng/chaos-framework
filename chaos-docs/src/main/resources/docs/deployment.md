@@ -92,7 +92,7 @@ scripts/deploy-k8s.sh rollback
 
 | 触发 | 行为 |
 | --- | --- |
-| 推送 `v*` 标签 | 打包全部 **5 个示例服务**，构建多阶段分层镜像推送到 `ghcr.io/<owner>/chaos-example-*:<版本>`（另打 `sha-<短提交>`），部署到 `staging` |
+| 推送 `v*` 标签（需仓库变量 `AUTO_DEPLOY=true`，默认不执行） | 打包全部 **5 个示例服务**，构建多阶段分层镜像推送到 `ghcr.io/<owner>/chaos-example-*:<版本>`（另打 `sha-<短提交>`），部署到 `staging` |
 | 手动触发，`action=deploy` | 同上，可选 `production` 与镜像 tag |
 | 手动触发，`action=rollback` | 不构建，直接调用 `scripts/deploy-k8s.sh rollback` 将全部 5 个 Deployment 回滚到上一个版本 |
 

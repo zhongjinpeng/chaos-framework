@@ -313,6 +313,8 @@
                             <breakBuildOnBinaryIncompatibleModifications>false</breakBuildOnBinaryIncompatibleModifications>
                             <breakBuildOnSourceIncompatibleModifications>false</breakBuildOnSourceIncompatibleModifications>
                             <includeSynthetic>false</includeSynthetic>
+                            <!-- 第三方类引用的可选注解（如 javax.annotation.Nullable）不在 classpath 时不应让检查崩溃。 -->
+                            <ignoreMissingClasses>true</ignoreMissingClasses>
                             <!-- 基线版本未发布（新模块或首次发布）时跳过，不阻断构建。 -->
                             <ignoreMissingOldVersion>true</ignoreMissingOldVersion>
                             <skipPomModules>true</skipPomModules>

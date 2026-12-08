@@ -1,7 +1,7 @@
 name: chaos-examples-release
 
 # 构建示例服务镜像、推送到 GHCR，并部署到 Kubernetes；部署失败自动回滚。
-# 触发：推送 v* 标签（构建并部署到 staging），或手动触发（可选 production / 回滚）。
+# 触发：手动触发（可选 staging / production / 回滚）；仓库变量 AUTO_DEPLOY=true 时，推送 v* 标签也会构建并部署到 staging。
 # 部署前置：
 #   - 在仓库 Settings → Environments 中创建 staging / production 环境，production 配置人工审批；
 #   - 每个环境配置 Secret KUBE_CONFIG（kubeconfig 的 base64）；
@@ -42,7 +42,8 @@ env:
 jobs:
   images:
     name: Build And Push Images
-    if: github.event_name == 'push' || inputs.action == 'deploy'
+    # 推送标签默认只用于 GitHub Release；仓库变量 AUTO_DEPLOY=true 时才构建镜像并部署，手动触发不受影响。
+    if: inputs.action == 'deploy' || (github.event_name == 'push' && vars.AUTO_DEPLOY == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -111,7 +112,8 @@ jobs:
   deploy:
     name: Deploy (${{ inputs.environment || 'staging' }})
     needs: images
-    if: github.event_name == 'push' || inputs.action == 'deploy'
+    # 推送标签默认只用于 GitHub Release；仓库变量 AUTO_DEPLOY=true 时才构建镜像并部署，手动触发不受影响。
+    if: inputs.action == 'deploy' || (github.event_name == 'push' && vars.AUTO_DEPLOY == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: ${{ inputs.environment || 'staging' }}
