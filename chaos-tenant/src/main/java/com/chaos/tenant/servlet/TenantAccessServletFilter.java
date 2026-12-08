@@ -81,8 +81,12 @@ public class TenantAccessServletFilter extends OncePerRequestFilter {
             return false;
         }
         String rawUri = request.getRequestURI();
-        if (rawUri == null || rawUri.indexOf(';') >= 0 || rawUri.indexOf('\\') >= 0 || rawUri.contains("%2e")
-                || rawUri.contains("%2E") || rawUri.contains("%2f") || rawUri.contains("%2F")) {
+        if (rawUri == null || rawUri.indexOf(';') >= 0 || rawUri.indexOf('\\') >= 0) {
+            return false;
+        }
+        String lowerRaw = rawUri.toLowerCase(Locale.ROOT);
+        if (lowerRaw.contains("%2e") || lowerRaw.contains("%2f") || lowerRaw.contains("%5c")
+                || lowerRaw.contains("%25") || lowerRaw.contains("%3b") || lowerRaw.contains("%00")) {
             return false;
         }
         String path = PATH_HELPER.getPathWithinApplication(request);

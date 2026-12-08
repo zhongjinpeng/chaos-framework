@@ -200,10 +200,26 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
         }
         try {
             chain.doFilter(effectiveRequest, response);
-        } catch (PayloadTooLargeException ex) {
-            if (!response.isCommitted()) {
-                response.sendError(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+        } catch (Throwable ex) {
+            if (hasPayloadTooLargeCause(ex)) {
+                if (!response.isCommitted()) {
+                    response.sendError(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+                }
+                return;
             }
+            if (ex instanceof ServletException servletException) {
+                throw servletException;
+            }
+            if (ex instanceof IOException ioException) {
+                throw ioException;
+            }
+            if (ex instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            if (ex instanceof Error error) {
+                throw error;
+            }
+            throw new ServletException(ex);
         } finally {
             SecurityContextHolder.getContext().setAuthentication(authentication);
             restoreAttribute(request, RequestContextAttributes.TENANT_ID, previousTenantAttr);
@@ -304,6 +320,17 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
     private record VerifiedServiceToken(String clientId, Set<String> scopes, boolean pureServiceCredential) {
     }
 
+    private static boolean hasPayloadTooLargeCause(Throwable ex) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            if (cursor instanceof PayloadTooLargeException) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
+    }
+
     private static final class PayloadTooLargeException extends IOException {
         private static final long serialVersionUID = 1L;
     }
@@ -315,6 +342,20 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
         private BoundedBodyRequestWrapper(HttpServletRequest request, long maxBytes) {
             super(request);
             this.maxBytes = maxBytes;
+        }
+
+        @Override
+        public java.io.BufferedReader getReader() throws IOException {
+            String encoding = getCharacterEncoding();
+            java.nio.charset.Charset charset = java.nio.charset.StandardCharsets.UTF_8;
+            if (encoding != null && !encoding.isBlank()) {
+                try {
+                    charset = java.nio.charset.Charset.forName(encoding);
+                } catch (RuntimeException ignored) {
+                    charset = java.nio.charset.StandardCharsets.UTF_8;
+                }
+            }
+            return new java.io.BufferedReader(new java.io.InputStreamReader(getInputStream(), charset));
         }
 
         @Override

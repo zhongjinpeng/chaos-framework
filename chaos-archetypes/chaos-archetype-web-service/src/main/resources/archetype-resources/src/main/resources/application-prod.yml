@@ -5,6 +5,13 @@
 # 与 templates/auth-server/application-prod.yml 配套：授权服务器签发引用 token（token.type=redis），
 #   本服务通过 introspection 校验，注销、踢人实时生效。如果改用 JWT，把 token.type 改为 jwt 并配置
 #   spring.security.oauth2.resourceserver.jwt.issuer-uri（授权服务器侧需使用 JDBC 授权存储）。
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 9090
+
 spring:
   data:
     redis:

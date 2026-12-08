@@ -7,6 +7,7 @@ import com.chaos.audit.AuditOutcome;
 import com.chaos.audit.AuditSupport;
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
 import com.chaos.authorization.core.ChaosAuthorizationUserService;
+import com.chaos.authorization.core.RejectingChaosAuthorizationUserService;
 import com.chaos.authorization.grant.LoginUserAuthenticationToken;
 import com.chaos.authorization.kickout.AuthorizationSession;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
@@ -16,6 +17,7 @@ import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -26,6 +28,9 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
@@ -43,6 +48,7 @@ import org.springframework.security.oauth2.server.authorization.authentication.O
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2RefreshTokenAuthenticationToken;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
+import org.springframework.util.ReflectionUtils;
 
 /**
  * 增强 refresh_token 认证提供者。
@@ -59,6 +65,8 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Toke
  * @since 1.0.0
  */
 public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationProvider {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ChaosRefreshTokenAuthenticationProvider.class);
 
     private final OAuth2AuthorizationService authorizationService;
 
@@ -125,6 +133,12 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
         this.tokenRevoker = new AuthorizationTokenRevoker(
                 jwtRevocationService == null ? new NoopJwtRevocationService() : jwtRevocationService);
         this.userService = userService;
+        if (userService != null && !(userService instanceof RejectingChaosAuthorizationUserService)
+                && !reloadsUser(userService)) {
+            LOGGER.warn("{} does not override loadByUserId: refresh_token keeps the roles and permissions captured at "
+                    + "login, and disabled accounts can still refresh. Override loadByUserId to reload the user.",
+                    AopUtils.getTargetClass(userService).getName());
+        }
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
         this.tombstoneStore = tombstoneStore == null
                 ? new InMemoryRefreshTokenTombstoneStore(properties.getRefreshToken().getMaxLocalTombstones())
@@ -147,7 +161,9 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
                 refreshAuthentication.getRefreshToken(),
                 OAuth2TokenType.REFRESH_TOKEN
         );
-        OAuth2Authorization effectivePrevious = refreshUserPrincipalIfAvailable(previousAuthorization);
+        OAuth2Authorization effectivePrevious = isClientAuthorizedFor(refreshAuthentication, previousAuthorization)
+                ? refreshUserPrincipalIfAvailable(previousAuthorization)
+                : previousAuthorization;
         if (effectivePrevious != null && effectivePrevious != previousAuthorization) {
             refreshedAuthorizationOverride.set(effectivePrevious);
         }
@@ -170,6 +186,28 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
     @Override
     public boolean supports(Class<?> authentication) {
         return OAuth2RefreshTokenAuthenticationToken.class.isAssignableFrom(authentication);
+    }
+
+    private boolean isClientAuthorizedFor(
+            OAuth2RefreshTokenAuthenticationToken refreshAuthentication,
+            OAuth2Authorization authorization) {
+        if (authorization == null) {
+            return false;
+        }
+        OAuth2ClientAuthenticationToken clientAuth = clientAuthentication(refreshAuthentication);
+        if (clientAuth == null || clientAuth.getRegisteredClient() == null) {
+            return false;
+        }
+        return Objects.equals(clientAuth.getRegisteredClient().getId(), authorization.getRegisteredClientId());
+    }
+
+    /**
+     * 业务实现是否覆盖了 {@link ChaosAuthorizationUserService#loadByUserId(String, String)}。
+     */
+    static boolean reloadsUser(ChaosAuthorizationUserService userService) {
+        Method method = ReflectionUtils.findMethod(
+                AopUtils.getTargetClass(userService), "loadByUserId", String.class, String.class);
+        return method != null && method.getDeclaringClass() != ChaosAuthorizationUserService.class;
     }
 
     private OAuth2Authorization refreshUserPrincipalIfAvailable(OAuth2Authorization previousAuthorization) {
@@ -258,9 +296,7 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
             OAuth2RefreshTokenAuthenticationToken refreshAuthentication,
             OAuth2Authorization previousAuthorization,
             OAuth2AuthenticationException ex) {
-        if (!properties.getRefreshToken().isSecurityEnabled()
-                || !properties.getRefreshToken().isAuditReplayEnabled()
-                || previousAuthorization != null) {
+        if (!properties.getRefreshToken().isSecurityEnabled() || previousAuthorization != null) {
             return;
         }
         OAuth2ClientAuthenticationToken clientAuthentication = clientAuthentication(refreshAuthentication);
@@ -286,6 +322,9 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
                 }
                 familyRevoked = true;
             }
+        }
+        if (!properties.getRefreshToken().isAuditReplayEnabled()) {
+            return;
         }
         auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_REFRESH_REPLAY, AuditOutcome.DENIED)
                 .principalId(principalId)

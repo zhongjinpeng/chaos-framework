@@ -15,16 +15,18 @@
 chaos:
   audit:
     async:
-      enabled: true            # 异步发布，审计写入不拖慢业务请求
+      enabled: true            # 异步发布（事务内 SUCCESS 事件经 TransactionalAuditDeferral 延迟到提交后入队）
     jdbc:
-      enabled: true            # 写入 chaos_audit_event（建表脚本：chaos-audit 的 db/chaos-audit-schema.sql，MySQL 见 db/mysql/）
+      enabled: true            # 写入 chaos_audit_event（多方言建表脚本：db/chaos-audit-schema-{mysql,postgresql,h2}.sql）
       retention: 180d          # 过期分批删除；不配置则不清理
       cleanup-interval: 1h
+      query-endpoint:
+        enabled: false         # 可选：设为 true 在独立内部管理端口 9090 暴露 /actuator/chaosAuditEvents
 ```
 
 保留期清理每轮最多删除 `cleanup-batch-size × 100` 条；存在 `DistributedLock` 时同一时刻只有一个实例清理。
 
-查询使用 `JdbcAuditEventRepository`，结果按时间倒序、扩展属性为写入时已脱敏的值：
+查询使用 `JdbcAuditEventRepository`，结果按时间倒序、扩展属性（含嵌套 JSON，经 `JsonValueSanitizer` 递归清洗）为写入时已脱敏的值：
 
 ```java
 // 某用户最近的登录记录
@@ -36,8 +38,7 @@ auditEventRepository.find(new AuditEventQuery(tenantId, null, AuditAction.OPERAT
         now.minus(Duration.ofDays(7)), now, new PageQuery(1, 20)));
 ```
 
-查询接口不随框架暴露 HTTP 端点：登录日志、操作日志通常只有管理员可见，由业务（或权限中心）按自己的权限模型提供接口。
-日志量大或需要全文检索时，把审计事件接到日志平台（实现 `AuditEventPublisher`），业务库只保留短期数据。
+面向终端租户管理员的业务审计查询接口由业务按自身权限模型封装；面向平台运维排障可按需在独立内部管理端口（`management.server.port: 9090`）开启 `chaos.audit.jdbc.query-endpoint.enabled=true` 使用 `/actuator/chaosAuditEvents` 跨租户检索。日志量极大或需全文检索时，可将 `AuditEventPublisher` 对接日志平台或 MQ，业务库只保留近期热数据。
 
 ## 登录日志
 
@@ -78,7 +79,8 @@ public class OrderEntity extends BaseEntity { ... }
 在 `@OperationLog` 方法内，对该实体的 `insert`、`updateById`、`deleteById`（含逻辑删除）会记录字段级变更，写入操作日志的
 `changes` 属性（JSON 数组，每项 `entity`、`entityId`、`type`、`fields[{field, before, after}]`）：
 
-- 修改与删除前按主键查询一次旧值（经过 MyBatis 插件链，租户隔离照常生效）；修改只比较本次实际写入的非空字段，金额按数值比较。
+- 修改与删除前按主键查询一次旧值（绕过 MyBatis 一级缓存并经过插件链，租户隔离照常生效）；修改只比较本次实际写入的非空字段，金额按数值比较。
+- **敏感与加密字段自动掩码脱敏**：`DataChangeInterceptor` 自动识别实体字段上的 `@Sensitive` 脱敏策略、`EncryptedStringTypeHandler` 加密类型处理器以及 `@BlindIndex` 盲索引列，在生成 `before` / `after` 变更快照时自动做掩码替换或跳过盲索引哈希列，**确保手机号、证件号、密钥等明文绝不泄露到审计表的 `changes` JSON 中**。
 - 审计字段、版本号、逻辑删除标记、租户字段不比较；值超过 200 字符截断；单个操作最多记录 50 条变更。
 - 按条件批量更新与自定义 XML 中的 SQL 拿不到旧值，不记录；需要这类变更时在业务代码中显式描述到操作日志里。
 - 不在 `@OperationLog` 范围内时拦截器直接放行，没有额外查询。

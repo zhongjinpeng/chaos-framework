@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.redisson.api.RScript;
 import org.redisson.client.codec.StringCodec;
 import org.redisson.api.RBucket;
@@ -33,6 +34,8 @@ public class RedissonIdempotentRepository implements IdempotentRepository {
     private final RedissonClient redissonClient;
 
     private final RedisKeyPrefix keyPrefix;
+
+    private final AtomicReference<String> deleteScriptSha = new AtomicReference<>();
 
     /**
      * 创建不带 key 前缀的 Redisson 幂等存储。
@@ -103,11 +106,36 @@ public class RedissonIdempotentRepository implements IdempotentRepository {
             remove(key);
             return;
         }
-        redissonClient.getScript(StringCodec.INSTANCE).eval(
+        RScript script = redissonClient.getScript(StringCodec.INSTANCE);
+        List<Object> keys = List.of(keyPrefix.apply(key));
+        String sha = deleteScriptSha.get();
+        if (sha == null) {
+            try {
+                sha = script.scriptLoad(COMPARE_AND_DELETE_SCRIPT);
+            } catch (RuntimeException ignored) {
+                sha = null;
+            }
+            if (sha != null && !sha.isBlank()) {
+                deleteScriptSha.compareAndSet(null, sha);
+            }
+        }
+        if (sha != null && !sha.isBlank()) {
+            try {
+                script.evalSha(RScript.Mode.READ_WRITE, sha, RScript.ReturnType.INTEGER, keys, ownerToken);
+                return;
+            } catch (RuntimeException ex) {
+                if (ex.getMessage() != null && ex.getMessage().contains("NOSCRIPT")) {
+                    deleteScriptSha.compareAndSet(sha, null);
+                } else {
+                    throw ex;
+                }
+            }
+        }
+        script.eval(
                 RScript.Mode.READ_WRITE,
                 COMPARE_AND_DELETE_SCRIPT,
                 RScript.ReturnType.INTEGER,
-                List.of(keyPrefix.apply(key)),
+                keys,
                 ownerToken);
     }
 

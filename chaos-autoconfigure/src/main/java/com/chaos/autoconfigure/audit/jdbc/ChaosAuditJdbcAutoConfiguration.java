@@ -21,6 +21,8 @@ import java.time.Clock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
@@ -36,6 +38,7 @@ import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.ClassUtils;
 
 /**
  * JDBC 审计持久化自动装配。
@@ -55,12 +58,38 @@ import org.springframework.transaction.support.TransactionTemplate;
         "org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration",
         "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration"
 })
-@ConditionalOnClass({AuditEventPublisher.class, JdbcAuditEventPublisher.class, JdbcOperations.class})
+@ConditionalOnClass({AuditEventPublisher.class, JdbcAuditEventPublisher.class})
 @ConditionalOnProperty(prefix = "chaos.audit", name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties({ChaosAuditJdbcProperties.class, ChaosAuditProperties.class})
 public class ChaosAuditJdbcAutoConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ChaosAuditJdbcAutoConfiguration.class);
+
+    /**
+     * 显式开启 {@code chaos.audit.jdbc.enabled=true} 时校验容器中必须存在 {@code JdbcOperations}，避免静默回退为日志审计。
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "chaos.audit.jdbc", name = "enabled", havingValue = "true")
+    @ConditionalOnMissingBean(name = "chaosAuditJdbcInfrastructureVerifier")
+    public SmartInitializingSingleton chaosAuditJdbcInfrastructureVerifier(
+            ConfigurableListableBeanFactory beanFactory) {
+        return () -> {
+            ClassLoader classLoader = beanFactory.getBeanClassLoader() != null
+                    ? beanFactory.getBeanClassLoader()
+                    : ChaosAuditJdbcAutoConfiguration.class.getClassLoader();
+            String jdbcTypeName = "org.springframework.jdbc.core.JdbcOperations";
+            boolean hasJdbcOperations = ClassUtils.isPresent(jdbcTypeName, classLoader)
+                    && beanFactory.getBeanNamesForType(
+                            ClassUtils.resolveClassName(jdbcTypeName, classLoader), false, false).length > 0;
+            if (!hasJdbcOperations) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "已开启 JDBC 审计持久化，但容器中不存在 JdbcOperations Bean",
+                        "chaos.audit.jdbc.enabled=true，但类路径缺少 spring-jdbc 或未配置数据源创建 JdbcOperations，审计事件无法写入数据库",
+                        "引入 spring-boot-starter-jdbc（或 com.chaos:chaos-mybatis-starter）并配置 spring.datasource.*，"
+                                + "或将 chaos.audit.jdbc.enabled 设为 false 使用日志审计"));
+            }
+        };
+    }
 
     /**
      * 注册可配置关键字的审计属性脱敏器。
@@ -77,7 +106,7 @@ public class ChaosAuditJdbcAutoConfiguration {
      */
     @Configuration(proxyBeanMethods = false)
     @Order(1)
-    @ConditionalOnClass({ObjectMapper.class, PlatformTransactionManager.class})
+    @ConditionalOnClass({JdbcOperations.class, ObjectMapper.class, PlatformTransactionManager.class})
     @ConditionalOnProperty(prefix = "chaos.audit.jdbc", name = "enabled", havingValue = "true")
     static class JdbcAuditPersistenceConfiguration {
 

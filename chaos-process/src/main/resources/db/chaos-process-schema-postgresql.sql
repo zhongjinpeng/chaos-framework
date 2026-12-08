@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS chaos_process_instance (
 CREATE UNIQUE INDEX IF NOT EXISTS chaos_process_active_uq
     ON chaos_process_instance (tenant_id, process_code, business_type, business_id, running_marker);
 CREATE INDEX IF NOT EXISTS chaos_process_started_ix ON chaos_process_instance (tenant_id, started_by, started_at);
+CREATE INDEX IF NOT EXISTS idx_process_instance_status_ended ON chaos_process_instance (status, ended_at);
 
 CREATE TABLE IF NOT EXISTS chaos_process_task (
     task_id VARCHAR(64) PRIMARY KEY,
@@ -84,6 +85,8 @@ CREATE TABLE IF NOT EXISTS chaos_process_request (
     fingerprint TEXT NOT NULL,
     PRIMARY KEY (tenant_id, request_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_process_request_type_entity ON chaos_process_request (request_type, entity_id);
 
 CREATE TABLE IF NOT EXISTS chaos_saga_instance (
     saga_id VARCHAR(64) PRIMARY KEY,

@@ -24,31 +24,39 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.core.task.TaskDecorator;
+import org.springframework.util.ClassUtils;
 
 /**
  * Service 自动装配测试。
  */
 class ChaosServiceAutoConfigurationTest {
 
+    private static final String TRACE_AUTO_CONFIGURATION =
+            "com.chaos.autoconfigure.trace.ChaosTraceAutoConfiguration";
+
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(ChaosServiceAutoConfiguration.class))
             .withPropertyValues("chaos.service.retry.backoff-ms=0");
 
     /**
-     * 默认注册上下文传播 TaskDecorator。
+     * Service 自动装配不再重复注册已下沉到 ChaosTraceAutoConfiguration / ChaosMetricsAutoConfiguration 的装饰器与指标定制器。
      */
     @Test
-    void shouldRegisterTraceContextTaskDecorator() {
-        contextRunner.run(context -> assertThat(context.getBean(TaskDecorator.class))
-                .isInstanceOf(TraceContextTaskDecorator.class));
+    void shouldNotDuplicateTraceAndMetricsBeansInServiceAutoConfiguration() {
+        contextRunner.run(context -> {
+            assertThat(context).doesNotHaveBean("chaosMeterRegistryCustomizer");
+            assertThat(context).doesNotHaveBean("chaosObservationRegistryCustomizer");
+            assertThat(context).doesNotHaveBean(TaskDecorator.class);
+        });
     }
 
     /**
-     * 用户自定义 TaskDecorator 时框架让位，保证容器中只有一个装饰器，Boot 的 getIfUnique 才能生效。
+     * 配合 ChaosTraceAutoConfiguration（若已加载）或默认 TraceContextTaskDecorator 时，用户自定义 TaskDecorator 可正常覆盖。
      */
     @Test
     void shouldBackOffWhenCustomTaskDecoratorPresent() {
-        contextRunner.withUserConfiguration(CustomDecoratorConfiguration.class)
+        withTraceAutoConfiguration(contextRunner)
+                .withUserConfiguration(CustomDecoratorConfiguration.class)
                 .run(context -> {
                     assertThat(context).hasSingleBean(TaskDecorator.class);
                     assertThat(context.getBean(TaskDecorator.class)).isNotInstanceOf(TraceContextTaskDecorator.class);
@@ -118,12 +126,15 @@ class ChaosServiceAutoConfigurationTest {
      */
     @Test
     void shouldWireTaskDecoratorIntoVirtualThreadTaskExecutor() {
-        new ApplicationContextRunner()
+        ApplicationContextRunner runner = withTraceAutoConfiguration(new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(
                         ChaosServiceAutoConfiguration.class,
                         TaskExecutionAutoConfiguration.class
-                ))
-                .withPropertyValues("spring.threads.virtual.enabled=true")
+                )));
+        if (!ClassUtils.isPresent(TRACE_AUTO_CONFIGURATION, getClass().getClassLoader())) {
+            runner = runner.withBean(TaskDecorator.class, TraceContextTaskDecorator::new);
+        }
+        runner.withPropertyValues("spring.threads.virtual.enabled=true")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     AsyncTaskExecutor executor = context.getBean(AsyncTaskExecutor.class);
@@ -143,6 +154,15 @@ class ChaosServiceAutoConfigurationTest {
                     assertThat(virtual).isTrue();
                     assertThat(tenantId).hasValue("tenant-auto");
                 });
+    }
+
+    private static ApplicationContextRunner withTraceAutoConfiguration(ApplicationContextRunner runner) {
+        ClassLoader loader = ChaosServiceAutoConfigurationTest.class.getClassLoader();
+        if (ClassUtils.isPresent(TRACE_AUTO_CONFIGURATION, loader)) {
+            return runner.withConfiguration(AutoConfigurations.of(
+                    ClassUtils.resolveClassName(TRACE_AUTO_CONFIGURATION, loader)));
+        }
+        return runner;
     }
 
     @Configuration(proxyBeanMethods = false)

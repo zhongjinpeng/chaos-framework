@@ -35,6 +35,13 @@ public class ChaosCloudProperties {
     @NotNull(message = "chaos.cloud.resilience must not be null")
     private Resilience resilience = new Resilience();
 
+    /**
+     * 服务间调用令牌配置，作用于 OpenFeign 与 {@code ServiceRestClients}。
+     */
+    @Valid
+    @NotNull(message = "chaos.cloud.service-token must not be null")
+    private ServiceToken serviceToken = new ServiceToken();
+
     public Feign getFeign() {
         return feign;
     }
@@ -49,6 +56,14 @@ public class ChaosCloudProperties {
 
     public void setResilience(Resilience resilience) {
         this.resilience = resilience == null ? new Resilience() : resilience;
+    }
+
+    public ServiceToken getServiceToken() {
+        return serviceToken;
+    }
+
+    public void setServiceToken(ServiceToken serviceToken) {
+        this.serviceToken = serviceToken == null ? new ServiceToken() : serviceToken;
     }
 
     /**
@@ -323,6 +338,90 @@ public class ChaosCloudProperties {
 
         public void setCallTimeout(Duration callTimeout) {
             this.callTimeout = callTimeout;
+        }
+    }
+
+    /**
+     * 服务间调用令牌模式。
+     */
+    public enum ServiceTokenMode {
+        /** 不附加令牌。 */
+        NONE,
+        /** 透传当前请求已认证的用户令牌。 */
+        RELAY,
+        /** 以本服务身份申请 {@code client_credentials} 令牌。 */
+        CLIENT_CREDENTIALS
+    }
+
+    /**
+     * 服务间调用令牌配置。
+     */
+    public static class ServiceToken {
+
+        /**
+         * 令牌模式：{@code none} 不附加；{@code relay} 透传当前用户令牌；{@code client-credentials} 申请本服务令牌。
+         */
+        @NotNull(message = "chaos.cloud.service-token.mode must not be null")
+        private ServiceTokenMode mode = ServiceTokenMode.NONE;
+
+        /**
+         * 授权服务地址（不含 {@code /oauth2/token}），{@code client-credentials} 模式必填。
+         */
+        private String authServerUrl = "";
+
+        /**
+         * 服务客户端标识，{@code client-credentials} 模式必填。
+         */
+        private String clientId = "";
+
+        /**
+         * 服务客户端密钥，{@code client-credentials} 模式必填，应通过环境变量注入。
+         */
+        private String clientSecret = "";
+
+        /**
+         * 申请的 OAuth2 scope，多个以空格分隔；为空时由授权服务决定。
+         */
+        private String scope = "";
+
+        public ServiceTokenMode getMode() {
+            return mode;
+        }
+
+        public void setMode(ServiceTokenMode mode) {
+            this.mode = mode;
+        }
+
+        public String getAuthServerUrl() {
+            return authServerUrl;
+        }
+
+        public void setAuthServerUrl(String authServerUrl) {
+            this.authServerUrl = authServerUrl == null ? "" : authServerUrl.trim();
+        }
+
+        public String getClientId() {
+            return clientId;
+        }
+
+        public void setClientId(String clientId) {
+            this.clientId = clientId == null ? "" : clientId.trim();
+        }
+
+        public String getClientSecret() {
+            return clientSecret;
+        }
+
+        public void setClientSecret(String clientSecret) {
+            this.clientSecret = clientSecret == null ? "" : clientSecret;
+        }
+
+        public String getScope() {
+            return scope;
+        }
+
+        public void setScope(String scope) {
+            this.scope = scope == null ? "" : scope.trim();
         }
     }
 }

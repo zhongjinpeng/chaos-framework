@@ -4,7 +4,19 @@
 
 前置：JDK 21、Maven 3.9+。以下以 chaos `1.0.0` 为例。
 
-## 方式一：用 archetype 生成（推荐）
+## 方式一：使用 Chaos CLI 生成（推荐，支持 11 套工程模板）
+
+在框架仓库内（或全局安装 CLI 后）通过 `scripts/chaos create project` 一键生成标准化工程骨架、分层/DDD 目录、架构测试与设计文档模板：
+
+```bash
+# 生成 DDD 微服务工程（默认生产配置采用 JWT + Redis 黑名单撤销）
+./scripts/chaos create project todo-service --template ddd --group-id com.acme --package com.acme.todo
+cd todo-service
+```
+
+常用 `--template` 选项：`ddd`、`layered`、`reactive-service`（WebFlux 响应式服务）、`microservice`（`-api` + `-service` 多模块）、`gateway`、`auth-server`、`job-worker`、`mq-consumer`、`monolith`、`multi-tenant`、`api-service`。详见 [CLI 手册](guides/cli-guide.md)。
+
+## 方式二：使用 Maven Archetype 生成（脱离仓库离线可用）
 
 ```bash
 mvn archetype:generate -B \
@@ -25,11 +37,11 @@ cd todo-service
 
 - `chaos-boot-parent` 作为 parent（依赖版本、Java 21、打包约定都不用再配）；
 - 对应的场景 starter；
-- 开发 / 生产两份配置（内容与 [配置模板](templates/README.md) 一致）；
+- 开发 / 生产两份配置（Archetype 内容与 [配置模板](templates/README.md) 一致；CLI 模板默认生产配置采用 JWT + Redis 黑名单）；
 - DDD 分层示例（web-service）与一个离线即可通过的冒烟测试；
 - README（本地运行、上线前要做什么）。
 
-## 方式二：已有项目手工接入
+## 方式三：已有项目手工接入
 
 ```xml
 <parent>

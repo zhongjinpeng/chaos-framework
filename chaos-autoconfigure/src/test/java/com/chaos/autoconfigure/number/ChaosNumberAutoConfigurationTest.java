@@ -54,9 +54,18 @@ class ChaosNumberAutoConfigurationTest {
         contextRunner.withPropertyValues("chaos.number.store=redis")
                 .run(context -> assertThat(context).hasFailed().getFailure()
                         .hasStackTraceContaining("chaos.number.store=redis"));
+        // 未配置单号规则且未指定存储时不应在生产模式误拦（如网关、授权中心）。
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(ChaosNumberAutoConfiguration.class,
                         ChaosDiagnosticsAutoConfiguration.class))
+                .withPropertyValues("chaos.production-safety.production-mode=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(BusinessNumberGenerator.class);
+                });
+        // 配置了单号规则但仍使用内存计数器时，生产模式必须阻断启动。
+        contextRunner
+                .withConfiguration(AutoConfigurations.of(ChaosDiagnosticsAutoConfiguration.class))
                 .withPropertyValues("chaos.production-safety.production-mode=true")
                 .run(context -> assertThat(context).hasFailed().getFailure()
                         .hasStackTraceContaining("inMemorySequenceStore"));

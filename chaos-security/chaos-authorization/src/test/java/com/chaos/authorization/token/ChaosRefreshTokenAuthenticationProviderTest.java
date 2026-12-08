@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
@@ -256,5 +257,39 @@ class ChaosRefreshTokenAuthenticationProviderTest {
                 .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
                 .build();
         return new OAuth2ClientAuthenticationToken(client, ClientAuthenticationMethod.CLIENT_SECRET_BASIC, null);
+    }
+
+    /**
+     * 未覆盖 loadByUserId 的实现（含被代理的实现）应能识别出来，用于启动告警。
+     */
+    @Test
+    void shouldDetectWhetherUserServiceReloadsUserOnRefresh() {
+        assertThat(ChaosRefreshTokenAuthenticationProvider.reloadsUser(new SnapshotUserService())).isFalse();
+        assertThat(ChaosRefreshTokenAuthenticationProvider.reloadsUser(new ReloadingUserService())).isTrue();
+        assertThat(ChaosRefreshTokenAuthenticationProvider.reloadsUser(
+                (ChaosAuthorizationUserService) new ProxyFactory(new ReloadingUserService()).getProxy())).isTrue();
+        assertThat(ChaosRefreshTokenAuthenticationProvider.reloadsUser(
+                (ChaosAuthorizationUserService) new ProxyFactory(new SnapshotUserService()).getProxy())).isFalse();
+    }
+
+    private static class SnapshotUserService implements ChaosAuthorizationUserService {
+
+        @Override
+        public LoginUser authenticateByUsername(String username, String password) {
+            return null;
+        }
+
+        @Override
+        public LoginUser loadByMobile(String mobile) {
+            return null;
+        }
+    }
+
+    private static final class ReloadingUserService extends SnapshotUserService {
+
+        @Override
+        public Optional<LoginUser> loadByUserId(String tenantId, String userId) {
+            return Optional.empty();
+        }
     }
 }

@@ -2,9 +2,9 @@
 
 ## 职责
 
-> 相关能力：[异步导入导出任务](../capabilities/file-task.md)（`service.task`）· [消息通知](../capabilities/notification.md)（`service.notify`）
+> 相关能力：[异步导入导出任务](../capabilities/file-task.md)（`service.task`：`FileTaskService`、`ExcelFileTaskHelper`、`/actuator/chaosFileTasks`）· [消息通知](../capabilities/notification.md)（`service.notify`：邮件、签名 Webhook、站内 SSE 推送与失败重试）· [业务单号](../capabilities/business-number.md)（`service.number.JdbcSequenceStore`）
 
-应用服务层能力：事务执行器、重试执行器、领域事件发布、JSON 编解码、异步上下文传播、分布式定时任务执行器（`com.chaos.service.job`）和通用观测配置。
+应用服务层能力：事务执行器、提交后副作用、重试执行器、领域事件与跨服务集成事件发布、JSON 编解码、异步上下文传播、分布式定时任务执行器（`com.chaos.service.job`）和通用观测配置。
 
 ## 依赖方式
 
@@ -67,14 +67,14 @@ TaskDecorator taskDecorator() {
 - 当前处于活跃事务时自动注册 `TransactionSynchronization`，仅在 `afterCommit` 回调执行副作用；
 - 当前不存在事务时立即执行，避免业务单元测试或非事务入口漏执行副作用。
 
-### 领域事件
+### 领域事件与跨服务集成事件（`OutboxIntegrationEventRelay` / `IntegrationEventPublisher`）
 
-`TransactionalDomainEventPublisher` 在事务提交后发布事件：
+`TransactionalDomainEventPublisher` 在事务提交后向进程内监听器发布领域事件：
 
-- **需要写库的监听器必须使用 `@Transactional(propagation = Propagation.REQUIRES_NEW)`**。AFTER_COMMIT 阶段原事务已提交，
-  以默认 `REQUIRED` 写库会加入已提交事务，数据静默丢失。
+- **需要写库的监听器必须使用 `@Transactional(propagation = Propagation.REQUIRES_NEW)`**。`AFTER_COMMIT` 阶段原事务已提交，以默认 `REQUIRED` 写库会加入已提交事务，数据静默丢失。
 - 提交后监听器抛出的异常只记录 ERROR 日志，不传回调用方，避免调用方误判失败而重试造成重复数据；无事务时异常照常抛出。
-- 需要可靠投递时使用 outbox（`chaos-mq`）在业务事务内落库。
+- **DDD 跨服务扇出中继（`OutboxIntegrationEventRelay`）**：同一 `DomainEvent` 可注册多个 `IntegrationEventConverter` Bean，`eventRelay.relay(aggregate)` 会在当前本地事务内一对多扇出写入 Outbox，并在提交后触发进程内领域事件。
+- **传统分层服务直接发布（`IntegrationEventPublisher`）**：采用 `LAYERED` 四层架构的服务无需构造 `AggregateRoot` 或 `DomainEvent`，直接注入 `IntegrationEventPublisher` 即可在当前本地事务中将 `IntegrationEvent`（或批量 `publishAll`）可靠写入 `chaos-mq` Outbox（详见 [chaos-mq](chaos-mq.md)）。
 
 ### JSON 编解码
 
@@ -98,6 +98,7 @@ OrderSnapshot snapshot = jsonUtils.fromJson(json, OrderSnapshot.class);
 原独立模块 `chaos-job` 已合并至 `chaos-service`（包 `com.chaos.service.job`），定位为轻量分布式互斥与 Trace/MDC 上下文增强（不包含任务分片、失败重试调度或控制台运维；接入 XXL-JOB / PowerJob 时可将 `chaos.job.scheduling-enabled` 设为 `false`，任务体继续复用 `DistributedJobRunner`）：
 
 - `DistributedJobRunner` / `JobExecutor` / `JobExecutionContext`：以 `chaos.job.lock.key-prefix + jobName` 尝试非阻塞抢锁，生成独立 traceId 并写入 MDC `jobName`，结束后释放锁并恢复调度线程原上下文。
+- **多租户任务执行（`runForTenant` / `runForTenants`）**：当任务内调用开启了 `missing-tenant-behavior=deny` 的 MyBatis 多租户表时，使用 `jobRunner.runForTenant(tenantId, "statement-settle", ctx -> ...)` 或批量 `jobRunner.runForTenants(activeTenantIds, "statement-settle", ctx -> ...)`——框架按 `keyPrefix + jobName + ":" + tenantId` 粒度加锁、自动绑定 `RequestContext.setTenantId(tenantId)` 与 MDC `tenantId`，且单个租户异常不会阻断后续租户执行。
 - 多实例部署需引入 `chaos-redis-starter` 提供 `DistributedLock`；无锁 Bean 时退化为本地执行并输出 WARN。
 
 ```yaml

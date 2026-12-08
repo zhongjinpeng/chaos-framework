@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * opaque token introspection 成功结果的短期缓存。
@@ -44,6 +45,8 @@ public final class TokenIntrospectionCache<P> {
     private final ChaosMetrics metrics;
 
     private final Map<String, Entry<P>> entries = new ConcurrentHashMap<>();
+
+    private final AtomicBoolean pruning = new AtomicBoolean();
 
     /**
      * 创建缓存。
@@ -141,7 +144,13 @@ public final class TokenIntrospectionCache<P> {
             return;
         }
         if (entries.size() >= maxSize) {
-            entries.entrySet().removeIf(entry -> !entry.getValue().expiresAt().isAfter(now));
+            if (pruning.compareAndSet(false, true)) {
+                try {
+                    entries.entrySet().removeIf(entry -> !entry.getValue().expiresAt().isAfter(now));
+                } finally {
+                    pruning.set(false);
+                }
+            }
             if (entries.size() >= maxSize) {
                 return;
             }

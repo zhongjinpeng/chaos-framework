@@ -20,8 +20,17 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "{{ $labels.job }} 限流器故障，请求被放行"
+          summary: "{{ $labels.job }} 限流器故障，请求被降级放行"
           description: "chaos.gateway.rate-limit.fail-open=true 时 Redis 不可用会放行全部请求，限流实际失效。"
+
+      - alert: ChaosRateLimiterFailClosed
+        expr: sum by (job, source) (rate(chaos_ratelimit_errors_total{outcome="fail-closed"}[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} 限流器故障触发 fail-closed 拒绝流量（{{ $labels.source }}）"
+          description: "限流底层存储（Redis）不可用且配置为 fail-closed，正常业务请求正在被拒绝，请立即恢复 Redis 连通性。"
 
       - alert: ChaosCircuitOpened
         expr: sum by (job, source) (increase(chaos_resilience_state_transitions_total{outcome="open"}[5m])) > 0
@@ -29,6 +38,24 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.job }} 断路器打开（{{ $labels.source }}）"
+
+      - alert: ChaosResilienceBulkheadOrTimeoutHigh
+        expr: sum by (job, source, outcome) (rate(chaos_resilience_calls_total{outcome=~"bulkhead-full|timeout"}[5m])) > 1
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 下游调用触发舱壁拒绝或超时（{{ $labels.source }} / {{ $labels.outcome }}）"
+          description: "排查下游服务慢查询或容量瓶颈，按需调整 max-concurrent-calls 与 call-timeout 预算。"
+
+      - alert: ChaosSlowSqlHigh
+        expr: sum by (job, command) (rate(chaos_mybatis_slow_sql_total[5m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 慢 SQL 持续出现（{{ $labels.command }}）"
+          description: "过去 10 分钟平均每 5 秒至少一条慢 SQL；按慢 SQL 日志中的 mapper 定位语句，检查索引与数据量。"
 
       - alert: ChaosOutboxBacklog
         expr: max by (job) (chaos_mq_outbox_pending) > 10000
@@ -52,7 +79,16 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "{{ $labels.job }} outbox 出现死信，消息已停止重试"
+          summary: "{{ $labels.job }} outbox 新增死信，消息已停止重试"
+
+      - alert: ChaosOutboxDeadLetterStock
+        expr: max by (job) (chaos_mq_outbox_dead_letter) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} outbox 存在未清理死信消息存量"
+          description: "chaos_mq_outbox 表存在 status=DEAD_LETTER 的存量死信记录，请排查 last_error 并重放或归档。"
 
       - alert: ChaosSagaCompensationFailed
         expr: |
@@ -71,6 +107,14 @@ groups:
         annotations:
           summary: "{{ $labels.job }} 存在无法恢复的 Saga 实例（{{ $labels.saga }} 未注册）"
 
+      - alert: ChaosProcessStateActionError
+        expr: sum by (job) (increase(chaos_process_state_transitions_total{outcome="action-error"}[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} 状态机流转动作执行异常"
+          description: "状态机转换期间业务 Action 抛出异常（outcome=action-error），请按 traceId 检查服务错误日志。"
+
       - alert: ChaosCacheHitRatioLow
         expr: |
           sum by (job, cache) (rate(chaos_cache_gets_total{outcome=~"l1_hit|l2_hit"}[15m]))
@@ -82,6 +126,18 @@ groups:
         annotations:
           summary: "{{ $labels.job }} 缓存 {{ $labels.cache }} 命中率低于 50%"
 
+      - alert: ChaosIntrospectionCacheHitRatioLow
+        expr: |
+          sum by (job) (rate(chaos_security_introspection_cache_total{outcome="hit"}[15m]))
+            / sum by (job) (rate(chaos_security_introspection_cache_total[15m])) < 0.6
+          and sum by (job) (rate(chaos_security_introspection_cache_total[15m])) > 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} Opaque Token 内省缓存命中率低于 60%"
+          description: "内省缓存命中率过低会放大授权中心 /oauth2/introspect 负载，检查 cache-ttl / cache-max-size 或客户端令牌复用策略。"
+
       - alert: ChaosAuthFailureSpike
         expr: sum by (job, source) (rate(chaos_security_auth_failed_total[5m])) > 5
         for: 5m
@@ -89,6 +145,31 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.job }} 认证失败持续偏高（{{ $labels.source }}）"
+
+      - alert: ChaosTenantAccessDeniedSpike
+        expr: sum by (job, source, reason) (rate(chaos_tenant_denied_total[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 租户准入拒绝持续升高（{{ $labels.source }} / {{ $labels.reason }}）"
+          description: "检查是否存在未携带 X-Tenant-Id 的异常调用方或已冻结租户（FROZEN）持续发起请求。"
+
+      - alert: ChaosAuditEventDeliveryLost
+        expr: sum by (job, outcome) (increase(chaos_audit_events_total{outcome=~"dropped|failed"}[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} 审计事件投递失败或被丢弃（{{ $labels.outcome }}）"
+          description: "安全合规审计事件出现异步队列满丢弃（dropped）或持久化落库失败（failed），请检查数据库连接与审计队列容量。"
+
+      - alert: ChaosIdempotentSnapshotRecordError
+        expr: sum by (job) (increase(chaos_idempotent_record_skipped_total{reason="error"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 幂等响应快照保存异常"
+          description: "幂等回放快照写入存储失败（reason=error），检查 Redis 连通性、键空间内存占用与序列化日志。"
 
       - alert: ChaosBusinessNumberFailed
         expr: sum by (job, rule) (increase(chaos_number_generated_total{outcome="failure"}[5m])) > 0

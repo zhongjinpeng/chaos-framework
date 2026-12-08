@@ -1,5 +1,6 @@
 package com.chaos.web.advice;
 
+import com.chaos.core.result.ApiResult;
 import com.chaos.web.annotation.IgnoreResponseWrap;
 import com.chaos.web.result.Result;
 import java.util.List;
@@ -56,7 +57,8 @@ public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
         }
         Class<?> parameterType = returnType.getParameterType();
         Class<?> containingClass = returnType.getContainingClass();
-        return !Result.class.isAssignableFrom(parameterType)
+        return !ApiResult.class.isAssignableFrom(parameterType)
+                && !Result.class.isAssignableFrom(parameterType)
                 && !CharSequence.class.isAssignableFrom(parameterType)
                 && !Resource.class.isAssignableFrom(parameterType)
                 && !StreamingResponseBody.class.isAssignableFrom(parameterType)
@@ -67,7 +69,7 @@ public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
 
     /**
      * 将 Controller 返回值包装为 {@link Result#success(Object)}。
-     * 若 body 在运行时已是 {@link Result}(如 ExceptionHandler 经 {@code ResponseEntity<Result<?>>} 返回),
+     * 若 body 在运行时已是 {@link ApiResult} / {@link Result}(如 ExceptionHandler 经 {@code ResponseEntity<Result<?>>} 返回),
      * 直接返回避免双重包装。
      */
     @Override
@@ -78,7 +80,7 @@ public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
             Class<? extends HttpMessageConverter<?>> selectedConverterType,
             ServerHttpRequest request,
             ServerHttpResponse response) {
-        if (body instanceof Result || body instanceof CharSequence || body instanceof byte[]) {
+        if (body instanceof ApiResult || body instanceof Result || body instanceof CharSequence || body instanceof byte[]) {
             return body;
         }
         return Result.success(body);

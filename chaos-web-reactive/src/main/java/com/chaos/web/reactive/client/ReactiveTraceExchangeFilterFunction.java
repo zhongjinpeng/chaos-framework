@@ -26,6 +26,25 @@ import reactor.core.publisher.Mono;
  */
 public class ReactiveTraceExchangeFilterFunction implements ExchangeFilterFunction {
 
+    private final boolean propagateIdentityHeaders;
+
+    /**
+     * 创建默认全量透传（含租户、用户与灰度头）的出站过滤器，用于集群内部 {@code @LoadBalanced} 调用。
+     */
+    public ReactiveTraceExchangeFilterFunction() {
+        this(true);
+    }
+
+    /**
+     * 创建出站透传过滤器。
+     *
+     * @param propagateIdentityHeaders 是否向目标透传内部身份与灰度头（{@code X-Tenant-Id}、{@code X-User-Id}、
+     * {@code X-Gray-Tag}、{@code baggage}）；访问外部第三方域名时应设为 {@code false} 防止内部身份泄露
+     */
+    public ReactiveTraceExchangeFilterFunction(boolean propagateIdentityHeaders) {
+        this.propagateIdentityHeaders = propagateIdentityHeaders;
+    }
+
     @Override
     public Mono<ClientResponse> filter(ClientRequest request, ExchangeFunction next) {
         return Mono.deferContextual(ctx -> {
@@ -66,17 +85,21 @@ public class ReactiveTraceExchangeFilterFunction implements ExchangeFilterFuncti
                         if (propagation != null) {
                             propagation.traceStateValue()
                                     .ifPresent(val -> headers.set(ChaosHeaders.TRACESTATE, val));
-                            propagation.baggageValue()
-                                    .ifPresent(val -> headers.set(ChaosHeaders.BAGGAGE, val));
+                            if (propagateIdentityHeaders) {
+                                propagation.baggageValue()
+                                        .ifPresent(val -> headers.set(ChaosHeaders.BAGGAGE, val));
+                            }
                         }
-                        if (!tenantId.isBlank()) {
-                            headers.set(ChaosHeaders.TENANT_ID, tenantId);
-                        }
-                        if (!userId.isBlank()) {
-                            headers.set(ChaosHeaders.USER_ID, userId);
-                        }
-                        if (!grayTag.isBlank()) {
-                            headers.set(ChaosHeaders.GRAY_TAG, grayTag);
+                        if (propagateIdentityHeaders) {
+                            if (!tenantId.isBlank()) {
+                                headers.set(ChaosHeaders.TENANT_ID, tenantId);
+                            }
+                            if (!userId.isBlank()) {
+                                headers.set(ChaosHeaders.USER_ID, userId);
+                            }
+                            if (!grayTag.isBlank()) {
+                                headers.set(ChaosHeaders.GRAY_TAG, grayTag);
+                            }
                         }
                     })
                     .build();

@@ -175,6 +175,106 @@ class ChaosWebReactiveAutoConfigurationTest {
                 });
     }
 
+    @Test
+    void shouldWireJacksonOpenApiAndMessageSourceIntoReactiveStack() {
+        org.springframework.context.support.StaticMessageSource customMessageSource =
+                new org.springframework.context.support.StaticMessageSource();
+        customMessageSource.addMessage("order.locked", java.util.Locale.SIMPLIFIED_CHINESE, "订单已锁定");
+
+        contextRunner
+                .withConfiguration(AutoConfigurations.of(
+                        org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration.class))
+                .withBean(org.springframework.context.MessageSource.class, () -> customMessageSource)
+                .withPropertyValues(
+                        "chaos.openapi.oauth2.enabled=true",
+                        "chaos.openapi.oauth2.scopes[read]=读取",
+                        "chaos.openapi.oauth2.schemes[webOAuth2].token-url=/oauth2/token")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(com.chaos.autoconfigure.support.ProductionSafetyEnforcer.class);
+                    assertThat(context).hasBean("chaosReactiveJacksonCustomizer");
+                    assertThat(context).hasSingleBean(
+                            com.chaos.web.reactive.openapi.ReactiveResultOperationCustomizer.class);
+                    assertThat(context).hasSingleBean(org.springdoc.core.customizers.PropertyCustomizer.class);
+                    assertThat(context).hasBean("chaosOAuth2OpenApiCustomizer");
+
+                    io.swagger.v3.oas.models.OpenAPI openApi = new io.swagger.v3.oas.models.OpenAPI();
+                    context.getBean("chaosOAuth2OpenApiCustomizer",
+                            org.springdoc.core.customizers.OpenApiCustomizer.class).customise(openApi);
+                    assertThat(openApi.getComponents().getSecuritySchemes()).containsKey("webOAuth2");
+
+                    com.fasterxml.jackson.databind.ObjectMapper mapper =
+                            context.getBean(com.fasterxml.jackson.databind.ObjectMapper.class);
+                    String serialized = mapper.writeValueAsString(java.util.Map.of("bigId", 9_007_199_254_740_993L));
+                    assertThat(serialized).contains("\"9007199254740993\"");
+
+                    ReactiveGlobalExceptionHandler handler = context.getBean(ReactiveGlobalExceptionHandler.class);
+                    org.springframework.mock.web.server.MockServerWebExchange zhEx =
+                            org.springframework.mock.web.server.MockServerWebExchange.from(
+                                    org.springframework.mock.http.server.reactive.MockServerHttpRequest.get("/orders")
+                                            .header("Accept-Language", "zh-CN")
+                                            .build());
+                    var response = handler.handleChaosException(
+                            new com.chaos.core.exception.BizException(
+                                    com.chaos.core.exception.CommonErrorCode.BAD_REQUEST, "order.locked"),
+                            zhEx).block();
+                    assertThat(response.getBody().message()).isEqualTo("订单已锁定");
+                });
+    }
+
+    @Test
+    void shouldFailFastWithChaosDiagnosticWhenReactiveSecurityConfigurationIsIncomplete() {
+        // 1. JWT 模式缺少 jwk-set-uri 且无自定义 ReactiveJwtDecoder
+        contextRunner
+                .withPropertyValues("chaos.web.reactive.security.enabled=true")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("chaos.web.reactive.security.jwt.jwk-set-uri"));
+
+        // 2. 提供自定义 ReactiveJwtDecoder 时非生产环境允许启动
+        contextRunner
+                .withBean(org.springframework.security.oauth2.jwt.ReactiveJwtDecoder.class,
+                        () -> token -> Mono.error(new UnsupportedOperationException()))
+                .withPropertyValues("chaos.web.reactive.security.enabled=true")
+                .run(context -> assertThat(context).hasNotFailed());
+
+        // 3. 生产模式下 JWT 缺少 issuer-uri 或 audiences 阻断启动
+        contextRunner
+                .withBean(ReactiveStringRedisTemplate.class, () -> mock(ReactiveStringRedisTemplate.class))
+                .withBean(com.chaos.security.api.token.JwtRevocationService.class,
+                        () -> mock(com.chaos.security.api.token.JwtRevocationService.class))
+                .withPropertyValues(
+                        "chaos.production-safety.production-mode=true",
+                        "chaos.web.reactive.security.enabled=true",
+                        "chaos.web.reactive.security.jwt.jwk-set-uri=https://auth.example.com/oauth2/jwks")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("issuer-uri")
+                        .hasMessageContaining("audiences"));
+
+        // 4. OPAQUE 模式缺少 introspection-uri / client-id / client-secret 阻断启动
+        contextRunner
+                .withPropertyValues(
+                        "chaos.web.reactive.security.enabled=true",
+                        "chaos.web.reactive.security.token-type=OPAQUE")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("introspection-uri"));
+
+        contextRunner
+                .withPropertyValues(
+                        "chaos.web.reactive.security.enabled=true",
+                        "chaos.web.reactive.security.token-type=OPAQUE",
+                        "chaos.web.reactive.security.opaque-token.introspection-uri=http://localhost:9000/oauth2/introspect")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("client-id"));
+    }
+
     @Configuration(proxyBeanMethods = false)
     static class CustomLoadBalancedWebClientConfig {
 

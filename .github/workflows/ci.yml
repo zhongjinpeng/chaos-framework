@@ -27,15 +27,32 @@ jobs:
     name: Structure Governance
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      smoke_paths_changed: ${{ steps.changes.outputs.smoke }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install ripgrep
         run: sudo apt-get update && sudo apt-get install -y ripgrep
 
       - name: Structure governance
         run: scripts/verify-structure.sh
+
+      - name: Detect smoke-relevant changes
+        id: changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "${BASE_REF}"
+          if git diff --name-only "origin/${BASE_REF}...HEAD" | grep -Eq '^(chaos-examples/|chaos-gateway/|chaos-security/|chaos-autoconfigure/|scripts/smoke-examples-jwt\.sh|\.github/workflows/ci\.yml)'; then
+            echo "smoke=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "smoke=false" >> "$GITHUB_OUTPUT"
+          fi
 
   dependency-review:
     # 依赖 CVE 门禁：CodeQL 只扫描本仓库源码，不看依赖的已知漏洞，而框架给下游钉死了传递依赖版本。
@@ -86,10 +103,12 @@ jobs:
       - name: Release governance validate
         run: ./mvnw -B ${CHAOS_MAVEN_SETTINGS} -Pchaos-release -Dgpg.skip=true -DskipTests validate
 
-      # SBOM 生成绑定在 chaos-release profile 的 package 阶段；这里只验证它能跑通，
-      # 避免发布当天才发现插件配置有问题。
-      - name: SBOM generation
-        run: ./mvnw -B ${CHAOS_MAVEN_SETTINGS} -Pchaos-release -Dgpg.skip=true -DskipTests package -pl chaos-web -am
+      # Javadoc 与 CycloneDX SBOM 生成绑定在 chaos-release profile 的 package 阶段；
+      # 覆盖全部可发布框架模块（排除不发布的文档、架构测试、基准与示例工程），避免发布当天才发现 Javadoc/SBOM 配置问题。
+      - name: Javadoc and SBOM generation
+        run: >-
+          ./mvnw -B ${CHAOS_MAVEN_SETTINGS} -Pchaos-release -Dgpg.skip=true -DskipTests package
+          -pl '!chaos-docs,!chaos-architecture-tests,!chaos-benchmarks,!chaos-examples,!chaos-examples/example-gateway,!chaos-examples/example-auth-server,!chaos-examples/example-order,!chaos-examples/example-order/order-api,!chaos-examples/example-order/order-server,!chaos-examples/example-mall,!chaos-examples/example-mall/mall-server,!chaos-examples/example-crm,!chaos-examples/example-crm/crm-api,!chaos-examples/example-crm/crm-server'
 
       - name: Upload SBOM
         if: success()
@@ -97,6 +116,14 @@ jobs:
         with:
           name: sbom
           path: '**/target/*cyclonedx*'
+          retention-days: 7
+
+      - name: Upload benchmark report
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: chaos-benchmarks/target/benchmark-results.md
           retention-days: 7
 
       - name: Upload test reports
@@ -209,10 +236,14 @@ jobs:
           retention-days: 7
 
   python:
-    name: chaos-python tracing
+    name: chaos-python tracing (${{ matrix.python-version }})
     needs: structure
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12', '3.13']
     defaults:
       run:
         working-directory: chaos-python/chaos-tracing
@@ -223,12 +254,12 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python-version }}
 
       - name: Install
         run: |
-          python -m pip install --upgrade pip
-          pip install -e '.[test,lint]'
+          python -m pip install --upgrade pip build
+          pip install -e '.[dev]'
 
       - name: Lint
         run: ruff check src tests
@@ -239,14 +270,20 @@ jobs:
       - name: Test
         run: pytest -q
 
+      - name: Package wheel and sdist
+        run: python -m build
+
       - name: Version alignment with the Java framework
         run: python3 ../../scripts/check-python-version.py
 
   smoke:
-    # 三服务 JWT 链路 smoke 较慢，只在主干 push 和手动触发时执行。
+    # 示例 JWT 链路 smoke：在主干/develop push、手动触发、以及改动网关/安全/自动装配/示例的 PR 上执行。
     name: Example JWT Smoke
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
-    needs: build
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop'))
+      || (github.event_name == 'pull_request' && needs.structure.outputs.smoke_paths_changed == 'true')
+    needs: [structure, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # example-order-service 的 Redisson 在启动时即连接 Redis，auth-server 的 Redis 健康检查也依赖它。

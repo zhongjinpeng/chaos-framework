@@ -212,18 +212,20 @@ public class DistributedJobRunner {
             }
             handle = acquired.get();
         }
-        ContextSnapshot previousContext = ContextPropagation.capture();
-        AutoCloseable traceGuard = TRACE_PRESENT
-                ? TraceBridge.enter(jobName, tenantId, appName)
-                : FallbackTraceBridge.enter(jobName, tenantId, appName);
-        if (tenantId != null) {
-            RequestContext.setTenantId(tenantId);
-        }
-        String executionId = TRACE_PRESENT
-                ? TraceBridge.currentTraceId()
-                : RequestContext.current().map(RequestContextSnapshot::traceId).orElse("");
+        ContextSnapshot previousContext = null;
+        AutoCloseable traceGuard = null;
         Throwable primaryFailure = null;
         try {
+            previousContext = ContextPropagation.capture();
+            traceGuard = TRACE_PRESENT
+                    ? TraceBridge.enter(jobName, tenantId, appName)
+                    : FallbackTraceBridge.enter(jobName, tenantId, appName);
+            if (tenantId != null) {
+                RequestContext.setTenantId(tenantId);
+            }
+            String executionId = TRACE_PRESENT
+                    ? TraceBridge.currentTraceId()
+                    : RequestContext.current().map(RequestContextSnapshot::traceId).orElse("");
             JobExecutionContext context = new JobExecutionContext(jobName, executionId, parameters, Instant.now());
             long start = System.nanoTime();
             log.info("Job started, jobName={}, tenantId={}, executionId={}", jobName, tenantId, context.executionId());
@@ -240,7 +242,13 @@ public class DistributedJobRunner {
                 if (handle != null) {
                     handle.unlock();
                 }
-            } catch (RuntimeException | Error cleanupFailure) {
+            } catch (RuntimeException cleanupFailure) {
+                log.warn("Failed to unlock distributed job lock, jobName={}, tenantId={}, lockKey={}",
+                        jobName, tenantId, lockKey, cleanupFailure);
+                if (primaryFailure != null && cleanupFailure != primaryFailure) {
+                    primaryFailure.addSuppressed(cleanupFailure);
+                }
+            } catch (Error cleanupFailure) {
                 if (primaryFailure == null) {
                     throw cleanupFailure;
                 }
@@ -248,14 +256,17 @@ public class DistributedJobRunner {
                     primaryFailure.addSuppressed(cleanupFailure);
                 }
             } finally {
+                ContextPropagation.clearAll();
                 try {
-                    traceGuard.close();
+                    if (traceGuard != null) {
+                        traceGuard.close();
+                    }
                 } catch (Exception ignored) {
                     // 仅恢复内存上下文，不会抛出受检异常
                 } finally {
-                    ContextPropagation.clearAll();
-                    ContextAccessor.Scope restored = ContextPropagation.restore(previousContext);
-                    // ContextPropagation.restore 已写回进入任务前的全部上下文，这里无需再次关闭 restored
+                    if (previousContext != null) {
+                        ContextPropagation.restore(previousContext);
+                    }
                 }
             }
         }
@@ -268,7 +279,14 @@ public class DistributedJobRunner {
 
         static AutoCloseable enter(String jobName, String tenantId, String appName) {
             TraceContextSnapshot previous = TraceContext.capture();
-            TraceContext.start(null, null, tenantId, null, appName);
+            String existingTraceId = TraceContext.traceId();
+            if (existingTraceId == null || existingTraceId.isBlank()) {
+                TraceContext.start(null, null, tenantId, null, appName);
+            } else {
+                String effectiveTenant = tenantId != null ? tenantId : RequestContext.tenantId();
+                String effectiveApp = (appName != null && !appName.isEmpty()) ? appName : RequestContext.appName();
+                TraceContext.start(existingTraceId, null, effectiveTenant, RequestContext.userId(), effectiveApp);
+            }
             MdcSupport.putIfNotBlank(MDC_JOB_NAME, jobName);
             return () -> TraceContext.restore(previous);
         }
@@ -286,10 +304,14 @@ public class DistributedJobRunner {
         static AutoCloseable enter(String jobName, String tenantId, String appName) {
             String previousJob = MDC.get(MDC_JOB_NAME);
             String previousTenant = MDC.get("tenantId");
-            String traceId = UUID.randomUUID().toString().replace("-", "");
-            String spanId = traceId.substring(0, 16);
+            String existingTraceId = RequestContext.current().map(RequestContextSnapshot::traceId).orElse("");
+            String randomHex = UUID.randomUUID().toString().replace("-", "");
+            String traceId = existingTraceId.isBlank() ? randomHex : existingTraceId;
+            String spanId = randomHex.substring(0, 16);
+            String effectiveTenant = tenantId != null ? tenantId : RequestContext.tenantId();
+            String effectiveApp = (appName != null && !appName.isEmpty()) ? appName : RequestContext.appName();
             RequestContext.set(new RequestContextSnapshot(
-                    traceId, spanId, tenantId == null ? "" : tenantId, "", appName));
+                    traceId, spanId, effectiveTenant, RequestContext.userId(), effectiveApp));
             MDC.put(MDC_JOB_NAME, jobName);
             if (tenantId != null && !tenantId.isBlank()) {
                 MDC.put("tenantId", tenantId);

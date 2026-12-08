@@ -2,9 +2,9 @@
 
 ## 职责
 
-> 相关能力：[字典与枚举翻译](../capabilities/dictionary.md)（`core.dict`）· [功能开关与灰度](../capabilities/feature-flags.md)（`core.feature`）· [服务端推送](../capabilities/server-push.md)（`core.push` 转发 SPI）
+> 相关能力：[字典与枚举翻译](../capabilities/dictionary.md)（`core.dict`）· [功能开关与灰度](../capabilities/feature-flags.md)（`core.feature`）· [服务端推送](../capabilities/server-push.md)（`core.push` 转发与票据 SPI）· [业务单号](../capabilities/business-number.md)（`core.number`）· [错误文案国际化](../capabilities/i18n.md)（`com/chaos/core/i18n/messages/` 内置中英文双语资源包）· [治理指标](../capabilities/metrics.md)（`ChaosMeterNames` 29 项指标名契约）
 
-基础常量、请求上下文、统一上下文传播、统一异常和错误码、幂等与分布式锁契约、IP/CIDR 匹配工具。
+基础常量、请求上下文、统一上下文传播、统一结果与分页契约、统一异常和错误码、幂等与分布式锁/限流/熔断舱壁内核、IP/CIDR 可信代理解析工具。
 
 ## 依赖方式
 
@@ -23,7 +23,7 @@
 
 ## 请求上下文与标识符校验
 
-`RequestContextSnapshot` 在构造时对 `tenantId`、`userId` 执行白名单校验（`ContextIdentifiers`）：
+`RequestContextSnapshot` 在构造时对 `tenantId`、`userId`、`grayTag` 执行白名单校验（`ContextIdentifiers`）：
 
 - 允许字符：字母、数字以及 `_ - . : @`，长度 1~128；
 - 非法值（引号、空白、换行、中文、超长等）统一规范化为空字符串，并记录一条不含原文的 WARN 日志。
@@ -48,16 +48,11 @@ ContextPropagation.clearAll();
 
 ## 幂等契约
 
-- `IdempotentKeyContext` 新增 `tenantId`、`userId` 维度；5 参数构造器已废弃。
-- `DefaultIdempotentKeyGenerator` 生成 `idem:{method}:{path}:t={tenant}:u={user}:{key}`，缺少 key 时返回空字符串，不再用 traceId 兜底。
-- `IdempotentRepository#remove` 默认空实现仅为兼容；支持失败重试的实现（如 Redis）必须覆盖。
+- `IdempotentKeyContext` 包含 `tenantId`、`userId` 维度；`DefaultIdempotentKeyGenerator` 生成 `idem:{method}:{path}:t={tenant}:u={user}:{key}`（可选追加请求查询参数与请求体 SHA-256 摘要），缺少 key 时返回空字符串，不再用 traceId 兜底。
+- **持有者令牌安全释放（`acquire` / `release`）**：`IdempotentRepository` 新增 `acquire(key, ttl)`（成功占锁返回 `Optional<String> ownerToken`）与 `release(key, ownerToken)`（带默认回退实现，旧实现无需修改）；`InMemoryIdempotentRepository` 与 `RedissonIdempotentRepository` 按持有者令牌执行原子“比较后删除”，彻底避免 HTTP 请求或 MQ 消费失败释放占位时误删其他并发请求已重新获取的占位。
 - `InMemoryIdempotentRepository` 容量满时淘汰最早写入的 key，过期清理摊销执行，不再每次全量扫描。
-- `IdempotentRecordStore` / `IdempotentRecord` 保存首次响应快照，供重复请求回放（见
-  [幂等能力文档](../capabilities/idempotency.md)）。与 `IdempotentRepository` 分工：
-  仓储回答"key 是否被占用"，快照存储回答"第一次的结果是什么"，拆开是为了让只需拒绝重复的调用方
-  （如 MQ 消费幂等）不必承担存储响应体的成本。
-- `IdempotentRecordCodec` 定义唯一的快照线格式（带版本号的单行文本，无序列化框架依赖），
-  所有 `IdempotentRecordStore` 实现共用；解不出来时返回 `null`，调用方按"没有快照"处理。
+- `IdempotentRecordStore` / `IdempotentRecord` 保存首次响应快照（含状态码、多值响应头与响应体），供重复请求回放（见 [幂等能力文档](../capabilities/idempotency.md)）。与 `IdempotentRepository` 分工：仓储回答“key 是否被占用”，快照存储回答“第一次的结果是什么”，拆开是为了让只需拒绝重复的调用方（如 MQ 消费幂等）不必承担存储响应体的成本。
+- `IdempotentRecordCodec` 定义唯一的快照线格式（带版本号的单行文本，无序列化框架依赖），所有 `IdempotentRecordStore` 实现共用；解不出来时返回 `null`，调用方按“没有快照”处理。
 
 ## 网络工具
 

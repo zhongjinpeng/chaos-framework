@@ -859,7 +859,8 @@ class LayerBoundaryArchitectureTest {
 
         assertTrue(
                 source.contains("OAuth2Authorization existing = findById(authorization.getId())")
-                        && source.contains("deleteTokenIndex(existing.getRefreshToken())"),
+                        && source.contains("deleteAllTokenIndices(existing)")
+                        && source.contains("deleteTokenIndex(OAuth2ParameterNames.REFRESH_TOKEN, authorization.getRefreshToken())"),
                 "Redis 授权存储保存轮换授权前必须清理旧 refresh token 索引"
         );
     }
@@ -1306,15 +1307,37 @@ class LayerBoundaryArchitectureTest {
                 "chaos-boot-parent 不得声明依赖或重复维护版本"
         );
 
-        List<String> bootPlugins = ProjectModel.elements(bootParentXml, "plugin").stream()
+        List<Element> bootPluginElements = ProjectModel.elements(bootParentXml, "plugin");
+        List<String> bootPlugins = bootPluginElements.stream()
                 .map(p -> ProjectModel.directChildText(p, "artifactId"))
                 .filter(Objects::nonNull)
                 .toList();
         assertTrue(
-                Stream.of("japicmp-maven-plugin", "jacoco-maven-plugin", "maven-gpg-plugin",
-                                "maven-enforcer-plugin", "central-publishing-maven-plugin")
+                Stream.of("japicmp-maven-plugin", "jacoco-maven-plugin", "maven-enforcer-plugin")
                         .noneMatch(bootPlugins::contains),
-                "chaos-boot-parent 不得包含框架发布治理插件"
+                "chaos-boot-parent 不得包含框架质量/兼容治理插件"
+        );
+        // 仅允许在 chaos-release profile 中以 inherited=false 声明自身发布所需的 GPG 与 Central 发布插件，绝不泄漏到业务应用。
+        Element bootBuild = ProjectModel.directChild(bootParentXml, "build");
+        List<String> defaultBuildPlugins = bootBuild == null ? List.of()
+                : ProjectModel.elements(bootBuild, "plugin").stream()
+                .map(p -> ProjectModel.directChildText(p, "artifactId"))
+                .filter(Objects::nonNull)
+                .toList();
+        assertTrue(
+                Stream.of("maven-gpg-plugin", "central-publishing-maven-plugin")
+                        .noneMatch(defaultBuildPlugins::contains),
+                "chaos-boot-parent 默认构建不得包含发布插件"
+        );
+        boolean allBootReleasePluginsNonInherited = bootPluginElements.stream()
+                .filter(p -> {
+                    String aid = ProjectModel.directChildText(p, "artifactId");
+                    return "maven-gpg-plugin".equals(aid) || "central-publishing-maven-plugin".equals(aid);
+                })
+                .allMatch(p -> "false".equals(ProjectModel.directChildText(p, "inherited")));
+        assertTrue(
+                allBootReleasePluginsNonInherited,
+                "chaos-boot-parent 的发布插件必须声明 inherited=false，避免进入业务应用构建"
         );
         assertTrue(
                 ProjectModel.elements(bootParentXml, "parameters").stream()
@@ -1548,10 +1571,10 @@ class LayerBoundaryArchitectureTest {
                 "chaos-trace/src/main/java/com/chaos/trace/TraceContextSnapshot.java"
         );
         Path taskDecorator = projectRoot().resolve(
-                "chaos-service/src/main/java/com/chaos/service/context/TraceContextTaskDecorator.java"
+                "chaos-trace/src/main/java/com/chaos/trace/context/TraceContextTaskDecorator.java"
         );
         Path autoConfiguration = projectRoot().resolve(
-                "chaos-autoconfigure/src/main/java/com/chaos/autoconfigure/service/ChaosServiceAutoConfiguration.java"
+                "chaos-autoconfigure/src/main/java/com/chaos/autoconfigure/trace/ChaosTraceAutoConfiguration.java"
         );
 
         assertTrue(Files.exists(snapshot), "Trace 模块必须提供上下文快照");
@@ -1566,11 +1589,11 @@ class LayerBoundaryArchitectureTest {
         assertTrue(
                 taskDecoratorCode.contains("implements TaskDecorator")
                         && taskDecoratorCode.contains("ContextPropagation.wrap"),
-                "Service 模块必须提供 TaskDecorator 传播 trace 上下文"
+                "Trace 模块必须提供 TaskDecorator 传播 trace 上下文"
         );
         assertTrue(
                 ProjectModel.codeWithoutComments(autoConfiguration).contains("TraceContextTaskDecorator"),
-                "Service 自动装配必须注册 trace 上下文 TaskDecorator"
+                "Trace 自动装配必须注册 trace 上下文 TaskDecorator"
         );
         assertTrue(
                 !ProjectModel.codeWithoutComments(requestContext).contains("InheritableThreadLocal")

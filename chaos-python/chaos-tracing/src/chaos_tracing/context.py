@@ -1,4 +1,4 @@
-"""Trace context parsing, storage, and propagation helpers."""
+"""Trace context parsing, storage, W3C baggage, and propagation helpers."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import re
 import secrets
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar, Token
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 TRACE_ID_HEADER = "x-trace-id"
 SPAN_ID_HEADER = "x-span-id"
@@ -29,6 +29,9 @@ _TRACE_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 _LEGACY_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # Context identifiers (tenantId, userId, grayTag) match Java ContextIdentifiers rules.
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9_.:@-]{1,128}$")
+# W3C baggage key rules aligned with Java com.chaos.trace.TraceBaggage.
+_BAGGAGE_KEY_PATTERN = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$")
+_MAX_BAGGAGE_VALUE_LENGTH = 256
 _MAX_PROPAGATION_VALUE_LENGTH = 8192
 _CURRENT_TRACE_CONTEXT: ContextVar[TraceContext | None] = ContextVar(
     "chaos_trace_context",
@@ -59,6 +62,62 @@ class TraceContext:
         if not _TRACE_ID_PATTERN.fullmatch(self.trace_id):
             return ""
         return f"00-{self.trace_id}-{self.span_id}-{self.trace_flags}"
+
+    @property
+    def baggage_entries(self) -> dict[str, str]:
+        """Parse W3C baggage header into a sanitized dictionary of key-value pairs."""
+        return parse_baggage(self.baggage)
+
+    def with_baggage(self, key: str, value: str) -> TraceContext:
+        """Return a new TraceContext with one W3C baggage entry added or updated."""
+        return with_baggage_entry(key, value, self)
+
+
+def parse_baggage(header: str | None) -> dict[str, str]:
+    """Parse a W3C baggage header into sanitized key-value entries matching Java TraceBaggage."""
+    if header is None or not header.strip():
+        return {}
+    entries: dict[str, str] = {}
+    for raw_entry in header.split(","):
+        parts = raw_entry.strip().split("=", 1)
+        if len(parts) != 2:
+            continue
+        key = parts[0].strip()
+        value = parts[1].split(";", 1)[0].strip()
+        if _is_valid_baggage_key(key) and _is_valid_baggage_value(value):
+            entries[key] = value
+    return entries
+
+
+def format_baggage(entries: Mapping[str, str] | None) -> str:
+    """Format a mapping of baggage entries into a compliant W3C baggage header string."""
+    if not entries:
+        return ""
+    sanitized: dict[str, str] = {}
+    for raw_key, raw_value in entries.items():
+        key = raw_key.strip()
+        value = raw_value.strip()
+        if _is_valid_baggage_key(key) and _is_valid_baggage_value(value):
+            sanitized[key] = value
+    if not sanitized:
+        return ""
+    return ",".join(f"{key}={value}" for key, value in sanitized.items())
+
+
+def with_baggage_entry(
+    key: str,
+    value: str,
+    context: TraceContext | None = None,
+) -> TraceContext:
+    """Return a TraceContext with a validated W3C baggage key-value pair added or replaced."""
+    normalized_key = key.strip()
+    normalized_value = value.strip()
+    if not _is_valid_baggage_key(normalized_key) or not _is_valid_baggage_value(normalized_value):
+        raise ValueError("Invalid W3C baggage key or value")
+    base_context = context or current_trace_context() or resolve_inbound_trace_context(None)
+    merged = parse_baggage(base_context.baggage)
+    merged[normalized_key] = normalized_value
+    return replace(base_context, baggage=format_baggage(merged))
 
 
 def resolve_inbound_trace_context(metadata: Metadata | None) -> TraceContext:
@@ -213,6 +272,16 @@ def _sanitize_propagation_value(value: str) -> str:
     """Drop control characters and oversized propagation headers."""
     cleaned = "".join(character for character in value if character.isprintable()).strip()
     return cleaned if len(cleaned) <= _MAX_PROPAGATION_VALUE_LENGTH else ""
+
+
+def _is_valid_baggage_key(key: str) -> bool:
+    return bool(_BAGGAGE_KEY_PATTERN.fullmatch(key))
+
+
+def _is_valid_baggage_value(value: str) -> bool:
+    return len(value) <= _MAX_BAGGAGE_VALUE_LENGTH and all(
+        ord(ch) > 31 and ord(ch) != 127 and ch not in {",", ";"} for ch in value
+    )
 
 
 def _new_trace_id() -> str:

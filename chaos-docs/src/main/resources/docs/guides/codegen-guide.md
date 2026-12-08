@@ -9,24 +9,33 @@
 | 能力维度 | 实现机制 |
 | --- | --- |
 | **双数据源元数据输入** | `JdbcSchemaInspector`（在线连接 MySQL / PostgreSQL / H2 元数据）+ `SqlDdlSchemaParser`（零数据库离线解析 `CREATE TABLE` 脚本） |
-| **双架构风格输出** | `ArchitectureStyle.DDD`（Aggregate / Repository / PO / Converter / Command / Query / Result / ApplicationService / Controller）与 `ArchitectureStyle.LAYERED`（Entity / Mapper / DTO / VO / Service / ServiceImpl / Controller） |
-| **按需裁剪产物（`ArtifactKind`）** | 支持 `ALL` 或按需组合 `ENTITY`、`MAPPER`、`DTO`、`VO`、`SERVICE`、`CONTROLLER`、`API`（OpenFeign 客户端契约） |
-| **开箱即用注解规范** | 自动生成 Jakarta Validation（`@NotBlank`、`@NotNull`、`@Size`）、SpringDoc OpenAPI（`@Tag`、`@Operation`、`@Schema`）、`@RequireAccess`、`@Idempotent`、写操作的 `@OperationLog`（新增 / 删除，模块名取实体名首字母小写，见[操作日志](../capabilities/audit-log.md)）及中文 JavaDoc（默认 `@author Michael`） |
-| **增量重生成防覆盖** | `PreserveRegionMerger` 自动识别并无损保留 `// @chaos-preserve-start:<id>` 与 `// @chaos-preserve-end:<id>` 之间的手工扩展代码 |
+| **双架构风格完整 CRUD** | `ArchitectureStyle.DDD`（Aggregate / CreatedEvent / Repository / PO / Mapper + `Mapper.xml` / Converter / RepositoryImpl / Create&UpdateCommand / PageQuery / Result / ApplicationService / Controller / Request&Response）与 `ArchitectureStyle.LAYERED`（严格对齐 `LayeredArchitectureAssertions`：`entity.*Entity` / `mapper.*Mapper` + `Mapper.xml` / `model.dto.*DTO` / `model.query.*PageQuery` / `model.vo.*VO` / `service.*Service` / `service.impl.*ServiceImpl` / `controller.*Controller`） |
+| **按需裁剪产物（`ArtifactKind`）** | 支持 `ALL` 或按需组合 `ENTITY`、`MAPPER`、`DTO`、`VO`、`SERVICE`、`CONTROLLER`、`API`（OpenFeign 客户端契约）与 **`TEST`（离线可运行的 JUnit 5 单元测试）** |
+| **语义列注解自动识别** | 自动生成 Jakarta Validation（`@NotBlank`、`@NotNull`、`@Size`）、SpringDoc OpenAPI（`@Tag`、`@Operation`、`@Schema`）、`@RequireAccess`、`@Idempotent`、写操作 `@OperationLog`、PO/Entity 审计自动填充（`@TableField(fill = ...)`）与逻辑删除（`@TableLogic`）；并根据列名/注释语义**自动识别敏感列添加 `@Sensitive` 脱敏、加密列添加 `EncryptedStringTypeHandler` / `@BlindIndex`、字典列绑定 `@Dict`** |
+| **增量重生成防覆盖** | `PreserveRegionMerger` 自动识别并无损保留文件头 `custom-imports` 与类体内 `// @chaos-preserve-start:<id>` … `// @chaos-preserve-end:<id>` 之间的手工扩展代码 |
 | **Dry-Run 与 Diff 预览** | `dryRun=true` 时不触碰磁盘文件，直接输出标准 Unified Diff 变更预览 |
 
 ---
 
 ## 2. 防覆盖保护区（Preserve Region）工作机制
 
-生成器的聚合根、ApplicationService、ServiceImpl 与 Controller 均预置了命名保护区：
+生成器的聚合根、PO/Entity、ApplicationService、ServiceImpl 与 Controller 均预置了文件头 **`custom-imports`** 保护区与类体内方法保护区（避免手工业务方法引入的新类型在二次生成时丢失 `import`）：
 
 ```java
+package com.acme.trade.domain;
+
+import com.chaos.domain.model.AggregateRoot;
+import com.chaos.domain.model.DomainException;
+// @chaos-preserve-start:custom-imports
+import com.acme.trade.domain.policy.VipDiscountPolicy;
+// @chaos-preserve-end:custom-imports
+
 public class TradeOrder extends AggregateRoot<Long> {
     // ... 自动生成的字段、工厂方法与访问器 ...
 
     // @chaos-preserve-start:domain-methods
-    public void applyDiscount(BigDecimal discount) {
+    public void applyDiscount(VipDiscountPolicy policy) {
+        BigDecimal discount = policy.calculate(this.totalAmount);
         if (discount.signum() < 0) {
             throw new DomainException("折扣金额不能为负数");
         }
@@ -36,9 +45,9 @@ public class TradeOrder extends AggregateRoot<Long> {
 }
 ```
 
-当数据库表新增字段（例如增加 `buyer_note VARCHAR(512)`）并再次执行 `chaos generate`（默认 `OverwritePolicy.PRESERVE_REGIONS`）时：
-- 字段、构造器、`restore` 与转换器自动同步最新表结构；
-- `domain-methods`、`custom-queries`、`custom-endpoints` 保护区内的手工业务代码 **100% 原样保留**。
+当数据库表新增字段（例如增加 `buyer_mobile VARCHAR(64) COMMENT '买家手机号'`）并再次执行 `chaos generate`（默认 `OverwritePolicy.PRESERVE_REGIONS`）时：
+- 字段、构造器、`restore`、转换器、脱敏/加密注解与 `TEST` 单元测试自动同步最新表结构；
+- `custom-imports`、`domain-methods`、`custom-queries`、`custom-endpoints` 保护区内的手工 `import` 与业务代码 **100% 原样保留**。
 
 ### 2.1 手工修改检测与 `CONFLICT`
 

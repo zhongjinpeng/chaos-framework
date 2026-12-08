@@ -10,6 +10,7 @@ import com.chaos.audit.actuate.AuditEventsEndpoint;
 import com.chaos.audit.jdbc.JdbcAuditEventPublisher;
 import com.chaos.audit.jdbc.JdbcAuditEventRepository;
 import com.chaos.autoconfigure.audit.ChaosAuditAutoConfiguration;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -132,6 +133,30 @@ class ChaosAuditJdbcAutoConfigurationTest {
                     assertThat(context).hasSingleBean(JdbcAuditEventRepository.class);
                     assertThat(context).hasSingleBean(AuditEventsEndpoint.class);
                 });
+    }
+
+    /**
+     * 显式开启 chaos.audit.jdbc.enabled=true 却没有 JdbcOperations 时必须抛出 ChaosDiagnosticException 快速失败，
+     * 而不是静默退化为日志审计；cleanup-batch-size < 1 时校验拒绝。
+     */
+    @Test
+    void shouldFailFastWhenJdbcAuditEnabledWithoutJdbcOperationsOrInvalidCleanupBatchSize() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        ChaosAuditJdbcAutoConfiguration.class,
+                        ChaosAuditAutoConfiguration.class))
+                .withPropertyValues("chaos.audit.jdbc.enabled=true")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("chaos.audit.jdbc.enabled=true")
+                        .hasMessageContaining("JdbcOperations"));
+
+        contextRunner
+                .withConfiguration(AutoConfigurations.of(
+                        org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration.class))
+                .withPropertyValues("chaos.audit.jdbc.cleanup-batch-size=0")
+                .run(context -> assertThat(context).hasFailed());
     }
 
     @Configuration(proxyBeanMethods = false)

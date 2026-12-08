@@ -140,7 +140,8 @@ class GovernanceMetricsTest {
         mockMvc.perform(post("/orders").header(ChaosHeaders.IDEMPOTENCY_KEY, "k1")).andExpect(status().isOk());
         mockMvc.perform(post("/orders").header(ChaosHeaders.IDEMPOTENCY_KEY, "k1")).andExpect(status().isConflict());
 
-        assertThat(metrics.names()).containsExactly(ChaosMeterNames.IDEMPOTENT_REJECTED);
+        assertThat(metrics.recorded()).containsExactly(
+                ChaosMeterNames.IDEMPOTENT_REJECTED + "{" + ChaosMeterNames.TAG_SOURCE + ",web}");
     }
 
     @Test
@@ -152,7 +153,8 @@ class GovernanceMetricsTest {
         mockMvc.perform(post("/orders").header(ChaosHeaders.IDEMPOTENCY_KEY, "k2")).andExpect(status().isOk());
         mockMvc.perform(post("/orders").header(ChaosHeaders.IDEMPOTENCY_KEY, "k2")).andExpect(status().isOk());
 
-        assertThat(metrics.names()).containsExactly(ChaosMeterNames.IDEMPOTENT_REPLAYED);
+        assertThat(metrics.recorded()).containsExactly(
+                ChaosMeterNames.IDEMPOTENT_REPLAYED + "{" + ChaosMeterNames.TAG_SOURCE + ",web}");
     }
 
     @Test

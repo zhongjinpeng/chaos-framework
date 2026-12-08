@@ -7,6 +7,8 @@ import com.chaos.audit.AuditSupport;
 import com.chaos.audit.NoopAuditEventPublisher;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.AuthorizationTokenRevoker;
+import com.chaos.core.context.RequestContext;
+import com.chaos.security.api.auth.ChaosJwtClaims;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
@@ -91,6 +93,7 @@ public class ChaosLogoutController {
         }
         authorizationService.remove(authorization);
         auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_TOKEN_REVOKE, AuditOutcome.SUCCESS)
+                .tenantId(resolveTenantId(authorization))
                 .principalId(authorization.getPrincipalName())
                 .clientId(authorization.getRegisteredClientId())
                 .reason("logout")
@@ -99,10 +102,27 @@ public class ChaosLogoutController {
         return true;
     }
 
+    private static String resolveTenantId(OAuth2Authorization authorization) {
+        OAuth2Authorization.Token<?> accessToken = authorization.getAccessToken();
+        if (accessToken != null && accessToken.getClaims() != null) {
+            Object claim = accessToken.getClaims().get(ChaosJwtClaims.TENANT_ID);
+            if (claim != null && StringUtils.hasText(claim.toString())) {
+                return claim.toString();
+            }
+        }
+        String currentTenant = RequestContext.tenantId();
+        return StringUtils.hasText(currentTenant) ? currentTenant : null;
+    }
+
     private String extractBearer(String authorization) {
-        if (authorization == null || !authorization.startsWith(BEARER_PREFIX)) {
+        if (authorization == null) {
             return null;
         }
-        return authorization.substring(BEARER_PREFIX.length()).trim();
+        String trimmed = authorization.trim();
+        if (!trimmed.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
+            return null;
+        }
+        String token = trimmed.substring(BEARER_PREFIX.length()).trim();
+        return token.isEmpty() ? null : token;
     }
 }

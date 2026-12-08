@@ -14,5 +14,6 @@ public enum ArtifactKind {
     SERVICE,
     CONTROLLER,
     API,
+    TEST,
     ALL
 }

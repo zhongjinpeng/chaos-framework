@@ -45,8 +45,9 @@ com.acme.catalog
    - 需要并发防覆盖的表增加 `@Version private Long version;`，`ChaosMetaObjectHandler` 会在插入时自动初始化为 `0`。
 3. **写操作幂等与接口鉴权**：
    - 新增/修改/状态变更接口统一添加 `@Idempotent` 与 `@RequireAccess(action = "product:write", resourceType = "product")`。
-4. **分页查询防护**：
-   - 分页入参限制 `@Max(100)`，底层由 `chaos.mybatis.pagination.max-limit=500` 双重兜底防止全表拉取 OOM。
+4. **分页查询防护与跨服务可靠事件**：
+   - 分页入参限制 `@Max(100)`，底层由 `chaos.mybatis.pagination.max-limit=500` 双重兜底防止全表拉取 OOM（分页契约 `PageQuery`/`PageResult` 位于 `chaos-core`，无需引入 `chaos-domain`）。
+   - 分层服务需要对外发布跨服务可靠事件时，直接注入 `IntegrationEventPublisher`（`chaos-service`）在 `@Transactional` 本地事务内将 `IntegrationEvent` 写入 Outbox，无需为了发消息强造 DDD 聚合根。
 
 ---
 

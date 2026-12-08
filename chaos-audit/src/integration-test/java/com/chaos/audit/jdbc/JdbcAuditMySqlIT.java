@@ -37,7 +37,7 @@ class JdbcAuditMySqlIT {
     @Test
     void queryAndRetentionShouldWorkOnMySql() {
         DataSource dataSource = new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
-        new ResourceDatabasePopulator(new ClassPathResource("db/mysql/chaos-audit-schema.sql")).execute(dataSource);
+        new ResourceDatabasePopulator(new ClassPathResource("db/chaos-audit-schema-mysql.sql")).execute(dataSource);
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
         JdbcAuditEventPublisher publisher = new JdbcAuditEventPublisher(jdbcTemplate, new ObjectMapper());
         JdbcAuditEventRepository repository = new JdbcAuditEventRepository(jdbcTemplate, new ObjectMapper(),

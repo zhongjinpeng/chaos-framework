@@ -51,7 +51,8 @@ chaos-examples/
 | **同服务跨业务包同步调用** | 调用兄弟业务包的 **`facade` 公开门面接口**（`InventoryFacade`、`PromotionFacade`），入参/出参使用 `facade.command` / `facade.dto` | 调用兄弟业务包的 **`service` 公开业务接口**（`CustomerService`、`PointsService`），入参/出参使用全大写 `*DTO` / `*VO` |
 | **同服务跨业务包禁令** | 严禁跨包 `import` 兄弟的 `domain`、`application`、`infrastructure`，且严禁反向循环依赖 | 严禁跨包 `import` 兄弟的 `service.impl`、`mapper`、`entity`、`controller`，且严禁反向循环依赖 |
 | **同服务事件解耦** | 发布 `facade.event.*Event`（`DomainEvent`），兄弟包 `@EventListener` 订阅 | 发布 `model.event.*Event`（`DomainEvent`），兄弟包独立 `listener/*Listener` 订阅 |
-| **跨微服务远程调用** | 仅引入外部 `order-api`；`application.port.OrderRemotePort` 防腐端口 + `infrastructure.client.adapter.{FeignOrderRemoteAdapter, RestClientOrderRemoteAdapter}` | 仅引入外部 `order-api`；`client.OrderRemoteClient` 接口 + `client.impl.{FeignOrderRemoteClientImpl, RestOrderRemoteClientImpl}` |
+| **跨微服务远程调用** | 仅引入外部 `order-api`；`application.port.OrderRemotePort` 防腐端口 + `infrastructure.client.adapter.{FeignOrderRemoteAdapter, RestClientOrderRemoteAdapter}`（OpenFeign 或 `ServiceRestClients`） | 仅引入外部 `order-api`；`client.OrderRemoteClient` 接口 + `client.impl.{FeignOrderRemoteClientImpl, RestOrderRemoteClientImpl}`（OpenFeign 或 `ServiceRestClients`） |
+| **跨服务可靠集成事件** | `OutboxIntegrationEventRelay` + `IntegrationEventConverter`（支持同一领域事件 1 对多扇出写入 Outbox） | 直接注入 `IntegrationEventPublisher` 在本地事务内将 `IntegrationEvent` 写入 Outbox |
 | **事务与远程调用一致性** | 跨服务写操作无法共享本地事务：使用 `SagaCoordinator` 编排本地预占与远程下单，失败自动逆向释放库存 | **远程读/核验严禁放进 `@Transactional`**：先在本地事务外调 `orderRemoteClient.getVerifiedOrder`，再在 `TransactionTemplate` 内原子执行多业务包写库 |
 | **自动化架构测试守卫** | `DddArchitectureAssertions` + `MallCheckoutArchitectureTest` | `LayeredArchitectureAssertions` + `LayeredCrmArchitectureTest` |
 

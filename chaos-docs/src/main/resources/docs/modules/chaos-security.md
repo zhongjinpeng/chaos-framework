@@ -23,8 +23,7 @@
 
 - 基于 `StringRedisTemplate`，key 为明文 `chaos:security:jwt:blacklist:<tokenId>`，与 Redisson、redis-cli 互通；
 - 引入 `chaos-redis-starter` 后由 `ChaosSecurityRedisAutoConfiguration` 自动注册，授权服务器仅引入 Spring Data Redis 时由授权自动装配注册同一实现；
-- 旧版本授权服务器使用 `RedisTemplate<Object, Object>`（JDK 序列化 key）写黑名单，资源服务器用 Redisson 按明文 key 查询，两侧互相不可见——
-  注销后资源服务器仍放行。2.0 统一实现后该问题消失；升级时旧格式的黑名单记录会随 TTL 自然过期。
+- 授权中心、网关、Servlet 资源服务器与 WebFlux 业务服务统一共享明文字符串键 `RedisJwtRevocationService`，避免不同序列化器导致的“注销后资源服务器仍放行”问题。
 
 ## 依赖方式
 
@@ -208,7 +207,8 @@ chaos:
 - 资源服务器默认使用无状态 session，并关闭 HTTP Basic；迁移期如需 Basic，必须显式设置 `chaos.security.http-basic-enabled=true`。
 - 身份只来自认证结果：匿名路径不要依赖 `RequestContext.userId()`/`tenantId()` 做授权判断，服务不应绕过网关直接暴露。
 - `ChaosSecurityAutoConfiguration` 显式先于 Spring Boot `SecurityAutoConfiguration` 执行，保证资源服务器过滤器链优先于 Boot 默认链注册。
-- 默认匿名白名单只包含 `/actuator/health`；OpenAPI、Swagger、Prometheus 或业务公开接口必须通过 `chaos.security.permit-all` 显式配置，并配合内网、管理端口或网关策略保护。
+- 默认匿名白名单只包含 `/actuator/health/**`；OpenAPI、Swagger 或业务公开接口必须通过 `chaos.security.permit-all` 显式配置。生产环境 Prometheus 指标与运维端点统一拆分至独立内部管理端口（`management.server.port: 9090`）暴露，不在公网业务端口开放。
+- `@Permission`、`@RequireAccess`、`@DataScope` 由 `SecurityAnnotationAdvisor`（`chaosPermissionAdvisor` / `chaosRequireAccessAdvisor` / `chaosDataScopeAdvisor`）按运行时目标 Bean 类匹配，类级注解对继承自未加注解父类的方法同样生效；`@Permission("")` 空编码一律按拒绝处理。
 - 默认授权链包含 `RbacAuthorizationPolicy`，权限编码匹配（支持 `order:*` 通配与 `role-hierarchy` 角色继承）或 `chaos.security.access.admin-roles` 角色放行；RBAC 未命中时弃权，全部策略弃权时由 `AuthorizationManager` 默认拒绝。
 - 配置里的 ABAC 策略被打包成一条组合策略，组内按 `chaos.security.access.combining-algorithm` 合并；组合策略与 RBAC 之间恒为拒绝优先。
 - 因此细粒度限制要写成 **DENY 策略**（"不是本人就拒绝"），写成 ALLOW 在默认算法下无效——RBAC 已经放行。
@@ -222,20 +222,38 @@ chaos:
 - 授权中心启用 JWT 互踢时，资源服务器必须开启撤销检查并共享同一个 Redis 黑名单。
 - 授权中心调用 `/oauth2/revoke` 撤销 access token 后，资源服务器会通过同一黑名单立即拒绝该 JWT。
 
-## 服务 JWT 校验
+## 服务间凭证校验与配置化服务委托
 
-`com.chaos.security.service.ServiceTokenGuard.require(scope)` 用于 Servlet 内部接口，返回调用方客户端标识。
-前置条件是资源服务器已经完成 JWT 验签、有效期、签发者以及所需受众校验。守卫只读取已认证的
-`JwtAuthenticationToken`，要求 `grantType=client_credentials`、非空 `clientId` 和精确匹配的 scope。
-`scope` 支持 OAuth2 空格分隔字符串和字符串集合；不支持权限通配、逗号分隔或非字符串元素。
-未认证、用户令牌、缺少作用域或客户端标识时抛出 `AccessDeniedException`；调用参数为空或不是单个
-合法 scope 时抛出 `IllegalArgumentException`。业务 scope 值与调用方的资源归属规则由应用定义。
+### 1. 纯客户端凭证校验（`ServiceTokenGuard`，同时支持 JWT 与 Opaque 模式）
+
+`com.chaos.security.service.ServiceTokenGuard.require(scope)` 用于内部服务间接口，返回已验证的调用方 `clientId`：
+
+- 同时支持资源服务器 **JWT 模式**（`JwtAuthenticationToken`）与 **Opaque Introspection 模式**（`BearerTokenAuthentication`）；
+- 强制要求纯客户端凭证令牌（`grantType=client_credentials` 且不含终端用户 `userId`）、非空 `clientId` 以及精确匹配的单个 OAuth2 `scope`（不支持通配符或终端用户令牌冒充）；
+- 未认证、用户令牌、缺少作用域或客户端标识时抛出 `AccessDeniedException`。
 
 ```java
 String caller = ServiceTokenGuard.require("inventory:register");
 ```
 
-此守卫不读取请求头委托身份。opaque introspection 后的租户/操作人委托仍使用
-`ServiceDelegationFilter` 与 `ServiceCaller`，不把未知令牌视为服务令牌。
+### 2. 自动装配服务委托身份过滤器（`ServiceDelegationFilter`）
+
+当可信后台服务（持有包含 `internal.delegate` 等专用 scope 的 `client_credentials` 令牌）需要代表指定租户与操作人调用下游内部接口时，可通过 `chaos.security.service-delegation.*` 零代码开启 `ServiceDelegationFilter`（路径按路径段严格匹配并拒绝歧义路径）：
+
+```yaml
+chaos:
+  security:
+    service-delegation:
+      enabled: true
+      paths:
+        - /internal/**
+      required-scope: internal.delegate
+      tenant-header: X-Delegated-Tenant-Id
+      operator-header: X-Delegated-Operator-Id
+      require-operator: true
+      callers:
+        mall-service:
+          allowed-tenants: ["*"]
+```
 
 异常分类、审计事务与安全诊断的当前约定见 [异常可靠性](../exception-reliability.md)。

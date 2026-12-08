@@ -96,7 +96,29 @@ class DictJacksonModuleTest {
                 .hasMessageContaining("DictEnum");
     }
 
+    @Test
+    void shouldResolveDictAnnotationFromRecordComponentEvenWithCustomAccessorOrRenamedJsonProperty() throws Exception {
+        LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
+        String json = objectMapper.writeValueAsString(new CustomAccessorOrderRecord("  PAID  ", "F"));
+
+        assertThat(json)
+                .contains("\"status\":\"PAID\"")
+                .contains("\"statusLabel\":\"已支付\"")
+                .contains("\"user_gender\":\"F\"")
+                .contains("\"user_genderLabel\":\"女\"");
+    }
+
     record OrderView(String orderNo, @Dict("order_status") String status, @Dict("gender") String gender) {
+    }
+
+    record CustomAccessorOrderRecord(
+            @Dict("order_status") String status,
+            @com.fasterxml.jackson.annotation.JsonProperty("user_gender") @Dict("gender") String gender) {
+
+        @Override
+        public String status() {
+            return status == null ? null : status.trim();
+        }
     }
 
     enum OrderStatus implements DictEnum {

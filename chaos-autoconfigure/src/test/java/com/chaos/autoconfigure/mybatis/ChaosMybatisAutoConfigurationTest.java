@@ -15,6 +15,7 @@ import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.mybatis.audit.AuditorProvider;
 import com.chaos.mybatis.audit.LoginUserAuditorProvider;
 import com.chaos.mybatis.audit.RequestContextAuditorProvider;
@@ -176,6 +177,7 @@ class ChaosMybatisAutoConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(ChaosDiagnosticException.class)
                             .hasMessageContaining("worker-id and datacenter-id must be configured together");
                 });
     }
@@ -401,5 +403,37 @@ class ChaosMybatisAutoConfigurationTest {
                         "chaos.mybatis.encryption.keys.k1=dG9vLXNob3J0")
                 .run(context -> assertThat(context).hasFailed().getFailure()
                         .hasStackTraceContaining("openssl rand -base64 32"));
+    }
+
+    @Test
+    void shouldRejectEnablingBothTenantRoutingAndReadWriteSplitting() {
+        contextRunner.withPropertyValues(
+                        "chaos.mybatis.tenant.routing-enabled=true",
+                        "chaos.mybatis.read-write.enabled=true",
+                        "chaos.mybatis.read-write.replicas[0].url=jdbc:h2:mem:rw_replica;DB_CLOSE_DELAY=-1")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .rootCause()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("routing-enabled")
+                        .hasMessageContaining("read-write"));
+    }
+
+    @Test
+    void shouldRejectReadWriteSplittingWithEmptyReplicasOrInvalidPoolSize() {
+        contextRunner.withPropertyValues("chaos.mybatis.read-write.enabled=true")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .rootCause()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("chaos.mybatis.read-write.replicas"));
+
+        contextRunner
+                .withConfiguration(AutoConfigurations.of(
+                        org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration.class))
+                .withPropertyValues(
+                        "chaos.mybatis.read-write.replicas[0].url=jdbc:h2:mem:rw_invalid;DB_CLOSE_DELAY=-1",
+                        "chaos.mybatis.read-write.replicas[0].maximum-pool-size=0")
+                .run(context -> assertThat(context).hasFailed());
     }
 }

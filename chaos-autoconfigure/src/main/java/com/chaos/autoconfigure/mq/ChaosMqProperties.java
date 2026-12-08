@@ -1,6 +1,7 @@
 package com.chaos.autoconfigure.mq;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -96,6 +97,11 @@ public class ChaosMqProperties {
         private boolean kafkaAutoWrap = true;
 
         /**
+         * 是否自动为 RocketMQ 监听容器织入上下文还原与消费幂等。
+         */
+        private boolean rocketmqAutoWrap = true;
+
+        /**
          * Kafka 消费端重试与死信队列（DLT）错误处理器配置。
          */
         @Valid
@@ -142,6 +148,14 @@ public class ChaosMqProperties {
             this.kafkaAutoWrap = kafkaAutoWrap;
         }
 
+        public boolean isRocketmqAutoWrap() {
+            return rocketmqAutoWrap;
+        }
+
+        public void setRocketmqAutoWrap(boolean rocketmqAutoWrap) {
+            this.rocketmqAutoWrap = rocketmqAutoWrap;
+        }
+
         public KafkaErrorHandler getKafkaErrorHandler() {
             return kafkaErrorHandler;
         }
@@ -183,6 +197,19 @@ public class ChaosMqProperties {
          */
         @NotBlank(message = "chaos.mq.consumer.kafka-error-handler.dead-letter-suffix must not be blank")
         private String deadLetterSuffix = ".DLT";
+
+        /**
+         * 是否启用死信查询与重放端点 {@code chaosMqKafkaDlt}，默认关闭，只应在内部管理端口暴露。
+         */
+        private boolean replayEndpointEnabled = false;
+
+        public boolean isReplayEndpointEnabled() {
+            return replayEndpointEnabled;
+        }
+
+        public void setReplayEndpointEnabled(boolean replayEndpointEnabled) {
+            this.replayEndpointEnabled = replayEndpointEnabled;
+        }
 
         public boolean isEnabled() {
             return enabled;
@@ -406,10 +433,52 @@ public class ChaosMqProperties {
         private int maxRetryTimes = 10;
 
         /**
-         * 固定重试间隔。
+         * 重试退避策略：{@code fixed} 固定间隔；{@code exponential} 从 {@code retry-backoff} 起按倍数递增并带随机抖动。
+         */
+        @NotNull(message = "chaos.mq.outbox.dispatcher.retry-strategy must not be null")
+        private RetryStrategy retryStrategy = RetryStrategy.FIXED;
+
+        /**
+         * 固定重试间隔；{@code exponential} 策略下为首次重试间隔。
          */
         @NotNull(message = "chaos.mq.outbox.dispatcher.retry-backoff must not be null")
         private Duration retryBackoff = Duration.ofSeconds(30);
+
+        /**
+         * {@code exponential} 策略的最大重试间隔，不能小于 {@code retry-backoff}。
+         */
+        @NotNull(message = "chaos.mq.outbox.dispatcher.retry-max-backoff must not be null")
+        private Duration retryMaxBackoff = Duration.ofMinutes(30);
+
+        /**
+         * {@code exponential} 策略每次失败后的间隔倍数。
+         */
+        @DecimalMin(value = "1.0", message = "chaos.mq.outbox.dispatcher.retry-multiplier must be at least 1.0")
+        private double retryMultiplier = 2.0;
+
+        public RetryStrategy getRetryStrategy() {
+            return retryStrategy;
+        }
+
+        public void setRetryStrategy(RetryStrategy retryStrategy) {
+            this.retryStrategy = retryStrategy;
+        }
+
+        public Duration getRetryMaxBackoff() {
+            return retryMaxBackoff;
+        }
+
+        public void setRetryMaxBackoff(Duration retryMaxBackoff) {
+            this.retryMaxBackoff = retryMaxBackoff;
+        }
+
+        public double getRetryMultiplier() {
+            return retryMultiplier;
+        }
+
+        public void setRetryMultiplier(double retryMultiplier) {
+            this.retryMultiplier = retryMultiplier;
+        }
 
         public boolean isEnabled() {
             return enabled;
@@ -569,5 +638,15 @@ public class ChaosMqProperties {
         public void setBatchSize(int batchSize) {
             this.batchSize = batchSize;
         }
+    }
+
+    /**
+     * Outbox 派发重试退避策略。
+     */
+    public enum RetryStrategy {
+        /** 固定间隔。 */
+        FIXED,
+        /** 带上限与随机抖动的指数退避。 */
+        EXPONENTIAL
     }
 }

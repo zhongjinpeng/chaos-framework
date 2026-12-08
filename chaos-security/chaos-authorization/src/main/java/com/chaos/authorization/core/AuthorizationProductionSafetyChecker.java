@@ -259,10 +259,11 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
         if (issuer == null || issuer.isBlank()) {
             return true;
         }
-        String normalized = issuer.toLowerCase();
+        String normalized = issuer.toLowerCase(java.util.Locale.ROOT);
         return normalized.contains("://localhost")
                 || normalized.contains("://127.0.0.1")
-                || normalized.contains("://0.0.0.0");
+                || normalized.contains("://0.0.0.0")
+                || normalized.contains("://[::1]");
     }
 
     private boolean isNoopSecret(String secret) {

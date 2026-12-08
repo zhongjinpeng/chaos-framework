@@ -11,6 +11,7 @@ import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.JwtTokenIds;
 import com.chaos.trace.log.MdcKeys;
 import com.chaos.trace.log.MdcSupport;
+import com.chaos.web.reactive.client.RelayedBearerToken;
 import com.chaos.web.reactive.config.ChaosWebReactiveProperties;
 import com.chaos.web.reactive.filter.ReactiveErrorResponseWriter;
 import com.chaos.web.reactive.filter.ReactiveRequestContext;
@@ -38,6 +39,7 @@ import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.context.Context;
 
 /**
  * WebFlux 响应式资源服务器 Bearer 令牌认证过滤器。
@@ -144,6 +146,11 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
         if (!security.isEnabled() || HttpMethod.OPTIONS.equals(exchange.getRequest().getMethod())) {
             return chain.filter(exchange);
         }
+        if (ReactiveSecurityContext.fromExchange(exchange).isPresent()
+                || Boolean.TRUE.equals(exchange.getAttribute(ReactiveRequestContext.PRE_AUTHENTICATED_ATTRIBUTE))) {
+            // 已由前置过滤器（开放 API 签名、SSE 票据）完成认证；这些属性只能由服务端代码写入
+            return chain.filter(exchange);
+        }
         String authorization = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
         boolean hasBearer = authorization != null && authorization.startsWith(BEARER_PREFIX);
         if (!hasBearer) {
@@ -194,7 +201,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
                     if (loginUser.userId() == null || loginUser.userId().isBlank()) {
                         return unauthorized(exchange, "invalid-token");
                     }
-                    return proceedAuthenticated(exchange, chain, loginUser);
+                    return proceedAuthenticated(exchange, chain, loginUser, rawToken);
                 });
     }
 
@@ -250,14 +257,15 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
                     if (loginUser.userId() == null || loginUser.userId().isBlank()) {
                         return unauthorized(exchange, "invalid-token");
                     }
-                    return proceedAuthenticated(exchange, chain, loginUser);
+                    return proceedAuthenticated(exchange, chain, loginUser, rawToken);
                 });
     }
 
     private Mono<Void> proceedAuthenticated(
             ServerWebExchange exchange,
             WebFilterChain chain,
-            LoginUser loginUser) {
+            LoginUser loginUser,
+            String rawToken) {
         RequestContextSnapshot base = ReactiveRequestContext.fromExchange(exchange);
         if (base == null) {
             base = RequestContextSnapshot.empty();
@@ -274,6 +282,20 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
         if (normalizedUser.userId().isBlank()) {
             return unauthorized(exchange, "invalid-token");
         }
+        return continueAuthenticated(exchange, chain, normalizedUser, updated, rawToken);
+    }
+
+    /**
+     * 以已认证用户继续执行：写入交换属性、Reactor Context 与 MDC。
+     *
+     * @param rawToken 可供出站透传的令牌；非 Bearer 认证时为 {@code null}
+     */
+    static Mono<Void> continueAuthenticated(
+            ServerWebExchange exchange,
+            WebFilterChain chain,
+            LoginUser normalizedUser,
+            RequestContextSnapshot updated,
+            String rawToken) {
         ReactiveRequestContext.putInExchange(exchange, updated);
         exchange.getAttributes().put(ReactiveSecurityContext.LOGIN_USER_ATTRIBUTE, normalizedUser);
 
@@ -293,9 +315,14 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
                     org.slf4j.MDC.remove(MdcKeys.USER_ID);
                     org.slf4j.MDC.remove(MdcKeys.TENANT_ID);
                 })
-                .contextWrite(ctx -> ctx
-                        .put(LoginUser.class, normalizedUser)
-                        .put(RequestContextSnapshot.class, updated));
+                .contextWrite(ctx -> {
+                    Context authenticated = ctx
+                            .put(LoginUser.class, normalizedUser)
+                            .put(RequestContextSnapshot.class, updated);
+                    return rawToken == null
+                            ? authenticated
+                            : authenticated.put(RelayedBearerToken.class, new RelayedBearerToken(rawToken));
+                });
 
         return new Mono<>() {
             @Override
@@ -328,7 +355,9 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
             return false;
         }
         String lowerRaw = rawUri.toLowerCase(Locale.ROOT);
-        if (lowerRaw.contains("..") || lowerRaw.contains("%2e") || lowerRaw.contains("%2f") || lowerRaw.contains("%25")) {
+        if (lowerRaw.contains("..") || lowerRaw.contains("%2e") || lowerRaw.contains("%2f")
+                || lowerRaw.contains("%5c") || lowerRaw.contains("%25") || lowerRaw.contains("%3b")
+                || lowerRaw.contains("%00")) {
             return false;
         }
         String path = exchange.getRequest().getPath().pathWithinApplication().value();

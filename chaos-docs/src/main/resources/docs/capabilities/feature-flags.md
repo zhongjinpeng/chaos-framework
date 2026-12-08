@@ -43,9 +43,11 @@ return checkoutService.submit(command);
 
 ## 动态调整与边界
 
-- 每次判断都读取最新规则。规则放在 Nacos 等配置中心时，配置刷新后（Spring Cloud 重新绑定 `@ConfigurationProperties`）立即生效。
+- 每次判断都读取最新规则。规则放在 Nacos 等配置中心时，配置刷新后（Spring Cloud 重新绑定 `@ConfigurationProperties`）立即生效；从配置中删除某个开关条目时旧规则也会同步清理并回到关闭状态，不会残留内存旧快照。
 - 开关只决定走哪段代码，不负责数据兼容：新旧逻辑写出的数据必须互相可读，否则关闭开关后旧逻辑无法处理新数据。
 - 功能全量后删除开关判断与配置，避免开关越积越多。
-- 网关的灰度标签（`X-Gray-Tag`，见 [chaos-gateway](../modules/chaos-gateway.md)）用于把请求路由到灰度实例，与功能开关可以同时使用：
-  前者按实例灰度整版代码，后者在同一实例内按用户切换单个功能。
+- **与灰度路由、租户套餐门禁的分工**：
+  - 网关与微服务的全链路灰度标签（`X-Gray-Tag` + `GrayTagServiceInstanceListSupplier`，见 [chaos-gateway](../modules/chaos-gateway.md) 与 [chaos-cloud](../modules/chaos-cloud.md)）用于把整条调用链路由到灰度实例；
+  - `@RequireTenantAccess(feature = "...")`（见 [多租户指南](../guides/multi-tenant-guide.md)）用于商业化租户套餐订阅授权准入；
+  - `FeatureFlags` 用于同一实例内按租户、用户或百分比渐进放量与秒级降级开关，三者可组合使用。
 - 规则存放在数据库、需要管理界面时，实现 `FeatureFlags` 并注册为 Bean（实现应缓存规则）。

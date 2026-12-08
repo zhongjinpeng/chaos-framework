@@ -127,6 +127,8 @@ public class ChaosMybatisProperties {
         /**
          * 只读副本列表，多个时轮询；未单独配置的连接池参数沿用 HikariCP 默认值。
          */
+        @Valid
+        @NotNull(message = "chaos.mybatis.read-write.replicas must not be null")
         private List<Replica> replicas = new ArrayList<>();
 
         public boolean isEnabled() {
@@ -169,6 +171,7 @@ public class ChaosMybatisProperties {
         /**
          * 连接池最大连接数。
          */
+        @Min(value = 1, message = "chaos.mybatis.read-write.replicas.maximum-pool-size must be positive")
         private int maximumPoolSize = 10;
 
         public String getUrl() {
@@ -493,6 +496,12 @@ public class ChaosMybatisProperties {
         private EmptyConditionBehavior emptyConditionBehavior = EmptyConditionBehavior.DENY;
 
         /**
+         * 在 PostgreSQL 同系方言下以数值字面量输出的列名白名单（忽略大小写）。
+         * 默认留空，保持单引号 SQL 字面量以同时兼容 {@code VARCHAR}（如 {@code created_by}）与 {@code BIGINT} 列。
+         */
+        private List<String> numericColumns = new ArrayList<>();
+
+        /**
          * 内置标准数据权限提供者配置。
          */
         @Valid
@@ -529,6 +538,14 @@ public class ChaosMybatisProperties {
 
         public void setEmptyConditionBehavior(EmptyConditionBehavior emptyConditionBehavior) {
             this.emptyConditionBehavior = emptyConditionBehavior == null ? EmptyConditionBehavior.DENY : emptyConditionBehavior;
+        }
+
+        public List<String> getNumericColumns() {
+            return numericColumns;
+        }
+
+        public void setNumericColumns(List<String> numericColumns) {
+            this.numericColumns = numericColumns == null ? new ArrayList<>() : numericColumns;
         }
 
         public StandardProvider getStandardProvider() {

@@ -1,4 +1,11 @@
 # example-gateway 生产环境配置（绑定 deploy/k8s/configmap.yaml 与 secret.yaml 环境变量）
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 9090
+
 spring:
   autoconfigure:
     exclude: ""
@@ -55,9 +62,7 @@ chaos:
         - /actuator/health/**
       fail-open: true
     tenant:
-      enabled: false
+      enabled: true
       fail-closed: true
-  tenant:
-    enabled: false
   redis:
     key-prefix: ${spring.application.name}

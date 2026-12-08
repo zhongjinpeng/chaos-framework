@@ -14,10 +14,12 @@ Controller 负责上传、下载协议，业务服务负责数据校验与持久
 
 ## 依赖方式
 
+Spring Boot 业务服务推荐引入 `chaos-excel-starter`（自动触发 `ChaosExcelAutoConfiguration`，将容器中的 `DictionaryProvider` 桥接至 `ExcelDictionaryBridge`，使 `@ExcelColumn(dictType = ...)` 开箱即用）；纯无 Spring 领域/工具库可直接依赖 `chaos-excel`：
+
 ```xml
 <dependency>
     <groupId>com.chaos</groupId>
-    <artifactId>chaos-excel</artifactId>
+    <artifactId>chaos-excel-starter</artifactId>
 </dependency>
 ```
 
@@ -52,9 +54,48 @@ public class ReagentRow {
 }
 ```
 
-`@ExcelColumn` 同时描述表头、列序、必填、列宽、显示格式、下拉 key 和填写提示。
+`@ExcelColumn` 同时描述表头、列序、必填、列宽、显示格式、下拉 key、填写提示以及**数据字典类型 `dictType`**。
 行模型必须有无参构造器；字段通过反射写入。支持 `String`、数字、布尔、`LocalDate`、
 `LocalDateTime`、`Date`、枚举、`BigDecimal` 和自定义 `CellConverter`。
+
+### 字典双向自动转换与下拉填充（`@ExcelColumn(dictType = "...")`）
+
+当应用引入 `chaos-excel-starter` 且容器中存在 `DictionaryProvider`（如 `chaos.web.dict.enums` 枚举字典或自定义数据库字典，见 [字典与枚举翻译](../capabilities/dictionary.md)）时，`ChaosExcelAutoConfiguration` 自动桥接 `ExcelDictionaryBridge`：
+
+```java
+public class CustomerExportRow {
+
+    @ExcelColumn(name = "客户编码", index = 0, required = true)
+    private String customerCode;
+
+    @ExcelColumn(name = "客户等级", index = 1, dictType = "customer_level", required = true)
+    private String level;
+}
+```
+
+- **导出**：自动将存储编码（如 `"VIP"`）转换为字典展示标签（如 `"核心客户"`）写入单元格；
+- **导入**：自动将用户填写的展示标签（如 `"核心客户"`，也兼容直接填编码 `"VIP"`）反查还原为存储编码；无法匹配字典项时自动记录行级校验错误；
+- **模板下载**：未显式传手动 `dropdown` 列表时，也可配合字典项自动渲染隐藏字典命名区域下拉。
+
+### 大文件异步导入导出（`ExcelFileTaskHelper`）
+
+几万至几十万行的耗时导入导出不应阻塞 HTTP 请求线程。当应用同时引入 `chaos-application-starter`、`chaos-storage-starter` 与 `chaos-excel-starter` 并配置 `chaos.service.file-task.bucket` 时，框架自动装配 `ExcelFileTaskHelper`（`com.chaos.service.task.ExcelFileTaskHelper`）：
+
+```java
+// 1. 异步流式分批导出（SXSSFWorkbook 直写对象存储并实时更新任务进度）
+FileTask exportTask = excelFileTaskHelper.submitBatchExport(
+        "customer-export", "客户台账.xlsx", CustomerExportRow.class,
+        () -> customerService.fetchExportBatches(1_000),
+        ExcelExports.WriteOptions.defaults());
+
+// 2. 异步单/多 Sheet 导入（存在行级错误时自动生成带批注样式的 *-导入错误报告.xlsx 上传至对象存储供提交人下载）
+FileTask importTask = excelFileTaskHelper.submitSingleSheetImport(
+        "customer-import", upload.getOriginalFilename(), upload.getInputStream(),
+        "客户", CustomerExportRow.class, 100_000, 1_000,
+        customerValidator, customerService::saveImportedRow);
+```
+
+完整任务状态轮询、对象存储下载与 `/actuator/chaosFileTasks` 运维端点说明见 [异步导入导出任务](../capabilities/file-task.md)。
 
 ## 模板下载示例
 

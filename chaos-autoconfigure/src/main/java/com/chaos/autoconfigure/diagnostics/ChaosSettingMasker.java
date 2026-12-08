@@ -24,7 +24,7 @@ public final class ChaosSettingMasker {
     static final String MASK = "******";
 
     private static final Pattern SENSITIVE_WORD = Pattern.compile(
-            "(^|[._-])(password|passwd|pwd|secret|credentials?)([._-]|$)", Pattern.CASE_INSENSITIVE);
+            "(^|[._-])(password|passwd|pwd|passphrase|secret|credentials?)([._-]|$)", Pattern.CASE_INSENSITIVE);
 
     private static final Pattern SENSITIVE_KEY_PAIR = Pattern.compile(
             "(^|[._-])(private|access|api|secret)[._-]?key([._-]?id)?([._-]|$)", Pattern.CASE_INSENSITIVE);
@@ -35,7 +35,9 @@ public final class ChaosSettingMasker {
     private static final Pattern URL_USER_INFO = Pattern.compile(
             "([A-Za-z][A-Za-z0-9+.-]*://)[^\\s/@]+@", Pattern.CASE_INSENSITIVE);
 
-    private static final Pattern BEARER_TOKEN = Pattern.compile("(?i)\\bBearer\\s+[^\\s,;]+");
+    private static final Pattern BEARER_TOKEN = Pattern.compile("(?i)\\b(Bearer|Basic)\\s+[^\\s,;]+");
+
+    private static final Pattern RAW_JWT = Pattern.compile("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b");
 
     private static final Pattern LOCATION_KEY = Pattern.compile("(?i).*(url|uri)$");
 
@@ -109,7 +111,8 @@ public final class ChaosSettingMasker {
         }
         matcher.appendTail(builder);
         String withoutUserInfo = URL_USER_INFO.matcher(builder).replaceAll("$1" + MASK + "@");
-        return BEARER_TOKEN.matcher(withoutUserInfo).replaceAll("Bearer " + MASK);
+        String withoutAuth = BEARER_TOKEN.matcher(withoutUserInfo).replaceAll("$1 " + MASK);
+        return RAW_JWT.matcher(withoutAuth).replaceAll(MASK);
     }
 
     private static boolean isLocation(String key, String value) {

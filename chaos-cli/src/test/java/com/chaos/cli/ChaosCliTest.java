@@ -57,9 +57,6 @@ class ChaosCliTest {
             assertThat(createdDir.resolve("pom.xml")).exists();
             assertThat(Files.readString(createdDir.resolve("pom.xml"), StandardCharsets.UTF_8))
                     .contains("<version>" + ChaosCliVersion.frameworkVersion() + "</version>");
-            assertThat(Files.readString(createdDir.resolve("Dockerfile"), StandardCharsets.UTF_8))
-                    .contains("extract --layers")
-                    .contains("/actuator/health/readiness");
 
             boolean infrastructureOnly = template == ProjectTemplateType.GATEWAY
                     || template == ProjectTemplateType.AUTH_SERVER;
@@ -73,8 +70,43 @@ class ChaosCliTest {
             Path moduleRoot = template == ProjectTemplateType.MICROSERVICE
                     ? createdDir.resolve("demo-" + tpl + "-service")
                     : createdDir;
+            String executablePom = Files.readString(moduleRoot.resolve("pom.xml"), StandardCharsets.UTF_8);
+            assertThat(executablePom)
+                    .as("executable pom of %s must declare spring-boot-maven-plugin for fat-jar repackage", tpl)
+                    .contains("<artifactId>spring-boot-maven-plugin</artifactId>");
+            if (template == ProjectTemplateType.MICROSERVICE) {
+                assertThat(createdDir.resolve("Dockerfile")).doesNotExist();
+                assertThat(Files.readString(createdDir.resolve("demo-" + tpl + "-api/pom.xml"), StandardCharsets.UTF_8))
+                        .doesNotContain("spring-boot-maven-plugin");
+            }
+
+            Path dockerfilePath = moduleRoot.resolve("Dockerfile");
+            assertThat(dockerfilePath).exists();
+            String dockerfile = Files.readString(dockerfilePath, StandardCharsets.UTF_8);
+            assertThat(dockerfile).contains("extract --layers").contains("10001");
+            if (template == ProjectTemplateType.JOB_WORKER || template == ProjectTemplateType.MQ_CONSUMER) {
+                assertThat(dockerfile)
+                        .doesNotContain("EXPOSE")
+                        .doesNotContain("/actuator/health/readiness")
+                        .contains("pgrep");
+            } else {
+                int expectedPort = switch (template) {
+                    case GATEWAY -> 8080;
+                    case AUTH_SERVER -> 9000;
+                    default -> 8081;
+                };
+                assertThat(dockerfile)
+                        .contains("EXPOSE " + expectedPort + " 9090")
+                        .contains("MANAGEMENT_PORT=9090")
+                        .contains("/actuator/health/readiness");
+            }
+
             String prodYml = Files.readString(
                     moduleRoot.resolve("src/main/resources/application-prod.yml"), StandardCharsets.UTF_8);
+            assertThat(prodYml)
+                    .doesNotContain("replaceWithRealBcryptDigest")
+                    .doesNotContain("auth.example.internal");
+
             if (template == ProjectTemplateType.GATEWAY
                     || template == ProjectTemplateType.AUTH_SERVER
                     || template == ProjectTemplateType.REACTIVE_SERVICE
@@ -83,20 +115,45 @@ class ChaosCliTest {
                 assertThat(prodYml).as("non-mybatis template %s should not emit chaos.mybatis", tpl)
                         .doesNotContain("mybatis:");
             } else {
-                assertThat(prodYml).contains("mybatis:");
+                assertThat(prodYml)
+                        .contains("mybatis:")
+                        .contains("type: jwt")
+                        .contains("revocation-check-enabled: true")
+                        .contains("port: 9090")
+                        .contains("shutdown: graceful");
             }
-            if (template == ProjectTemplateType.REACTIVE_SERVICE) {
-                assertThat(Files.readString(createdDir.resolve("pom.xml"), StandardCharsets.UTF_8))
-                        .contains("chaos-cloud-reactive-starter");
-            }
-            if (template == ProjectTemplateType.MQ_CONSUMER || template == ProjectTemplateType.JOB_WORKER) {
-                assertThat(Files.readString(createdDir.resolve("pom.xml"), StandardCharsets.UTF_8))
-                        .contains("chaos-application-starter")
-                        .doesNotContain("chaos-web-service-starter");
+            if (template == ProjectTemplateType.GATEWAY) {
+                assertThat(prodYml)
+                        .contains("type: jwt")
+                        .contains("revocation-check-enabled: true")
+                        .contains("port: 9090")
+                        .contains("shutdown: graceful")
+                        .contains("enabled: true")
+                        .doesNotContain("\n  tenant:\n");
             }
             if (template == ProjectTemplateType.AUTH_SERVER) {
+                assertThat(prodYml)
+                        .contains("type: jwt")
+                        .contains("store-type: redis")
+                        .contains("port: 9090")
+                        .contains("shutdown: graceful");
                 assertThat(createdDir.resolve(
                         "src/main/java/com/acme/demoauthserver/identity/DevIdentityConfiguration.java")).exists();
+            }
+            if (template == ProjectTemplateType.REACTIVE_SERVICE) {
+                assertThat(executablePom)
+                        .contains("chaos-cloud-reactive-starter")
+                        .contains("chaos-redis-starter");
+                assertThat(prodYml)
+                        .contains("token-type: jwt")
+                        .contains("revocation-check-enabled: true")
+                        .contains("port: 9090")
+                        .contains("shutdown: graceful");
+            }
+            if (template == ProjectTemplateType.MQ_CONSUMER || template == ProjectTemplateType.JOB_WORKER) {
+                assertThat(executablePom)
+                        .contains("chaos-application-starter")
+                        .doesNotContain("chaos-web-service-starter");
             }
             if (template == ProjectTemplateType.MULTI_TENANT) {
                 assertThat(createdDir.resolve(
@@ -147,6 +204,7 @@ class ChaosCliTest {
                 .contains("<artifactId>mall-platform</artifactId>")
                 .contains("<groupId>com.acme.mall</groupId>")
                 .contains("<artifactId>mall-worker</artifactId>")
+                .contains("<artifactId>spring-boot-maven-plugin</artifactId>")
                 .doesNotContain("chaos-boot-parent");
 
         String parentPomAfterFirst = Files.readString(parentDir.resolve("pom.xml"), StandardCharsets.UTF_8);
@@ -215,12 +273,17 @@ class ChaosCliTest {
 
         Files.writeString(badProject.resolve("bad-sub/src/main/resources/application-prod.yml"), """
                 chaos:
+                  production-safety:
+                    fail-fast: false
+                    allow-unsafe-defaults: true
                   authorization:
                     issuer: http://localhost:9000
                     client:
                       registrations:
                         demo:
                           secret: "{noop}123456"
+                        placeholder:
+                          secret: "{bcrypt}$2a$10$replaceWithRealBcryptDigestInSecretStore"
                 """, StandardCharsets.UTF_8);
 
         List<String> issues = ProjectDoctor.inspect(badProject);
@@ -228,6 +291,9 @@ class ChaosCliTest {
                 .anyMatch(msg -> msg.contains("chaos-autoconfigure"))
                 .anyMatch(msg -> msg.contains("chaos-test-support"))
                 .anyMatch(msg -> msg.contains("硬编码版本号 33.0.0-jre"))
+                .anyMatch(msg -> msg.contains("allow-unsafe-defaults=true"))
+                .anyMatch(msg -> msg.contains("fail-fast=false"))
+                .anyMatch(msg -> msg.contains("replaceWithRealBcryptDigest"))
                 .anyMatch(msg -> msg.contains("{noop}"))
                 .anyMatch(msg -> msg.contains("localhost"));
     }
@@ -287,11 +353,27 @@ class ChaosCliTest {
         }, new PrintWriter(out), new PrintWriter(err))).isZero();
         assertThat(Files.readString(outDir.resolve("Dockerfile"), StandardCharsets.UTF_8))
                 .contains("extract --layers")
-                .contains("http://127.0.0.1:8085/actuator/health/readiness");
+                .contains("EXPOSE 8085 9090")
+                .contains("http://127.0.0.1:${MANAGEMENT_PORT:-9090}/actuator/health/readiness");
 
         assertThat(ChaosCli.execute(new String[]{
-                "generate", "k8s", "--name", "invoice-service", "--output", outDir.toString()
+                "generate", "k8s", "--name", "invoice-service", "--port", "8085", "--output", outDir.toString()
         }, new PrintWriter(out), new PrintWriter(err))).isZero();
-        assertThat(outDir.resolve("k8s/invoice-service-deployment.yaml")).exists();
+        Path k8sManifestPath = outDir.resolve("k8s/invoice-service-deployment.yaml");
+        assertThat(k8sManifestPath).exists();
+        String k8sYaml = Files.readString(k8sManifestPath, StandardCharsets.UTF_8);
+        assertThat(k8sYaml)
+                .contains("automountServiceAccountToken: false")
+                .contains("fsGroup: 10001")
+                .contains("type: RuntimeDefault")
+                .contains("allowPrivilegeEscalation: false")
+                .contains("readOnlyRootFilesystem: true")
+                .contains("drop: [\"ALL\"]")
+                .contains("mountPath: /tmp")
+                .contains("mountPath: /app/logs")
+                .contains("name: management")
+                .contains("containerPort: 9090")
+                .contains("prometheus.io/port: \"9090\"")
+                .contains("port: management");
     }
 }

@@ -1,6 +1,7 @@
 package com.chaos.web.i18n;
 
 import com.chaos.core.exception.ErrorCode;
+import java.util.Objects;
 
 /**
  * 错误消息解析契约。
@@ -53,7 +54,9 @@ public interface ErrorMessageResolver {
      * @return 解析后的文案
      */
     default String resolve(ErrorCode errorCode, String messageOrKey) {
-        if (messageOrKey == null || messageOrKey.isBlank()) {
+        if (messageOrKey == null
+                || messageOrKey.isBlank()
+                || (errorCode != null && Objects.equals(messageOrKey, errorCode.message()))) {
             return resolve(errorCode);
         }
         return resolve(messageOrKey, messageOrKey);

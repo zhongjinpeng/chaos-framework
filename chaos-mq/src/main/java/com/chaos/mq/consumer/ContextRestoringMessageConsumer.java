@@ -1,6 +1,7 @@
 package com.chaos.mq.consumer;
 
 import com.chaos.core.constant.ChaosHeaders;
+import com.chaos.core.context.ContextPropagation;
 import com.chaos.core.context.RequestContext;
 import com.chaos.mq.MessageEnvelope;
 import com.chaos.trace.TraceContext;
@@ -65,8 +66,11 @@ public class ContextRestoringMessageConsumer<T> implements MessageConsumer<T> {
             }
             delegate.consume(message);
         } finally {
-            // restore 会把线程恢复为进入前的状态；返回的 scope 指向消息上下文，不需要关闭。
-            TraceContext.restore(previous);
+            // 先彻底清理消费期间写入的所有扩展上下文（租户、数据权限、数据源路由等），再恢复进入前的追踪快照。
+            ContextPropagation.clearAll();
+            if (previous != null) {
+                TraceContext.restore(previous);
+            }
         }
     }
 }

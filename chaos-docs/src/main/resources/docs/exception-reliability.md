@@ -22,7 +22,7 @@ Servlet 全局异常处理器将 Spring DAO 的 `DuplicateKeyException`、`Pessi
 
 框架仅以 `"0"` 表示成功；失败响应使用 `COMMON_*`，HTTP 状态不变。内置码优先使用框架的显式 HTTP 映射，不能被业务后缀映射误判（例如限流和内部故障不能变成 400）。应用自定义错误码仍经应用映射；旧应用自定义的数字码保持原有 HTTP 映射，但框架自身不再产生数字失败码。
 
-Spring ErrorResponse 中其他标准 4xx 状态使用 `COMMON_<HTTP 枚举名>`（例如 410 对应 `COMMON_GONE`）；未命名状态使用 `COMMON_HTTP_ERROR`，实际状态保留在 HTTP 层。未单独列出的 5xx 使用 `COMMON_INTERNAL_ERROR`。不把异常消息或未知状态原因原文回显。完整清单和客户端迁移要求见 modules/chaos-core.md。
+Spring ErrorResponse 中其他标准 4xx 状态使用 `COMMON_<HTTP 枚举名>`（例如 410 对应 `COMMON_GONE`）；未命名状态使用 `COMMON_HTTP_ERROR`，实际状态保留在 HTTP 层。未单独列出的 5xx 使用 `COMMON_INTERNAL_ERROR`。不把异常消息或未知状态原因原文回显。完整清单和客户端迁移要求见 [chaos-core](modules/chaos-core.md)。
 
 ## 业务拒绝与内部故障
 

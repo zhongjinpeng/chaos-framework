@@ -344,6 +344,30 @@ class ReactiveWebStackTest {
             var resp = exHandler.handleChaosException(new BizException(code), zhExchange).block();
             assertThat(resp.getBody().code()).isEqualTo(code.code());
         }
+        assertThat(exHandler.handleChaosException(new BizException(CommonErrorCode.TOO_MANY_REQUESTS), zhExchange)
+                .block().getBody().message()).isEqualTo("请求过于频繁，请稍后重试");
+        MockServerWebExchange enExchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/demo/err").header("Accept-Language", "en-US").build());
+        assertThat(exHandler.handleChaosException(new BizException(CommonErrorCode.TOO_MANY_REQUESTS), enExchange)
+                .block().getBody().message()).isEqualTo("too many requests");
+
+        org.springframework.context.support.StaticMessageSource customMessages =
+                new org.springframework.context.support.StaticMessageSource();
+        customMessages.addMessage("order.already-cancelled", java.util.Locale.SIMPLIFIED_CHINESE, "订单已取消");
+        customMessages.addMessage("order.already-cancelled", java.util.Locale.US, "Order has been cancelled");
+        customMessages.addMessage(CommonErrorCode.TOO_MANY_REQUESTS.messageKey(),
+                java.util.Locale.SIMPLIFIED_CHINESE, "自定义限流提示");
+        ReactiveGlobalExceptionHandler i18nHandler = new ReactiveGlobalExceptionHandler(customMessages);
+        assertThat(i18nHandler.handleChaosException(
+                new BizException(CommonErrorCode.BAD_REQUEST, "order.already-cancelled"), zhExchange)
+                .block().getBody().message()).isEqualTo("订单已取消");
+        assertThat(i18nHandler.handleChaosException(
+                new BizException(CommonErrorCode.BAD_REQUEST, "order.already-cancelled"), enExchange)
+                .block().getBody().message()).isEqualTo("Order has been cancelled");
+        assertThat(i18nHandler.handleChaosException(
+                new BizException(CommonErrorCode.TOO_MANY_REQUESTS), zhExchange)
+                .block().getBody().message()).isEqualTo("自定义限流提示");
+
         assertThat(exHandler.handleChaosException(new BizException(CommonErrorCode.BAD_REQUEST, ""), zhExchange)
                 .block().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(exHandler.handleInputException(
@@ -351,7 +375,7 @@ class ReactiveWebStackTest {
                 .block().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
 
-    record ValidatedPayload(@NotBlank(message = "name must not be blank") String name) {
+    record ValidatedPayload(@NotBlank(message = "must not be blank") String name) {
     }
 
     @RestController

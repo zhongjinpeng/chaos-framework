@@ -38,6 +38,7 @@ import com.chaos.security.api.access.AuthorizationManager;
 import com.chaos.security.api.access.AuthorizationManagerBuilder;
 import com.chaos.security.api.access.AuthorizationPolicySource;
 import com.chaos.security.api.token.JwtRevocationService;
+import com.chaos.security.api.token.NoopJwtRevocationService;
 import com.chaos.tenant.TenantAccessValidator;
 import java.time.Clock;
 import java.util.List;
@@ -48,19 +49,23 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.AnyNestedCondition;
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
@@ -216,11 +221,28 @@ public class ChaosGatewayAutoConfiguration {
     }
 
     /**
-     * 注册生产安全检查器。
+     * 注册网关默认空 JWT 撤销服务兜底 Bean。
+     *
+     * <p>仅当网关开启鉴权、使用 JWT 模式、开启网关验签与撤销黑名单检查且容器内不存在 {@link JwtRevocationService}
+     * （例如未引入 {@code chaos-redis-starter}）时注册，配合 {@link ProductionSafetyEnforcer} 在生产模式下统一 fail-fast 阻断启动，
+     * 防止生产网关静默跳过注销/踢人黑名单校验。</p>
      */
     @Bean
-    @ConditionalOnMissingBean(name = "chaosGatewayProductionSafetyChecker")
-    public SmartInitializingSingleton chaosGatewayProductionSafetyChecker(
+    @Conditional(GatewayJwtRevocationFallbackCondition.class)
+    @ConditionalOnMissingBean(JwtRevocationService.class)
+    @UnsafeForProduction(
+            value = NoopJwtRevocationService.class,
+            message = "chaos-gateway: 生产环境不能使用 NoopJwtRevocationService，请引入 chaos-redis-starter 接入 Redis JWT 黑名单，或显式设置 chaos.gateway.jwt.revocation-check-enabled=false")
+    public JwtRevocationService gatewayNoopJwtRevocationService() {
+        return new NoopJwtRevocationService();
+    }
+
+    /**
+     * 注册生产安全检查器（与全局 {@link ProductionSafetyEnforcer} 按类型去重）。
+     */
+    @Bean
+    @ConditionalOnMissingBean(ProductionSafetyEnforcer.class)
+    public ProductionSafetyEnforcer chaosGatewayProductionSafetyChecker(
             Environment environment,
             ConfigurableListableBeanFactory beanFactory) {
         return new ProductionSafetyEnforcer(environment, beanFactory);
@@ -546,6 +568,28 @@ public class ChaosGatewayAutoConfiguration {
 
         @ConditionalOnProperty(prefix = "chaos.gateway.token", name = "type", havingValue = "opaque")
         static class LegacyGatewayOpaqueToken {
+        }
+    }
+
+    private static final class GatewayJwtRevocationFallbackCondition extends SpringBootCondition {
+
+        @Override
+        public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            Environment env = context.getEnvironment();
+            boolean authEnabled = Boolean.parseBoolean(env.getProperty("chaos.gateway.auth-enabled", "true"));
+            boolean validationEnabled = Boolean.parseBoolean(
+                    env.getProperty("chaos.gateway.jwt.validation-enabled", "true"));
+            boolean revocationEnabled = Boolean.parseBoolean(
+                    env.getProperty("chaos.gateway.jwt.revocation-check-enabled", "true"));
+            String unifiedType = env.getProperty("chaos.security.token.type");
+            String gatewayType = env.getProperty("chaos.gateway.token.type", "JWT");
+            boolean jwtMode = unifiedType != null
+                    ? "JWT".equalsIgnoreCase(unifiedType.trim())
+                    : "JWT".equalsIgnoreCase(gatewayType.trim());
+            if (authEnabled && jwtMode && validationEnabled && revocationEnabled) {
+                return ConditionOutcome.match("Gateway JWT revocation check is active");
+            }
+            return ConditionOutcome.noMatch("Gateway JWT revocation check is disabled or not using JWT mode");
         }
     }
 

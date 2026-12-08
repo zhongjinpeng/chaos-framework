@@ -26,6 +26,8 @@ public class BlacklistFilter implements GlobalFilter, Ordered {
 
     private final AuditEventPublisher auditEventPublisher;
 
+    private volatile CompiledBlacklist compiledBlacklist;
+
     /**
      * 创建黑名单过滤器。
      */
@@ -49,11 +51,12 @@ public class BlacklistFilter implements GlobalFilter, Ordered {
      */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+        List<String> rules = properties.getBlacklist();
+        if (rules == null || rules.isEmpty()) {
+            return chain.filter(exchange);
+        }
         String clientIp = ClientIpResolver.resolve(exchange, properties.getTrustedProxies());
-        String matchedRule = properties.getBlacklist().stream()
-                .filter(rule -> CidrMatcher.matchesAny(clientIp, List.of(rule)))
-                .findFirst()
-                .orElse("");
+        String matchedRule = resolveCompiled(rules).match(clientIp);
         if (!matchedRule.isBlank()) {
             auditEventPublisher.publish(AuditSupport.event(AuditAction.GATEWAY_BLACKLIST_DENIED, AuditOutcome.DENIED)
                     .traceId(GatewayExchangeAttributes.traceId(exchange))
@@ -65,6 +68,35 @@ public class BlacklistFilter implements GlobalFilter, Ordered {
             return GatewayErrorResponseWriter.forbidden(exchange);
         }
         return chain.filter(exchange);
+    }
+
+    private CompiledBlacklist resolveCompiled(List<String> currentRules) {
+        CompiledBlacklist cached = compiledBlacklist;
+        if (cached != null && cached.rawRules().equals(currentRules)) {
+            return cached;
+        }
+        List<String> snapshot = List.copyOf(currentRules);
+        List<CompiledRule> entries = snapshot.stream()
+                .map(rule -> new CompiledRule(rule, CidrMatcher.lenient(List.of(rule))))
+                .toList();
+        CompiledBlacklist updated = new CompiledBlacklist(snapshot, entries);
+        compiledBlacklist = updated;
+        return updated;
+    }
+
+    private record CompiledRule(String rule, CidrMatcher matcher) {
+    }
+
+    private record CompiledBlacklist(List<String> rawRules, List<CompiledRule> entries) {
+
+        String match(String clientIp) {
+            for (CompiledRule entry : entries) {
+                if (entry.matcher().matches(clientIp)) {
+                    return entry.rule();
+                }
+            }
+            return "";
+        }
     }
 
     /**

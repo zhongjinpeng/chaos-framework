@@ -4,28 +4,53 @@
 
 ## 未发布
 
-### 安全与正确性修复（升级时请留意行为变化）
+### 变更与生产安全加固（升级时请留意行为变化）
 
+- **生产监控独立管理端口与网络隔离**：Kubernetes 生产部署清单（`deploy/k8s/*.yaml`）与生产配置约定统一拆分内部管理端口 `management.server.port: 9090`（不经外部 Ingress 暴露），K8s 三态探针与 Prometheus `ServiceMonitor` 均面向内部 `9090` 管理端口抓取；主业务端口与授权中心默认仅开放 `/actuator/health/**`，不对外开放 `/actuator/prometheus`，并配套 `deploy/k8s/networkpolicy.yaml` 网络策略收口。
+- **CLI 11 套工程模板默认生产令牌体制**：`chaos-cli` 生成的全部 11 套工程模板生产配置统一默认采用 **JWT 自包含令牌 + Redis 黑名单撤销**（`auth-server` 生产配置使用 `token.type: jwt` + `jwt.store-type: redis` 集群共享密钥热轮换；网关与各微服务使用本地 JWT 验签并共享 Redis 黑名单；`chaos-docs/.../templates/` 保留集中式 Opaque 引用令牌模板作为即时撤销备选方案）。
 - **方法权限切面**：`@Permission` / `@RequireAccess` / `@DataScope` 改由 `SecurityAnnotationAdvisor` 按运行时 Bean 类匹配，类级注解对继承自未加注解父类的方法同样生效；`@Permission("")` 由放行改为拒绝。自动装配的 Bean 由 `permissionAspect` 等切面改为 `chaosPermissionAdvisor` / `chaosRequireAccessAdvisor` / `chaosDataScopeAdvisor`；业务侧自行声明切面 Bean 时自动让位。
 - **网关租户**：已认证但 token 不含租户 claim 的请求（平台用户、client_credentials）携带租户请求头时返回 403；需要平台用户切换租户时开启 `chaos.gateway.tenant.allow-authenticated-tenant-selection=true`。
-- **网关 JWT**：token 必须带 `exp`；生产环境未配置 `chaos.gateway.jwt.issuer-uri` 与 `audiences` 时按生产安全策略阻断启动（可用 `chaos.production-safety.*` 降级为告警）。网关 ABAC 决策移出 Netty 线程；路径歧义且存在访问规则时直接拒绝（不再因"没有命中规则"而放行）。
+- **网关 JWT 与灰度防伪**：token 必须带 `exp`；生产环境未配置 `chaos.gateway.jwt.issuer-uri` 与 `audiences` 或仍使用 `NoopJwtRevocationService` 时按生产安全策略阻断启动（可用 `chaos.production-safety.*` 降级为告警）。`GrayTagFilter` 顺序调至 `+45`（认证与租户校验之后），默认剥离外部客户端伪造的 `X-Gray-Tag`（`allow-external-gray-tag=false`）并按规则染色。网关 ABAC 决策移出 Netty 线程；路径歧义且存在访问规则时直接拒绝（不再因“没有命中规则”而放行）；SSE / WebSocket 长连接请求自动豁免网关信号量并发舱壁。
 - **网关 OAuth2 客户端凭据注入**：新增 `chaos.gateway.oauth2-clients.<name>.allowed-grant-types`，默认 `password`、`refresh_token`、`authorization_code`、`sms_code`；`grant_type` 缺失、冲突或不在列表内返回 400，默认不再允许 `client_credentials`。
 - **WebFlux 业务栈**：`X-Tenant-Id` / `X-User-Id` 仅在 `chaos.web.reactive.forwarding.trust-identity-headers=true` 且直连地址属于 `trusted-proxies` 时采信；限流按可信代理解析的客户端 IP 计数；幂等在响应状态码 ≥ 400 时释放占位，key 按租户与用户隔离，非法 key 返回 400。
-- **幂等 SPI**：`IdempotentRepository` 新增 `acquire` / `release(key, ownerToken)`（带默认实现，旧实现无需修改）；内存与 Redisson 实现按持有者令牌"比较后删除"，HTTP 与 MQ 消费失败释放不再误删其他请求重新获取的占位。
+- **幂等 SPI**：`IdempotentRepository` 新增 `acquire` / `release(key, ownerToken)`（带默认实现，旧实现无需修改）；内存与 Redisson 实现按持有者令牌“比较后删除”，HTTP 与 MQ 消费失败释放不再误删其他请求重新获取的占位。
 - **雪花 ID**：新增 `chaos.mybatis.id-generator.node-allocation`（`AUTO` 默认 / `STATIC` / `REDIS`）、`lease-time`、`namespace`。未显式配置节点且存在 Redisson 时，自动通过 Redis 租约为每个实例分配唯一节点，租约失效后拒绝发号。
 - **流程 JDBC 存储**：唯一索引改为 `(tenant_id, process_code, business_type, business_id, running_marker)`，同一业务对象可以多次走完流程。流程表结构同时有其他调整，已按 1.0.0 建表的库请对照 `db/chaos-process-schema-{h2,mysql,postgresql}.sql` 编写迁移脚本。
 - **弹性执行器**：超时后舱壁许可随后台调用真正结束才归还；超时路径恢复全部已注册上下文；`Error` 不再被包装为运行时异常。
-- **审计**：异步审计在业务事务中发布的 SUCCESS 事件延迟到提交后入队，回滚时不再留下成功记录。
-- **其他加固**：服务委托路径前缀按路径段匹配并拒绝歧义路径；ABAC DENY 策略的 `NOT_EQ` / `NOT_IN` 条件在属性缺失时按拒绝处理；登录失败锁定同时按用户名维度计数（换租户参数不能绕过）；`PlatformTenantContext.requireOrganizationTenant` 在租户为空时抛出异常；租户 Servlet 过滤器排除路径按应用内路径匹配并拒绝歧义路径；对象存储白名单中的 `image/*` 等通配不再放行 SVG、HTML 等可执行内容。
+- **审计**：异步审计在业务事务中发布的 SUCCESS 事件延迟到提交后入队（`TransactionalAuditDeferral`），回滚时不再留下成功记录。
+- **`@RequireTenantAccess` 不再静默失效**：未注册 `TenantAccessAuthorizer` 时，原先注解不生效、请求直接放行；现在 `feature` 按租户套餐配额判定，自定义策略名一律返回 403。使用了自定义策略名的应用必须注册判定器。WebFlux 注解控制器同样生效。
+- **Kafka 消费占位等待**：消息仍被其他消费者占用时，每 5 秒重试直到占位完成或到期，不再在重试耗尽后被跳过或转入死信；未自定义 `CommonErrorHandler` 且未使用 Kafka 事务时默认生效。
+- **RocketMQ 消费端自动织入**：默认为所有 `@RocketMQMessageListener` 还原上下文并做消费幂等；没有 `IdempotentRepository` 时启动失败，请引入 `chaos-redis-starter`，或设置 `chaos.mq.consumer.idempotent-enabled=false` / `chaos.mq.consumer.rocketmq-auto-wrap=false`。
+- **表结构升级**：1.0.0 的库请按 `docs/schema-upgrade.md` 执行 `db/upgrade/` 下的脚本；流程表不兼容，需要办结在途流程后重建。
+- **弃用**：`MessageSendResultHandler` 从未被框架调用，后续版本移除。
+- **响应式幂等 SPI**：`ReactiveIdempotentRepository#acquire` 与 `IdempotentRepository` 对齐，由仓储生成并返回持有者令牌（`Mono<String> acquire(key, ttl)`，空信号表示已被占用）。
+- **其他加固**：动态 ABAC 策略缓存 TTL 到期后若远端拉取失败按 fail-closed 拒绝（不再无限期延用过期快照）；服务委托路径前缀按路径段匹配并拒绝歧义路径；ABAC DENY 策略的 `NOT_EQ` / `NOT_IN` 条件在属性缺失时按拒绝处理；登录失败锁定同时按用户名维度计数（换租户参数不能绕过）；`PlatformTenantContext.requireOrganizationTenant` 在租户为空时抛出异常；租户 Servlet 过滤器排除路径按应用内路径匹配并拒绝歧义路径；对象存储白名单中的 `image/*` 等通配不再放行 SVG、HTML 等可执行内容。
 
-### 全链路闭环补齐（P0 ~ P2）
+### 新增
 
-- **全链路灰度路由闭环**：网关 `GrayTagFilter` 默认剥离非可信外部 `X-Gray-Tag` 并支持按租户/用户/路径/请求头规则打标；`RequestContext`、`TraceHeaders`、OpenFeign、`RestClient`、`WebClient`、MQ 与 Python `chaos-tracing` 全程透传灰度标签；新增 `ChaosLoadBalancerAutoConfiguration` + `GrayTagServiceInstanceListSupplier` 按 Nacos 实例元数据优先路由灰度节点并在无匹配时平滑回退基线节点。
-- **跨服务认证、授权与多租户安全闭环**：自动装配 `ServiceTokenFeignInterceptor` 与 `ServiceRestClients`（含 `ApiResult` 自动拆包、分离 `feign`/`http-client` 弹性注册表与服务级规则），修复 `@Async` 线程丢失 Bearer 令牌及 `client_credentials` 令牌污染 `LoginUser` / 清空透传租户上下文问题，`ServiceTokenGuard` 支持 Opaque 模式；修复授权服务器兜底安全链跳过与 `/api/v1/auth/logout` 403 冲突，会话索引增加 `tenantId` 维度并提供主动强制下线 API 与 `chaosAuthSessions` 运维端点；`refresh_token` 支持重载最新用户权限、Redis 重放墓碑与家族撤销联动 JWT 黑名单；补齐 `store-type=jdbc` 多方言建表脚本与客户端幂等种子化、多租户短信验证码存储/发送 SPI、Redis 共享 JWK 热轮换及网关动态 Redis ABAC 策略源。
-- **WebFlux 双栈、SSE 票据鉴权与幂等回放闭环**：`chaos-web-reactive` 新增响应式 JWT/Opaque 认证与黑名单撤销校验、全信号 SLF4J MDC 桥接、访问耗时日志、响应式租户校验、Redisson 限流/幂等桥接及 `@LoadBalanced WebClient` 透传与弹性治理；SSE 新增 `POST /api/push/tickets` + `?ticket=` 一次性短期票据兑换（支持 Redis 原子核销）、`Last-Event-ID` 补发、全局连接上限与网关长连接舱壁豁免；幂等响应回放支持异步 `CompletableFuture`/`DeferredResult`、有界流式旁路缓冲（防大文件导出 OOM）、多值响应头及可选请求体摘要。
-- **多租户缓存、物理隔离数据源与字段加密闭环**：默认启用 `TenantAwareCacheKeyStrategy`，`TwoLevelCache` 补齐租户作用域隔离、Spring 事务 `afterCommit`/回滚同步、空值独立短 TTL 与自动 `@EnableCaching`；打通 `TenantIsolationMode`（`DATABASE` / `SCHEMA`）与 `ChaosDynamicRoutingDataSource` 连接级 Schema 切换及 `ChaosTenantLineHandler` 自动跳过；修复 PostgreSQL 数值列数据权限字面量并提供 `StandardDataScopeProvider`；新增 `@BlindIndex` 盲索引自动维护、`FieldReencryptionService` 冷数据分批重加密及 `DataChangeInterceptor` 敏感/加密字段掩码脱敏。
-- **可靠消息、流程 Saga、审计与业务组件闭环**：修复 Outbox `PAYLOAD_TYPE` 强类型还原，补齐死信查询/重放/归档、`MQ_OUTBOX_DEAD_LETTER` Gauge、Kafka 自动可靠拦截器、领域事件一对多扇出与分层服务 `IntegrationEventPublisher`；Saga 持久化并还原多租户上下文、修复缺失定义队头阻塞并支持重试/结单/归档；流程超时扫描绑定租户上下文并支持自动取消/通过/转交；修复审计 `schema.table` 与 JSON 递归脱敏并补齐可选运维端点；补齐 `DistributedJobRunner` 多租户执行、`ExcelFileTaskHelper` 异步导入导出模板、`@ExcelColumn(dictType)` 字典映射、通知重试/站内推送渠道及特性开关动态删除清理。
-- **脚手架、代码生成、示例与 K8s 交付闭环**：`chaos-codegen` 对齐 `LayeredArchitectureAssertions`（`model.dto`/`model.vo`）、补齐 PO 审计填充与 `@TableLogic` 及 DDD/LAYERED 完整分页 CRUD + `Mapper.xml`；`chaos-cli` 新增 `reactive-service` 模板、按场景精准生成 `prod` 配置并实现 `chaos create module` 与增强 `doctor` 体检；5 个示例工程全部补齐 `application-prod.yml`、网关路由与 K8s 清单，修正 Grafana 看板指标。
+- **全链路灰度路由闭环**：网关 `GrayTagFilter` 默认剥离非可信外部 `X-Gray-Tag` 并支持按租户/用户/路径/请求头规则打标；`RequestContext`、`TraceHeaders`、OpenFeign、`RestClient`、`WebClient`、MQ 与 Python `chaos-tracing` 全程透传灰度标签；新增 `ChaosLoadBalancerAutoConfiguration` + `GrayTagServiceInstanceListSupplier` 按 Nacos 实例元数据（默认 `chaos.gray`）优先路由灰度节点并在无匹配时平滑回退基线节点。
+- **跨服务认证、授权与多租户安全闭环**：自动装配 `ServiceTokenFeignInterceptor` 与 `ServiceRestClients`（含 `ApiResult` 自动拆包、分离 `feign`/`http-client` 弹性注册表与 `chaos.cloud.resilience.services.<name>.*` 服务级规则），`ServiceTokenGuard` 支持 Opaque 模式且 `ServiceDelegationFilter` 支持配置化自动装配；会话索引增加 `tenantId` 维度并提供主动强制下线 API 与 `chaosAuthSessions` 运维端点；`refresh_token` 支持实时重载用户权限、Redis 跨实例防重放墓碑与家族吊销联动 JWT 黑名单；补齐 `store-type=jdbc` 多方言建表脚本与客户端幂等种子化、多租户短信验证码存储与 `SmsSender` SPI、`RedisJwkSource` 集群热轮换及网关动态 Redis ABAC 策略源。
+- **WebFlux 双栈、SSE 票据鉴权与幂等回放闭环**：`chaos-web-reactive` 补齐响应式 JWT/Opaque 认证与黑名单撤销校验、全信号 SLF4J MDC 桥接、访问耗时日志、响应式租户校验（`chaos.tenant.reactive-filter.*`）、`@Sensitive`/`SafeLong` Jackson 序列化、SpringDoc OpenAPI 统一响应模型包装、Redisson 限流/幂等桥接及受治理 `@LoadBalanced WebClient`；SSE 新增 `POST /api/push/tickets` + `?ticket=` 一次性短期票据兑换（支持 Redis 原子核销）、`PushReplayHandler`（`Last-Event-ID` 断线补发）、全局连接上限与优雅停机；幂等响应回放支持异步 `CompletableFuture`/`DeferredResult`、有界流式旁路缓冲 `BoundedBodyCaptureResponseWrapper`、多值响应头及可选 `include-payload-digest` 请求体摘要。
+- **多租户缓存、物理隔离数据源与字段加密闭环**：默认启用 `TenantAwareCacheKeyStrategy`（`chaos.redis.tenant-isolation-enabled=true`），`TwoLevelCache` 补齐租户作用域隔离、Spring 事务 `TransactionalCacheSynchronizer`、空值独立短 TTL（`null-value-ttl`）、L2 过期随机抖动（`l2-ttl-jitter-factor`）与自动 `@EnableCaching`；打通 `TenantIsolationMode`（`DATABASE` / `SCHEMA`）与 `ChaosDynamicRoutingDataSource` / `TenantDataSourceProvider` 动态路由、`@RequireTenantAccess(feature = ...)` 套餐特性门禁及 `StandardDataScopeProvider`；新增 `@BlindIndex` 盲索引自动拦截维护、`FieldReencryptionService` 密钥轮换分批重加密及 `DataChangeInterceptor` 敏感/加密字段脱敏。
+- **可靠消息、流程 Saga、审计、运维端点与业务组件闭环**：补齐 Outbox 死信查询/重放/归档、`MQ_OUTBOX_DEAD_LETTER` Gauge、Kafka 自动可靠拦截器、领域事件一对多扇出与分层架构 `IntegrationEventPublisher`；Saga 持久化还原多租户上下文并支持重试/结单/归档；流程超时扫描支持 `ProcessTimeoutPolicy` 自动取消/通过/转交；补齐 5 个默认关闭的可选 Actuator 运维端点（`chaosAuthSessions`、`chaosMqOutboxOps`、`chaosProcessOps`、`chaosAuditEvents`、`chaosFileTasks`）；补齐 `@ExcelColumn(dictType)` 字典双向映射、`ExcelFileTaskHelper` 异步导入导出、通知失败重试与站内 SSE 推送渠道、审计多方言建表脚本与 `JsonValueSanitizer` 递归脱敏。
+- **脚手架、代码生成、Python SDK 与容器集成测试闭环**：`chaos-codegen` 支持 `custom-imports` 保护区、敏感/加密/字典列注解自动识别与 `TEST` 单元测试生成，并输出完整 DDD/LAYERED 分页 CRUD + `Mapper.xml`；`chaos-cli` 升级为 11 套模板（含 `reactive-service`、`layered` 架构测试）、支持 `chaos create module` 父 POM 自动挂载与增强 `chaos doctor` 规范扫描；`chaos-python/chaos-tracing` 拆出 `chaos-tracing[grpc]` 可选依赖并新增 `py.typed`、`GrpcClientTraceInterceptor` 与结构化 `baggage` API；新增 `chaos-web-reactive`、`chaos-gateway`、`chaos-storage`、`chaos-security-redis`、`chaos-mq` 等 Testcontainers `*IT` 集成测试覆盖，并补齐五大示例服务 K8s 部署清单。
+
+- **服务令牌配置化**：`chaos.cloud.service-token.*`（OpenFeign、`ServiceRestClients`）与 `chaos.web.reactive.client.service-token.*`（`@LoadBalanced WebClient`）支持透传用户令牌或申请 `client_credentials` 令牌。
+- **WebFlux 幂等响应回放与开放 API 签名**：`chaos.web.reactive.idempotent.replay.*`、`chaos.web.reactive.api-signature.*`，默认关闭。
+- **WebFlux 字典翻译**：`@Dict` 响应字段与 `GET /api/dicts/items`，配置 `chaos.web.reactive.dict.*`。
+- **WebFlux SSE 推送**：`chaos.web.reactive.push.*`，接口契约与 Servlet 栈一致。
+- **Kafka 死信重放**：可选端点 `chaosMqKafkaDlt` 查询并重放消费死信，只由当初失败的消费组处理。
+- **Outbox 指数退避**：`chaos.mq.outbox.dispatcher.retry-strategy=exponential`。
+- **慢 SQL 看板与告警**：Grafana 总览看板与 Prometheus 规则接入 `chaos.mybatis.slow.sql`。
+
+### 修复
+
+- 修复 `@OperationLog` 标注在返回 `Mono`、`Flux`、`CompletableFuture` 的方法上时，方法返回即记录成功、实际失败不体现的问题；现在以异步结果为准。
+- 修复 Kafka 自动织入的幂等键使用应用级消费组，导致同一应用内不同 `groupId` 的监听器互相跳过消息。
+- 授权服务器在 `ChaosAuthorizationUserService` 未覆盖 `loadByUserId` 时启动告警；示例、archetype 与 CLI 模板补齐实现，刷新令牌时重载用户。
+- 修复 `@Async` 线程丢失 Bearer 令牌及 `client_credentials` 服务凭证令牌污染 `LoginUser` / 清空透传租户上下文问题。
+- 修复授权服务器兜底安全链跳过与 `/api/v1/auth/logout` 403 冲突问题。
+- 修复 Outbox `PAYLOAD_TYPE` 强类型还原、Saga 缺失定义队头阻塞、PostgreSQL 数值列数据权限字面量、审计 `schema.table` 标识符校验、特性开关动态删除残留及 Grafana 看板指标名对齐问题。
 
 ## 1.0.0 — 2026-11-23
 

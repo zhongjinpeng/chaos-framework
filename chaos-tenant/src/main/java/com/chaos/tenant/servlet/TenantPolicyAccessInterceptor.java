@@ -5,13 +5,14 @@ import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.tenant.TenantContext;
-import com.chaos.tenant.TenantDescriptor;
 import com.chaos.tenant.access.RequireTenantAccess;
 import com.chaos.tenant.access.TenantAccessAuthorizer;
 import com.chaos.tenant.access.TenantAccessDeniedHandler;
+import com.chaos.tenant.access.TenantAccessRequirement;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.method.HandlerMethod;
@@ -88,38 +89,15 @@ public final class TenantPolicyAccessInterceptor implements HandlerInterceptor {
                 || HttpMethod.OPTIONS.matches(request.getMethod())) {
             return true;
         }
-        RequireTenantAccess access = resolveAnnotation(handlerMethod);
-        if (access == null) {
+        Optional<TenantAccessRequirement> requirement = resolveRequirement(handlerMethod);
+        if (requirement.isEmpty()) {
             return true;
         }
-        String policy = access.value() == null ? "" : access.value().trim();
-        String feature = access.feature() == null ? "" : access.feature().trim();
-        if (policy.isEmpty() && feature.isEmpty()) {
-            throw new IllegalStateException("@RequireTenantAccess requires non-blank value or feature");
-        }
-
         String tenantId = RequestContext.tenantId();
-        if (!policy.isEmpty() && !authorizer.isAllowed(policy, tenantId)) {
-            return reject(request, policy, "policy", tenantId);
-        }
-        if (!feature.isEmpty() && !isFeatureAllowed(feature, tenantId)) {
-            return reject(request, "feature:" + feature, "feature", tenantId);
-        }
-        return true;
-    }
-
-    private boolean isFeatureAllowed(String feature, String tenantId) {
-        if (tenantId == null || tenantId.isBlank()) {
-            return false;
-        }
-        Long quota = TenantContext.current()
-                .map(TenantDescriptor::plan)
-                .map(plan -> plan.quotas().get(feature))
-                .orElse(null);
-        if (quota != null) {
-            return quota > 0L;
-        }
-        return authorizer.isAllowed("feature:" + feature, tenantId);
+        return requirement.get()
+                .evaluate(authorizer, tenantId, TenantContext.current().orElse(null))
+                .map(denial -> reject(request, denial.policyKey(), denial.reason(), tenantId))
+                .orElse(true);
     }
 
     private boolean reject(HttpServletRequest request, String policyKey, String reason, String tenantId) {
@@ -137,13 +115,16 @@ public final class TenantPolicyAccessInterceptor implements HandlerInterceptor {
         return true;
     }
 
-    private static RequireTenantAccess resolveAnnotation(HandlerMethod handlerMethod) {
-        RequireTenantAccess methodAccess = AnnotatedElementUtils.findMergedAnnotation(
+    /**
+     * 解析控制器方法上的声明，方法级覆盖类级。
+     */
+    private static Optional<TenantAccessRequirement> resolveRequirement(HandlerMethod handlerMethod) {
+        RequireTenantAccess access = AnnotatedElementUtils.findMergedAnnotation(
                 handlerMethod.getMethod(), RequireTenantAccess.class);
-        if (methodAccess != null) {
-            return methodAccess;
+        if (access == null) {
+            access = AnnotatedElementUtils.findMergedAnnotation(
+                    handlerMethod.getBeanType(), RequireTenantAccess.class);
         }
-        return AnnotatedElementUtils.findMergedAnnotation(
-                handlerMethod.getBeanType(), RequireTenantAccess.class);
+        return Optional.ofNullable(access).map(TenantAccessRequirement::of);
     }
 }

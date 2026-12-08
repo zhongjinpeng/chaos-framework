@@ -8,6 +8,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.chaos.core.context.ContextAccessor;
+import com.chaos.core.context.ContextPropagation;
 import com.chaos.core.context.RequestContext;
 import com.chaos.trace.TraceContext;
 import com.chaos.core.lock.DistributedLock;
@@ -150,6 +152,61 @@ class DistributedJobRunnerTest {
         })).isInstanceOf(IllegalStateException.class).hasMessage("t1-boom");
         assertThat(executedTenants).containsExactly("t1", "t3");
         assertThat(RequestContext.current()).isEmpty();
+    }
+
+    @Test
+    void shouldSwallowUnlockRuntimeExceptionWhenJobSucceedsAndClearCustomContextBeforeRestore() {
+        ThreadLocal<String> customHolder = new ThreadLocal<>();
+        ContextPropagation.register(new ContextAccessor<String>() {
+            @Override
+            public String capture() {
+                return customHolder.get();
+            }
+
+            @Override
+            public Scope restore(String snapshot) {
+                String prev = customHolder.get();
+                if (snapshot == null) {
+                    customHolder.remove();
+                } else {
+                    customHolder.set(snapshot);
+                }
+                return () -> {
+                    if (prev == null) {
+                        customHolder.remove();
+                    } else {
+                        customHolder.set(prev);
+                    }
+                };
+            }
+
+            @Override
+            public void clear() {
+                customHolder.remove();
+            }
+        });
+
+        LockHandle handle = mock(LockHandle.class);
+        when(lock.tryLock(eq("chaos:job:sync"), eq(Duration.ZERO), any())).thenReturn(Optional.of(handle));
+        org.mockito.Mockito.doThrow(new IllegalStateException("redis unlock timeout")).when(handle).unlock();
+
+        List<String> observedTraces = new ArrayList<>();
+        TraceContext.start("0123456789abcdef0123456789abcdef", "0123456789abcdef", "tenant-parent", "u-1", "order");
+        try {
+            boolean ran = new DistributedJobRunner(lock, "chaos:job:", null, "order").run("sync", ctx -> {
+                observedTraces.add(TraceContext.traceId());
+                customHolder.set("dirty-job-context");
+            });
+
+            assertThat(ran).isTrue();
+            assertThat(observedTraces).containsExactly("0123456789abcdef0123456789abcdef");
+            assertThat(customHolder.get()).isNull();
+            assertThat(TraceContext.traceId()).isEqualTo("0123456789abcdef0123456789abcdef");
+            assertThat(RequestContext.tenantId()).isEqualTo("tenant-parent");
+        } finally {
+            customHolder.remove();
+            TraceContext.clear();
+        }
     }
 
 }

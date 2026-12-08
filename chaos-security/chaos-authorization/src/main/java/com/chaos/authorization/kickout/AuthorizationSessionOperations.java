@@ -72,15 +72,30 @@ public class AuthorizationSessionOperations {
      * @return 匹配的活跃会话集合
      */
     public Set<AuthorizationSession> findSessions(String tenantId, String userId) {
+        return findSessions(tenantId, userId, Integer.MAX_VALUE);
+    }
+
+    /**
+     * 按租户和/或用户查询活跃会话摘要，最多返回 {@code maxResults} 条。
+     *
+     * @param tenantId 租户 ID，可为空
+     * @param userId 用户 ID，可为空
+     * @param maxResults 最大返回条数
+     * @return 匹配的活跃会话集合
+     */
+    public Set<AuthorizationSession> findSessions(String tenantId, String userId, int maxResults) {
+        if (maxResults <= 0) {
+            return Set.of();
+        }
         boolean hasTenant = tenantId != null && !tenantId.isBlank();
         boolean hasUser = userId != null && !userId.isBlank();
         if (hasUser) {
             return hasTenant
-                    ? sessionRegistry.findByTenantAndPrincipal(tenantId.trim(), userId.trim())
-                    : sessionRegistry.findByPrincipal(userId.trim());
+                    ? sessionRegistry.findByTenantAndPrincipal(tenantId.trim(), userId.trim(), maxResults)
+                    : sessionRegistry.findByPrincipal(userId.trim(), maxResults);
         }
         if (hasTenant) {
-            return sessionRegistry.findByTenant(tenantId.trim());
+            return sessionRegistry.findByTenant(tenantId.trim(), maxResults);
         }
         return Set.of();
     }

@@ -1,6 +1,10 @@
 package com.chaos.autoconfigure.number;
 
 import com.chaos.core.number.BusinessNumberRule;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +24,7 @@ public class ChaosNumberProperties {
     /**
      * 计数器存储：memory（仅开发，重启后重复）、redis（INCR，需开启 AOF）或 jdbc（数据库号段）。
      */
+    @NotNull(message = "chaos.number.store must not be null")
     private Store store = Store.MEMORY;
 
     /**
@@ -30,11 +35,15 @@ public class ChaosNumberProperties {
     /**
      * 单号规则：规则编码 → 规则。
      */
+    @Valid
+    @NotNull(message = "chaos.number.rules must not be null")
     private Map<String, Rule> rules = new LinkedHashMap<>();
 
     /**
      * JDBC 号段配置。
      */
+    @Valid
+    @NotNull(message = "chaos.number.jdbc must not be null")
     private Jdbc jdbc = new Jdbc();
 
     public Store getStore() {
@@ -112,11 +121,13 @@ public class ChaosNumberProperties {
         /**
          * 流水位数，不足左补 0。
          */
+        @Min(value = 1, message = "chaos.number.rules.*.sequence-length must be >= 1")
         private int sequenceLength = 6;
 
         /**
          * 流水重置周期：never / daily / monthly / yearly。
          */
+        @NotNull(message = "chaos.number.rules.*.reset must not be null")
         private BusinessNumberRule.ResetPeriod reset = BusinessNumberRule.ResetPeriod.DAILY;
 
         /**
@@ -173,11 +184,13 @@ public class ChaosNumberProperties {
         /**
          * 表名。
          */
+        @NotBlank(message = "chaos.number.jdbc.table-name must not be blank")
         private String tableName = "chaos_sequence";
 
         /**
          * 每次分配的号段大小；越大访问数据库越少，重启后跳号越多。1 表示严格连续。
          */
+        @Min(value = 1, message = "chaos.number.jdbc.step must be >= 1")
         private int step = 100;
 
         public String getTableName() {

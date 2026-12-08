@@ -6,102 +6,102 @@
 - 业务系统优先通过 starter 引入能力，避免直接依赖 autoconfigure。
 - 生产环境建议保留 fail-closed / fail-fast 类配置，只有迁移期或压测隔离环境才临时放宽。
 - 密钥、token、验证码、连接串等敏感配置必须通过配置中心或密钥系统注入，不写入代码仓库。
+- 生产环境监控与运维端点统一收敛至独立内部管理端口（`management.server.port: 9090`，不经外部 Ingress 暴露）；主业务端口默认仅开放 `/actuator/health/**`。
 - 精确的属性说明以 IDE 中的配置元数据（`spring-configuration-metadata.json`）为准，本表只列关键项和风险。
-- 全部配置项（名称、类型、默认值、说明、可选值）见自动生成的 [Configuration Reference](configuration-reference.md)；
-  按场景复制即用的开发 / 生产配置见 [配置模板](templates/README.md)。
+- 全部配置项（名称、类型、默认值、说明、可选值）见自动生成的 [Configuration Reference](configuration-reference.md)；按场景复制即用的开发 / 生产配置见 [配置模板](templates/README.md)。
 
-## 生产安全
+## 生产安全与启动诊断
 
 | 前缀 | 模块 | 关键配置 | 默认值 | 风险提示 |
 | --- | --- | --- | --- | --- |
-| `chaos.production-safety` | chaos-autoconfigure（support 包；web/security/tenant/gateway/mybatis/process 等自动装配共用） | `enabled`、`production-mode`、`profiles`、`fail-fast`、`allow-unsafe-defaults` | `true`、空（按 profile 判断）、`prod,production,prd`、`true`、`false` | 生产模式下检测 `NoopJwtRevocationService`、`NoopTenantStatusProvider`、`NoopDataScopeProvider`、`InMemoryRateLimiter`、`InMemoryIdempotentRepository`、`InMemoryRateLimiter（网关）`、`InMemoryProcessEngine` 等兜底实现，**默认抛异常阻断启动**。`fail-fast=false` 降级为告警；`allow-unsafe-defaults=true` 仅用于迁移期 |
-| `chaos.diagnostics` | chaos-autoconfigure（diagnostics 包） | `startup-report.enabled`、`startup-report.level`、`startup-report.identifiers`、`runtime-health.include-configuration-details`、`web-stack-check.enabled`、`outbox-schema-check.enabled` | `true`、`info`、空、`true`、`true`、`true` | 启动日志只输出运行摘要和有效诊断；`/actuator/health` 的 `chaosRuntime` 组件返回完整诊断报告及已脱敏的配置明细；Servlet 应用混入 chaos-gateway 时阻断启动；JDBC outbox 缺表时输出带建表脚本路径的 WARN。详见 [diagnostics.md](diagnostics.md) |
-| `chaos.authorization.production-safety` | chaos-authorization | `enabled`、`production-mode`、`profiles`、`fail-fast`、`allow-*` | `true`、空、`prod,production,prd`（与全局 `chaos.production-safety.profiles` 一致）、`true`、全部 `false` | 检查 localhost issuer、`{noop}` client secret、memory client、临时生成的 JWK、内存授权仓储/会话索引、Noop JWT 撤销、Noop 互踢、空审计，**默认阻断启动**；逐项放行用 `allow-memory-client-store`、`allow-memory-authorization-store`、`allow-memory-session-registry`、`allow-generated-jwk`、`allow-noop-client-secret`、`allow-localhost-issuer`、`allow-noop-jwt-revocation-service`、`allow-noop-kickout-service`、`allow-noop-audit-publisher` |
+| `chaos.production-safety` | chaos-autoconfigure（support 包；web/web.reactive/security/tenant/gateway/mybatis/process/storage/number/service 等自动装配共用） | `enabled`、`production-mode`、`profiles`、`fail-fast`、`allow-unsafe-defaults` | `true`、空（按 profile 判断）、`prod,production,prd`、`true`、`false` | 生产模式下检测 `NoopJwtRevocationService`、`NoopTenantStatusProvider`、`NoopDataScopeProvider`、`InMemoryRateLimiter`、`InMemoryIdempotentRepository`、`InMemoryProcessStore`、`LocalObjectStorageClient`、`InMemorySequenceStore`、网关缺失 `issuer-uri`/`audiences` 等兜底实现或脆弱配置，**默认抛异常阻断启动**。`fail-fast=false` 降级为告警；`allow-unsafe-defaults=true` 仅用于迁移期 |
+| `chaos.diagnostics` | chaos-autoconfigure（diagnostics 包） | `startup-report.enabled`、`startup-report.level`、`startup-report.identifiers`、`runtime-health.include-configuration-details`、`web-stack-check.enabled`、`outbox-schema-check.enabled` | `true`、`info`、空、`true`、`true`、`true` | 启动日志输出运行摘要和有效诊断；`/actuator/health` 的 `chaosRuntime` 组件返回完整诊断报告及已脱敏配置明细；Servlet 应用混入 `chaos-gateway` 时阻断启动；JDBC outbox 缺表时输出带建表脚本路径的 WARN。详见 [diagnostics.md](diagnostics.md) |
+| `chaos.authorization.production-safety` | chaos-authorization | `enabled`、`production-mode`、`profiles`、`fail-fast`、`allow-*` | `true`、空、`prod,production,prd`、`true`、全部 `false` | 检查 localhost issuer、`{noop}` client secret、memory client、临时生成 JWK、内存授权仓储/会话索引、Noop JWT 撤销、Noop 互踢、空审计，**默认阻断启动**；逐项放行用 `allow-memory-client-store`、`allow-memory-authorization-store`、`allow-memory-session-registry`、`allow-generated-jwk`、`allow-noop-client-secret`、`allow-localhost-issuer`、`allow-noop-jwt-revocation-service`、`allow-noop-kickout-service`、`allow-noop-audit-publisher` |
 
-## Web / Service / Tenant / Process
-
-| 前缀 | 模块 | Starter | 关键配置 | 默认值 | 风险提示 |
-| --- | --- | --- | --- | --- | --- |
-| `chaos.web` | chaos-web | chaos-web-starter | `response-wrap-enabled`、`trace-enabled`、`request-timing-enabled`、`xss-enabled`、`xss-exclude-paths` | `true`、`true`、`true`、**`false`**、空 | XSS 输入端转义默认关闭：会污染入库数据且覆盖不到 JSON 请求体，推荐输出端编码；关闭 trace 或耗时日志会降低排障能力 |
-| `chaos.web.forwarding` | chaos-web | chaos-web-starter | `trusted-proxies`、`trust-identity-headers` | 空、`false` | 只有直连地址命中 `trusted-proxies`（IP/CIDR）时才解析 `X-Forwarded-For`；`X-User-Id`/`X-Tenant-Id` 默认**不信任**，开启 `trust-identity-headers` 前必须保证网关已剔除外部同名头 |
-| `chaos.web.rate-limit` | chaos-web | chaos-web-starter | `enabled`、`default-permits-per-second`、`max-local-keys` | `true`、`100`、`10000` | 单机限流不适合多实例全局配额；本地 key 达到上限按 LRU 淘汰，不再拒绝新 key |
-| `chaos.web.idempotent` | chaos-web | chaos-web-starter | `ttl`、`max-local-keys` | `5m`、`10000` | 请求失败（异常或 4xx/5xx）会释放幂等 key；TTL 过短可能无法覆盖慢请求重试窗口 |
-| `chaos.web.idempotent.replay` | chaos-web | chaos-web-starter | `enabled`、`max-body-size`、`stored-headers`、`max-local-records` | **`false`**、`64KB`、`Location`、`1000` | 开启后重复请求回放首次响应而不是 409；代价是写请求响应体多缓存一份、每个幂等请求多一次快照查询；集群必须配 Redis，内存快照在生产模式下会被阻断启动 |
-| `chaos.web.i18n` | chaos-web | chaos-web-starter | `enabled`、`default-locale` | `true`、空（按 `Accept-Language`） | 关闭后只用错误码默认消息；只提供单一语言的内部系统建议固定 `default-locale`，避免响应语言随客户端变化 |
-| `chaos.web.reactive` | chaos-web-reactive | chaos-cloud-reactive-starter | `enabled`、`response-wrap-enabled`、`trace-enabled`、`xss-enabled`、`rate-limit.*`、`idempotent.*` | `true`、`true`、`true`、`true`、100 req/s、10m | 面向 WebFlux 业务服务（在 Gateway 存在时自动让位）；生产环境无 `ReactiveStringRedisTemplate` 时会拦截内存限流与幂等实现 |
-| `chaos.audit.async` | chaos-audit / chaos-autoconfigure | `chaos-web-service-starter` / `chaos-security-starter` | `enabled`、`queue-capacity` | **`false`**、`10000` | 开启 JDBC 审计落库时强烈建议开启：同步模式下每次登录/权限拒绝都是请求线程内一次 DB 写入；队列满时丢弃并计指标，不阻塞业务 |
-| `chaos.mq.outbox.health` | chaos-autoconfigure | chaos-mq-starter | `enabled`、`pending-threshold`、`dead-letter-threshold` | `true`、`10000`、`100` | 超过阈值时 /actuator/health 转 DOWN；仓储不支持统计时为 UNKNOWN 而非 UP |
-| `chaos.service.retry` | chaos-autoconfigure | chaos-application-starter | `max-attempts`、`backoff-ms` | `3`、`100` | 业务异常不应重试 |
-| `chaos.service.context-propagation` | chaos-autoconfigure | chaos-application-starter | `micrometer-enabled` | `false` | 开启后注册到 Micrometer ContextRegistry，Reactor/CompletableFuture 也能传播上下文；与 Micrometer Tracing 的 MDC 管理共存时需验证日志字段 |
-| `chaos.tenant` | chaos-autoconfigure | `chaos-tenant-starter` / `chaos-web-service-starter` | `enabled`、`fail-closed` | `true`、`true` | 生产应替换真实 `TenantStatusProvider` |
-| `chaos.tenant.servlet-filter` | chaos-autoconfigure | `chaos-web-service-starter` | `enabled`、`exclude-paths` | `false`、`/actuator/**,/error` | 开启后 Servlet 服务入口也按租户状态 fail-closed 校验，并负责清理 `TenantContext` |
-| `chaos.time` | chaos-autoconfigure | 任意 Chaos starter | `zone-id` | `Asia/Shanghai` | 统一应用 `Clock` 与 `DateTimeUtils` 的业务时区；仅非中国标准时间的应用需要覆盖 |
-| `chaos.process` | chaos-autoconfigure | chaos-process-starter | `enabled`、`engine` | `true`、`MEMORY` | 内存引擎只适合开发和测试，生产模式会阻断启动；生产应用应提供具备事务、乐观锁和幂等唯一约束的 `ProcessEngine` Bean，并设置 `engine=none` |
-
-## Security / Authorization
+## Web（Servlet / WebFlux）与 OpenAPI
 
 | 前缀 | 模块 | Starter | 关键配置 | 默认值 | 风险提示 |
 | --- | --- | --- | --- | --- | --- |
-| `chaos.security` | chaos-security | chaos-security-starter | `enabled`、`permit-all`、`http-basic-enabled`、`token.type`、`access.admin-roles` | `true`、健康检查、`false`、`JWT`、`admin` | 白名单只放明确公开接口；默认 RBAC 放行权限编码或 admin 角色；ABAC 策略 DENY 优先 |
-| `chaos.security.access` | chaos-security | chaos-security-starter | `admin-roles`、`wildcard-permission-enabled`、`role-hierarchy`、`combining-algorithm`、`policies`、`policy-source`、`policy-cache-ttl` | `admin`、`true`、空、`deny-overrides`、空、`config`、`30s` | 细粒度限制写成 DENY 策略（ALLOW 在默认算法下会被 RBAC 放行淹没）；角色继承成环、策略写错在启动时直接报错，见[访问控制](capabilities/access-control.md) |
-| `chaos.security.jwt` | chaos-security | chaos-security-starter | `revocation-check-enabled`、`revocation-fail-open` | `true`、`false` | 已撤销 token 返回 401；撤销存储（Redis）自身异常时默认 fail-closed 返回 503；`revocation-fail-open=true` 优先可用性但注销/互踢可能失效 |
-| `chaos.security.opaque-token` | chaos-security | chaos-security-starter | `introspection-uri`、`client-id`、`client-secret`、`cache-ttl`、`cache-max-size`、`connect-timeout`、`read-timeout` | 空、空、空、`30s`、`10000`、`1s`、`3s` | 缓存只保存成功结果，TTL 不超过 token exp，也是撤销生效的最大延迟窗口（撤销实时性要求高时设为 `0`）；超时避免授权服务器变慢占满业务线程 |
-| `chaos.authorization` | chaos-authorization | chaos-authorization-starter | `issuer`、`access-token-ttl`、`refresh-token-ttl`、`reuse-refresh-tokens` | `http://localhost:9000`、`2h`、`30d`、`false` | 生产必须改 issuer；不建议复用 refresh token |
-| `chaos.authorization.token` | chaos-authorization | chaos-authorization-starter | `type`、`redis-key-prefix` | `JWT`、`chaos:authorization` | REDIS token 模式需要 Redis 可用性保障 |
-| `chaos.authorization.jwk` | chaos-authorization | chaos-authorization-starter | `public-key-location`、`private-key-location`、`key-id`、`previous-public-keys[].key-id`、`previous-public-keys[].public-key-location` | 空（随机生成）、空、随机 | 未配置密钥时每次启动随机生成 JWK，重启后所有 token 失效；轮换时把旧公钥放入 `previous-public-keys`，旧 token 过期前仍可验签 |
-| `chaos.authorization.login-lock` | chaos-authorization | chaos-authorization-starter | `enabled`、`max-failures`、`lock-duration`、`redis-key-prefix`、`max-local-entries` | `true`、`5`、`15m`、`chaos:authorization:login-failure`、`100000` | 按“租户 + 用户名（忽略大小写）”统计 password grant 失败次数并锁定；多实例需 Redis |
-| `chaos.authorization.refresh-token` | chaos-authorization | chaos-authorization-starter | `security-enabled`、`audit-replay-enabled` | `true`、`true` | 关闭后无法审计 refresh token 重放嫌疑 |
-| `chaos.authorization.kickout` | chaos-authorization | chaos-authorization-starter | `enabled`、`scope`、`session-registry-type`、`max-local-sessions` | `false`、`CLIENT`、`AUTO`、`10000` | 多实例生产建议使用 Redis 索引；本地索引超限后拒绝新会话 |
-| `chaos.authorization.client` | chaos-authorization | chaos-authorization-starter | `store-type`、`id`、`secret`、`redis-key-prefix` | `MEMORY`、`chaos-client`、`{noop}chaos-secret`、`chaos:authorization:client` | 默认 secret 仅供本地开发，生产模式会阻断启动 |
-| `chaos.authorization.logout` | chaos-authorization | chaos-authorization-starter | `enabled`、`path` | `true`、`/api/v1/auth/logout` | 注销会同时撤销 access token 并清理会话索引 |
-| `chaos.authorization.captcha` | chaos-authorization | chaos-authorization-starter | `enabled`、`path`、`ttl`、`length` | `false`、`/api/v1/auth/captcha`、`2m`、`4` | 需要 Redis |
+| `chaos.web` | chaos-web | chaos-web-starter | `response-wrap-enabled`、`trace-enabled`、`request-timing-enabled`、`safe-long-serialization`、`max-string-length`、`xss-enabled`、`xss-exclude-paths` | `true`、`true`、`true`、`false`、`0`、**`false`**、空 | `safe-long-serialization=true` 将超出 JS 安全整数的 `Long` 转为字符串；XSS 输入端转义默认关闭，推荐输出端编码 |
+| `chaos.web.forwarding` | chaos-web | chaos-web-starter | `trusted-proxies`、`trust-identity-headers`、`trust-gray-header` | 空、`false`、`false` | 只有直连对端命中 `trusted-proxies`（IP/CIDR）时才解析 `X-Forwarded-For`；`X-User-Id`/`X-Tenant-Id`/`X-Gray-Tag` 默认**不信任**，开启前必须保证网关已剔除外部同名头 |
+| `chaos.web.rate-limit` | chaos-web | chaos-web-starter | `enabled`、`mode`、`default-permits-per-second`、`fail-open`、`exclude-paths`、`max-local-keys` | `true`、`annotation-only`、`100`、`true`、空、`10000` | 默认仅对标注 `@RateLimit` 的方法/类生效；生产多实例须配合 `chaos-redis-starter` |
+| `chaos.web.idempotent` | chaos-web | chaos-web-starter | `ttl`、`include-payload-digest`、`max-local-keys` | `5m`、`false`、`10000` | 异常或 ≥400 响应按持有者令牌 `release(key, ownerToken)` 安全释放占位；开启 `include-payload-digest` 时将查询串与请求体 SHA-256 纳入幂等键 |
+| `chaos.web.idempotent.replay` | chaos-web | chaos-web-starter | `enabled`、`max-body-size`、`stored-headers`、`max-local-records` | **`false`**、`64KB`、`Location`、`1000` | 开启后通过有界流式缓冲 `BoundedBodyCaptureResponseWrapper` 采集同步及 `CompletableFuture`/`DeferredResult` 异步响应并回放（超限自动跳过，防大文件导出 OOM） |
+| `chaos.web.i18n` | chaos-web | chaos-web-starter | `enabled`、`default-locale` | `true`、空（按 `Accept-Language`） | 内置 `chaos-core` 中英文双语资源包；单一语言内部系统可固定 `default-locale` |
+| `chaos.web.dict` | chaos-web | chaos-web-starter | `endpoint-enabled`、`enums` | `false`、空 | 注册 `DictEnum` 枚举字典映射并按需开放登录态 `GET /api/dicts/items?type=` |
+| `chaos.web.push` | chaos-web | chaos-web-starter | `enabled`、`ticket-ttl`、`heartbeat-interval`、`connection-timeout`、`max-connections-per-user`、`max-total-connections` | `false`、`30s`、`25s`、`30m`、`5`、`10000` | 开启后提供 `POST /api/push/tickets` 一次性票据兑换与 `GET /api/push/connect`（支持 `Last-Event-ID` 补发）；多实例需 `chaos-redis-starter` |
+| `chaos.web.open-api` | chaos-web | chaos-web-starter | `group`、`paths` | 空、空 | SpringDoc 接口分组配置 |
+| `chaos.openapi.oauth2` | chaos-autoconfigure | chaos-web-starter / chaos-cloud-reactive-starter | `enabled`、`client-id`、`client-secret`、`token-url-base`、`schemes`、`scopes` | `false`、`gateway-injected`、`gateway-injected`、`""` | 仅限开发/测试环境开启；`client-secret` 会下发给浏览器，严禁配置真实客户端密钥 |
+| `chaos.web.reactive` | chaos-web-reactive | chaos-cloud-reactive-starter | `enabled`、`response-wrap-enabled`、`response-wrap-exclude-paths`、`trace-enabled`、`request-timing-enabled`、`xss-enabled`、`rate-limit.*`、`idempotent.*` | `true`、`true`、空、`true`、`true`、`true`、100 req/s、10m | 面向 WebFlux 业务服务（Gateway 存在时自动让位）；支持全信号 MDC 桥接、Redisson/ReactiveRedis 限流与幂等、`@Sensitive` 脱敏及 OpenAPI 包装 |
+| `chaos.web.reactive.forwarding` | chaos-web-reactive | chaos-cloud-reactive-starter | `trusted-proxies`、`trust-identity-headers`、`trust-gray-header` | 空、`false`、`false` | WebFlux 可信代理与身份/灰度头信任边界，规则与 Servlet 一致 |
+| `chaos.web.reactive.security` | chaos-web-reactive | chaos-cloud-reactive-starter | `enabled`、`token-type`、`permit-all`、`jwt.*`、`opaque-token.*` | `false`、`jwt`、`/actuator/health/**` | WebFlux 响应式 Bearer 资源服务器（支持 JWT 验签 + Redis 黑名单撤销与 Opaque 远程内省） |
+| `chaos.web.reactive.client` | chaos-web-reactive | chaos-cloud-reactive-starter | `enabled`、`load-balanced-enabled`、`resilience.*` | `true`、`true`、`enabled=true` | 为 `WebClient.Builder` 及 `@LoadBalanced WebClient.Builder` 自动挂载链路/身份/灰度透传与断路器/舱壁保护 |
 
-## Gateway
-
-| 前缀 | 模块 | Starter | 关键配置 | 默认值 | 风险提示 |
-| --- | --- | --- | --- | --- | --- |
-| `chaos.gateway` | chaos-gateway | chaos-gateway-starter | `auth-enabled`、`gray-enabled`、`request-timing-enabled`、`whitelist`、`blacklist` | `true`、`true`、`true`、`/actuator/health`、空 | 白名单扩大可能绕过鉴权；Prometheus 不应默认公开 |
-| `chaos.gateway.access` | chaos-gateway | chaos-gateway-starter | `enabled`、`rules`、`admin-roles`、`policies` | `false`、空、`admin`、空 | 粗粒度鉴权：命中规则的请求要过 RBAC/ABAC，没命中的直接放行；细粒度授权仍由下游 `@RequireAccess` 负责 |
-| `chaos.gateway`（入口防护） | chaos-gateway | chaos-gateway-starter | `trusted-proxies`、`internal-headers`、`reject-ambiguous-path` | 空、`X-User-Id,X-Tenant-Id`、`true` | 只有直连地址命中可信代理才解析 `X-Forwarded-For`/`X-Real-IP`；`internal-headers` 中的入站头无条件剔除，认证成功后由网关重新写入；含 `..`、`;`、编码斜杠等歧义路径直接 400，防止白名单穿越 |
-| `chaos.gateway.jwt` | chaos-gateway | chaos-gateway-starter | `validation-enabled`、`revocation-check-enabled`、`jwk-set-uri`、`issuer-uri`、`audiences`、`jws-algorithms`、`clock-skew` | `true`、`true`、空、空、空、`RS256`、`60s` | 开启校验但未配置 decoder 时默认 401；生产应配置 `issuer-uri` 与 `audiences`，否则同一 JWKS 签发给其他受众的 token 也会被接受 |
-| `chaos.gateway.opaque-token` | chaos-gateway | chaos-gateway-starter | `introspection-uri`、`client-id`、`client-secret`、`cache-ttl`、`cache-max-size`、`timeout` | 空、空、空、`30s`、`10000`、`3s` | 缓存 TTL 即撤销生效的最大延迟窗口；超时避免授权服务器变慢拖垮网关 |
-| `chaos.gateway.rate-limit` | chaos-gateway | chaos-gateway-starter | `enabled`、`fail-open`、`default-permits-per-second`、`max-local-keys`、`key-types`、`skip-paths`、`rules` | `false`、`true`、`100`、`10000`、`ROUTE,TENANT,USER,IP`、`/actuator/health` | 限流跳过路径与鉴权白名单相互独立，登录等白名单接口默认也会限流；fail-open 优先可用性、fail-closed 优先保护后端；本地 key 达到上限按 LRU 淘汰 |
-| `chaos.gateway.fallback` | chaos-gateway | chaos-gateway-starter | `enabled`、`include-unhandled` | `true`、`true` | 完全接管异常响应时可覆盖处理器 |
-| `chaos.gateway.resilience` | chaos-gateway | chaos-gateway-starter | `enabled`、`failure-rate-threshold-pct`、`sliding-window-size`、`minimum-number-of-calls`、`wait-duration-in-open-state`、`max-concurrent-calls`、`call-timeout`、`rules` | `true`、`50`、`20`、`10`、`15s`、`0`、空、空 | 按路由 ID 隔离 `5xx`/超时故障与并发舱壁，防止单个下游故障拖垮整个网关 |
-| `chaos.gateway.tenant` | chaos-gateway | chaos-gateway-starter | `enabled`、`fail-closed`、`header-name` | `true`、`true`、`X-Tenant-Id` | 已认证请求以 JWT 租户为准，与请求头不一致时 403；fail-closed=false 可能放行未知租户 |
-| `chaos.gateway.nacos-routes` | chaos-gateway | chaos-cloud-nacos-starter（配合 chaos-gateway-starter） | `enabled`、`data-id`、`group`、`timeout-ms`、`fail-fast`、`clear-on-empty` | `false`、`chaos-gateway-routes.yaml`、`DEFAULT_GROUP`、`3000`、`false`、`false` | 默认保留上一次有效路由；生产建议发布前校验路由配置 |
-
-## 数据访问 / 缓存 / 消息 / 任务 / 存储
+## 应用服务、租户、特性、单号与流程
 
 | 前缀 | 模块 | Starter | 关键配置 | 默认值 | 风险提示 |
 | --- | --- | --- | --- | --- | --- |
-| `chaos.mybatis` | chaos-mybatis | chaos-mybatis-starter | `db-type` | `MYSQL` | 非 MySQL 数据库必须显式配置，避免分页方言和 SQL 字面量转义错误 |
-| `chaos.mybatis.tenant` | chaos-mybatis | chaos-mybatis-starter | `enabled`、`column`、`missing-tenant-behavior`、`id-pattern`、`ignore-table-prefixes`、`ignore-tables` | `true`、`tenant_id`、`DENY`、`[A-Za-z0-9_.:@-]{1,128}`、`sys_`、空 | 租户 ID 不匹配 `id-pattern` 时拒绝执行 SQL（防注入）；ignore 配置过宽会造成租户隔离缺口 |
-| `chaos.mybatis.data-scope` | chaos-mybatis | chaos-mybatis-starter | `enabled`、`empty-condition-behavior`、ignore 配置 | `true`、`DENY` | 不建议把空条件改成 IGNORE |
-| `chaos.mybatis.pagination` | chaos-mybatis | chaos-mybatis-starter | `max-limit`、`overflow` | `500`、`false` | 单页上限防止 `size` 过大导致全表扫描或数据批量导出 |
-| `chaos.mybatis.optimistic-lock` | chaos-mybatis | chaos-mybatis-starter | `enabled` | `true` | 需要实体字段标注 `@Version` 才生效 |
-| `chaos.redis` | chaos-redis / chaos-autoconfigure | chaos-redis-starter | `key-prefix` | 空 | 多服务共用 Redis 时应设置为应用名；修改前缀后旧 key 失效（锁、延迟队列存量数据需评估）；JWT 黑名单不受前缀影响 |
-| `chaos.redis.two-level-cache` | chaos-redis / chaos-autoconfigure | chaos-redis-starter（按需加 `caffeine`） | `enabled`、`l1-max-size`、`l1-ttl`、`l2-ttl`、`cache-null-values`、`single-flight`、`broadcast-invalidation`、`invalidation-topic` | `false`、`10000`、`5m`、`30m`、`true`、`true`、`true`、`chaos:cache:invalidation` | 开启后装配 Caffeine L1 + Redis L2 `TwoLevelCacheManager` 与 `CacheAsideTemplate`，支持空值防穿透、单飞防击穿与 Redis Pub/Sub 跨实例 L1 广播失效 |
-| `chaos.cloud.feign` | chaos-http-client / chaos-autoconfigure | chaos-cloud-starter | `unwrap-result` | `true` | 自动解包下游统一 `Result<T>` 响应并翻译业务/远端错误码为 `BizException` |
-| `chaos.cloud.resilience` | chaos-core / chaos-http-client / chaos-autoconfigure | chaos-cloud-starter | `enabled`、`failure-rate-threshold-pct`、`sliding-window-size`、`minimum-number-of-calls`、`wait-duration-in-open-state`、`max-concurrent-calls`、`call-timeout` | `true`、`50`、`20`、`10`、`15s`、`0`、空 | 为 OpenFeign（按服务名）与 `ServiceHttpClients`（按目标主机）提供断路器、并发舱壁与虚拟线程超时预算保护 |
-| `chaos.mq.publisher` | chaos-autoconfigure | chaos-mq-starter | `send-timeout` | `10s` | 同步等待 broker 确认；超时视为发送失败并进入 outbox 重试 |
-| `chaos.mq.outbox` | chaos-mq | chaos-mq-starter | `enabled`、`table-name`、`claim-timeout` | `true`、`chaos_mq_outbox`、`5m` | 多实例派发依赖 claim；SENDING 超时后允许重新抢占 |
-| `chaos.mq.outbox.dispatcher` | chaos-autoconfigure | chaos-mq-starter | `enabled`、`initial-delay`、`interval`、`batch-size`、`max-retry-times`、`retry-backoff` | `true`、`10s`、`1s`、`100`、`10`、`30s` | 超过最大重试次数进入 DEAD_LETTER |
-| `chaos.mq.outbox.cleanup` | chaos-autoconfigure | chaos-mq-starter | `enabled`、`retention`、`interval`、`batch-size` | `true`、`7d`、`1h`、`500` | 只清理 SENT 记录；保留期过短会影响问题追溯 |
-| `chaos.job` | chaos-service / chaos-autoconfigure | chaos-application-starter | `enabled`、`scheduling-enabled` | `true`、`true` | 使用 XXL-JOB 等外部调度时关闭 `scheduling-enabled` |
-| `chaos.job.lock` | chaos-service / chaos-autoconfigure | chaos-application-starter | `key-prefix`、`lease-time` | `chaos:job:`、空（watchdog 续期） | 多实例互斥依赖 `DistributedLock`；显式 `lease-time` 必须大于任务最长执行时间 |
-| `chaos.audit` | chaos-audit | `chaos-web-service-starter` / `chaos-security-starter` | `enabled` | `true` | 关闭审计会降低安全追溯能力 |
-| `chaos.audit.jdbc` | chaos-audit | `chaos-web-service-starter`（配合 JDBC） | `enabled`、`table-name`、`fail-fast`、`independent-transaction`、`mask-value`、`sensitive-keywords` | `false`、`chaos_audit_event`、`false`、`true` | 默认独立事务写审计，业务回滚不会丢失失败审计；fail-fast=true 会让审计库可用性影响业务链路 |
-| `chaos.nacos` | chaos-autoconfigure | chaos-cloud-nacos-starter | `enabled`、`data-id-prefix`、`group`、`metadata-prefix` | `true`、`chaos`、`DEFAULT_GROUP`、`chaos` | 多环境应显式区分 group/namespace |
-| `chaos.storage` | chaos-autoconfigure | chaos-storage-starter | `provider`、`max-object-size`、`allowed-content-types` | `NONE`、空（不限制）、空（不限制） | 必须显式设置 `oss` 或 `minio` 才会创建默认客户端；面向用户上传时应配置大小和类型白名单 |
-| `chaos.storage.oss` | chaos-storage | chaos-storage-starter | `endpoint`、`access-key-id`、`access-key-secret` | 空 | `provider=oss` 后必须配置完整密钥 |
-| `chaos.storage.minio` | chaos-storage | chaos-storage-starter | `endpoint`、`access-key`、`secret-key` | 空 | `provider=minio` 后必须配置完整密钥 |
+| `chaos.service.retry` | chaos-autoconfigure | chaos-application-starter | `max-attempts`、`backoff-ms` | `3`、`100` | 业务异常（`BizException`）不应重试 |
+| `chaos.service.context-propagation` | chaos-autoconfigure | chaos-application-starter | `micrometer-enabled` | `false` | 开启后注册到 Micrometer `ContextRegistry` |
+| `chaos.service.file-task` | chaos-autoconfigure | chaos-application-starter + chaos-storage-starter | `bucket`、`store`、`table-name`、`concurrency`、`queue-capacity`、`max-import-bytes`、`stale-after`、`pending-stale-after`、`retention`、`ops-endpoint.enabled` | 空（不启用）、`memory`、`chaos_file_task`、`2`、`100`、`20MB`、`30m`、`2h`、`7d`、`false` | 生产必须配置 `store=jdbc`（执行 `db/chaos-file-task-schema-*.sql`）与共享对象存储；`ops-endpoint.enabled` 控制 `/actuator/chaosFileTasks` |
+| `chaos.service.notify` | chaos-autoconfigure | chaos-application-starter | `mail-from`、`webhook-endpoints`、`webhook-timeout`、`push-enabled`、`retry-enabled`、`max-attempts`、`backoff-ms` | 空、空、`5s`、`true`、`false`、`3`、`200` | 统一支持邮件、HMAC 签名 Webhook 与站内 SSE 实时推送渠道，可按需开启发送失败自动重试 |
+| `chaos.feature` | chaos-autoconfigure | 任意含 autoconfigure 的 starter | `flags`（`enabled`、`tenants`、`users`、`percentage`） | 空（未配置视为关闭） | 支持 Nacos / `@RefreshScope` 动态热更新及规则删除清理 |
+| `chaos.number` | chaos-autoconfigure | chaos-application-starter / chaos-redis-starter | `store`、`rules`、`zone`、`jdbc.table-name`、`jdbc.step` | `memory`、空、系统时区、`chaos_sequence`、`100` | `store=memory` 仅限开发（生产阻断启动）；生产选 `redis`（需开启 AOF）或 `jdbc`（多方言号段表 `db/chaos-sequence-schema-*.sql`） |
+| `chaos.tenant` | chaos-autoconfigure | chaos-tenant-starter / chaos-web-service-starter | `enabled`、`fail-closed` | `true`、`true` | 生产须提供真实 `TenantStatusProvider`（支持套餐特性校验 `@RequireTenantAccess(feature = ...)`） |
+| `chaos.tenant.servlet-filter` | chaos-autoconfigure | chaos-web-service-starter | `enabled`、`exclude-paths` | `false`、空 | Servlet 服务入口租户状态准入与歧义路径拦截 |
+| `chaos.tenant.reactive-filter` | chaos-autoconfigure | chaos-cloud-reactive-starter | `enabled`、`exclude-paths` | `false`、空 | WebFlux 响应式服务入口租户状态准入校验 |
+| `chaos.time` | chaos-autoconfigure | 任意 Chaos starter | `zone-id` | `Asia/Shanghai` | 统一应用 `Clock` 与业务日期时区 |
+| `chaos.job` / `chaos.job.lock` | chaos-autoconfigure | chaos-application-starter | `enabled`、`scheduling-enabled`、`lock.key-prefix`、`lock.lease-time` | `true`、`true`、`chaos:job:`、空（watchdog 续期） | 多实例互斥依赖 `DistributedLock`；使用外部调度中心时关闭 `scheduling-enabled` |
+| `chaos.process` | chaos-autoconfigure | chaos-process-starter | `enabled`、`engine`、`table-prefix`、`overdue.*`、`ops-endpoint.enabled` | `true`、`memory`、`chaos_process_`、`overdue.enabled=true(1m)`、`false` | `engine=memory` 仅限开发（生产阻断）；生产设置 `engine=jdbc` 并执行 `db/chaos-process-schema-{mysql,postgresql,h2}.sql`；超时扫描支持 `ProcessTimeoutPolicy` 自动动作 |
+| `chaos.process.saga` | chaos-autoconfigure | chaos-process-starter | `store`、`table-name`、`recovery-enabled`、`recovery-interval`、`stale-after`、`max-attempts` | `none`、`chaos_saga_instance`、`true`、`30s`、`5m`、`5` | 涉及跨服务资金/库存的 Saga 必须配置 `store=jdbc` 以开启持久化与多实例崩溃恢复补偿；`stale-after` 必须大于单步最大耗时 |
 
-## 配置校验
+## 安全与授权中心
 
-- 配置类统一使用 `@ConfigurationProperties` + `@Validated`。
-- starter 需要提供 `spring-boot-starter-validation`，保证运行期 Bean Validation provider 可用。
-- 承载 `@ConfigurationProperties` 类的模块（包括 `chaos-web`、`chaos-security`、`chaos-gateway` 等库模块，以及 `chaos-autoconfigure`）需要引入 optional 的 `spring-boot-configuration-processor`，输出 IDE 元数据；架构测试会检查。
-- 对象存储配置按 `chaos.storage.provider` 条件启用；未显式选择 provider 时不会创建默认客户端。
-- 通用生产安全检查可通过 `chaos.production-safety.production-mode=true` 显式启用，默认 fail-fast；只想告警时设置 `chaos.production-safety.fail-fast=false`。
-- 授权服务器有独立的 `chaos.authorization.production-safety.production-mode`、`fail-fast` 和细粒度 `allow-*` 开关。
+| 前缀 | 模块 | Starter | 关键配置 | 默认值 | 风险提示 |
+| --- | --- | --- | --- | --- | --- |
+| `chaos.security` | chaos-security | chaos-security-starter | `enabled`、`permit-all`、`http-basic-enabled`、`token.type` | `true`、`/actuator/health/**`、`false`、`jwt` | 默认匿名白名单仅含健康检查，Swagger / OpenAPI 与 `/actuator/prometheus` 默认不对外匿名开放 |
+| `chaos.security.access` | chaos-security | chaos-security-starter | `admin-roles`、`wildcard-permission-enabled`、`role-hierarchy`、`combining-algorithm`、`policies`、`policy-source`、`policy-redis-key`、`policy-cache-ttl` | `admin`、`true`、空、`deny-overrides`、空、`config`、`chaos:security:access:policies`、`30s` | 动态策略（`policy-source=redis`）缓存 TTL 到期后若远端拉取失败按 **fail-closed 拒绝**，不再无限期延用过期旧策略 |
+| `chaos.security.jwt` | chaos-security | chaos-security-starter | `revocation-check-enabled`、`revocation-fail-open` | `true`、`false` | 撤销存储异常时默认 fail-closed 返回 503；生产无 Redis 黑名单时阻断启动 |
+| `chaos.security.opaque-token` | chaos-security | chaos-security-starter | `introspection-uri`、`client-id`、`client-secret`、`cache-ttl`、`cache-max-size`、`connect-timeout`、`read-timeout` | 空、空、空、`30s`、`10000`、`1s`、`3s` | 集中式引用令牌内省配置；配置了 `introspection-uri` 但缺凭据时启动直接报错 |
+| `chaos.security.api-signature` | chaos-security | chaos-security-starter | `enabled`、`paths`、`window`、`max-body-bytes`、`credential-source`、`credential-redis-key-prefix`、`clients` | `false`、`/open/**`、`5m`、`1MB`、`config`、`chaos:security:api-signature:credential:`、空 | 开放 API HMAC-SHA256 验签与 Nonce 防重放；多实例须配 `chaos-security-redis` 提供 `RedisNonceStore` |
+| `chaos.security.service-delegation` | chaos-security | chaos-security-starter | `enabled`、`paths`、`required-scope`、`callers`、`tenant-header`、`operator-header`、`require-operator`、`max-body-bytes` | `false`、`/internal/**`、`internal.delegate`、空、空、空、`true`、不限 | 配置化自动装配 `ServiceDelegationFilter`（`ServiceTokenGuard` 同时支持 JWT 与 Opaque 模式） |
+| `chaos.authorization` | chaos-authorization | chaos-authorization-starter | `issuer`、`access-token-ttl`、`refresh-token-ttl`、`reuse-refresh-tokens`、`session-endpoint.enabled` | `http://localhost:9000`、`2h`、`30d`、`false`、`false` | 生产必须替换 `issuer`；`session-endpoint.enabled=true` 开启 `/actuator/chaosAuthSessions` |
+| `chaos.authorization.token` / `consent` | chaos-authorization | chaos-authorization-starter | `token.type`、`token.redis-key-prefix`、`consent.store-type` | `jwt`、`chaos:authorization`、`auto` | CLI 默认生产体制为 `token.type=jwt` + Redis 黑名单；集中式引用令牌备选为 `token.type=redis` |
+| `chaos.authorization.jwk` / `jwt` | chaos-authorization | chaos-authorization-starter | `store-type`、`redis-key`、`cache-ttl`、`public-key-location`、`private-key-location`、`key-id`、`previous-public-keys` | `local`、`chaos:authorization:jwk:set`、`1m`、空 | 多实例集群推荐 `store-type=redis`（`RedisJwkSource` 共享密钥集与平滑热轮换）或挂载固定 PEM + `previous-public-keys` |
+| `chaos.authorization.client` | chaos-authorization | chaos-authorization-starter | `store-type`、`registrations`、`id`、`secret`、`redis-key-prefix` | `memory`、空、`chaos-client`、`{noop}chaos-secret` | 生产推荐 `store-type=jdbc`（多方言脚本 `db/chaos-authorization-schema-{mysql,postgresql,h2}.sql`，支持 `registrations` 幂等种子化）或 `redis` |
+| `chaos.authorization.grant` / `sms` / `captcha` | chaos-authorization | chaos-authorization-starter | `grant.default-password-enabled`、`grant.default-sms-enabled`、`sms.enabled`、`sms.send-endpoint-enabled`、`sms.send-cooldown`、`sms.require-captcha`、`captcha.enabled` | `true`、`true`、`false`、`false`、`60s`、`false`、`false` | 提供 `SmsSender` Bean 自动激活多租户短信验证码存储与冷却限频；图形验证码需 Redis |
+| `chaos.authorization.login-lock` / `refresh-token` / `kickout` / `logout` | chaos-authorization | chaos-authorization-starter | `login-lock.*`、`refresh-token.security-enabled`、`refresh-token.redis-key-prefix`、`kickout.*`、`logout.*` | 锁定 `true(5次/15m)`、防重放 `true`、互踢 `false`、注销 `true` | Refresh Token 轮换写入 Redis 跨实例防重放墓碑，检测到重放立即吊销整个令牌家族并联动写入 JWT 黑名单 |
+
+## 网关与跨服务调用
+
+| 前缀 | 模块 | Starter | 关键配置 | 默认值 | 风险提示 |
+| --- | --- | --- | --- | --- | --- |
+| `chaos.gateway` | chaos-gateway | chaos-gateway-starter | `auth-enabled`、`token.type`、`whitelist`、`blacklist`、`trusted-proxies`、`internal-headers`、`reject-ambiguous-path` | `true`、`jwt`、`/actuator/health/**`、空、空、`X-User-Id,X-Tenant-Id,X-Gray-Tag`、`true` | 默认白名单不含 `/actuator/prometheus`；入站身份与灰度头无条件剥离；歧义路径直接拒绝 |
+| `chaos.gateway.gray` | chaos-gateway | chaos-gateway-starter | `gray-enabled`、`gray.allow-external-gray-tag`、`gray.rules` | `true`、**`false`**、空 | `GrayTagFilter`（顺序 `+45`）默认剥离外部 `X-Gray-Tag` 防伪造，按租户/用户/路径/请求头规则染色后透传 |
+| `chaos.gateway.jwt` | chaos-gateway | chaos-gateway-starter | `validation-enabled`、`revocation-check-enabled`、`jwk-set-uri`、`issuer-uri`、`audiences`、`jws-algorithms`、`clock-skew` | `true`、`true`、空、空、空、`RS256`、`60s` | 生产模式未配置 `issuer-uri`、`audiences` 或缺少 Redis 黑名单时**默认阻断启动** |
+| `chaos.gateway.opaque-token` | chaos-gateway | chaos-gateway-starter | `introspection-uri`、`client-id`、`client-secret`、`cache-ttl`、`cache-max-size`、`timeout` | 空、空、空、`30s`、`10000`、`3s` | 网关引用令牌内省配置（注意前缀为 `chaos.gateway.opaque-token.*`） |
+| `chaos.gateway.oauth2-clients` | chaos-gateway | chaos-gateway-starter | `<name>.client-id`、`<name>.client-secret`、`<name>.allowed-grant-types` | `password,refresh_token,authorization_code,sms_code` | 为前端登录路由代注入保密客户端凭据，默认禁止外部借网关凭据换取 `client_credentials` |
+| `chaos.gateway.tenant` | chaos-gateway | chaos-gateway-starter | `enabled`、`fail-closed`、`header-name`、`allow-authenticated-tenant-selection` | `true`、`true`、`X-Tenant-Id`、**`false`** | 无租户 claim 的已认证 token 携带 `X-Tenant-Id` 默认返回 403；平台管理员切租户须显式开启 `allow-authenticated-tenant-selection=true` |
+| `chaos.gateway.access` | chaos-gateway | chaos-gateway-starter | `enabled`、`rules`、`admin-roles`、`policies`、`policy-source`、`policy-redis-key`、`policy-cache-ttl` | `false`、空、空、空、`config`、`chaos:security:access:policies`、`30s` | 网关粗粒度 RBAC/ABAC（支持从 Redis 动态热加载策略；存在规则且路径歧义时直接拒绝） |
+| `chaos.gateway.cors` | chaos-gateway | chaos-gateway-starter | `enabled`、`allowed-origins`、`allowed-methods`、`allow-credentials` | `false`、空、空、`true` | 开启时必须配置精确域名，禁止通配 `*` 配合凭据 |
+| `chaos.gateway.rate-limit` / `resilience` / `fallback` / `nacos-routes` | chaos-gateway | chaos-gateway-starter | `rate-limit.*`、`resilience.*`、`fallback.*`、`nacos-routes.*` | 限流 `false`、弹性 `true`、降级 `true`、动态路由 `false` | SSE / WebSocket 长连接自动豁免信号量并发舱壁，避免长连接耗尽路由并发配额 |
+| `chaos.cloud.gray` | chaos-autoconfigure | chaos-cloud-starter / chaos-cloud-reactive-starter | `enabled`、`metadata-key` | `true`、`chaos.gray` | `GrayTagServiceInstanceListSupplier` 优先匹配灰度元数据实例，目标服务无灰度节点时平滑回退基线实例 |
+| `chaos.cloud.feign` / `resilience` | chaos-autoconfigure | chaos-cloud-starter | `feign.unwrap-result`、`resilience.enabled`、`resilience.services.<name>.*` | `true`、`true`、空 | 分离维护 `feign` 与 `http-client`（含 `ServiceRestClients`）弹性注册表，支持按目标服务名精细覆盖超时/熔断/舱壁 |
+| `chaos.nacos` | chaos-autoconfigure | chaos-cloud-nacos-starter | `enabled`、`data-id-prefix`、`group`、`metadata-prefix` | `true`、`chaos`、`DEFAULT_GROUP`、`chaos` | 多环境必须隔离 Nacos `namespace` |
+
+## 数据访问、缓存、可靠消息、审计与对象存储
+
+| 前缀 | 模块 | Starter | 关键配置 | 默认值 | 风险提示 |
+| --- | --- | --- | --- | --- | --- |
+| `chaos.mybatis` | chaos-mybatis | chaos-mybatis-starter | `db-type`、`pagination.max-limit`、`optimistic-lock.enabled`、`slow-sql.enabled`、`slow-sql.threshold` | `mysql`、`500`、`true`、`true`、`500ms` | PostgreSQL 等非 MySQL 库必须显式设置 `db-type` |
+| `chaos.mybatis.id-generator` | chaos-mybatis | chaos-mybatis-starter | `node-allocation`、`worker-id`、`datacenter-id`、`lease-time`、`namespace` | **`auto`**、空、空、`30s`、应用名 | `auto` 在存在 Redisson 时自动通过 Redis 租约分配唯一节点并在租约失效时拒绝发号；生产无 Redis 时必须静态指定唯一 `worker-id` |
+| `chaos.mybatis.tenant` | chaos-mybatis | chaos-mybatis-starter | `enabled`、`column`、`missing-tenant-behavior`、`id-pattern`、`routing-enabled`、`schema-prefix`、`default-schema` | `true`、`tenant_id`、`deny`、`[A-Za-z0-9_.:@-]{1,128}`、`false`、`""`、`""` | 开启 `routing-enabled=true` 支持 `DATABASE` / `SCHEMA` 物理隔离动态路由（此时自动跳过行级 `tenant_id` 追加；与全局 `read-write` 互斥） |
+| `chaos.mybatis.data-scope` | chaos-mybatis | chaos-mybatis-starter | `enabled`、`empty-condition-behavior`、`standard-provider.enabled`、`standard-provider.role-scopes`、`standard-provider.scopes` | `true`、`deny`、`false` | 开启 `standard-provider.enabled=true` 即可通过配置启用 `ALL` / `DEPT_IN` / `DEPT` / `SELF` 标准数据权限 |
+| `chaos.mybatis.encryption` | chaos-mybatis | chaos-mybatis-starter | `enabled`、`primary-key-id`、`keys`、`blind-index-key`、`plaintext-fallback` | `false`、空、空、空、`false` | AES-256-GCM 字段加密、`@BlindIndex` HMAC-SHA256 盲索引自动填充与 `FieldReencryptionService` 轮换重加密；`blind-index-key` 一旦启用不可更换 |
+| `chaos.mybatis.read-write` | chaos-mybatis | chaos-mybatis-starter | `enabled`、`replicas` | `false`、空 | 只读事务路由到副本轮询；不可与 `chaos.mybatis.tenant.routing-enabled=true` 同时开启 |
+| `chaos.redis` | chaos-autoconfigure | chaos-redis-starter | `key-prefix`、`tenant-isolation-enabled`、`global-cache-names` | `""`、**`true`**、空 | 默认注册 `TenantAwareCacheKeyStrategy` 按租户隔离缓存键；公共字典等跨租户缓存名列入 `global-cache-names`；JWT 黑名单由 `chaos-security-redis` 跨服务共享，不受 `key-prefix` 影响 |
+| `chaos.redis.two-level-cache` | chaos-autoconfigure | chaos-redis-starter | `enabled`、`l1-max-size`、`l1-ttl`、`l2-ttl`、`l2-ttl-jitter-factor`、`cache-null-values`、`null-value-ttl`、`single-flight`、`broadcast-invalidation` | `false`、`10000`、`5m`、`30m`、`0.1`、`true`、`30s`、`true`、`true` | 开启后自动启用 Spring Cache、`TransactionalCacheSynchronizer`（事务提交后失效广播、回滚清本地缓存）、空值独立短 TTL 与 L2 防雪崩随机抖动 |
+| `chaos.mq.publisher` / `outbox` | chaos-autoconfigure | chaos-mq-starter | `publisher.send-timeout`、`outbox.enabled`、`outbox.table-name`、`outbox.dispatcher.*`、`outbox.cleanup.*`、`outbox.health.*`、`outbox.ops-endpoint.enabled` | `10s`、`true`、`chaos_mq_outbox`、派发 `true`、清理 `true(7d)`、健康 `true`、运维端点 `false` | 需先执行 `db/chaos-mq-outbox-schema-{mysql,postgresql,h2}.sql`；暴露 `chaos.mq.outbox.pending` 与 `chaos.mq.outbox.dead.letter` Gauge |
+| `chaos.mq.consumer` | chaos-autoconfigure | chaos-mq-starter | `idempotent-enabled`、`group`、`idempotent-ttl`、`processing-ttl`、`kafka-auto-wrap`、`kafka-error-handler.*` | `true`、应用名、`1d`、`5m`、`true`、`enabled=false` | 默认为 Spring Kafka 监听容器自动织入上下文恢复与消费幂等拦截器；可按需开启重试与 `.DLT` 死信转发 |
+| `chaos.audit` / `chaos.audit.jdbc` | chaos-autoconfigure | chaos-audit-starter / chaos-web-service-starter | `enabled`、`operation-log-enabled`、`async.enabled`、`jdbc.enabled`、`jdbc.table-name`、`jdbc.retention`、`jdbc.query-endpoint.enabled` | `true`、`true`、`false`、`false`、`chaos_audit_event`、空、`false` | 多方言建表脚本 `db/chaos-audit-schema-{mysql,postgresql,h2}.sql`；开启 JDBC 落库时强烈建议同时开启 `async.enabled=true`（事务内 SUCCESS 事件由 `TransactionalAuditDeferral` 延迟至提交后入队） |
+| `chaos.storage` | chaos-autoconfigure | chaos-storage-starter | `provider`、`local-root-path`、`max-object-size`、`allowed-content-types`、`minio.*`、`oss.*` | `none`、`""`、空、空 | `provider=local` 标注 `@UnsafeForProduction` 仅限本地开发；`allowed-content-types` 配 `image/*` 通配时仍强制拦截 SVG/HTML 等可执行脚本内容 |

@@ -33,6 +33,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.cache.RedisCacheManagerBuilderCustomizer;
+import org.springframework.boot.autoconfigure.condition.AnyNestedCondition;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -41,7 +42,9 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.support.NullValue;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.data.redis.cache.CacheKeyPrefix;
 import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -106,6 +109,13 @@ public class ChaosRedisAutoConfiguration {
     @Bean(name = "chaosRedisTemplateSerializationPostProcessor")
     @ConditionalOnClass(name = "org.springframework.data.redis.core.RedisTemplate")
     @ConditionalOnMissingBean(name = "chaosRedisTemplateSerializationPostProcessor")
+    public static BeanPostProcessor chaosRedisTemplateSerializationPostProcessor(Environment environment) {
+        return RedisSerializationSupport.postProcessor(environment);
+    }
+
+    /**
+     * 兼容 1.0.0 无参方法签名（供编程式直接调用与二进制兼容检查复用）。
+     */
     public static BeanPostProcessor chaosRedisTemplateSerializationPostProcessor() {
         return RedisSerializationSupport.postProcessor();
     }
@@ -285,7 +295,8 @@ public class ChaosRedisAutoConfiguration {
                     org.springframework.data.redis.cache.RedisCacheConfiguration.defaultCacheConfig()
                             .serializeValuesWith(
                                     org.springframework.data.redis.serializer.RedisSerializationContext.SerializationPair
-                                            .fromSerializer(RedisSerializationSupport.defaultBusinessValueSerializer()))
+                                            .fromSerializer(RedisSerializationSupport.defaultBusinessValueSerializer(
+                                                    properties.getSerializer().getAllowedPackages())))
                             .entryTtl((key, value) -> resolveEntryTtl(value, baseTtl, nullTtl, jitter));
             if (!twoLevel.isCacheNullValues()) {
                 redisConfig = redisConfig.disableCachingNullValues();
@@ -429,7 +440,7 @@ public class ChaosRedisAutoConfiguration {
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass({RedisMessageListenerContainer.class, RedisPushRelay.class, ObjectMapper.class})
-    @ConditionalOnProperty(prefix = "chaos.web.push", name = "enabled", havingValue = "true")
+    @Conditional(OnPushEnabled.class)
     static class PushRelayConfiguration {
 
         @Bean
@@ -455,6 +466,24 @@ public class ChaosRedisAutoConfiguration {
             container.setConnectionFactory(connectionFactory);
             container.addMessageListener(redisPushRelay, ChannelTopic.of(redisPushRelay.channel()));
             return container;
+        }
+    }
+
+    /**
+     * Servlet 或 WebFlux 任意一侧开启 SSE 推送。
+     */
+    static class OnPushEnabled extends AnyNestedCondition {
+
+        OnPushEnabled() {
+            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        }
+
+        @ConditionalOnProperty(prefix = "chaos.web.push", name = "enabled", havingValue = "true")
+        static class Servlet {
+        }
+
+        @ConditionalOnProperty(prefix = "chaos.web.reactive.push", name = "enabled", havingValue = "true")
+        static class Reactive {
         }
     }
 }

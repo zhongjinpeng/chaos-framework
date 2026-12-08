@@ -165,13 +165,13 @@ public class IdempotentInterceptor implements HandlerInterceptor {
             Optional<IdempotentRecord> record = findRecord(key);
             if (record.isPresent()) {
                 replay(response, record.get());
-                metrics.increment(ChaosMeterNames.IDEMPOTENT_REPLAYED);
+                metrics.increment(ChaosMeterNames.IDEMPOTENT_REPLAYED, ChaosMeterNames.TAG_SOURCE, "web");
                 return false;
             }
         }
         Optional<String> ownerToken = repository.acquire(key, properties.getIdempotent().getTtl());
         if (ownerToken.isEmpty()) {
-            metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED);
+            metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web");
             throw new IdempotentRejectedException();
         }
         request.setAttribute(IDEMPOTENT_KEY_ATTR, key);
@@ -305,10 +305,14 @@ public class IdempotentInterceptor implements HandlerInterceptor {
     }
 
     private static byte[] extractCachedBody(HttpServletRequest request) {
-        if (request instanceof BoundedPrefixRequestWrapper bounded) {
+        BoundedPrefixRequestWrapper bounded =
+                org.springframework.web.util.WebUtils.getNativeRequest(request, BoundedPrefixRequestWrapper.class);
+        if (bounded != null) {
             return bounded.getCachedPrefix();
         }
-        if (request instanceof ContentCachingRequestWrapper caching) {
+        ContentCachingRequestWrapper caching =
+                org.springframework.web.util.WebUtils.getNativeRequest(request, ContentCachingRequestWrapper.class);
+        if (caching != null) {
             return caching.getContentAsByteArray();
         }
         return new byte[0];

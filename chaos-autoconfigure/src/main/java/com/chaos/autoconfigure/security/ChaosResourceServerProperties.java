@@ -49,6 +49,9 @@ public class ChaosResourceServerProperties {
      */
     public static class Token {
 
+        /**
+         * 访问令牌校验模式：{@code jwt}（自包含本地验签）或 {@code opaque}（集中式远程内省）；为空时网关回退读取 {@code chaos.gateway.token.type}。
+         */
         private TokenType type;
 
         public TokenType getType() {
@@ -65,21 +68,42 @@ public class ChaosResourceServerProperties {
      */
     public static class OpaqueToken {
 
+        /**
+         * 授权服务器 OAuth2 Token Introspection 端点地址（例如 {@code http://auth-server:9000/oauth2/introspect}）。
+         */
         private String introspectionUri;
 
+        /**
+         * 调用 Introspection 端点使用的 OAuth2 客户端 ID。
+         */
         private String clientId;
 
+        /**
+         * 调用 Introspection 端点使用的 OAuth2 客户端密钥。
+         */
         private String clientSecret;
 
+        /**
+         * Introspection 成功结果的本地缓存有效期，默认 30 秒；设为 0 关闭缓存。
+         */
         @NotNull(message = "chaos.security.opaque-token.cache-ttl must not be null")
         private Duration cacheTtl = Duration.ofSeconds(30);
 
+        /**
+         * Introspection 本地缓存最大条目数，默认 10000。
+         */
         @Min(value = 1, message = "chaos.security.opaque-token.cache-max-size must be positive")
         private int cacheMaxSize = 10_000;
 
+        /**
+         * Introspection HTTP 连接超时时间，默认 1 秒。
+         */
         @NotNull(message = "chaos.security.opaque-token.connect-timeout must not be null")
         private Duration connectTimeout = Duration.ofSeconds(1);
 
+        /**
+         * Introspection HTTP 读取超时时间，默认 3 秒。
+         */
         @NotNull(message = "chaos.security.opaque-token.read-timeout must not be null")
         private Duration readTimeout = Duration.ofSeconds(3);
 

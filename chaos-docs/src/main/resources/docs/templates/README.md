@@ -32,8 +32,10 @@
 
 - **开发模板只写必须改的配置**：`chaos.*` 配置项不超过 10 个，其余全部依赖默认值（由测试约束）。
 - **生产模板只写生产必须 / 强烈建议的配置**：每一项都附带“为什么”。
-- 三个生产模板配套使用引用 token（授权服务器 `token.type=redis`，网关与业务服务 `token.type=opaque`），注销、踢人实时生效。
-  需要 JWT 时，把网关 / 业务服务改为 `jwt`，授权服务器改用 JDBC 授权存储（`client.store-type=jdbc`，自行引入 `spring-boot-starter-jdbc`）。
+- **两种标准生产令牌体制**：
+  - **默认推荐（CLI 11 套模板默认生成）**：**JWT 自包含令牌 + Redis JWT 黑名单撤销**——授权服务器配置 `chaos.authorization.token.type=jwt` + `chaos.authorization.jwt.store-type=redis`（共享 JWK 热轮换）及 JDBC 客户端/授权存储，网关与各微服务使用本地 JWT 验签并共享 `chaos-security-redis` 黑名单，兼顾无远程内省开销与注销/互踢实时生效。
+  - **集中式即时撤销备选方案（本目录 `application-prod.yml` 与 Maven Archetype 示例）**：使用 **Redis 引用令牌（Opaque Token）**——授权服务器 `chaos.authorization.token.type=redis`，网关与业务服务 `token.type=opaque`（配合短期本地内省缓存）。
+- **生产环境监控暴露统一采用独立管理端口**：生产部署统一拆分 `management.server.port: 9090`（不经外部 Ingress 暴露），供 K8s 三态探针与 Prometheus `ServiceMonitor` 在集群内部抓取；主业务端口与授权中心默认仅开放 `/actuator/health/**`，不开放 `/actuator/prometheus`。
 - 模板中类型化配置（Duration、数字、布尔值）不要写成无默认值的占位符，否则无法通过模板校验。
 
 全部配置项见 [Configuration Reference](../configuration-reference.md)，按领域整理的关键配置与风险提示见 [Configuration Index](../configuration-index.md)。

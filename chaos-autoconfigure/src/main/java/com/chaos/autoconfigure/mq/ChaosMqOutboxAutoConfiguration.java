@@ -1,5 +1,7 @@
 package com.chaos.autoconfigure.mq;
 
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.lock.DistributedLock;
 import com.chaos.mq.MessagePublisher;
 import com.chaos.mq.reliable.DeadLetterMessageHandler;
@@ -7,6 +9,7 @@ import com.chaos.mq.reliable.FixedRetryBackoffStrategy;
 import com.chaos.mq.reliable.LoggingDeadLetterMessageHandler;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.mq.reliable.ExponentialRetryBackoffStrategy;
 import com.chaos.mq.reliable.OutboxDispatchScheduler;
 import com.chaos.mq.reliable.OutboxHealth;
 import com.chaos.mq.reliable.actuate.OutboxHealthIndicator;
@@ -20,6 +23,10 @@ import com.chaos.mq.reliable.RetryBackoffStrategy;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
+import java.time.Duration;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -47,6 +54,8 @@ import org.springframework.context.annotation.Configuration;
 @ConditionalOnProperty(prefix = "chaos.mq.outbox", name = "enabled", havingValue = "true", matchIfMissing = true)
 @ConditionalOnClass(name = "com.chaos.mq.reliable.ReliableMessageDispatcher")
 public class ChaosMqOutboxAutoConfiguration {
+
+    private static final double RETRY_JITTER_FACTOR = 0.15;
 
     /**
      * 注册 outbox 写入端，业务事务内注入 {@link OutboxPublisher} 发布消息。
@@ -110,12 +119,23 @@ public class ChaosMqOutboxAutoConfiguration {
     }
 
     /**
-     * 默认固定间隔重试策略。
+     * 按 {@code chaos.mq.outbox.dispatcher.retry-strategy} 注册固定间隔（默认）或指数退避重试策略。
      */
     @Bean
     @ConditionalOnMissingBean
     public RetryBackoffStrategy retryBackoffStrategy(ChaosMqProperties properties) {
-        return new FixedRetryBackoffStrategy(properties.getOutbox().getDispatcher().getRetryBackoff());
+        ChaosMqProperties.Dispatcher dispatcher = properties.getOutbox().getDispatcher();
+        if (dispatcher.getRetryStrategy() != ChaosMqProperties.RetryStrategy.EXPONENTIAL) {
+            return new FixedRetryBackoffStrategy(dispatcher.getRetryBackoff());
+        }
+        if (dispatcher.getRetryMaxBackoff().compareTo(dispatcher.getRetryBackoff()) < 0) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "Outbox 指数退避配置无效",
+                    "chaos.mq.outbox.dispatcher.retry-max-backoff 小于 retry-backoff",
+                    "调大 retry-max-backoff，或调小 retry-backoff"));
+        }
+        return new ExponentialRetryBackoffStrategy(dispatcher.getRetryBackoff(), dispatcher.getRetryMaxBackoff(),
+                dispatcher.getRetryMultiplier(), RETRY_JITTER_FACTOR);
     }
 
     /**
@@ -200,13 +220,16 @@ public class ChaosMqOutboxAutoConfiguration {
     @ConditionalOnClass(name = "io.micrometer.core.instrument.MeterRegistry")
     static class OutboxMetricsConfiguration {
 
+        static final Duration GAUGE_CACHE_TTL = Duration.ofSeconds(5);
+
         @Bean
         @ConditionalOnBean({OutboxMessageRepository.class, MeterRegistry.class})
         @ConditionalOnMissingBean(name = "chaosMqOutboxPendingGauge")
         Gauge chaosMqOutboxPendingGauge(OutboxMessageRepository repository, MeterRegistry meterRegistry) {
             // countByStatus 不支持时返回 -1，Prometheus 上表现为负值，一眼能看出"没接上"而不是"积压为 0"。
+            OutboxGaugeCache cache = new OutboxGaugeCache(repository::countUnsent, GAUGE_CACHE_TTL, System::nanoTime);
             return Gauge.builder(ChaosMeterNames.MQ_OUTBOX_PENDING,
-                            repository, OutboxMessageRepository::countUnsent)
+                            cache, OutboxGaugeCache::getAsLong)
                     .description("Outbox messages not yet completed (pending, retrying, sending)")
                     .register(meterRegistry);
         }
@@ -215,10 +238,59 @@ public class ChaosMqOutboxAutoConfiguration {
         @ConditionalOnBean({OutboxMessageRepository.class, MeterRegistry.class})
         @ConditionalOnMissingBean(name = "chaosMqOutboxDeadLetterGauge")
         Gauge chaosMqOutboxDeadLetterGauge(OutboxMessageRepository repository, MeterRegistry meterRegistry) {
+            OutboxGaugeCache cache = new OutboxGaugeCache(
+                    () -> repository.countByStatus(ReliableMessageStatus.DEAD_LETTER),
+                    GAUGE_CACHE_TTL,
+                    System::nanoTime);
             return Gauge.builder(ChaosMeterNames.MQ_OUTBOX_DEAD_LETTER,
-                            repository, repo -> repo.countByStatus(ReliableMessageStatus.DEAD_LETTER))
+                            cache, OutboxGaugeCache::getAsLong)
                     .description("Outbox messages in dead-letter status")
                     .register(meterRegistry);
+        }
+    }
+
+    /**
+     * Outbox 存量 Gauge 的轻量短期 TTL 缓存（默认 5 秒），防止多监控系统高频并发抓取同步穿透 {@code SELECT COUNT(*)}。
+     */
+    static final class OutboxGaugeCache implements LongSupplier {
+
+        private final LongSupplier loader;
+
+        private final long ttlNanos;
+
+        private final LongSupplier nanoClock;
+
+        private final AtomicReference<Sample> cached = new AtomicReference<>();
+
+        OutboxGaugeCache(LongSupplier loader, Duration ttl, LongSupplier nanoClock) {
+            this.loader = Objects.requireNonNull(loader, "loader must not be null");
+            this.ttlNanos = Math.max(0L, Objects.requireNonNull(ttl, "ttl must not be null").toNanos());
+            this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock must not be null");
+        }
+
+        @Override
+        public long getAsLong() {
+            if (ttlNanos == 0L) {
+                return loader.getAsLong();
+            }
+            long now = nanoClock.getAsLong();
+            Sample current = cached.get();
+            if (current != null && now - current.sampledAtNanos() < ttlNanos) {
+                return current.value();
+            }
+            synchronized (this) {
+                now = nanoClock.getAsLong();
+                current = cached.get();
+                if (current != null && now - current.sampledAtNanos() < ttlNanos) {
+                    return current.value();
+                }
+                long fresh = loader.getAsLong();
+                cached.set(new Sample(fresh, nanoClock.getAsLong()));
+                return fresh;
+            }
+        }
+
+        private record Sample(long value, long sampledAtNanos) {
         }
     }
 

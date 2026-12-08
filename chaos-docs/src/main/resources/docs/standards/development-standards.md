@@ -183,8 +183,8 @@
 
 1. **必须** 事务边界在应用层或服务层；DDD 应用服务使用 `TransactionExecutor`，分层服务可以使用 `@Transactional(rollbackFor = Exception.class)`。
 2. **必须** 需要并发防覆盖的表使用 `@Version` 乐观锁，更新冲突返回 `_CONFLICT` 类错误码。
-3. **应当** 跨服务写操作首选 Outbox 最终一致；需要补偿的短流程使用 `SagaCoordinator`。
-   注意：`SagaCoordinator` 当前只在内存中记录进度，进程在步骤之间崩溃时不会自动补偿，涉及资金或库存的流程须另设对账。
+3. **应当** 跨服务写操作首选 Outbox 最终一致；需要反向补偿的短流程使用 `SagaCoordinator` + `SagaDefinition`。
+   涉及资金、库存等强补偿保证的场景**必须**开启 `chaos.process.saga.store=jdbc`（执行 `db/chaos-process-schema-{mysql,postgresql,h2}.sql` 中的 `chaos_saga_instance` 建表脚本），由持久化状态表与后台恢复任务保证进程崩溃后的自动接管补偿，并视业务等级配套离线对账。
 4. **必须** 不把分布式锁作为并发问题的默认方案，优先使用乐观锁、唯一约束与幂等。
 
 ## 10. 多租户与数据权限

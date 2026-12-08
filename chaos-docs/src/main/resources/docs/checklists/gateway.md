@@ -18,34 +18,32 @@
 ## 3. 鉴权
 
 - [ ] `chaos.gateway.auth-enabled=true`（默认）。
-- [ ] JWT 模式：已配置 `chaos.gateway.jwt.jwk-set-uri`（缺失 **[启动拦截]**），并配置 `issuer-uri` 与 `audiences`
-      （缺失时启动 WARN，同一授权服务器签发给其他客户端的 token 也会被接受）。
-- [ ] opaque 模式：`chaos.security.opaque-token.client-id` / `client-secret` 已配置（缺失 **[启动拦截]**），
-      评估 `cache-ttl`（撤销生效的最大延迟）与 `timeout`。
-- [ ] `chaos.gateway.whitelist` 只包含真正公开的路径；登录、验证码等接口虽然在白名单中，仍参与限流。
+- [ ] JWT 模式（CLI 默认生产体制）：已配置 `chaos.gateway.jwt.jwk-set-uri`、`chaos.gateway.jwt.issuer-uri` 与 `audiences`，且接入共享 Redis JWT 黑名单（缺失 **[启动拦截]**，防止同一 JWKS 签发给其他受众的 token 越权通过或注销/互踢失效）。
+- [ ] opaque 模式（集中式引用令牌备选）：`chaos.gateway.opaque-token.introspection-uri`、`chaos.gateway.opaque-token.client-id` 与 `chaos.gateway.opaque-token.client-secret` 已配置（缺失 **[启动拦截]**），评估 `cache-ttl`（撤销生效的最大延迟）与 `timeout`。
+- [ ] 代理前端登录路由（`OAuth2ClientAuthentication`）仅开放必要的 `chaos.gateway.oauth2-clients.<name>.allowed-grant-types`（默认不含 `client_credentials`）。
+- [ ] `chaos.gateway.whitelist` 只包含真正公开的路径（默认仅 `/actuator/health/**`）；登录、验证码等接口虽然在白名单中，仍参与限流。
 
-## 4. 网络与代理
+## 4. 网络、灰度与代理
 
-- [ ] `chaos.gateway.trusted-proxies` 配置为 SLB / Ingress 地址段，否则黑名单、按 IP 限流看到的都是代理 IP
-      （未配置时启动报告会提示）。
-- [ ] 保持 `chaos.gateway.reject-ambiguous-path=true`，确认业务 URL 不依赖 `..`、`;`、`%2f`。
-- [ ] `chaos.gateway.internal-headers` 包含所有下游信任的内部头（默认 `X-User-Id`、`X-Tenant-Id`），新增内部头时同步追加。
+- [ ] `chaos.gateway.trusted-proxies` 配置为 SLB / Ingress 地址段，否则黑名单、按 IP 限流看到的都是代理 IP（未配置时启动报告会提示）。
+- [ ] 保持 `chaos.gateway.reject-ambiguous-path=true`，确认业务 URL 不依赖 `..`、`;`、`%2f`；开启粗粒度鉴权（`chaos.gateway.access.enabled=true`）且存在访问规则时，歧义路径直接拒绝。
+- [ ] `chaos.gateway.internal-headers` 包含所有下游信任的内部身份与治理头（默认 `X-User-Id`、`X-Tenant-Id`、`X-Gray-Tag`），且保持 `chaos.gateway.gray.allow-external-gray-tag=false` 剥离外部伪造灰度头。
 
-## 5. 限流与租户
+## 5. 限流、舱壁与租户
 
-- [ ] `chaos.gateway.rate-limit.default-permits-per-second` 已按容量评估。
+- [ ] `chaos.gateway.rate-limit.default-permits-per-second` 已按容量评估；SSE / WebSocket 长连接已自动豁免并发信号量舱壁。
 - [ ] `rate-limit.skip-paths` 只跳过健康检查等无成本路径。
-- [ ] 明确 `rate-limit.fail-open` 取舍（Redis 故障时放行或拒绝），并为 Redis 配置告警。
-- [ ] 多租户：保持 `chaos.gateway.tenant.fail-closed=true`；请求头租户与 token 租户不一致时返回 403，这是预期行为。
+- [ ] 明确 `rate-limit.fail-open` 取舍（Redis 故障时放行或拒绝），并为 Redis 与 `chaos.ratelimit.errors` 配置告警。
+- [ ] 多租户：保持 `chaos.gateway.tenant.fail-closed=true` 与 `allow-authenticated-tenant-selection=false`（无租户 claim 的已认证 token 携带 `X-Tenant-Id` 默认返回 403；平台管理员切租户须确认下游有权限核验后再开启）。
 
 ## 6. Redis
 
-- [ ] `chaos.redis.key-prefix` 已设置，避免与业务服务共用 Redis 时 key 冲突。
+- [ ] `chaos.redis.key-prefix` 已设置，避免与业务服务共用 Redis 时限流 key 冲突（JWT 黑名单不受前缀影响，跨服务共享）。
 
-## 7. 可观测性与验证
+## 7. 独立管理端口与可观测性验证
 
-- [ ] 启动报告无 WARN 诊断；`/actuator/health` 中限流实现为 Redis 版、`trusted-proxies` 数量正确。
-- [ ] `/actuator/health` 的完整详情按部署要求配置了访问边界。
-- [ ] 伪造 `X-User-Id` / `X-Forwarded-For` 请求验证：下游收不到伪造头，限流与黑名单按真实 IP 生效。
+- [ ] 生产环境已配置独立内部管理端口 `management.server.port: 9090`（不经外部 Ingress 暴露），K8s 三态探针与 Prometheus `ServiceMonitor` 均抓取内部 `9090` 端口；主业务端口 `8080` 不暴露 `/actuator/prometheus`。
+- [ ] 启动报告无 WARN 诊断；`:9090/actuator/health` 中限流与撤销实现均为 Redis 版、`trusted-proxies` 数量正确。
+- [ ] 伪造 `X-User-Id` / `X-Tenant-Id` / `X-Gray-Tag` / `X-Forwarded-For` 请求验证：下游收不到伪造头，限流与黑名单按真实 IP 生效。
 
 参考：[启动诊断](../diagnostics.md) · [chaos-gateway 安全模型](../modules/chaos-gateway.md) · [配置参考](../configuration-reference.md)

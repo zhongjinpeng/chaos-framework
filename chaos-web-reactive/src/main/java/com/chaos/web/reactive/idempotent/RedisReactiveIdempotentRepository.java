@@ -1,8 +1,11 @@
 package com.chaos.web.reactive.idempotent;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import reactor.core.publisher.Mono;
 
 /**
@@ -12,6 +15,10 @@ import reactor.core.publisher.Mono;
  * @since 1.0.0
  */
 public class RedisReactiveIdempotentRepository implements ReactiveIdempotentRepository {
+
+    private static final DefaultRedisScript<Long> COMPARE_AND_DELETE_SCRIPT = new DefaultRedisScript<>(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+            Long.class);
 
     private final ReactiveStringRedisTemplate redisTemplate;
     private final String keyPrefix;
@@ -26,13 +33,31 @@ public class RedisReactiveIdempotentRepository implements ReactiveIdempotentRepo
 
     @Override
     public Mono<Boolean> saveIfAbsent(String key, Duration ttl) {
-        return redisTemplate.opsForValue()
-                .setIfAbsent(keyPrefix + key, "1", ttl)
-                .map(Boolean.TRUE::equals);
+        return acquire(key, ttl).hasElement();
     }
 
     @Override
     public Mono<Void> remove(String key) {
         return redisTemplate.delete(keyPrefix + key).then();
+    }
+
+    @Override
+    public Mono<String> acquire(String key, Duration ttl) {
+        return Mono.defer(() -> {
+            String ownerToken = UUID.randomUUID().toString();
+            return redisTemplate.opsForValue()
+                    .setIfAbsent(keyPrefix + key, ownerToken, ttl)
+                    .filter(Boolean.TRUE::equals)
+                    .map(saved -> ownerToken);
+        });
+    }
+
+    @Override
+    public Mono<Void> release(String key, String ownerToken) {
+        if (ownerToken == null || ownerToken.isBlank()) {
+            return remove(key);
+        }
+        return redisTemplate.execute(COMPARE_AND_DELETE_SCRIPT, List.of(keyPrefix + key), List.of(ownerToken))
+                .then();
     }
 }

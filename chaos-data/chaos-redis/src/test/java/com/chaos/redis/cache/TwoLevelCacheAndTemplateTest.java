@@ -283,11 +283,11 @@ class TwoLevelCacheAndTemplateTest {
         twoLevel.put("k1", "committed-v1");
         bus.clear();
 
-        // 场景 1：事务内 put 新值但随后回滚 -> L2 从未被脏写，本地 L1 也在回滚后自动清理恢复旧值
+        // 场景 1：事务内 put 新值但随后回滚 -> 共享 L1 与 L2 在提交前均不被脏写（杜绝并发线程脏读）
         TransactionSynchronizationManager.initSynchronization();
         try {
             twoLevel.put("k1", "dirty-uncommitted");
-            assertThat(twoLevel.get("k1", String.class)).isEqualTo("dirty-uncommitted");
+            assertThat(twoLevel.get("k1", String.class)).isEqualTo("committed-v1");
             assertThat(rawL2.get("k1", String.class)).isEqualTo("committed-v1");
             assertThat(bus).isEmpty();
             for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
@@ -299,12 +299,30 @@ class TwoLevelCacheAndTemplateTest {
         assertThat(twoLevel.get("k1", String.class)).isEqualTo("committed-v1");
         assertThat(bus).isEmpty();
 
+        // 场景 1b：事务内 put 新值并提交 -> afterCommit 后 L1/L2 与跨节点广播同步生效
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            twoLevel.put("k1", "committed-v2");
+            assertThat(twoLevel.get("k1", String.class)).isEqualTo("committed-v1");
+            assertThat(bus).isEmpty();
+            for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                sync.afterCommit();
+                sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED);
+            }
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertThat(twoLevel.get("k1", String.class)).isEqualTo("committed-v2");
+        assertThat(rawL2.get("k1", String.class)).isEqualTo("committed-v2");
+        assertThat(bus).hasSize(1);
+        bus.clear();
+
         // 场景 2：事务内 evict -> 本地 L1 立即失效，L2 删除与跨节点失效广播延迟到 afterCommit 执行
         TransactionSynchronizationManager.initSynchronization();
         try {
             twoLevel.evict("k1");
             // 提交前 L2 仍保留旧值，防止其他并发读线程在事务提交前把数据库旧值回填进缓存
-            assertThat(rawL2.get("k1", String.class)).isEqualTo("committed-v1");
+            assertThat(rawL2.get("k1", String.class)).isEqualTo("committed-v2");
             assertThat(bus).isEmpty();
             for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
                 sync.afterCommit();

@@ -1,22 +1,23 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "chaos-tracing"
 version = "1.0.0"
-description = "Shared W3C trace context and gRPC interceptors for Chaos Python services"
+description = "Shared W3C trace context, HTTP middleware, and optional gRPC interceptors for Chaos Python services"
 readme = "README.md"
 requires-python = ">=3.11"
-license = "Apache-2.0"
+license = { text = "Apache-2.0" }
 authors = [
     { name = "Chaos Framework" },
 ]
-dependencies = [
-    "grpcio>=1.60.0",
-]
+dependencies = []
 
 [project.optional-dependencies]
+grpc = [
+    "grpcio>=1.60.0",
+]
 test = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
@@ -25,9 +26,19 @@ lint = [
     "ruff>=0.6.0",
     "mypy>=1.11.0",
 ]
+dev = [
+    "grpcio>=1.60.0",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff>=0.6.0",
+    "mypy>=1.11.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+chaos_tracing = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,4 +1,11 @@
 # example-crm-service 生产环境配置（绑定 deploy/k8s/configmap.yaml 与 secret.yaml 环境变量）
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 9090
+
 spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver

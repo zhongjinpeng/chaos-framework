@@ -55,13 +55,20 @@ public class NacosRouteDefinitionSynchronizer implements SmartLifecycle {
                     properties.getTimeoutMs()
             );
             refresh(content, true);
-            configService.addListener(properties.getDataId(), properties.getGroup(), listener);
-            running = true;
         } catch (Exception ex) {
             if (properties.isFailFast()) {
                 throw new IllegalStateException("Failed to initialize Nacos gateway routes", ex);
             }
             log.warn("Failed to initialize Nacos gateway routes, keep current route table", ex);
+        }
+        try {
+            configService.addListener(properties.getDataId(), properties.getGroup(), listener);
+            running = true;
+        } catch (Exception ex) {
+            if (properties.isFailFast()) {
+                throw new IllegalStateException("Failed to register Nacos gateway route listener", ex);
+            }
+            log.warn("Failed to register Nacos gateway route listener", ex);
         }
     }
 

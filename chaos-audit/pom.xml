@@ -17,6 +17,12 @@
         <chaos.coverage.branch.minimum>0.55</chaos.coverage.branch.minimum>
     </properties>
     <dependencies>
+        <!-- 仅用于识别 Mono / Flux 返回值的操作日志，缺失时不影响其他能力 -->
+        <dependency>
+            <groupId>io.projectreactor</groupId>
+            <artifactId>reactor-core</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>com.chaos</groupId>
             <artifactId>chaos-core</artifactId>

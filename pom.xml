@@ -58,6 +58,8 @@
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <project.build.outputTimestamp>2026-12-07T00:00:00Z</project.build.outputTimestamp>
+        <maven.deploy.skip>false</maven.deploy.skip>
 
         <maven-enforcer-plugin.version>3.6.1</maven-enforcer-plugin.version>
         <maven-compiler-plugin.version>3.14.1</maven-compiler-plugin.version>
@@ -504,8 +506,8 @@
                                 <configuration>
                                     <rules>
                                         <evaluateBeanshell>
-                                            <!-- 1.0.0 是首发版本，没有基线，允许 skip；此后任何版本都必须真正执行检查。 -->
-                                            <condition>"1.0.0".equals("${revision}") || !Boolean.parseBoolean("${chaos.api.check.skip}")</condition>
+                                            <!-- 1.0.0 是首发版本，没有基线，允许 skip；非发布内部模块允许 skip；其余发布模块此后必须真正执行检查。 -->
+                                            <condition>Boolean.parseBoolean("${maven.deploy.skip}") || "1.0.0".equals("${revision}") || !Boolean.parseBoolean("${chaos.api.check.skip}")</condition>
                                             <message>发布 ${revision} 时 chaos.api.check.skip 仍为 true：API 兼容检查不会执行。
 请在 pom.xml 中把 chaos.api.check.skip 改为 false，并把 chaos.release.compareVersion 设为上一个已发布版本。
 只有排查 japicmp 插件自身问题时才用 -Dchaos.api.check.skip=true 临时跳过。</message>
@@ -628,6 +630,7 @@ japicmp 会拿该版本和自己对比，永远零差异通过，等于没有检
                         <configuration>
                             <publishingServerId>central</publishingServerId>
                             <autoPublish>false</autoPublish>
+                            <skipPublishing>${maven.deploy.skip}</skipPublishing>
                         </configuration>
                     </plugin>
                 </plugins>

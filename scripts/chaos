@@ -1,13 +1,37 @@
 #!/usr/bin/env bash
 # Chaos Framework CLI 启动脚本（同时支持 ./scripts/chaos 与软链为 framework 命令使用）
+# 可选环境变量：
+#   CHAOS_JDBC_DRIVER_JAR   外部 JDBC 驱动 JAR 路径（用于 generate --jdbc-url 元数据内省）
+#   CHAOS_EXTRA_CLASSPATH   附加类路径（多个条目用 : 分隔）
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI_CLASSES="${ROOT_DIR}/chaos-cli/target/classes"
 CODEGEN_CLASSES="${ROOT_DIR}/chaos-codegen/target/classes"
+MARKER_CLASS="${CLI_CLASSES}/com/chaos/cli/ChaosCli.class"
 
-if [[ ! -d "${CLI_CLASSES}" || ! -d "${CODEGEN_CLASSES}" ]]; then
-  "${ROOT_DIR}/mvnw" -q -B -pl chaos-cli -am test-compile
+needs_compile=false
+if [[ ! -d "${CLI_CLASSES}" || ! -d "${CODEGEN_CLASSES}" || ! -f "${MARKER_CLASS}" ]]; then
+  needs_compile=true
+elif [[ -n "$(find "${ROOT_DIR}/chaos-cli/src/main" "${ROOT_DIR}/chaos-codegen/src/main" \
+    "${ROOT_DIR}/chaos-cli/pom.xml" "${ROOT_DIR}/chaos-codegen/pom.xml" \
+    -type f -newer "${MARKER_CLASS}" -print -quit 2>/dev/null)" ]]; then
+  needs_compile=true
 fi
 
-exec java -cp "${CLI_CLASSES}:${CODEGEN_CLASSES}" com.chaos.cli.ChaosCli "$@"
+if [[ "${needs_compile}" == "true" ]]; then
+  "${ROOT_DIR}/mvnw" -q -B -pl chaos-cli -am compile
+  if [[ -f "${MARKER_CLASS}" ]]; then
+    touch "${MARKER_CLASS}"
+  fi
+fi
+
+CLASSPATH="${CLI_CLASSES}:${CODEGEN_CLASSES}"
+if [[ -n "${CHAOS_JDBC_DRIVER_JAR:-}" ]]; then
+  CLASSPATH="${CLASSPATH}:${CHAOS_JDBC_DRIVER_JAR}"
+fi
+if [[ -n "${CHAOS_EXTRA_CLASSPATH:-}" ]]; then
+  CLASSPATH="${CLASSPATH}:${CHAOS_EXTRA_CLASSPATH}"
+fi
+
+exec java -cp "${CLASSPATH}" com.chaos.cli.ChaosCli "$@"

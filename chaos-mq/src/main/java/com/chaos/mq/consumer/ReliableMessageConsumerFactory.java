@@ -83,6 +83,19 @@ public class ReliableMessageConsumerFactory {
     }
 
     /**
+     * 返回使用指定消费组生成幂等键、其余设置相同的工厂。
+     *
+     * @param group 消费组；为空时沿用当前消费组
+     * @return 指定消费组的工厂
+     */
+    public ReliableMessageConsumerFactory withConsumerGroup(String group) {
+        return group == null || group.isBlank() || group.trim().equals(consumerGroup)
+                ? this
+                : new ReliableMessageConsumerFactory(idempotentRepository, idempotentRequired, group, appName,
+                        idempotentTtl, processingTtl);
+    }
+
+    /**
      * 是否启用了消费幂等。
      *
      * @return 配置了幂等存储时返回 {@code true}

@@ -2,6 +2,9 @@
 #
 # 网关是 WebFlux 应用，不要同时引入 chaos-web-starter / chaos-web-service-starter。
 # 其余 chaos.gateway.* 均有默认值：鉴权开启、租户校验 fail-closed、内存限流、身份头剥离、歧义路径拒绝。
+server:
+  shutdown: graceful
+
 spring:
   application:
     name: ${artifactId}

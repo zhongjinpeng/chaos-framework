@@ -7,9 +7,11 @@ import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.tenant.NoopTenantStatusProvider;
 import com.chaos.tenant.TenantAccessValidator;
 import com.chaos.tenant.TenantStatusProvider;
+import com.chaos.tenant.access.PlanTenantAccessAuthorizer;
 import com.chaos.tenant.access.TenantAccessAuthorizer;
 import com.chaos.tenant.access.TenantAccessDeniedHandler;
 import com.chaos.tenant.reactive.ReactiveTenantAccessWebFilter;
+import com.chaos.tenant.reactive.ReactiveTenantPolicyWebFilter;
 import com.chaos.tenant.servlet.TenantAccessServletFilter;
 import com.chaos.tenant.servlet.TenantPolicyAccessInterceptor;
 import java.util.Map;
@@ -17,7 +19,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
@@ -28,6 +29,7 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -87,6 +89,15 @@ public class ChaosTenantAutoConfiguration {
     }
 
     /**
+     * 应用没有提供判定器时，套餐特性按租户配额判定，自定义策略名一律拒绝，避免 {@code @RequireTenantAccess} 静默失效。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public TenantAccessAuthorizer tenantAccessAuthorizer(TenantStatusProvider tenantStatusProvider) {
+        return new PlanTenantAccessAuthorizer(tenantStatusProvider);
+    }
+
+    /**
      * Servlet 服务租户状态校验。
      */
     @Configuration(proxyBeanMethods = false)
@@ -141,6 +152,33 @@ public class ChaosTenantAutoConfiguration {
     }
 
     /**
+     * 基于 {@code @RequireTenantAccess} 的租户访问策略 WebFlux 过滤器自动装配（网关没有业务控制器，不装配）。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
+    @ConditionalOnClass(name = {
+            "org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping",
+            "com.chaos.tenant.reactive.ReactiveTenantPolicyWebFilter"
+    })
+    @ConditionalOnMissingClass("org.springframework.cloud.gateway.filter.GlobalFilter")
+    static class TenantPolicyReactiveConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(ReactiveTenantPolicyWebFilter.class)
+        ReactiveTenantPolicyWebFilter reactiveTenantPolicyWebFilter(
+                ObjectProvider<RequestMappingHandlerMapping> handlerMappings,
+                TenantAccessAuthorizer authorizer,
+                ChaosTenantProperties properties,
+                ObjectProvider<ChaosMetrics> metricsProvider) {
+            return new ReactiveTenantPolicyWebFilter(
+                    () -> handlerMappings.orderedStream().toList(),
+                    authorizer,
+                    properties.isFailClosed(),
+                    metricsProvider.getIfAvailable());
+        }
+    }
+
+    /**
      * 基于 {@code @RequireTenantAccess} 的租户访问策略 MVC 拦截器自动装配。
      */
     @Configuration(proxyBeanMethods = false)
@@ -149,7 +187,6 @@ public class ChaosTenantAutoConfiguration {
             "org.springframework.web.servlet.config.annotation.WebMvcConfigurer",
             "com.chaos.tenant.servlet.TenantPolicyAccessInterceptor"
     })
-    @ConditionalOnBean(TenantAccessAuthorizer.class)
     static class TenantPolicyMvcConfiguration {
 
         @Bean

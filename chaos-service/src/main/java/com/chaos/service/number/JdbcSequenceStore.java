@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcOperations;
@@ -66,13 +67,16 @@ public class JdbcSequenceStore implements SequenceStore {
     @Override
     public long next(String key, Duration ttl) {
         Segment segment = segments.computeIfAbsent(key, ignored -> new Segment());
-        synchronized (segment) {
+        segment.lock.lock();
+        try {
             if (segment.next > segment.max) {
                 long max = allocate(key);
                 segment.next = max - step + 1;
                 segment.max = max;
             }
             return segment.next++;
+        } finally {
+            segment.lock.unlock();
         }
     }
 
@@ -108,18 +112,33 @@ public class JdbcSequenceStore implements SequenceStore {
         String monthlyCutoff = YEAR_MONTH_FORMAT.format(cutoffDate);
         String yearlyCutoff = String.format("%04d", cutoffDate.getYear());
 
-        List<String> keys = jdbcOperations.queryForList(
-                "select seq_key from " + tableName + " where seq_key like ? order by seq_key asc",
-                String.class,
-                escapeLikePrefix(normalizedPrefix) + "%");
+        String likePattern = escapeLikePrefix(normalizedPrefix) + "%";
+        int pageSize = Math.min(Math.max(limit * 2, 200), 2000);
         int deleted = 0;
-        for (String key : keys) {
-            if (deleted >= limit) {
+        String cursor = "";
+        while (deleted < limit) {
+            List<String> keys = jdbcOperations.queryForList(
+                    "select seq_key from " + tableName
+                            + " where seq_key > ? and seq_key like ? escape '!' order by seq_key asc limit ?",
+                    String.class,
+                    cursor,
+                    likePattern,
+                    pageSize);
+            if (keys.isEmpty()) {
                 break;
             }
-            if (isExpiredKey(key, dailyCutoff, monthlyCutoff, yearlyCutoff)) {
-                deleted += jdbcOperations.update("delete from " + tableName + " where seq_key = ?", key);
-                segments.remove(key);
+            for (String key : keys) {
+                cursor = key;
+                if (deleted >= limit) {
+                    break;
+                }
+                if (isExpiredKey(key, dailyCutoff, monthlyCutoff, yearlyCutoff)) {
+                    deleted += jdbcOperations.update("delete from " + tableName + " where seq_key = ?", key);
+                    segments.remove(key);
+                }
+            }
+            if (keys.size() < pageSize) {
+                break;
             }
         }
         return deleted;
@@ -144,22 +163,37 @@ public class JdbcSequenceStore implements SequenceStore {
             return 0;
         }
         String rulePrefix = "bizno:" + ruleCode.trim() + ":";
-        List<String> keys = jdbcOperations.queryForList(
-                "select seq_key from " + tableName + " where seq_key like ? order by seq_key asc",
-                String.class,
-                escapeLikePrefix(rulePrefix) + "%");
+        String likePattern = escapeLikePrefix(rulePrefix) + "%";
+        int pageSize = Math.min(Math.max(limit * 2, 200), 2000);
         int deleted = 0;
-        for (String key : keys) {
-            if (deleted >= limit) {
+        String cursor = "";
+        while (deleted < limit) {
+            List<String> keys = jdbcOperations.queryForList(
+                    "select seq_key from " + tableName
+                            + " where seq_key > ? and seq_key like ? escape '!' order by seq_key asc limit ?",
+                    String.class,
+                    cursor,
+                    likePattern,
+                    pageSize);
+            if (keys.isEmpty()) {
                 break;
             }
-            String period = extractPeriodSuffix(key);
-            if (period != null
-                    && period.length() == periodExclusive.length()
-                    && isAllDigits(period)
-                    && period.compareTo(periodExclusive) < 0) {
-                deleted += jdbcOperations.update("delete from " + tableName + " where seq_key = ?", key);
-                segments.remove(key);
+            for (String key : keys) {
+                cursor = key;
+                if (deleted >= limit) {
+                    break;
+                }
+                String period = extractPeriodSuffix(key);
+                if (period != null
+                        && period.length() == periodExclusive.length()
+                        && isAllDigits(period)
+                        && period.compareTo(periodExclusive) < 0) {
+                    deleted += jdbcOperations.update("delete from " + tableName + " where seq_key = ?", key);
+                    segments.remove(key);
+                }
+            }
+            if (keys.size() < pageSize) {
+                break;
             }
         }
         return deleted;
@@ -200,7 +234,7 @@ public class JdbcSequenceStore implements SequenceStore {
     }
 
     private static String escapeLikePrefix(String prefix) {
-        return prefix.replace("%", "\\%").replace("_", "\\_");
+        return prefix.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     /**
@@ -233,6 +267,8 @@ public class JdbcSequenceStore implements SequenceStore {
      * 内存中的当前号段。
      */
     private static final class Segment {
+
+        private final ReentrantLock lock = new ReentrantLock();
 
         private long next = 1;
 

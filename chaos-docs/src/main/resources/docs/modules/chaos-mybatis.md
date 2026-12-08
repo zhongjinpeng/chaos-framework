@@ -24,8 +24,15 @@ chaos:
   mybatis:
     db-type: mysql
     id-generator:
-      worker-id: 1
-      datacenter-id: 1
+      # 默认 auto：存在 Redisson 且未显式指定静态节点时，自动通过 Redis 租约分配唯一节点（0..1023）
+      node-allocation: auto
+      lease-time: 30s
+      # 无 Redis 环境也可静态配置唯一 worker-id / datacenter-id（0..31）
+      # worker-id: 1
+      # datacenter-id: 1
+    slow-sql:
+      enabled: true
+      threshold: 500ms
     pagination:
       max-limit: 500          # 单页最大条数，<= 0 表示不限制（不推荐）
       overflow: false
@@ -69,7 +76,7 @@ public class OrderEntity extends BaseEntity {
 private Long id;
 ```
 
-生产多节点建议显式配置 `worker-id` 和 `datacenter-id`，两者取值范围都是 `0-31`，同一套业务库内每个节点组合应保持唯一。不配置时使用 MyBatis Plus 默认的本机信息推导策略。
+`chaos.mybatis.id-generator.node-allocation` 默认为 `auto`：当应用引入 `chaos-redis-starter`（存在 Redisson）且未显式指定静态节点时，`RedissonSnowflakeNodeAllocator` 会自动通过 Redis 租约（默认 `lease-time: 30s`，每 `10s` 续期，共享 1024 个槽位）为每个实例分配唯一节点，并在租约意外失效后立即拒绝发号以杜绝主键碰撞；无 Redis 部署时则须显式配置全局唯一的 `worker-id` 与 `datacenter-id`（取值 `0-31`）。
 
 不可变 `record` 作为插入参数且后续流程需要数据库自增键时，使用 `GeneratedKey<T>` 作为独立 Mapper 参数：
 
@@ -191,6 +198,49 @@ dept_id in ('100', '101')
 
 如确需兼容旧系统，可设置 `chaos.mybatis.data-scope.empty-condition-behavior=ignore`。
 
+### 内置配置化标准数据权限（`StandardDataScopeProvider`）
+
+对于常见的“全量（`ALL`）/ 部门集合（`DEPT_IN`）/ 本部门（`DEPT`）/ 仅本人（`SELF`）”四级行权限模型，无需手写 `DataScopeProvider` Bean，直接开启内置 `StandardDataScopeProvider` 即可（支持多角色合并取最宽范围 `ALL > DEPT_IN > DEPT > SELF`，并对 PostgreSQL 等强类型数据库的数值型主键/部门列自动生成无引号数值字面量）：
+
+```yaml
+chaos:
+  mybatis:
+    data-scope:
+      standard-provider:
+        enabled: true
+        dept-column: dept_id
+        self-column: created_by
+        all-scope-roles: [admin, auditor]
+        role-scopes:
+          dept_manager: DEPT_IN
+          sales_lead: DEPT
+          sales_rep: SELF
+        scopes:
+          customer:
+            table-alias: c
+            dept-column: owner_dept_id
+            self-column: owner_user_id
+```
+
+### 多租户 `DATABASE` / `SCHEMA` 物理隔离动态路由
+
+除共享表行级隔离（`SHARED_SCHEMA`）外，当业务中部分大客户租户采用独立 Schema（`TenantIsolationMode.SCHEMA`）或独立数据库实例（`TenantIsolationMode.DATABASE`）时，可开启 `ChaosDynamicRoutingDataSource`：
+
+```yaml
+chaos:
+  mybatis:
+    tenant:
+      enabled: true
+      routing-enabled: true
+      schema-prefix: "tenant_"
+      default-schema: "public"
+```
+
+并注册 `TenantDataSourceProvider` Bean（为 `DATABASE` 模式租户解析目标 `DataSource`；`SCHEMA` 模式使用主数据源并在借出/归还连接时自动切换与重置连接级 Schema）：
+
+- 当当前租户的 `TenantDescriptor.isolationMode()` 为 `DATABASE` 或 `SCHEMA` 时，`ChaosTenantLineHandler` **自动跳过行级 `tenant_id = ...` SQL 改写**；`SHARED_SCHEMA` 租户仍走默认主库并自动追加 `tenant_id` 条件，三种隔离模式可在同一集群混合并存。
+- **互斥约束**：`chaos.mybatis.tenant.routing-enabled=true` 与全局 `chaos.mybatis.read-write.enabled=true` **互斥**（同时开启会在启动阶段直接报错阻断），避免全局只读副本代理覆盖租户独立物理库路由。详见 [多租户与数据权限指南](../guides/multi-tenant-guide.md)。
+
 租户 ID 缺失时默认 fail-fast 拒绝 SQL 改写，避免后端被直连或任务线程未设置租户时误查全量数据。迁移期如必须保持旧行为，可临时设置：
 
 ```yaml
@@ -242,9 +292,14 @@ chaos:
   需要分流的查询放在只读事务的应用服务方法里。
 - 连接在第一条 SQL 执行时才获取，事务已标记为只读，因此路由可靠；副本连接池以 `read-only=true` 创建。
 - 副本不做健康检查与故障摘除：某个副本不可用时轮询到它的请求会失败。需要故障摘除时在数据库前放负载均衡，这里只配一个地址。
-- 与 `@DataSourceRoute` 多数据源路由是两套机制：后者按注解切换到其他逻辑库（归档库、分析库），读写分离只区分主库与副本。
+- 与 `@DataSourceRoute` 多数据源路由及 `chaos.mybatis.tenant.routing-enabled=true` 租户物理隔离路由职责不同：读写分离不可与 `tenant.routing-enabled=true` 同时启用。
 
-另见 [数据库字段加密](../capabilities/field-encryption.md)。
+### 字段加密、盲索引与数据变更脱敏
+
+- **AES-256-GCM 字段加密与密钥轮换**：`FieldEncryptor` + `EncryptedStringTypeHandler`，支持多密钥 `keyId` 前缀与 `FieldReencryptionService` 存量冷数据分批重加密；
+- **`@BlindIndex` 盲索引自动维护**：`BlindIndexMybatisInterceptor` 在 `INSERT`/`UPDATE` 时自动计算明文字段的 HMAC-SHA256 盲索引填入影子列，支持密文字段等值检索；
+- **字段级变更脱敏记录**：`DataChangeInterceptor` 对标注 `@TrackChanges` 的实体记录修改前后差异时，自动识别 `@Sensitive` 与加密列并掩码脱敏，绝不将明文写入审计日志。
+- 完整配置与代码示例见 [数据库字段加密](../capabilities/field-encryption.md) 与 [登录日志、操作日志与数据变更](../capabilities/audit-log.md)。
 
 ## 扩展点
 
@@ -259,7 +314,7 @@ chaos:
 
 - 拦截器顺序：多租户 → 数据权限 → 分页 → 乐观锁。
 - 多租户拦截器早于分页拦截器注册，避免分页 SQL 漏租户条件。
-- 数据权限拦截器依赖 chaos-security 的 `DataScopeContext`，classpath 缺少时自动跳过注册。
+- 数据权限拦截器只依赖 `chaos-security-api` 的 `DataScopeContext`（`chaos-mybatis` 不依赖 Servlet 版 `chaos-security`），classpath 缺少时自动跳过注册。
 - 数据权限拦截器在多租户之后、分页之前注册，避免分页 SQL 漏数据权限条件。
 - 嵌套 `@DataScope` 会在内层退出后恢复外层上下文，避免线程上下文被提前清空。
 - 空数据权限条件默认拒绝访问，避免权限服务异常或未配置时误放行。
@@ -280,7 +335,7 @@ chaos:
 
 可以提供自定义 `IdGenerator` Bean，框架将其适配到 `ASSIGN_ID`；已有自定义 `IdentifierGenerator` Bean 也会适配为应用接口。不要创建多个使用同一节点配置的雪花实例，也不要在运行中调用静态 `IdWorker.setIdentifierGenerator` 切换全局状态。
 
-生产部署须显式配置 `chaos.mybatis.id-generator.worker-id` 与 `datacenter-id`（各 0–31），组合在所有并行写入实例间唯一。框架只能校验本地配置，不能检测远端重复节点；自动推断仅适用于开发。时钟回拨时保持 MyBatis-Plus 的等待或抛错行为，不能降级生成随机 ID。
+生产部署默认通过 `chaos.mybatis.id-generator.node-allocation=auto` 配合 Redisson 租约自动分配唯一节点（`0..1023`），租约失效立即拒绝发号防冲突；若未引入 Redis，则必须显式配置全局唯一的 `chaos.mybatis.id-generator.worker-id` 与 `datacenter-id`（各 0–31，`node-allocation=static`）。时钟回拨时保持等待或抛错行为，绝不降级生成随机 ID。
 
 需要在自定义 SQL 前分配主键的仓储可以继承 `com.chaos.mybatis.support.BaseRepository`：
 
@@ -310,4 +365,4 @@ public class OrderRepositoryImpl extends BaseRepository implements OrderReposito
 
 `PageResults.from(page, converter::toDomain)` 将 IPage 转为 PageResult，保留数据库返回的实际页码、大小和总数，包括空页。需要整页批量加载关联时，先完成装配，再使用 `PageResults.withRecords(page, records)`；不要在逐条转换函数里增加查询。
 
-该工具可由 Repository 和 QueryAdapter 独立使用，无需为了分页继承 BaseRepository。适配器位于 chaos-mybatis，并显式依赖 chaos-domain 的分页契约，依赖方向为基础设施到领域基础模块。分别查询 count/list 或来自远程服务的分页继续按其已有元数据构造 PageResult。
+该工具可由 Repository 和 QueryAdapter 独立使用，无需为了分页继承 BaseRepository。适配器位于 `chaos-mybatis`，分页契约 `PageQuery` / `PageResult` 位于 `chaos-core`（`com.chaos.core.result`），因此传统分层服务与 `*-api` 模块无需为了分页引入 `chaos-domain`。分别查询 count/list 或来自远程服务的分页继续按其已有元数据构造 PageResult。

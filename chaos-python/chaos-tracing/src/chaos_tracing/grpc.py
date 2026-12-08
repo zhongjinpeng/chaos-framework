@@ -1,8 +1,10 @@
-"""Async gRPC server tracing interceptor."""
+"""Sync and async gRPC server and client tracing interceptors."""
 
 from __future__ import annotations
 
+import inspect
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -13,6 +15,7 @@ from chaos_tracing.context import (
     REQUEST_ID_HEADER,
     TraceContext,
     bind_trace_context,
+    build_outgoing_metadata,
     current_trace_context,
     reset_trace_context,
     resolve_inbound_trace_context,
@@ -21,6 +24,7 @@ from chaos_tracing.timing import (
     RequestTiming,
     RequestTimingOptions,
     bind_request_timing,
+    current_request_timing,
     reset_request_timing,
 )
 
@@ -35,10 +39,10 @@ ResetContextHook = Callable[[object], None]
 class _RequestIdMetadataContext:
     """ServicerContext proxy that merges the request id into initial metadata.
 
-    gRPC allows initial metadata to be sent only once. The previous implementation
-    sent it before invoking the handler, so any handler calling
-    ``send_initial_metadata`` itself failed. This proxy merges the request id into
-    the handler's own call, or sends it lazily before the first response.
+    gRPC allows initial metadata to be sent only once. Sending it eagerly before the
+    handler runs breaks handlers that call ``send_initial_metadata`` themselves. This
+    proxy merges the request id into the handler's own call, or sends it lazily before
+    the first response.
     """
 
     def __init__(self, delegate: grpc.aio.ServicerContext, request_id: str) -> None:
@@ -60,6 +64,143 @@ class _RequestIdMetadataContext:
         if self._initial_metadata_sent or not self._request_id:
             return
         await self.send_initial_metadata(())
+
+
+class _ClientCallDetailsProxy:
+    """Fallback ClientCallDetails wrapper when the incoming details object has no ``_replace``."""
+
+    def __init__(self, delegate: Any, metadata: tuple[tuple[str, Any], ...]) -> None:
+        self._delegate = delegate
+        self.metadata = metadata
+        self.method = getattr(delegate, "method", "")
+        self.timeout = getattr(delegate, "timeout", None)
+        self.credentials = getattr(delegate, "credentials", None)
+        self.wait_for_ready = getattr(delegate, "wait_for_ready", None)
+        self.compression = getattr(delegate, "compression", None)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._delegate, name)
+
+
+class GrpcClientTraceInterceptor(  # type: ignore[misc]
+    grpc.aio.UnaryUnaryClientInterceptor,
+    grpc.aio.UnaryStreamClientInterceptor,
+    grpc.aio.StreamUnaryClientInterceptor,
+    grpc.aio.StreamStreamClientInterceptor,
+    grpc.UnaryUnaryClientInterceptor,
+    grpc.UnaryStreamClientInterceptor,
+    grpc.StreamUnaryClientInterceptor,
+    grpc.StreamStreamClientInterceptor,
+):
+    """Outbound gRPC client interceptor injecting W3C trace and governance metadata.
+
+    Compatible with both ``grpc.aio`` async channels and synchronous ``grpc.intercept_channel``,
+    covering unary-unary, unary-stream, stream-unary, and stream-stream RPC modes.
+    """
+
+    def __init__(
+        self,
+        *,
+        strict: bool = False,
+        overwrite: bool = False,
+        stage_name: str = "grpc_client",
+        record_timing: bool = True,
+    ) -> None:
+        self._strict = strict
+        self._overwrite = overwrite
+        self._stage_name = stage_name
+        self._record_timing = record_timing
+
+    def intercept_unary_unary(
+        self,
+        continuation: Callable[..., Any],
+        client_call_details: Any,
+        request: Any,
+    ) -> Any:
+        updated_details = self._inject_metadata(client_call_details)
+        return self._invoke_with_timing(continuation, updated_details, request)
+
+    def intercept_unary_stream(
+        self,
+        continuation: Callable[..., Any],
+        client_call_details: Any,
+        request: Any,
+    ) -> Any:
+        updated_details = self._inject_metadata(client_call_details)
+        return self._invoke_with_timing(continuation, updated_details, request)
+
+    def intercept_stream_unary(
+        self,
+        continuation: Callable[..., Any],
+        client_call_details: Any,
+        request_iterator: Any,
+    ) -> Any:
+        updated_details = self._inject_metadata(client_call_details)
+        return self._invoke_with_timing(continuation, updated_details, request_iterator)
+
+    def intercept_stream_stream(
+        self,
+        continuation: Callable[..., Any],
+        client_call_details: Any,
+        request_iterator: Any,
+    ) -> Any:
+        updated_details = self._inject_metadata(client_call_details)
+        return self._invoke_with_timing(continuation, updated_details, request_iterator)
+
+    def _inject_metadata(self, client_call_details: Any) -> Any:
+        existing_raw: Iterable[tuple[str, Any]] = getattr(client_call_details, "metadata", None) or ()
+        existing = list(existing_raw)
+        outgoing = build_outgoing_metadata(strict=self._strict)
+        if self._overwrite:
+            outgoing_keys = {name.lower() for name, _ in outgoing}
+            merged: tuple[tuple[str, Any], ...] = (
+                *(item for item in existing if str(item[0]).lower() not in outgoing_keys),
+                *outgoing,
+            )
+        else:
+            existing_keys = {str(name).lower() for name, _ in existing}
+            merged = (
+                *existing,
+                *((name, value) for name, value in outgoing if name.lower() not in existing_keys),
+            )
+        replace_fn = getattr(client_call_details, "_replace", None)
+        if callable(replace_fn):
+            return replace_fn(metadata=merged)
+        return _ClientCallDetailsProxy(client_call_details, merged)
+
+    def _invoke_with_timing(
+        self,
+        continuation: Callable[..., Any],
+        details: Any,
+        payload: Any,
+    ) -> Any:
+        timing = current_request_timing() if self._record_timing else None
+        stage = self._stage_name
+        started_at_ns = time.perf_counter_ns()
+        try:
+            result = continuation(details, payload)
+        except BaseException:
+            if timing is not None and stage:
+                timing.record(stage, time.perf_counter_ns() - started_at_ns)
+            raise
+        if inspect.isawaitable(result):
+            return self._await_with_timing(result, timing, stage, started_at_ns)
+        if timing is not None and stage:
+            timing.record(stage, time.perf_counter_ns() - started_at_ns)
+        return result
+
+    @staticmethod
+    async def _await_with_timing(
+        awaitable: Awaitable[Any],
+        timing: RequestTiming | None,
+        stage: str,
+        started_at_ns: int,
+    ) -> Any:
+        try:
+            return await awaitable
+        finally:
+            if timing is not None and stage:
+                timing.record(stage, time.perf_counter_ns() - started_at_ns)
 
 
 class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):  # type: ignore[misc]

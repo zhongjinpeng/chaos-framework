@@ -3,7 +3,9 @@ package com.chaos.autoconfigure.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import com.chaos.autoconfigure.service.ChaosFileTaskAutoConfiguration.FileTaskShutdownLifecycle;
 import com.chaos.autoconfigure.support.PeriodicTaskLifecycle;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.service.task.ExcelFileTaskHelper;
 import com.chaos.service.task.FileTaskService;
 import com.chaos.service.task.InMemoryFileTaskRepository;
@@ -15,7 +17,9 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.jdbc.core.JdbcOperations;
 
 /**
@@ -47,6 +51,10 @@ class ChaosFileTaskAutoConfigurationTest {
                     assertThat(context).hasSingleBean(InMemoryFileTaskRepository.class);
                     assertThat(context).hasSingleBean(ExcelFileTaskHelper.class);
                     assertThat(context).hasSingleBean(PeriodicTaskLifecycle.class);
+                    assertThat(context).hasSingleBean(FileTaskShutdownLifecycle.class);
+                    FileTaskShutdownLifecycle lifecycle = context.getBean(FileTaskShutdownLifecycle.class);
+                    assertThat(lifecycle.getPhase()).isEqualTo(SmartLifecycle.DEFAULT_PHASE - 512);
+                    assertThat(lifecycle.isRunning()).isTrue();
                     assertThat(context).doesNotHaveBean(FileTaskOpsEndpoint.class);
                 });
     }
@@ -73,8 +81,43 @@ class ChaosFileTaskAutoConfigurationTest {
     }
 
     @Test
-    void shouldNotRegisterWithoutObjectStorage() {
+    void shouldFailFastWithoutObjectStorageWhenBucketConfigured() {
         contextRunner.withPropertyValues("chaos.service.file-task.bucket=exports")
-                .run(context -> assertThat(context).doesNotHaveBean(FileTaskService.class));
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("ObjectStorageClient")
+                        .hasMessageContaining("chaos.service.file-task.bucket"));
+    }
+
+    @Test
+    void shouldFailFastOnInvalidStoreOrMissingJdbcOperations() {
+        contextRunner.withBean(ObjectStorageClient.class, () -> new LocalObjectStorageClient(storageRoot))
+                .withPropertyValues(
+                        "chaos.service.file-task.bucket=exports",
+                        "chaos.service.file-task.store=redis")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("chaos.service.file-task.store"));
+
+        contextRunner.withBean(ObjectStorageClient.class, () -> new LocalObjectStorageClient(storageRoot))
+                .withPropertyValues(
+                        "chaos.service.file-task.bucket=exports",
+                        "chaos.service.file-task.store=jdbc")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("JdbcOperations"));
+
+        contextRunner.withClassLoader(new FilteredClassLoader(JdbcOperations.class))
+                .withBean(ObjectStorageClient.class, () -> new LocalObjectStorageClient(storageRoot))
+                .withPropertyValues(
+                        "chaos.service.file-task.bucket=exports",
+                        "chaos.service.file-task.store=jdbc")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("JdbcOperations"));
     }
 }

@@ -27,9 +27,10 @@ spec:
         app.kubernetes.io/part-of: chaos-framework
       annotations:
         prometheus.io/scrape: "true"
-        prometheus.io/port: "9000"
+        prometheus.io/port: "9090"
         prometheus.io/path: "/actuator/prometheus"
     spec:
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 45
       securityContext:
         runAsNonRoot: true
@@ -54,6 +55,9 @@ spec:
           ports:
             - name: http
               containerPort: 9000
+              protocol: TCP
+            - name: management
+              containerPort: 9090
               protocol: TCP
           envFrom:
             - configMapRef:
@@ -85,20 +89,20 @@ spec:
           startupProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: http
+              port: management
             periodSeconds: 5
             failureThreshold: 24
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: http
+              port: management
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: http
+              port: management
             periodSeconds: 15
             timeoutSeconds: 3
             failureThreshold: 3
@@ -109,8 +113,12 @@ spec:
           volumeMounts:
             - name: tmp-dir
               mountPath: /tmp
+            - name: logs-dir
+              mountPath: /app/logs
       volumes:
         - name: tmp-dir
+          emptyDir: {}
+        - name: logs-dir
           emptyDir: {}
 ---
 apiVersion: v1
@@ -129,6 +137,9 @@ spec:
     - name: http
       port: 9000
       targetPort: http
+    - name: management
+      port: 9090
+      targetPort: management
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

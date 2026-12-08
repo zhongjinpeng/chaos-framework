@@ -55,6 +55,18 @@ public class IdempotentRepositoryReactiveAdapter implements ReactiveIdempotentRe
                 .subscribeOn(scheduler);
     }
 
+    @Override
+    public Mono<String> acquire(String key, Duration ttl) {
+        return Mono.fromCallable(() -> delegate.acquire(key, ttl).orElse(null))
+                .subscribeOn(scheduler);
+    }
+
+    @Override
+    public Mono<Void> release(String key, String ownerToken) {
+        return Mono.<Void>fromRunnable(() -> delegate.release(key, ownerToken))
+                .subscribeOn(scheduler);
+    }
+
     /**
      * 返回被适配的底层幂等仓储实例。
      *

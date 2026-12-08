@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
@@ -72,11 +73,21 @@ public record ChaosDiagnosticContext(
      * 按类名查找 Bean 名称，类不存在时返回空列表，不会触发 Bean 创建。
      */
     public List<String> beanNamesOfType(String className) {
-        ClassLoader classLoader = ChaosDiagnosticContext.class.getClassLoader();
+        ClassLoader classLoader = classLoader();
         if (!ClassUtils.isPresent(className, classLoader)) {
             return List.of();
         }
         Class<?> type = ClassUtils.resolveClassName(className, classLoader);
         return List.of(beanFactory.getBeanNamesForType(type, true, false));
+    }
+
+    /**
+     * 返回当前 BeanFactory 绑定的类加载器（优先兼容测试 {@code FilteredClassLoader}）。
+     */
+    public ClassLoader classLoader() {
+        if (beanFactory instanceof ConfigurableBeanFactory configurable && configurable.getBeanClassLoader() != null) {
+            return configurable.getBeanClassLoader();
+        }
+        return ChaosDiagnosticContext.class.getClassLoader();
     }
 }

@@ -153,7 +153,13 @@ public class OutboxDispatchScheduler implements AutoCloseable {
         } catch (RuntimeException ex) {
             log.warn("Outbox cleanup failed: {}", ex.getMessage(), ex);
         } finally {
-            handle.ifPresent(LockHandle::unlock);
+            handle.ifPresent(lockHandle -> {
+                try {
+                    lockHandle.unlock();
+                } catch (RuntimeException ex) {
+                    log.warn("Failed to unlock outbox cleanup lock {}: {}", CLEANUP_LOCK_KEY, ex.getMessage(), ex);
+                }
+            });
         }
     }
 

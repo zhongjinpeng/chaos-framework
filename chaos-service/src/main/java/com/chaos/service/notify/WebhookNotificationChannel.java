@@ -31,7 +31,7 @@ import javax.crypto.spec.SecretKeySpec;
  * @author Michael
  * @since 1.0.0
  */
-public class WebhookNotificationChannel implements NotificationChannel {
+public class WebhookNotificationChannel implements NotificationChannel, AutoCloseable {
 
     /**
      * 渠道名。
@@ -73,6 +73,14 @@ public class WebhookNotificationChannel implements NotificationChannel {
     @Override
     public String name() {
         return NAME;
+    }
+
+    /**
+     * 释放底层 JDK 21 {@link HttpClient} 连接池与 {@code SelectorManager} 平台线程。
+     */
+    @Override
+    public void close() {
+        httpClient.close();
     }
 
     @Override

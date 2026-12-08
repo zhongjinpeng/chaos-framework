@@ -1,11 +1,8 @@
 package com.chaos.core.net;
 
-import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /**
  * IP / CIDR 白名单匹配器。
@@ -15,16 +12,15 @@ import java.util.regex.Pattern;
  * 或伪造用户/租户身份。</p>
  *
  * <p>支持 IPv4、IPv6 单地址及 CIDR 表示法，例如 {@code 10.0.0.0/8}、{@code 192.168.1.10}、
- * {@code fd00::/8}。解析时只接受字面量 IP，不做 DNS 解析，避免配置项触发网络请求。</p>
+ * {@code fd00::/8}。解析完全在内存中按 RFC 4291 字面量规则完成，绝不调用 DNS 解析，
+ * 避免在 Netty 事件循环或 Servlet 线程上阻塞。</p>
  *
  * @author Michael
  * @since 1.0.0
  */
 public final class CidrMatcher {
 
-    private static final Pattern IPV4_LITERAL = Pattern.compile("^\\d{1,3}(\\.\\d{1,3}){3}$");
-
-    private static final Pattern IPV6_LITERAL = Pattern.compile("^[0-9A-Fa-f:.]+$");
+    private static final int MAX_IP_LITERAL_LENGTH = 45;
 
     private final List<Range> ranges;
 
@@ -136,7 +132,7 @@ public final class CidrMatcher {
     }
 
     /**
-     * 解析字面量 IP，拒绝主机名以避免 DNS 查询。
+     * 纯内存解析字面量 IPv4 / IPv6 地址，绝不触发 DNS 查询。
      */
     static byte[] parseLiteral(String address) {
         if (address == null) {
@@ -150,26 +146,153 @@ public final class CidrMatcher {
         if (zoneIndex >= 0) {
             value = value.substring(0, zoneIndex);
         }
-        if (value.isEmpty()) {
+        if (value.isEmpty() || value.length() > MAX_IP_LITERAL_LENGTH) {
             return null;
         }
-        boolean ipv4 = IPV4_LITERAL.matcher(value).matches();
-        boolean ipv6 = !ipv4 && value.indexOf(':') >= 0 && IPV6_LITERAL.matcher(value).matches();
-        if (!ipv4 && !ipv6) {
-            return null;
+        if (value.indexOf(':') >= 0) {
+            return parseIpv6(value);
         }
-        if (ipv4) {
-            for (String part : value.split("\\.")) {
-                if (Integer.parseInt(part) > 255) {
+        return parseIpv4(value);
+    }
+
+    private static byte[] parseIpv4(String value) {
+        byte[] result = new byte[4];
+        int partIndex = 0;
+        int start = 0;
+        int length = value.length();
+        for (int i = 0; i <= length; i++) {
+            if (i == length || value.charAt(i) == '.') {
+                int partLen = i - start;
+                if (partIndex >= 4 || partLen < 1 || partLen > 3) {
                     return null;
                 }
+                int octet = 0;
+                for (int j = start; j < i; j++) {
+                    char ch = value.charAt(j);
+                    if (ch < '0' || ch > '9') {
+                        return null;
+                    }
+                    octet = octet * 10 + (ch - '0');
+                }
+                if (octet > 255) {
+                    return null;
+                }
+                result[partIndex++] = (byte) octet;
+                start = i + 1;
             }
         }
-        try {
-            return InetAddress.getByName(value).getAddress();
-        } catch (UnknownHostException ex) {
+        return partIndex == 4 ? result : null;
+    }
+
+    private static byte[] parseIpv6(String value) {
+        byte[] embeddedIpv4 = null;
+        String hexPart = value;
+        int dotIndex = value.indexOf('.');
+        if (dotIndex >= 0) {
+            int lastColon = value.lastIndexOf(':');
+            if (lastColon < 0 || lastColon > dotIndex) {
+                return null;
+            }
+            embeddedIpv4 = parseIpv4(value.substring(lastColon + 1));
+            if (embeddedIpv4 == null) {
+                return null;
+            }
+            // 保留紧邻嵌入式 IPv4 的前置冒号结构（若形如 ::127.0.0.1 则 hexPart 为 "::"）。
+            hexPart = (lastColon > 0 && value.charAt(lastColon - 1) == ':')
+                    ? value.substring(0, lastColon + 1)
+                    : value.substring(0, lastColon);
+        }
+        int targetHextets = embeddedIpv4 == null ? 8 : 6;
+        int doubleColon = hexPart.indexOf("::");
+        if (doubleColon >= 0 && hexPart.indexOf("::", doubleColon + 1) >= 0) {
             return null;
         }
+        int[] left;
+        int[] right;
+        if (doubleColon >= 0) {
+            String leftPart = hexPart.substring(0, doubleColon);
+            String rightPart = hexPart.substring(doubleColon + 2);
+            left = parseHextets(leftPart);
+            right = parseHextets(rightPart);
+            if (left == null || right == null || left.length + right.length >= targetHextets) {
+                return null;
+            }
+        } else {
+            left = parseHextets(hexPart);
+            if (left == null || left.length != targetHextets) {
+                return null;
+            }
+            right = new int[0];
+        }
+        byte[] result = new byte[16];
+        int offset = 0;
+        for (int hextet : left) {
+            result[offset++] = (byte) (hextet >> 8);
+            result[offset++] = (byte) hextet;
+        }
+        int zeroGroups = targetHextets - left.length - right.length;
+        offset += zeroGroups * 2;
+        for (int hextet : right) {
+            result[offset++] = (byte) (hextet >> 8);
+            result[offset++] = (byte) hextet;
+        }
+        if (embeddedIpv4 != null) {
+            System.arraycopy(embeddedIpv4, 0, result, 12, 4);
+        }
+        return result;
+    }
+
+    private static int[] parseHextets(String segment) {
+        if (segment.isEmpty()) {
+            return new int[0];
+        }
+        if (segment.startsWith(":") || segment.endsWith(":")) {
+            return null;
+        }
+        int count = 1;
+        for (int i = 0; i < segment.length(); i++) {
+            if (segment.charAt(i) == ':') {
+                count++;
+            }
+        }
+        if (count > 8) {
+            return null;
+        }
+        int[] hextets = new int[count];
+        int idx = 0;
+        int start = 0;
+        for (int i = 0; i <= segment.length(); i++) {
+            if (i == segment.length() || segment.charAt(i) == ':') {
+                int len = i - start;
+                if (len < 1 || len > 4) {
+                    return null;
+                }
+                int val = 0;
+                for (int j = start; j < i; j++) {
+                    int digit = hexDigit(segment.charAt(j));
+                    if (digit < 0) {
+                        return null;
+                    }
+                    val = (val << 4) | digit;
+                }
+                hextets[idx++] = val;
+                start = i + 1;
+            }
+        }
+        return hextets;
+    }
+
+    private static int hexDigit(char ch) {
+        if (ch >= '0' && ch <= '9') {
+            return ch - '0';
+        }
+        if (ch >= 'a' && ch <= 'f') {
+            return 10 + (ch - 'a');
+        }
+        if (ch >= 'A' && ch <= 'F') {
+            return 10 + (ch - 'A');
+        }
+        return -1;
     }
 
     private record Range(byte[] network, int prefixLength) {

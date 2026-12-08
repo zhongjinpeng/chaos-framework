@@ -26,8 +26,19 @@ ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "chaos-docs/src/main/resources/docs/configuration-reference.md"
 METADATA = "target/classes/META-INF/spring-configuration-metadata.json"
 ADDITIONAL_METADATA = "src/main/resources/META-INF/additional-spring-configuration-metadata.json"
-EXCLUDED_PARTS = {"target", "chaos-examples", "chaos-architecture-tests", "chaos-relocations", "node_modules", ".git"}
+EXCLUDED_PARTS = {"target", "chaos-examples", "chaos-architecture-tests", "node_modules", ".git"}
 POM_NAMESPACE = "{http://maven.apache.org/POM/4.0.0}"
+
+
+def has_configuration_properties(module):
+    """判断模块源码中是否声明了 @ConfigurationProperties。"""
+    src_main = module / "src/main/java"
+    if not src_main.is_dir():
+        return False
+    for java in src_main.rglob("*.java"):
+        if "@ConfigurationProperties(" in java.read_text(encoding="utf-8"):
+            return True
+    return False
 
 
 def module_directories():
@@ -100,10 +111,17 @@ def load_properties(modules):
     missing = []
     for module in modules:
         metadata_file = module / METADATA
-        if not metadata_file.is_file():
+        additional_file = module / ADDITIONAL_METADATA
+        if metadata_file.is_file():
+            source_file = metadata_file
+        elif not has_configuration_properties(module) and additional_file.is_file():
+            # 纯 additional 元数据模块（如 chaos-trace）不含 @ConfigurationProperties，
+            # 编译期不产出 spring-configuration-metadata.json，直接读取源码中的 additional 元数据。
+            source_file = additional_file
+        else:
             missing.append(module.relative_to(ROOT).as_posix())
             continue
-        metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+        metadata = json.loads(source_file.read_text(encoding="utf-8"))
         owner = artifact_id(module)
         for prop in metadata.get("properties", []):
             if not prop["name"].startswith("chaos."):

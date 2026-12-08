@@ -8,6 +8,7 @@ spring:
 
 server:
   port: 9000
+  shutdown: graceful
 
 chaos:
   authorization:

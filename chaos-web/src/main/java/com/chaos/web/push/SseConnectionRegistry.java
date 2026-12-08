@@ -101,20 +101,21 @@ public class SseConnectionRegistry implements AutoCloseable {
         this.maxConnectionsPerUser = Math.max(maxConnectionsPerUser, 1);
         this.maxTotalConnections = Math.max(maxTotalConnections, 1);
         int workers = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors()));
+        int queueCapacity = Math.max(DELIVERY_QUEUE_CAPACITY, this.maxTotalConnections);
         AtomicInteger workerSeq = new AtomicInteger();
         this.deliveryExecutor = new ThreadPoolExecutor(
                 workers,
                 workers * 2,
                 60L,
                 TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(DELIVERY_QUEUE_CAPACITY),
+                new ArrayBlockingQueue<>(queueCapacity),
                 runnable -> {
                     Thread thread = new Thread(runnable, "chaos-sse-delivery-" + workerSeq.incrementAndGet());
                     thread.setDaemon(true);
                     return thread;
                 },
                 (task, executor) -> LOGGER.warn("SSE delivery queue is full (capacity={}), dropping push task",
-                        DELIVERY_QUEUE_CAPACITY));
+                        queueCapacity));
         this.heartbeat = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "chaos-sse-heartbeat");
             thread.setDaemon(true);
@@ -149,13 +150,20 @@ public class SseConnectionRegistry implements AutoCloseable {
         }
         SseEmitter emitter = new SseEmitter(connectionTimeout.toMillis());
         ManagedConnection entry = new ManagedConnection(emitter, new AtomicBoolean(false));
-        Deque<ManagedConnection> userConnections = connections.computeIfAbsent(key, ignored -> new ConcurrentLinkedDeque<>());
-        userConnections.addLast(entry);
-        while (userConnections.size() > maxConnectionsPerUser) {
-            ManagedConnection oldest = userConnections.pollFirst();
-            if (oldest != null) {
-                closeConnection(oldest);
+        List<ManagedConnection> evicted = new ArrayList<>();
+        connections.compute(key, (ignored, current) -> {
+            Deque<ManagedConnection> queue = current == null ? new ConcurrentLinkedDeque<>() : current;
+            queue.addLast(entry);
+            while (queue.size() > maxConnectionsPerUser) {
+                ManagedConnection oldest = queue.pollFirst();
+                if (oldest != null) {
+                    evicted.add(oldest);
+                }
             }
+            return queue;
+        });
+        for (ManagedConnection oldest : evicted) {
+            closeConnection(oldest);
         }
         Runnable cleanup = () -> remove(key, entry);
         emitter.onCompletion(cleanup);

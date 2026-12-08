@@ -64,7 +64,20 @@ class AuthorizationSessionOperationsTest {
         assertThat(b1).isNotNull();
 
         Map<String, Object> queryA = endpoint.sessions("tenant-a", null);
-        assertThat(queryA).containsEntry("count", 2);
+        assertThat(queryA).containsEntry("count", 2).containsEntry("limit", AuthorizationSessionsEndpoint.MAX_LIMIT);
+
+        Map<String, Object> limitedQueryA = endpoint.sessions("tenant-a", null, 1);
+        assertThat(limitedQueryA).containsEntry("count", 1).containsEntry("limit", 1);
+
+        Map<String, Object> cappedQueryA = endpoint.sessions("tenant-a", null, 5_000);
+        assertThat(cappedQueryA).containsEntry("count", 2).containsEntry("limit", AuthorizationSessionsEndpoint.MAX_LIMIT);
+
+        assertThatThrownBy(() -> endpoint.sessions(null, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("tenantId or userId");
+        assertThatThrownBy(() -> endpoint.sessions("tenant-a", null, 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("limit");
 
         // 按 (tenant-a, 1001) 下线，只踢掉 auth-a1，不影响 tenant-b 的同号用户 1001
         Map<String, Object> userRevoke = endpoint.revoke("tenant-a", "1001", null);

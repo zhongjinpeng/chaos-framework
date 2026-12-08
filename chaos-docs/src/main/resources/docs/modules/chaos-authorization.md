@@ -93,47 +93,42 @@ chaos:
 启用互踢后，JWT 模式会在签发新 token 前撤销旧 access token，并通过 `JwtRevocationService` 写入黑名单。
 资源服务器需要开启 `chaos.security.jwt.revocation-check-enabled=true` 才能立即拒绝旧 JWT。
 
-Refresh token 安全增强默认开启：
+Refresh token 安全增强默认开启（跨实例防重放墓碑 + 家族吊销联动黑名单 + 实时重载用户最新权限）：
 
-```text
-security-enabled：启用 refresh token 安全增强。
-audit-replay-enabled：refresh token 找不到且官方校验返回 invalid_grant 时，记录重放嫌疑审计。
-```
+- **实时重载用户权限**：使用 `refresh_token` 换取新令牌时，授权服务器会调用 `ChaosAuthorizationUserService#loadByUserId(tenantId, userId)` 加载该用户的最新状态、角色与权限集合（账号已被禁用/锁定时直接拒绝刷新；角色权限变更在本次刷新后立即反映到新签发的 JWT / Opaque 令牌中）。**业务必须覆盖该方法**：默认实现返回空，会沿用登录时的角色权限快照，被禁用的账号也能继续刷新；未覆盖时启动会打印告警。
+- **跨实例 Redis 防重放墓碑**：当 `reuse-refresh-tokens=false` 轮换时，已消费的旧 refresh token 摘要写入 Redis 墓碑（`chaos.authorization.refresh-token.redis-key-prefix=chaos:authorization:refresh-tombstone`；单机无 Redis 时回退有界内存墓碑 `max-local-tombstones=10000`）。任意实例收到已被轮换过的旧 refresh token 重放请求时，立即吊销整个令牌家族、同步将关联 access token 写入 `JwtRevocationService` 黑名单并记录 `auth.refresh.replay` 审计事件。
 
-当 `reuse-refresh-tokens=false` 时，Spring Authorization Server 会轮换 refresh token。Redis token 模式会在保存新授权前清理同一授权 ID 下旧 access/refresh token 索引，避免旧 refresh token 继续反查到授权对象。
-
-JDBC 客户端和授权存储：
+JDBC 客户端、授权与授权同意存储（内置多方言建表脚本与客户端幂等种子化）：
 
 ```yaml
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/chaos_auth
-    username: root
-    password: root
+    url: jdbc:mysql://mysql.internal:3306/chaos_auth
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
 
 chaos:
   authorization:
     client:
       store-type: jdbc
+      # 非空时启动期按 clientId 幂等种子化写入 JDBC 客户端表（已存在则不覆盖）
+      registrations:
+        web-client:
+          secret: "${WEB_CLIENT_BCRYPT_SECRET}"
+          scopes: [read, write]
+    consent:
+      store-type: auto
     token:
       type: jwt
+    jwt:
+      store-type: redis
 ```
 
-启用 `client.store-type=jdbc` 后自动使用 Spring Authorization Server 官方 JDBC 实现：
+启用 `client.store-type=jdbc` 后自动装配 `JdbcRegisteredClientRepository`、`JdbcOAuth2AuthorizationService` 与 `JdbcOAuth2AuthorizationConsentService`。框架已随包提供开箱即用的多方言合并建表脚本（替代仅适配 H2 标准语法的官方原始脚本）：
 
-```text
-JdbcRegisteredClientRepository
-JdbcOAuth2AuthorizationService
-JdbcOAuth2AuthorizationConsentService
-```
-
-数据库表结构使用官方 schema：
-
-```text
-org/springframework/security/oauth2/server/authorization/client/oauth2-registered-client-schema.sql
-org/springframework/security/oauth2/server/authorization/oauth2-authorization-schema.sql
-org/springframework/security/oauth2/server/authorization/oauth2-authorization-consent-schema.sql
-```
+- MySQL：`classpath:db/chaos-authorization-schema-mysql.sql`
+- PostgreSQL：`classpath:db/chaos-authorization-schema-postgresql.sql`
+- H2：`classpath:db/chaos-authorization-schema-h2.sql`
 
 ## 示例
 
@@ -150,12 +145,45 @@ ChaosAuthorizationUserService authorizationUserService() {
         public LoginUser loadByMobile(String mobile) {
             return loadUserByMobile(mobile);
         }
+
+        @Override
+        public Optional<LoginUser> loadByUserId(String tenantId, String userId) {
+            // 账号禁用、锁定或不存在时抛出 AuthenticationException 拒绝刷新
+            return Optional.of(loadActiveUser(tenantId, userId));
+        }
     };
 }
 
 @Bean
 SmsCodeVerifier smsCodeVerifier() {
     return (mobile, code) -> verifySmsCode(mobile, code);
+}
+```
+
+## 多租户短信验证码与 `SmsSender` SPI
+
+除自行实现 `SmsCodeVerifier` 外，框架内置了按“租户 + 手机号”隔离的短信验证码生成、冷却防刷、Redis 存储与核销闭环（配置 `chaos.authorization.sms.enabled=true` 或注册 `SmsSender` Bean 即自动激活）：
+
+```yaml
+chaos:
+  authorization:
+    sms:
+      enabled: true
+      code-length: 6
+      ttl: 5m
+      send-cooldown: 60s
+      require-captcha: true          # 发码前强制校验图形验证码，防短信炸弹
+      send-endpoint-enabled: true    # 暴露 POST /api/v1/auth/sms/send
+      send-path: /api/v1/auth/sms/send
+      redis-key-prefix: chaos:authorization:sms-code
+```
+
+业务侧只需实现短信网关发送 SPI `SmsSender`：
+
+```java
+@Bean
+SmsSender smsSender(CloudSmsClient cloudSmsClient) {
+    return (tenantId, mobile, code, ttl) -> cloudSmsClient.sendVerificationCode(mobile, code, ttl);
 }
 ```
 
@@ -353,7 +381,29 @@ JWT 自包含 token 在资源服务器本地验签，只删除授权记录不会
 - 注册自定义 `LoginFailureLimiter` Bean 可接入风控平台；设置 `login-lock.enabled=false` 可关闭；
 - 按客户端 IP 的暴力破解防护应由网关 `chaos.gateway.rate-limit` 负责（登录接口虽然在鉴权白名单中，但仍参与限流）。
 
-## JWK 密钥轮换
+## JWK 密钥轮换（本地 PEM 双公钥过渡与 `RedisJwkSource` 集群热轮换）
+
+授权中心支持两种生产级 JWK 签名密钥管理与零停机轮换模式：
+
+### 方式一：`RedisJwkSource` 多实例共享热轮换（CLI 生产模板默认）
+
+配置 `chaos.authorization.jwt.store-type: redis`（或 `chaos.authorization.jwk.store-type: redis`）后，集群所有节点共享 Redis 键 `chaos:authorization:jwk:set` 中的 JWKSet（本地按 `cache-ttl: 1m` 短期缓存）：
+
+```yaml
+chaos:
+  authorization:
+    token:
+      type: jwt
+    jwt:
+      store-type: redis
+      redis-key: chaos:authorization:jwk:set
+      cache-ttl: 1m
+```
+
+- 首次启动若 Redis 中尚无密钥，由首个抢占初始化锁的节点自动生成持久化 RSA 密钥对写入 Redis，其余节点直接复用，彻底避免多副本密钥不一致或滚动重启全员掉线；
+- 在线轮换时向 Redis JWKSet 追加新签名密钥并将旧密钥降级为仅验签公钥，各节点在 `cache-ttl` 内自动热刷新，无需重启容器。
+
+### 方式二：本地 PEM 文件 + `previous-public-keys` 滚动轮换
 
 1. 生成新密钥，把当前 `public-key-location` 移到 `previous-public-keys`，并保留原 `key-id`；
 2. `public-key-location`/`private-key-location`/`key-id` 指向新密钥并发布；
@@ -361,6 +411,28 @@ JWT 自包含 token 在资源服务器本地验签，只删除授权记录不会
 4. 至少等待一个 `access-token-ttl`（使用 refresh token 轮换时等待 refresh token 全部轮换完）后删除旧公钥。
 
 签发时只会选择带私钥的当前密钥，旧公钥不会参与签名。
+
+## 活跃会话查询与强制下线运维端点（`chaosAuthSessions`）
+
+授权会话索引包含 `tenantId`、`principalName`、`registeredClientId`、`deviceId`、`ip`、`userAgent`、`grantType` 与 `accessTokenId` 摘要。除编程式注入 `AuthorizationSessionOperations` 执行按单条授权、用户或整租户踢人外，还可在内部管理端口按需启用 Actuator 端点：
+
+```yaml
+management:
+  server:
+    port: 9090
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,chaosAuthSessions
+
+chaos:
+  authorization:
+    session-endpoint:
+      enabled: true   # 默认 false
+```
+
+- `GET http://127.0.0.1:9090/actuator/chaosAuthSessions?tenantId=tenant-a&userId=10001&limit=50`：查询脱敏活跃会话摘要（单次上限 500 条，不暴露任何 token 原文）；
+- `DELETE http://127.0.0.1:9090/actuator/chaosAuthSessions?tenantId=tenant-a&userId=10001`（或传 `authorizationId` / 仅传 `tenantId`）：批量撤销授权记录并同步写入 Redis JWT 黑名单。
 
 设备级互踢请求示例：
 

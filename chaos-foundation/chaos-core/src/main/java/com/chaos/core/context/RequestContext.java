@@ -119,6 +119,13 @@ public final class RequestContext {
     }
 
     /**
+     * 获取当前应用名称；不存在时返回空字符串。
+     */
+    public static String appName() {
+        return current().map(RequestContextSnapshot::appName).orElse("");
+    }
+
+    /**
      * 清理当前线程请求上下文，避免线程复用导致上下文串扰。
      */
     public static void clear() {

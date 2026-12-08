@@ -1,5 +1,9 @@
 package com.chaos.examples.gateway;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.chaos.tenant.TenantStatus;
+import com.chaos.tenant.TenantStatusProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,8 +23,15 @@ class ExampleGatewayApplicationTest {
     @Autowired
     private WebTestClient webTestClient;
 
+    @Autowired
+    private TenantStatusProvider tenantStatusProvider;
+
     @Test
     void shouldBootGatewayAllowHealthAndRejectUnauthenticatedApiRequests() {
+        assertThat(tenantStatusProvider.get("tenant-a").status()).isEqualTo(TenantStatus.ACTIVE);
+        assertThat(tenantStatusProvider.get("tenant-frozen").status()).isEqualTo(TenantStatus.FROZEN);
+        assertThat(tenantStatusProvider.get("tenant-missing").status()).isEqualTo(TenantStatus.UNKNOWN);
+
         webTestClient.get()
                 .uri("/actuator/health")
                 .exchange()

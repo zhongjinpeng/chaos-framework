@@ -2,6 +2,7 @@ package com.chaos.tenant.reactive;
 
 import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.core.exception.CommonErrorCode;
+import com.chaos.core.exception.ErrorCode;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
@@ -13,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.core.Ordered;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpStatus;
@@ -22,13 +24,17 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
+import reactor.util.context.ContextView;
 
 /**
  * WebFlux 响应式服务的租户状态校验过滤器。
  *
  * <p>在响应式追踪与认证过滤器之后执行，从 Reactor {@code Context} 或 {@link ServerWebExchange} 属性中读取
- * {@link RequestContextSnapshot} 的租户标识，经 {@link TenantAccessValidator} 校验通过后将 {@link TenantDescriptor}
- * 写入 Reactor {@code Context} 与请求属性。</p>
+ * {@link RequestContextSnapshot} 的租户标识，在独立弹性线程池（默认 {@link Schedulers#boundedElastic()}）上调用
+ * {@link TenantAccessValidator} 完成校验（避免 JDBC / Redis 阻塞 Netty EventLoop），校验通过后将 {@link TenantDescriptor}
+ * 写入 Reactor {@code Context} 与请求属性；当底层租户状态查询异常时受控返回 HTTP 503 JSON。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -50,14 +56,18 @@ public class ReactiveTenantAccessWebFilter implements WebFilter, Ordered {
 
     private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
 
+    private static final System.Logger LOGGER = System.getLogger(ReactiveTenantAccessWebFilter.class.getName());
+
     private final TenantAccessValidator validator;
 
     private final List<String> excludePaths;
 
     private final ChaosMetrics metrics;
 
+    private final Scheduler scheduler;
+
     /**
-     * 创建响应式租户校验过滤器。
+     * 创建响应式租户校验过滤器（默认使用 {@link Schedulers#boundedElastic()} 执行同步租户校验）。
      *
      * @param validator 租户访问校验器
      * @param excludePaths 免校验路径（Ant 风格）
@@ -65,9 +75,26 @@ public class ReactiveTenantAccessWebFilter implements WebFilter, Ordered {
      */
     public ReactiveTenantAccessWebFilter(
             TenantAccessValidator validator, List<String> excludePaths, ChaosMetrics metrics) {
+        this(validator, excludePaths, metrics, Schedulers.boundedElastic());
+    }
+
+    /**
+     * 创建响应式租户校验过滤器并指定调度器。
+     *
+     * @param validator 租户访问校验器
+     * @param excludePaths 免校验路径（Ant 风格）
+     * @param metrics 治理指标端口，可为 {@code null}
+     * @param scheduler 执行同步租户校验的调度器，为 {@code null} 时回退至 {@link Schedulers#boundedElastic()}
+     */
+    public ReactiveTenantAccessWebFilter(
+            TenantAccessValidator validator,
+            List<String> excludePaths,
+            ChaosMetrics metrics,
+            Scheduler scheduler) {
         this.validator = Objects.requireNonNull(validator, "validator must not be null");
         this.excludePaths = excludePaths == null ? List.of() : List.copyOf(excludePaths);
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
+        this.scheduler = scheduler == null ? Schedulers.boundedElastic() : scheduler;
     }
 
     @Override
@@ -81,29 +108,39 @@ public class ReactiveTenantAccessWebFilter implements WebFilter, Ordered {
             return chain.filter(exchange);
         }
         return Mono.deferContextual(ctx -> {
-            RequestContextSnapshot snapshot = ctx.getOrDefault(RequestContextSnapshot.class, null);
-            if (snapshot == null) {
-                Object attr = exchange.getAttribute(REQUEST_CONTEXT_ATTRIBUTE);
-                if (attr instanceof RequestContextSnapshot attrSnapshot) {
-                    snapshot = attrSnapshot;
-                }
-            }
+            RequestContextSnapshot snapshot = resolveSnapshot(ctx, exchange);
             String tenantId = snapshot == null ? "" : snapshot.tenantId();
             String traceId = snapshot == null ? "" : snapshot.traceId();
-            TenantAccessDecision decision = validator.validate(tenantId);
-            if (!decision.allowed()) {
-                metrics.increment(ChaosMeterNames.TENANT_DENIED,
-                        ChaosMeterNames.TAG_SOURCE, "web-reactive",
-                        ChaosMeterNames.TAG_REASON, denialReason(decision));
-                return writeForbidden(exchange, traceId);
-            }
-            TenantDescriptor descriptor = decision.tenant();
-            if (!descriptor.tenantId().isBlank()) {
-                exchange.getAttributes().put(TENANT_DESCRIPTOR_ATTRIBUTE, descriptor);
-                return chain.filter(exchange)
-                        .contextWrite(context -> context.put(TenantDescriptor.class, descriptor));
-            }
-            return chain.filter(exchange);
+            return Mono.fromCallable(() -> validator.validate(tenantId))
+                    .subscribeOn(scheduler)
+                    .map(Optional::of)
+                    .onErrorResume(ex -> {
+                        LOGGER.log(System.Logger.Level.ERROR,
+                                "Reactive tenant access validation failed for tenantId=" + tenantId, ex);
+                        return Mono.just(Optional.empty());
+                    })
+                    .flatMap(optionalDecision -> {
+                        if (optionalDecision.isEmpty()) {
+                            return writeError(exchange, HttpStatus.SERVICE_UNAVAILABLE,
+                                    CommonErrorCode.SERVICE_UNAVAILABLE,
+                                    CommonErrorCode.SERVICE_UNAVAILABLE.message(), traceId);
+                        }
+                        TenantAccessDecision decision = optionalDecision.get();
+                        if (!decision.allowed()) {
+                            metrics.increment(ChaosMeterNames.TENANT_DENIED,
+                                    ChaosMeterNames.TAG_SOURCE, "web-reactive",
+                                    ChaosMeterNames.TAG_REASON, denialReason(decision));
+                            return writeError(exchange, HttpStatus.FORBIDDEN,
+                                    CommonErrorCode.FORBIDDEN, "tenant access denied", traceId);
+                        }
+                        TenantDescriptor descriptor = decision.tenant();
+                        if (!descriptor.tenantId().isBlank()) {
+                            exchange.getAttributes().put(TENANT_DESCRIPTOR_ATTRIBUTE, descriptor);
+                            return chain.filter(exchange)
+                                    .contextWrite(context -> context.put(TenantDescriptor.class, descriptor));
+                        }
+                        return chain.filter(exchange);
+                    });
         });
     }
 
@@ -116,7 +153,9 @@ public class ReactiveTenantAccessWebFilter implements WebFilter, Ordered {
             return false;
         }
         String lowerRaw = rawUri.toLowerCase(Locale.ROOT);
-        if (lowerRaw.contains("..") || lowerRaw.contains("%2e") || lowerRaw.contains("%2f") || lowerRaw.contains("%25")) {
+        if (lowerRaw.contains("..") || lowerRaw.contains("%2e") || lowerRaw.contains("%2f")
+                || lowerRaw.contains("%5c") || lowerRaw.contains("%25") || lowerRaw.contains("%3b")
+                || lowerRaw.contains("%00")) {
             return false;
         }
         String path = exchange.getRequest().getPath().pathWithinApplication().value();
@@ -141,10 +180,23 @@ public class ReactiveTenantAccessWebFilter implements WebFilter, Ordered {
                 : decision.tenant().status().name().toLowerCase(Locale.ROOT);
     }
 
-    private static Mono<Void> writeForbidden(ServerWebExchange exchange, String traceId) {
-        exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
+    static RequestContextSnapshot resolveSnapshot(ContextView context, ServerWebExchange exchange) {
+        RequestContextSnapshot snapshot = context.getOrDefault(RequestContextSnapshot.class, null);
+        if (snapshot != null) {
+            return snapshot;
+        }
+        Object attribute = exchange.getAttribute(REQUEST_CONTEXT_ATTRIBUTE);
+        return attribute instanceof RequestContextSnapshot attributeSnapshot ? attributeSnapshot : null;
+    }
+
+    static Mono<Void> writeError(
+            ServerWebExchange exchange, HttpStatus status, ErrorCode errorCode, String message, String traceId) {
+        if (exchange.getResponse().isCommitted()) {
+            return Mono.empty();
+        }
+        exchange.getResponse().setStatusCode(status);
         exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        byte[] payload = ApiResultJson.failure(CommonErrorCode.FORBIDDEN, "tenant access denied", traceId)
+        byte[] payload = ApiResultJson.failure(errorCode, message, traceId)
                 .getBytes(StandardCharsets.UTF_8);
         DataBuffer buffer = exchange.getResponse().bufferFactory().wrap(payload);
         return exchange.getResponse().writeWith(Mono.just(buffer));

@@ -109,11 +109,29 @@ final class GatewayErrorResponseWriter {
         if (key == null || key.isBlank()) {
             return errorCode.message();
         }
-        Locale locale = resolveLocale(exchange);
+        Locale locale = normalizeBundleLocale(resolveLocale(exchange));
         return BUNDLES.computeIfAbsent(locale, GatewayErrorResponseWriter::loadBundle)
                 .filter(bundle -> bundle.containsKey(key))
                 .map(bundle -> bundle.getString(key))
                 .orElseGet(errorCode::message);
+    }
+
+    /**
+     * 将不可信客户端 Accept-Language 归一化为有限集合（zh_CN / zh / en / ROOT），
+     * 防止攻击者发送随机语言标签导致静态缓存无界增长触发 OOM。
+     */
+    private static Locale normalizeBundleLocale(Locale locale) {
+        if (locale == null) {
+            return Locale.ROOT;
+        }
+        String language = locale.getLanguage();
+        if ("zh".equalsIgnoreCase(language)) {
+            return "CN".equalsIgnoreCase(locale.getCountry()) ? Locale.SIMPLIFIED_CHINESE : Locale.CHINESE;
+        }
+        if ("en".equalsIgnoreCase(language)) {
+            return Locale.ENGLISH;
+        }
+        return Locale.ROOT;
     }
 
     private static java.util.Optional<ResourceBundle> loadBundle(Locale locale) {

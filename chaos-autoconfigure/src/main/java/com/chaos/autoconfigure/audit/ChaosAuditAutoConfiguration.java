@@ -89,6 +89,23 @@ public class ChaosAuditAutoConfiguration {
                     changes -> toJson(objectMapper, changes)));
         }
 
+        /**
+         * 确保容器中注册 AOP 自动代理创建器，使单独引入 {@code chaos-audit-starter}（未引入 {@code chaos-security}
+         * 或 {@code spring-boot-starter-aop}）时 {@code @OperationLog} 同样生效。
+         */
+        @Bean
+        @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+        @ConditionalOnMissingBean(name = "chaosAuditAutoProxyRegistrar")
+        static org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor chaosAuditAutoProxyRegistrar() {
+            return new org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor() {
+                @Override
+                public void postProcessBeanDefinitionRegistry(
+                        org.springframework.beans.factory.support.BeanDefinitionRegistry registry) {
+                    org.springframework.aop.config.AopConfigUtils.registerAutoProxyCreatorIfNecessary(registry);
+                }
+            };
+        }
+
         private static String toJson(ObjectProvider<ObjectMapper> objectMapper, List<DataChange> changes) {
             ObjectMapper mapper = objectMapper.getIfAvailable();
             if (mapper == null) {

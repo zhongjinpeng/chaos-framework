@@ -34,7 +34,7 @@ public class TransactionalDomainEventPublisher implements DomainEventPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(TransactionalDomainEventPublisher.class);
 
-    private static final ThreadLocal<Boolean> IN_AFTER_COMMIT = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<Boolean> IN_AFTER_COMMIT = new ThreadLocal<>();
 
     private final ApplicationEventPublisher applicationEventPublisher;
 

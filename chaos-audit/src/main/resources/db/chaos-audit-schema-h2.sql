@@ -18,4 +18,5 @@ CREATE INDEX IF NOT EXISTS idx_chaos_audit_event_occurred_at ON chaos_audit_even
 CREATE INDEX IF NOT EXISTS idx_chaos_audit_event_trace_id ON chaos_audit_event (trace_id);
 CREATE INDEX IF NOT EXISTS idx_chaos_audit_event_principal_id ON chaos_audit_event (principal_id);
 CREATE INDEX IF NOT EXISTS idx_chaos_audit_event_tenant_id ON chaos_audit_event (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_audit_tenant_occurred ON chaos_audit_event (tenant_id, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_chaos_audit_event_action ON chaos_audit_event (action);

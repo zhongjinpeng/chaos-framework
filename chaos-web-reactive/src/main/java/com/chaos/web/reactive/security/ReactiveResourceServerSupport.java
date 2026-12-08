@@ -129,14 +129,16 @@ public final class ReactiveResourceServerSupport {
         TokenIntrospectionCache<OAuth2AuthenticatedPrincipal> cache =
                 new TokenIntrospectionCache<>(cacheTtl, maxSize, Clock.systemUTC());
         return token -> {
-            Optional<OAuth2AuthenticatedPrincipal> cached = cache.get(token);
-            if (cached.isPresent()) {
+            if (cache.enabled()) {
+                Optional<OAuth2AuthenticatedPrincipal> cached = cache.get(token);
+                if (cached.isPresent()) {
+                    effectiveMetrics.increment(ChaosMeterNames.SECURITY_INTROSPECTION_CACHE,
+                            ChaosMeterNames.TAG_OUTCOME, "hit");
+                    return Mono.just(cached.get());
+                }
                 effectiveMetrics.increment(ChaosMeterNames.SECURITY_INTROSPECTION_CACHE,
-                        ChaosMeterNames.TAG_OUTCOME, "hit");
-                return Mono.just(cached.get());
+                        ChaosMeterNames.TAG_OUTCOME, "miss");
             }
-            effectiveMetrics.increment(ChaosMeterNames.SECURITY_INTROSPECTION_CACHE,
-                    ChaosMeterNames.TAG_OUTCOME, "miss");
             Mono<OAuth2AuthenticatedPrincipal> call = delegate.introspect(token);
             if (timeout != null && !timeout.isZero() && !timeout.isNegative()) {
                 call = call.timeout(timeout);

@@ -1,6 +1,8 @@
 package com.chaos.autoconfigure.authorization;
 
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import java.util.List;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.jdbc.core.JdbcOperations;
@@ -72,7 +74,10 @@ final class AuthorizationJdbcStores {
     private static JdbcOperations requireJdbcOperations(BeanFactory beanFactory, String mode) {
         JdbcOperations jdbcOperations = beanFactory.getBeanProvider(JdbcOperations.class).getIfAvailable();
         if (jdbcOperations == null) {
-            throw new IllegalStateException(mode + " requires a JdbcOperations bean");
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "授权服务器 " + mode + " 缺少 JdbcOperations",
+                    mode + " requires a JdbcOperations bean（已配置 chaos.authorization.client.store-type=jdbc 或 consent.store-type=jdbc）",
+                    "引入 spring-boot-starter-jdbc 并配置 spring.datasource.*，或调整 chaos.authorization.client.store-type"));
         }
         return jdbcOperations;
     }

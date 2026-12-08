@@ -13,6 +13,7 @@
 | Testcontainers 镜像与 `@DynamicPropertySource` 属性注册 | `test.containers.ChaosContainers`、`ChaosTestProperties` | testcontainers（mysql / postgresql 模块按需） |
 | 生产安全检查的 `ApplicationContextRunner` 辅助 | `test.boot.ProductionSafetyTestSupport` | spring-boot-test |
 | 收集审计事件并断言（限流拒绝、权限拒绝是否留下记录） | `test.audit.CapturingAuditEventPublisher` | chaos-audit |
+| DDD 与传统四层架构分层/跨子包边界源码守卫断言 | `test.architecture.DddArchitectureAssertions`、`LayeredArchitectureAssertions` | 无（纯 JDK 源码解析，零外部字节码扫描依赖） |
 
 除 `chaos-core` 与 `junit-jupiter-api` 外，所有依赖都是 optional：项目用到哪个框架，对应辅助类才可用，本模块不会把框架反向带进测试 classpath。
 
@@ -105,6 +106,34 @@ ProductionSafetyTestSupport.productionMode(contextRunner)
 CapturingAuditEventPublisher publisher = new CapturingAuditEventPublisher();
 // ... 触发一次被拒绝的请求
 assertThat(publisher.eventsOf("security.permission.denied")).hasSize(1);
+```
+
+业务项目架构守卫断言（`chaos create project` 生成的 `ddd` / `layered` / `monolith` 模板已默认预置）：
+
+```java
+class ServiceArchitectureTest {
+
+    @Test
+    void shouldFollowDddArchitectureAndModuleBoundaries() {
+        Path mainJava = Path.of("src/main/java");
+        // 校验 DDD 四层包结构、领域层零基础设施依赖（禁 Spring/MyBatis/Servlet）及命名后缀
+        DddArchitectureAssertions.assertLayeredArchitecture(mainJava, "com.acme.mall.checkout");
+        // 模块化单体/多业务包服务：禁止跨业务包穿透引用兄弟包的 domain/application/infrastructure
+        DddArchitectureAssertions.assertModularBoundaries(
+                mainJava, "com.acme.mall", List.of("inventory", "promotion", "checkout"));
+    }
+
+    @Test
+    void shouldFollowLayeredFourTierStructure() {
+        Path mainJava = Path.of("src/main/java");
+        // 校验传统四层（controller -> service -> mapper -> entity）、全大写 *DTO/*VO 及禁止 Controller 直连 Mapper/Entity
+        LayeredArchitectureAssertions.assertFourTierStructure(mainJava, "com.acme.crm.customer");
+        // 跨子包调用只允许依赖兄弟包的公开 service 接口（不含 service.impl）与 model.*
+        LayeredArchitectureAssertions.assertSiblingModuleBoundaries(
+                mainJava.resolve("com/acme/crm/ticket"),
+                List.of("com.acme.crm.customer", "com.acme.crm.points"));
+    }
+}
 ```
 
 ## 注意事项

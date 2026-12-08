@@ -24,7 +24,7 @@ public final class GatewayWhitelistMatcher {
 
     private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
 
-    private static final List<String> AMBIGUOUS_RAW_TOKENS = List.of("%2e", "%2f", "%5c", "%25", "%00", ";", "\\");
+    private static final List<String> AMBIGUOUS_RAW_TOKENS = List.of("%2e", "%2f", "%5c", "%25", "%00", "%3b", ";", "\\");
 
     private GatewayWhitelistMatcher() {
     }

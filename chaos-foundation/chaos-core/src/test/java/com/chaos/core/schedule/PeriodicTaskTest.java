@@ -76,6 +76,32 @@ class PeriodicTaskTest {
         assertEquals(1, runs.get());
     }
 
+    @Test
+    void unlockFailureShouldNotKillSubsequentScheduledRounds() throws Exception {
+        AtomicInteger runs = new AtomicInteger();
+        java.util.concurrent.CountDownLatch threeRounds = new java.util.concurrent.CountDownLatch(3);
+        DistributedLock shakyUnlock = (key, waitTime, leaseTime) -> Optional.of(handle(() -> {
+            throw new IllegalStateException("redis unlock jitter");
+        }));
+        PeriodicTask task = new PeriodicTask(
+                "unlock-jitter",
+                Duration.ZERO,
+                Duration.ofMillis(10),
+                () -> {
+                    runs.incrementAndGet();
+                    threeRounds.countDown();
+                },
+                shakyUnlock,
+                Duration.ofSeconds(5));
+        task.start();
+        try {
+            assertTrue(threeRounds.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(runs.get() >= 3);
+        } finally {
+            task.stop();
+        }
+    }
+
     private static LockHandle handle(Runnable onUnlock) {
         return new LockHandle() {
             @Override

@@ -42,8 +42,8 @@
 | `build` | structure | `./mvnw -B -Pchaos-coverage verify -Dtest='!OptionalDependencyIsolationTest'`；`python3 scripts/generate-configuration-reference.py --check`；`./mvnw -B -Pchaos-release -Dgpg.skip=true -DskipTests validate` | 单元与架构测试、依赖收敛、JaCoCo、配置参考是否最新、发布治理 |
 | `isolation` | structure | 先 `install -DskipTests -pl chaos-autoconfigure -am`，再单独运行 `OptionalDependencyIsolationTest` | 可选依赖缺失时自动装配仍能启动 |
 | `integration-test` | structure | `./mvnw -B -Pchaos-integration-test verify` | Testcontainers，runner 自带 Docker |
-| `python` | structure | `pip install -e '.[test]' && pytest -q` | `chaos-python/chaos-tracing` |
-| `archetypes` | build | `scripts/verify-generated-projects.sh` | 生成 3 个 archetype 与 10 套 CLI 模板并逐个 `mvn verify` |
+| `python` | structure | `pip install -e '.[grpc,test]' && pytest -q` | `chaos-python/chaos-tracing`（含 ruff、mypy strict 与版本校验） |
+| `archetypes` | build | `scripts/verify-generated-projects.sh` | 生成 3 个 archetype 与 11 套 CLI 模板并逐个 `mvn verify` |
 | `smoke` | build | `scripts/smoke-examples-jwt.sh` | 只在 `main` / `master` push 或手动触发时执行 |
 
 质量门禁：
@@ -85,25 +85,22 @@ Javadoc 校验（`doclint=all,-missing`，由属性 `chaos.javadoc.doclint` 控�
 ./mvnw -B -Pchaos-integration-test -pl chaos-data/chaos-redis -am verify   # 单个模块
 ```
 
-| 模块 | 测试类 | 基础设施 | 验证点 |
+| 模块 | 测试类 / 覆盖域 | 基础设施 | 验证点 |
 | --- | --- | --- | --- |
-| `chaos-redis` | `RedisInfrastructureIT` | Redis | 分布式锁、幂等 key 与响应快照、滑动窗口限流、Lua 脚本 |
-| `chaos-security-redis` | `RedisJwtRevocationServiceIT` | Redis | 跨实例共享 JWT 黑名单与 TTL 过期 |
-| `chaos-security-redis` | `RedisAuthorizationPolicySourceIT` | Redis | Redis 动态 ABAC 策略加载与更新 |
-| `chaos-mybatis` | `MybatisTenantInfrastructureIT` | MySQL | 多租户拦截器真实 SQL 改写 |
-| `chaos-mybatis` | `DataChangeMySqlIT` | MySQL | 数据变更记录读取旧值；加密列存密文、读取时解密 |
-| `chaos-process` | `JdbcProcessEngineMySqlIT` / `JdbcProcessEnginePostgreSqlIT` | MySQL / PostgreSQL | 在真实数据库上运行完整的流程引擎契约（与 H2 单元测试同一套 `ProcessEngineContractTest`） |
-| `chaos-process` | `JdbcSagaRecoveryMySqlIT` | MySQL | 两个节点同时恢复同一个崩溃的 Saga，只有一个执行补偿 |
-| `chaos-service` | `ServiceJdbcMySqlIT` | MySQL | 两个节点并发分配 1000 个单号无重复；文件任务读写与中断标记 |
-| `chaos-audit` | `JdbcAuditMySqlIT` | MySQL | 审计 JSON 属性、`LIKE` 前缀转义、按保留期分批删除 |
-| `chaos-redis` | `RedisSequenceAndPushIT` | Redis | 单号计数器 INCR 与过期；SSE 推送跨实例转发 |
-| `chaos-security-redis` | `RedisNonceStoreIT` | Redis | API 签名 nonce 跨实例只能使用一次 |
-| `chaos-mq` | `KafkaRoundTripIT` | Kafka | 发布端写入的消息 ID、标签、租户头由消费端适配器完整还原 |
+| `chaos-redis` | `RedisInfrastructureIT` / `RedisSequenceAndPushIT` | Redis | 分布式锁、幂等 key 与响应快照、滑动窗口限流、Lua 脚本、单号 INCR 与过期、SSE 推送跨实例转发 |
+| `chaos-security-redis` | `RedisJwtRevocationServiceIT` / `RedisAuthorizationPolicySourceIT` / `RedisNonceStoreIT` 及授权存储 `*IT` | Redis | 跨实例共享 JWT 黑名单与 TTL、动态 ABAC 策略加载刷新、API 签名 nonce 一次性校验、OAuth2 授权/会话与重放墓碑存储 |
+| `chaos-web-reactive` | WebFlux 响应式治理 `*IT` | Redis | 响应式 Redisson 限流、幂等占位/失败释放与 JWT 黑名单撤销校验 |
+| `chaos-gateway` | 网关过滤器链路 `*IT` | Redis | 网关分布式限流、动态 Redis ABAC 策略决策与 JWT 撤销拦截 |
+| `chaos-mybatis` | `MybatisTenantInfrastructureIT` / `DataChangeMySqlIT` | MySQL | 多租户拦截器真实 SQL 改写、数据变更旧值读取、AES-GCM 字段加密与盲索引读写 |
+| `chaos-process` | `JdbcProcessEngineMySqlIT` / `JdbcProcessEnginePostgreSqlIT` / `JdbcSagaRecoveryMySqlIT` | MySQL / PostgreSQL | 真实数据库完整流程引擎契约测试、多节点并发 Saga 崩溃恢复互斥补偿 |
+| `chaos-service` | `ServiceJdbcMySqlIT` | MySQL | 多节点并发号段单号分配无重复、异步文件任务 JDBC 读写与中断回收 |
+| `chaos-audit` | `JdbcAuditMySqlIT` | MySQL | 审计 JSON 属性落库、`LIKE` 前缀转义查询、按保留期分批清理 |
+| `chaos-mq` | `KafkaRoundTripIT` 及 JDBC Outbox `*IT` | Kafka / MySQL | 发布端消息 ID/标签/租户/灰度头消费端完整还原、多实例 JDBC Outbox 抢占派发与死信重放 |
+| `chaos-storage` | 对象存储适配器 `*IT` | MinIO | `MinioObjectStorageClient` 真实上传、流式下载、大小截断、MIME 白名单与预签名 URL |
 
 这些测试依赖 Docker，在 CI 的 `integration-test` 作业中运行；本地没有 Docker 时只能编译（`-Pchaos-integration-test test-compile`）。
 
-尚未覆盖：RocketMQ、MinIO / OSS、Outbox 在 MySQL 上的完整投递链路、PostgreSQL 上除流程引擎以外的 JDBC 存储。RocketMQ 需要 NameServer 与 Broker，
-建议单独的 profile 与 CI 分组，避免拖慢基础链路。
+尚未覆盖：RocketMQ（需同时启动 NameServer 与 Broker，建议独立 profile 与 CI 分组避免拖慢基础链路）、阿里云 OSS 云端网关及真实主从复制延迟下的读写分离切换。
 
 约束：集成测试统一命名 `*IT`，放在 `src/integration-test/java`；Testcontainers 只在集成测试中使用，不进入 starter 依赖。
 
@@ -116,7 +113,7 @@ scripts/verify-generated-projects.sh
 先执行 `./mvnw install -DskipTests`（**写入本机 `~/.m2`**：生成的独立工程只能从本地仓库解析 chaos 坐标），再：
 
 1. 用 3 个 archetype 生成工程到 `target/archetype-it/`；
-2. 用 `scripts/chaos create project` 生成 10 套模板到 `target/cli-template-it/`；
+2. 用 `scripts/chaos create project` 生成 11 套模板到 `target/cli-template-it/`；
 3. 在每个生成的工程中执行 `mvn verify`（工程内放置空 `.mvn`，避免继承本仓库的 `maven.config`）。
 
 | 环境变量 | 默认值 | 说明 |
@@ -125,7 +122,7 @@ scripts/verify-generated-projects.sh
 | `OFFLINE` | `false` | 生成与验证时使用 `-o` |
 | `ONLY` | 空 | `archetypes` 或 `cli`，只验证一类 |
 | `ARCHETYPES` | `web-service gateway auth-server` | 要验证的 archetype |
-| `CLI_TEMPLATES` | 全部 10 套 | 要验证的 CLI 模板 |
+| `CLI_TEMPLATES` | 全部 11 套 | 要验证的 CLI 模板 |
 
 ## 6. 示例链路冒烟
 

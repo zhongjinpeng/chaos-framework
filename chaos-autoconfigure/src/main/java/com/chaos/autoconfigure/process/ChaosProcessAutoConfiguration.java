@@ -4,6 +4,8 @@ import com.chaos.autoconfigure.support.PeriodicTaskLifecycle;
 import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.lock.DistributedLock;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.schedule.PeriodicTask;
@@ -44,6 +46,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.ClassUtils;
 
 /**
  * 流程引擎自动装配。
@@ -110,6 +113,54 @@ public class ChaosProcessAutoConfiguration {
                         LOGGER.info("Saga recovery handled {} instance(s)", recovered);
                     }
                 }, distributedLock.getIfAvailable(), saga.getStaleAfter()));
+    }
+
+    /**
+     * 启动期校验显式配置的 JDBC 流程存储或 JDBC Saga 状态存储是否具备所需基础设施（避免静默跳过创建 Bean）。
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "chaosProcessInfrastructureVerifier")
+    public SmartInitializingSingleton chaosProcessInfrastructureVerifier(
+            ChaosProcessProperties properties,
+            ConfigurableListableBeanFactory beanFactory) {
+        return () -> {
+            ClassLoader classLoader = beanFactory.getBeanClassLoader() != null
+                    ? beanFactory.getBeanClassLoader()
+                    : ChaosProcessAutoConfiguration.class.getClassLoader();
+            if (properties.getEngine() == ChaosProcessProperties.EngineType.JDBC
+                    && beanFactory.getBeanNamesForType(ProcessStore.class, false, false).length == 0
+                    && beanFactory.getBeanNamesForType(ProcessEngine.class, false, false).length == 0) {
+                boolean hasJdbc = hasBeanByClassName(
+                        beanFactory, classLoader, "org.springframework.jdbc.core.JdbcOperations");
+                throw new ChaosDiagnosticException(new ChaosDiagnostic(
+                        "流程引擎已配置 chaos.process.engine=jdbc，但缺少 JDBC 基础设施 Bean，无法创建 JdbcProcessStore",
+                        List.of(hasJdbc
+                                ? "容器中存在 JdbcOperations，但缺少 PlatformTransactionManager（或 Jackson ObjectMapper 类依赖）"
+                                : "类路径或容器中缺少 JdbcOperations（未引入 spring-boot-starter-jdbc 或未配置 spring.datasource.*）"),
+                        List.of(
+                                "引入 spring-boot-starter-jdbc（或 com.chaos:chaos-mybatis-starter）并配置 spring.datasource.*",
+                                "仅本地开发测试时可将 chaos.process.engine 改为 memory，或设为 none 自行提供 ProcessEngine")));
+            }
+            if (properties.getSaga().getStore() == ChaosProcessProperties.SagaStore.JDBC
+                    && beanFactory.getBeanNamesForType(SagaStateRepository.class, false, false).length == 0) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "Saga 协调器已配置 chaos.process.saga.store=jdbc，但缺少 JdbcOperations Bean",
+                        "chaos.process.saga.store=jdbc 需要 JdbcOperations 访问 chaos_saga_instance 表，当前容器中不存在 JdbcOperations",
+                        "引入 spring-boot-starter-jdbc（或 com.chaos:chaos-mybatis-starter）并配置 spring.datasource.*，"
+                                + "或将 chaos.process.saga.store 改回 none"));
+            }
+        };
+    }
+
+    private static boolean hasBeanByClassName(
+            ConfigurableListableBeanFactory beanFactory,
+            ClassLoader classLoader,
+            String className) {
+        if (!ClassUtils.isPresent(className, classLoader)) {
+            return false;
+        }
+        Class<?> type = ClassUtils.resolveClassName(className, classLoader);
+        return beanFactory.getBeanNamesForType(type, false, false).length > 0;
     }
 
     /**

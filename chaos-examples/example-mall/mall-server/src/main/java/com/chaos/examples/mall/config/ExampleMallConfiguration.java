@@ -1,5 +1,6 @@
 package com.chaos.examples.mall.config;
 
+import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.http.client.RequestBearerTokenProvider;
 import com.chaos.http.client.ServiceTokenProvider;
 import com.chaos.http.client.feign.ServiceTokenFeignInterceptor;
@@ -8,9 +9,14 @@ import com.chaos.tenant.TenantIsolationMode;
 import com.chaos.tenant.TenantPlan;
 import com.chaos.tenant.TenantStatus;
 import com.chaos.tenant.TenantStatusProvider;
+import feign.RequestInterceptor;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 /**
  * 商城服务跨服务调用令牌透传与租户治理装配配置。
@@ -42,6 +48,33 @@ public class ExampleMallConfiguration {
     @ConditionalOnMissingBean(ServiceTokenFeignInterceptor.class)
     public ServiceTokenFeignInterceptor mallServiceTokenFeignInterceptor(ServiceTokenProvider serviceTokenProvider) {
         return new ServiceTokenFeignInterceptor(serviceTokenProvider);
+    }
+
+    /**
+     * 为跨服务写请求自动派生或生成 {@code Idempotency-Key} 请求头，满足下游 {@code order-service} 幂等契约。
+     *
+     * @return OpenFeign 幂等键注入拦截器
+     */
+    @Bean
+    public RequestInterceptor mallIdempotencyFeignInterceptor() {
+        return template -> {
+            String method = template.method();
+            if (method == null || "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)) {
+                return;
+            }
+            if (template.headers().containsKey(ChaosHeaders.IDEMPOTENCY_KEY)) {
+                return;
+            }
+            String key = null;
+            if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes servletAttributes) {
+                HttpServletRequest inbound = servletAttributes.getRequest();
+                String inboundKey = inbound.getHeader(ChaosHeaders.IDEMPOTENCY_KEY);
+                if (inboundKey != null && !inboundKey.isBlank()) {
+                    key = "mall-" + inboundKey.trim();
+                }
+            }
+            template.header(ChaosHeaders.IDEMPOTENCY_KEY, key != null ? key : "mall-" + UUID.randomUUID());
+        };
     }
 
     /**

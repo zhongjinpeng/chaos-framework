@@ -8,7 +8,12 @@ import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
+import java.util.Set;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.env.Environment;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -56,7 +61,17 @@ public final class RedisSerializationSupport {
      * @return {@link BeanPostProcessor} 实例
      */
     public static BeanPostProcessor postProcessor() {
-        return new RedisTemplateSerializationPostProcessor();
+        return postProcessor((Environment) null);
+    }
+
+    /**
+     * 创建可读取 {@code chaos.redis.serializer.allowed-packages} 白名单配置的业务 {@link RedisTemplate} 后置处理器。
+     *
+     * @param environment Spring 环境，可为 {@code null}
+     * @return {@link BeanPostProcessor} 实例
+     */
+    public static BeanPostProcessor postProcessor(Environment environment) {
+        return new RedisTemplateSerializationPostProcessor(resolveAllowedPackages(environment));
     }
 
     /**
@@ -65,10 +80,29 @@ public final class RedisSerializationSupport {
      * @return 安全 {@link RedisSerializer}
      */
     public static RedisSerializer<Object> defaultBusinessValueSerializer() {
+        return defaultBusinessValueSerializer(Set.of());
+    }
+
+    /**
+     * 返回带业务包白名单的安全业务 Value 序列化器。
+     *
+     * @param allowedPackages 业务额外允许反序列化的包前缀或类名
+     * @return 安全 {@link RedisSerializer}
+     */
+    public static RedisSerializer<Object> defaultBusinessValueSerializer(Collection<String> allowedPackages) {
         if (SAFE_JACKSON_PRESENT) {
-            return SafeJacksonHolder.create();
+            return SafeJacksonHolder.create(allowedPackages);
         }
         return authorizationJdkSerializer();
+    }
+
+    private static Set<String> resolveAllowedPackages(Environment environment) {
+        if (environment == null) {
+            return Set.of();
+        }
+        return Binder.get(environment)
+                .bind("chaos.redis.serializer.allowed-packages", Bindable.setOf(String.class))
+                .orElseGet(Set::of);
     }
 
     /**
@@ -105,12 +139,18 @@ public final class RedisSerializationSupport {
         private SafeJacksonHolder() {
         }
 
-        static RedisSerializer<Object> create() {
-            return new com.chaos.redis.serializer.SafeJacksonRedisSerializer();
+        static RedisSerializer<Object> create(Collection<String> allowedPackages) {
+            return new com.chaos.redis.serializer.SafeJacksonRedisSerializer(allowedPackages);
         }
     }
 
     private static final class RedisTemplateSerializationPostProcessor implements BeanPostProcessor {
+
+        private final Set<String> allowedPackages;
+
+        private RedisTemplateSerializationPostProcessor(Set<String> allowedPackages) {
+            this.allowedPackages = allowedPackages == null ? Set.of() : Set.copyOf(allowedPackages);
+        }
 
         @Override
         public Object postProcessAfterInitialization(Object bean, String beanName) {
@@ -126,7 +166,7 @@ public final class RedisSerializationSupport {
             if (valueSerializer == null
                     || "org.springframework.data.redis.serializer.JdkSerializationRedisSerializer"
                             .equals(valueSerializer.getClass().getName())) {
-                RedisSerializer<Object> safeSerializer = defaultBusinessValueSerializer();
+                RedisSerializer<Object> safeSerializer = defaultBusinessValueSerializer(allowedPackages);
                 template.setValueSerializer(safeSerializer);
                 template.setHashValueSerializer(safeSerializer);
                 template.setDefaultSerializer(safeSerializer);

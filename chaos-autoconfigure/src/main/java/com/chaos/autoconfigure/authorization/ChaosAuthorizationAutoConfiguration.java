@@ -43,6 +43,8 @@ import com.chaos.authorization.token.InMemoryRefreshTokenTombstoneStore;
 import com.chaos.authorization.token.RefreshTokenTombstoneStore;
 import com.chaos.autoconfigure.redis.RedisSerializationSupport;
 import com.chaos.autoconfigure.security.ChaosSecurityAutoConfiguration;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
 import com.nimbusds.jose.jwk.JWK;
@@ -137,13 +139,21 @@ public class ChaosAuthorizationAutoConfiguration {
 
     private static void requireRedis(String mode) {
         if (!REDIS_PRESENT) {
-            throw new IllegalStateException(mode + " requires spring-data-redis and chaos-security-redis on the classpath");
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "授权服务器启用了 " + mode + "，但类路径缺少 Redis 支持",
+                    mode + " requires spring-data-redis and chaos-security-redis on the classpath",
+                    "引入 com.chaos:chaos-redis-starter（或 spring-boot-starter-data-redis 与 com.chaos:chaos-security-redis），"
+                            + "或将对应存储模式改为 memory/jdbc"));
         }
     }
 
     private static void requireJdbc(String mode) {
         if (!JDBC_PRESENT) {
-            throw new IllegalStateException(mode + " requires spring-jdbc on the classpath");
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "授权服务器启用了 " + mode + "，但类路径缺少 JDBC 支持",
+                    mode + " requires spring-jdbc on the classpath",
+                    "引入 spring-boot-starter-jdbc（或 com.chaos:chaos-mybatis-starter）并配置数据源，"
+                            + "或将对应存储模式改为 memory/redis"));
         }
     }
 
@@ -215,7 +225,7 @@ public class ChaosAuthorizationAutoConfiguration {
      *
      * <p>防止注册 {@code @Order(1)} 协议过滤器链后抑制 Spring Boot 默认安全链，导致管理接口无认证暴露；
      * 同时动态读取并放行配置的图形验证码路径、退出登录路径（由 {@link ChaosLogoutController} 自行幂等解析 Bearer 头）、
-     * 可选短信发码路径以及基础健康与指标探针端点。</p>
+     * 可选短信发码路径、基础健康探针端点以及 {@code chaos.authorization.permit-all-paths} 追加路径。</p>
      */
     @Bean
     @Order(2)
@@ -240,10 +250,15 @@ public class ChaosAuthorizationAutoConfiguration {
     static String[] resolveDefaultChainPermitPaths(ChaosAuthorizationProperties properties) {
         ChaosAuthorizationProperties effective = properties == null ? new ChaosAuthorizationProperties() : properties;
         List<String> paths = new ArrayList<>(List.of(
-                "/actuator/health/**",
-                "/actuator/info",
-                "/actuator/prometheus"
+                "/login",
+                "/error",
+                "/actuator/health/**"
         ));
+        for (String extra : effective.getPermitAllPaths()) {
+            if (extra != null && !extra.isBlank()) {
+                paths.add(normalizePermitPath(extra, extra));
+            }
+        }
         String captchaPath = normalizePermitPath(effective.getCaptcha().getPath(), "/api/v1/auth/captcha");
         paths.add(captchaPath);
         if (!captchaPath.endsWith("/**")) {
@@ -255,7 +270,7 @@ public class ChaosAuthorizationAutoConfiguration {
         if (effective.getSms().isSendEndpointEnabled()) {
             paths.add(normalizePermitPath(effective.getSms().getSendPath(), "/api/v1/auth/sms/send"));
         }
-        return paths.toArray(String[]::new);
+        return paths.stream().distinct().toArray(String[]::new);
     }
 
     private static String normalizePermitPath(String configured, String defaultPath) {
@@ -484,9 +499,7 @@ public class ChaosAuthorizationAutoConfiguration {
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "chaos.authorization.captcha", name = "enabled", havingValue = "true")
     public CaptchaStore captchaStore(ChaosAuthorizationProperties properties, BeanFactory beanFactory) {
-        if (!REDIS_PRESENT) {
-            throw new IllegalStateException("Captcha requires spring-data-redis and chaos-security-redis on the classpath");
-        }
+        requireRedis("Captcha");
         return AuthorizationRedisStores.captchaStore(beanFactory, properties);
     }
 
@@ -589,8 +602,9 @@ public class ChaosAuthorizationAutoConfiguration {
             RegisteredClientRepository registeredClientRepository,
             ChaosAuthorizationProperties properties,
             BeanFactory beanFactory) {
-        if (properties.getToken().getType() == ChaosAuthorizationProperties.TokenType.REDIS) {
-            requireRedis("Redis token mode");
+        if (properties.getToken().getType() == ChaosAuthorizationProperties.TokenType.REDIS
+                || properties.getClient().getStoreType() == ChaosAuthorizationProperties.ClientStoreType.REDIS) {
+            requireRedis("Redis authorization store mode");
             return AuthorizationRedisStores.authorizationService(beanFactory, properties);
         }
         if (properties.getClient().getStoreType() == ChaosAuthorizationProperties.ClientStoreType.JDBC) {
@@ -611,7 +625,8 @@ public class ChaosAuthorizationAutoConfiguration {
             BeanFactory beanFactory) {
         ChaosAuthorizationProperties.ConsentStoreType storeType = properties.getConsent().getStoreType();
         if (storeType == ChaosAuthorizationProperties.ConsentStoreType.AUTO) {
-            storeType = properties.getToken().getType() == ChaosAuthorizationProperties.TokenType.REDIS
+            storeType = (properties.getToken().getType() == ChaosAuthorizationProperties.TokenType.REDIS
+                    || properties.getClient().getStoreType() == ChaosAuthorizationProperties.ClientStoreType.REDIS)
                     ? ChaosAuthorizationProperties.ConsentStoreType.REDIS
                     : properties.getClient().getStoreType() == ChaosAuthorizationProperties.ClientStoreType.JDBC
                             ? ChaosAuthorizationProperties.ConsentStoreType.JDBC
@@ -823,7 +838,10 @@ public class ChaosAuthorizationAutoConfiguration {
         if (properties.usesRedisJwkStore()) {
             requireRedis("Redis JWK store mode");
             if (autowiredBeanFactory == null) {
-                throw new IllegalStateException("BeanFactory is required for Redis JWK store mode");
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "授权服务器 Redis JWK 存储模式缺少 Spring BeanFactory",
+                        "BeanFactory is required for Redis JWK store mode（已启用 chaos.authorization.jwt.store-type=redis 或 chaos.authorization.jwk.store-type=redis）",
+                        "通过 Spring 容器自动装配 JWKSource，或将 chaos.authorization.jwk.store-type 改为 local"));
             }
             return AuthorizationRedisStores.jwkSource(
                     autowiredBeanFactory,
@@ -863,7 +881,12 @@ public class ChaosAuthorizationAutoConfiguration {
                     .keyID(properties.getKeyId())
                     .build();
         } catch (Exception ex) {
-            throw new IllegalStateException("Failed to load RSA JWK", ex);
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "加载授权服务器 RSA JWK 密钥失败",
+                    "Failed to load RSA JWK（无法读取或解析 chaos.authorization.jwk.public-key-location / private-key-location）："
+                            + ex.getMessage(),
+                    "检查 chaos.authorization.jwk.public-key-location（X.509 PEM）与 "
+                            + "chaos.authorization.jwk.private-key-location（PKCS#8 PEM）文件路径和密钥编码格式"), ex);
         }
     }
 
@@ -879,7 +902,11 @@ public class ChaosAuthorizationAutoConfiguration {
                     .keyID(previousKey.getKeyId())
                     .build();
         } catch (Exception ex) {
-            throw new IllegalStateException("Failed to load previous RSA public key: " + previousKey.getKeyId(), ex);
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "加载授权服务器轮换旧 RSA 公钥失败：" + previousKey.getKeyId(),
+                    "Failed to load previous RSA public key: " + previousKey.getKeyId() + " (" + ex.getMessage() + ")",
+                    "检查 chaos.authorization.jwk.previous-public-keys 中对应 key-id 的 public-key-location 是否存在且为有效 X.509 PEM 公钥"),
+                    ex);
         }
     }
 
@@ -896,7 +923,11 @@ public class ChaosAuthorizationAutoConfiguration {
                     .keyID(keyId == null || keyId.isBlank() ? UUID.randomUUID().toString() : keyId)
                     .build();
         } catch (Exception ex) {
-            throw new IllegalStateException("Failed to generate RSA JWK", ex);
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "生成授权服务器临时 RSA JWK 失败",
+                    "Failed to generate RSA JWK: " + ex.getMessage(),
+                    "检查运行环境 JCA RSA 安全提供者，或显式配置 chaos.authorization.jwk.public-key-location 与 private-key-location"),
+                    ex);
         }
     }
 

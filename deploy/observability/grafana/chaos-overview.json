@@ -2,7 +2,7 @@
   "title": "Chaos Framework 服务总览",
   "uid": "chaos-overview",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "time": {
     "from": "now-6h",
@@ -355,6 +355,151 @@
       ]
     },
     {
+      "id": 33,
+      "type": "row",
+      "title": "幂等与分布式锁",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      },
+      "panels": []
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "幂等重复拒绝与快照回放",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 35
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, source) (rate(chaos_idempotent_rejected_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "rejected {{job}} {{source}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (job, source) (rate(chaos_idempotent_replayed_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "replayed {{job}} {{source}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "幂等响应快照跳过/异常（5m 增量）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 35
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, reason) (increase(chaos_idempotent_record_skipped_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}} {{reason}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "type": "timeseries",
+      "title": "分布式锁获取结果",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 35
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, outcome) (rate(chaos_lock_acquire_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}} {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
       "id": 10,
       "type": "row",
       "title": "消息与 Saga",
@@ -363,7 +508,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 34
+        "y": 43
       },
       "panels": []
     },
@@ -379,7 +524,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 35
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -420,7 +565,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 35
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -461,7 +606,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 35
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -502,7 +647,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 43
+        "y": 52
       },
       "fieldConfig": {
         "defaults": {
@@ -543,7 +688,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 43
+        "y": 52
       },
       "fieldConfig": {
         "defaults": {
@@ -573,6 +718,183 @@
       ]
     },
     {
+      "id": 37,
+      "type": "row",
+      "title": "流程引擎与状态机",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 60
+      },
+      "panels": []
+    },
+    {
+      "id": 38,
+      "type": "timeseries",
+      "title": "状态机流转结果（5m 增量）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 61
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, outcome) (increase(chaos_process_state_transitions_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}} {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 39,
+      "type": "timeseries",
+      "title": "流程实例启动结果（5m 增量）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 61
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, outcome) (increase(chaos_process_instances_started_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}} {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "type": "timeseries",
+      "title": "流程任务领取结果（5m 增量）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 69
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, outcome) (increase(chaos_process_tasks_claimed_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}} {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "流程任务完成结果（5m 增量）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 69
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, outcome) (increase(chaos_process_tasks_completed_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}} {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
       "id": 15,
       "type": "row",
       "title": "缓存",
@@ -581,7 +903,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 51
+        "y": 77
       },
       "panels": []
     },
@@ -597,7 +919,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 52
+        "y": 78
       },
       "fieldConfig": {
         "defaults": {
@@ -638,7 +960,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 52
+        "y": 78
       },
       "fieldConfig": {
         "defaults": {
@@ -670,13 +992,13 @@
     {
       "id": 18,
       "type": "row",
-      "title": "安全与租户",
+      "title": "安全、租户与审计",
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 60
+        "y": 86
       },
       "panels": []
     },
@@ -692,7 +1014,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 61
+        "y": 87
       },
       "fieldConfig": {
         "defaults": {
@@ -733,7 +1055,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 61
+        "y": 87
       },
       "fieldConfig": {
         "defaults": {
@@ -763,7 +1085,130 @@
         {
           "refId": "B",
           "expr": "sum by (job, source, reason) (rate(chaos_tenant_denied_total{job=~\"$job\"}[5m]))",
-          "legendFormat": "tenant {{job}} {{reason}}",
+          "legendFormat": "tenant {{job}} {{source}} {{reason}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Token 黑名单撤销命中",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 95
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, source) (rate(chaos_security_token_revoked_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}} {{source}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Opaque Token 内省缓存命中率",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 95
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job) (rate(chaos_security_introspection_cache_total{job=~\"$job\",outcome=\"hit\"}[5m])) / sum by (job) (rate(chaos_security_introspection_cache_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "安全与业务审计事件投递",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 95
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, outcome) (rate(chaos_audit_events_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}} {{outcome}}",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -780,7 +1225,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 69
+        "y": 103
       },
       "panels": []
     },
@@ -796,11 +1241,11 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 70
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -837,11 +1282,11 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 70
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -878,7 +1323,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 78
+        "y": 112
       },
       "fieldConfig": {
         "defaults": {
@@ -919,7 +1364,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 78
+        "y": 112
       },
       "fieldConfig": {
         "defaults": {
@@ -949,6 +1394,47 @@
       ]
     },
     {
+      "id": 42,
+      "type": "timeseries",
+      "title": "慢 SQL（5m 增量）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 120
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, command) (increase(chaos_mybatis_slow_sql_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}} {{command}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ]
+    },
+    {
       "id": 21,
       "type": "row",
       "title": "JVM",
@@ -957,7 +1443,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 86
+        "y": 128
       },
       "panels": []
     },
@@ -973,7 +1459,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 87
+        "y": 129
       },
       "fieldConfig": {
         "defaults": {
@@ -1014,7 +1500,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 87
+        "y": 129
       },
       "fieldConfig": {
         "defaults": {

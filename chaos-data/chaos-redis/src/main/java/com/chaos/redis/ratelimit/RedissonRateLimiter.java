@@ -5,6 +5,7 @@ import com.chaos.core.ratelimit.RateLimiter;
 import com.chaos.redis.key.RedisKeyPrefix;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
@@ -53,6 +54,8 @@ public class RedissonRateLimiter implements RateLimiter {
 
     private final RedisKeyPrefix keyPrefix;
 
+    private final AtomicReference<String> scriptSha = new AtomicReference<>();
+
     /**
      * 创建不带应用前缀的 Redis 限流器。
      */
@@ -73,18 +76,49 @@ public class RedissonRateLimiter implements RateLimiter {
      */
     @Override
     public boolean tryAcquire(RateLimitContext context) {
+        Objects.requireNonNull(context, "context must not be null");
         if (context.permitsPerSecond() <= 0) {
             return false;
         }
-        // hash tag 包住业务 key，脚本内拼出的窗口 key 与 KEYS[1] 位于同一 slot。
-        String baseKey = keyPrefix.apply(KEY_PREFIX + "{" + context.key() + "}");
-        Long allowed = redissonClient.getScript(StringCodec.INSTANCE).eval(
-                RScript.Mode.READ_WRITE,
-                SLIDING_WINDOW_SCRIPT,
-                RScript.ReturnType.INTEGER,
+        String rawKey = context.key();
+        if (rawKey == null || rawKey.isBlank()) {
+            throw new IllegalArgumentException("rate limit key must not be blank");
+        }
+        // 清理键内的花括号，避免空 hash tag 或截断 hash tag 导致 Redis Cluster 下发生 CROSSSLOT 错误。
+        String safeHashTag = rawKey.trim().replace('{', '_').replace('}', '_');
+        String baseKey = keyPrefix.apply(KEY_PREFIX + "{" + safeHashTag + "}");
+        RScript script = redissonClient.getScript(StringCodec.INSTANCE);
+        Long allowed = evalCached(
+                script,
                 List.of(baseKey),
                 String.valueOf(WINDOW_MILLIS),
                 String.valueOf(context.permitsPerSecond()));
         return allowed != null && allowed == 1L;
+    }
+
+    private Long evalCached(RScript script, List<Object> keys, Object... values) {
+        String sha = scriptSha.get();
+        if (sha == null) {
+            try {
+                sha = script.scriptLoad(SLIDING_WINDOW_SCRIPT);
+            } catch (RuntimeException ignored) {
+                sha = null;
+            }
+            if (sha != null && !sha.isBlank()) {
+                scriptSha.compareAndSet(null, sha);
+            }
+        }
+        if (sha != null && !sha.isBlank()) {
+            try {
+                return script.evalSha(RScript.Mode.READ_WRITE, sha, RScript.ReturnType.INTEGER, keys, values);
+            } catch (RuntimeException ex) {
+                if (ex.getMessage() != null && ex.getMessage().contains("NOSCRIPT")) {
+                    scriptSha.compareAndSet(sha, null);
+                } else {
+                    throw ex;
+                }
+            }
+        }
+        return script.eval(RScript.Mode.READ_WRITE, SLIDING_WINDOW_SCRIPT, RScript.ReturnType.INTEGER, keys, values);
     }
 }

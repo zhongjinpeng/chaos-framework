@@ -1,4 +1,4 @@
-# Prometheus Operator ServiceMonitor（统一采集 Chaos 微服务 Micrometer 与治理指标）
+# Prometheus Operator ServiceMonitor（统一通过内部独立 management 端口 9090 采集 Chaos 微服务治理指标）
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -15,7 +15,7 @@ spec:
     matchLabels:
       app.kubernetes.io/part-of: chaos-framework
   endpoints:
-    - port: http
+    - port: management
       path: /actuator/prometheus
       interval: 15s
       scrapeTimeout: 10s

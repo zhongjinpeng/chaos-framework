@@ -131,7 +131,7 @@ public final class ChaosCli {
 
     private static int handleGenerate(String[] args, PrintWriter out) throws IOException {
         if (args.length < 1 || Arrays.stream(args).anyMatch(ChaosCli::isHelp)) {
-            out.println("用法: chaos generate <entity|dto|vo|mapper|service|controller|crud|api|docker|k8s> [选项]");
+            out.println("用法: chaos generate <entity|dto|vo|mapper|service|controller|crud|api|test|docker|k8s> [选项]");
             return args.length == 0 ? 2 : 0;
         }
         String target = args[0].toLowerCase(Locale.ROOT);
@@ -142,7 +142,9 @@ public final class ChaosCli {
         if ("docker".equals(target)) {
             String appName = opts.getOrDefault("name", "chaos-app");
             int port = Integer.parseInt(opts.getOrDefault("port", "8080"));
-            String dockerfile = CloudNativeManifestGenerator.renderDockerfile(appName, port);
+            int managementPort = Integer.parseInt(opts.getOrDefault(
+                    "management-port", String.valueOf(CloudNativeManifestGenerator.DEFAULT_MANAGEMENT_PORT)));
+            String dockerfile = CloudNativeManifestGenerator.renderDockerfile(appName, port, managementPort);
             if (!dryRun) {
                 Files.createDirectories(outputDir);
                 Files.writeString(outputDir.resolve("Dockerfile"), dockerfile, StandardCharsets.UTF_8);
@@ -159,7 +161,10 @@ public final class ChaosCli {
             String namespace = opts.getOrDefault("namespace", "chaos-system");
             String image = opts.getOrDefault("image", "registry.example.com/chaos/" + appName + ":1.0.0");
             int port = Integer.parseInt(opts.getOrDefault("port", "8080"));
-            String manifest = CloudNativeManifestGenerator.renderKubernetesManifest(appName, namespace, image, port);
+            int managementPort = Integer.parseInt(opts.getOrDefault(
+                    "management-port", String.valueOf(CloudNativeManifestGenerator.DEFAULT_MANAGEMENT_PORT)));
+            String manifest = CloudNativeManifestGenerator.renderKubernetesManifest(
+                    appName, namespace, image, port, managementPort);
             if (!dryRun) {
                 Path k8sDir = outputDir.resolve("k8s");
                 Files.createDirectories(k8sDir);
@@ -272,6 +277,7 @@ public final class ChaosCli {
             case "service" -> Set.of(ArtifactKind.SERVICE);
             case "controller" -> Set.of(ArtifactKind.CONTROLLER);
             case "api" -> Set.of(ArtifactKind.API);
+            case "test" -> Set.of(ArtifactKind.TEST);
             case "crud", "all" -> Set.of(ArtifactKind.ALL);
             default -> throw new IllegalArgumentException("不支持的生成目标: " + target);
         };
@@ -305,11 +311,11 @@ public final class ChaosCli {
                 Chaos Framework CLI (命令别名: chaos / framework)
                 用法:
                   chaos create <project|service|module> <name> [--template <type>] [--group-id <gid>] [--package <pkg>] [--output <dir>] [--dry-run]
-                  chaos generate <entity|dto|vo|mapper|service|controller|crud|api> (--sql <file> | --jdbc-url <url> [--user <u>] [--password <p>])
+                  chaos generate <entity|dto|vo|mapper|service|controller|test|crud|api> (--sql <file> | --jdbc-url <url> [--user <u>] [--password <p>])
                          [--tables <t1,t2>] [--strip-prefix <p1,p2>] [--style ddd|layered] [--package <pkg>] [--author <name>]
                          [--overwrite preserve|skip|force] [--template-dir <dir>] [--output <dir>] [--dry-run] [--diff]
                          [--service-name <name>]  api 契约中 @FeignClient 的服务名，默认取包名最后一段加 -service
-                  chaos generate <docker|k8s> --name <service-name> [--port <port>] [--namespace <ns>] [--image <img:tag>] [--output <dir>] [--dry-run]
+                  chaos generate <docker|k8s> --name <service-name> [--port <port>] [--management-port <port>] [--namespace <ns>] [--image <img:tag>] [--output <dir>] [--dry-run]
                   chaos doctor [--dir <project-dir>]
 
                 内置工程模板 (--template，默认 ddd):

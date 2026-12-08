@@ -14,6 +14,8 @@ import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.JwtTokenIds;
 import com.chaos.trace.RequestTiming;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -33,6 +35,8 @@ import reactor.core.scheduler.Schedulers;
  * @since 1.0.0
  */
 public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(JwtAuthenticationGatewayFilter.class);
 
     private final ChaosGatewayProperties properties;
 
@@ -138,8 +142,24 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
                     return Mono.fromCallable(() -> jwtRevocationService.isRevoked(
                                     JwtTokenIds.resolve(jwt.getId(), jwt.getTokenValue())))
                             .subscribeOn(Schedulers.boundedElastic())
+                            .onErrorResume(ex -> !(ex instanceof JwtException), ex -> {
+                                if (properties.getJwt().isRevocationFailOpen()) {
+                                    LOGGER.warn("Gateway JWT revocation check failed, fail-open enabled: {}",
+                                            ex.toString());
+                                    metrics.increment(ChaosMeterNames.SECURITY_AUTH_FAILED,
+                                            ChaosMeterNames.TAG_SOURCE, "gateway",
+                                            ChaosMeterNames.TAG_REASON, "revocation-error-fail-open");
+                                    return Mono.just(false);
+                                }
+                                LOGGER.warn("Gateway JWT revocation check failed, rejecting request with 503 (fail-closed): {}",
+                                        ex.toString());
+                                metrics.increment(ChaosMeterNames.SECURITY_AUTH_FAILED,
+                                        ChaosMeterNames.TAG_SOURCE, "gateway",
+                                        ChaosMeterNames.TAG_REASON, "revocation-unavailable");
+                                return Mono.error(RevocationUnavailableException.INSTANCE);
+                            })
                             .flatMap(revoked -> {
-                                if (revoked) {
+                                if (Boolean.TRUE.equals(revoked)) {
                                     metrics.increment(ChaosMeterNames.SECURITY_TOKEN_REVOKED,
                                             ChaosMeterNames.TAG_SOURCE, "gateway");
                                     return Mono.error(new JwtException("jwt token has been revoked"));
@@ -150,6 +170,15 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
         return GatewayRequestTimingSupport.time(authentication, timing, "auth")
                 .onErrorResume(JwtException.class,
                         ex -> unauthorized(exchange, ex.getMessage(), "invalid-token").then(Mono.empty()))
+                .onErrorResume(ex -> {
+                    if (!(ex instanceof RevocationUnavailableException)) {
+                        LOGGER.warn("Gateway JWT authentication unavailable: {}", ex.toString());
+                        metrics.increment(ChaosMeterNames.SECURITY_AUTH_FAILED,
+                                ChaosMeterNames.TAG_SOURCE, "gateway",
+                                ChaosMeterNames.TAG_REASON, "auth-unavailable");
+                    }
+                    return GatewayErrorResponseWriter.serviceUnavailable(exchange).then(Mono.empty());
+                })
                 .flatMap(jwt -> forwardAuthenticated(exchange, jwt, chain));
     }
 
@@ -236,5 +265,14 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
      */
     private boolean isWhitelisted(ServerWebExchange exchange) {
         return GatewayWhitelistMatcher.isWhitelisted(exchange, properties);
+    }
+
+    private static final class RevocationUnavailableException extends RuntimeException {
+
+        private static final RevocationUnavailableException INSTANCE = new RevocationUnavailableException();
+
+        private RevocationUnavailableException() {
+            super("jwt revocation check unavailable", null, false, false);
+        }
     }
 }

@@ -5,6 +5,8 @@ import com.aliyun.oss.OSSClientBuilder;
 import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.storage.ObjectStorageClient;
 import com.chaos.storage.PolicyEnforcingObjectStorageClient;
 import com.chaos.storage.StoragePolicy;
@@ -26,6 +28,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.util.ClassUtils;
 
 /**
  * 对象存储 adapter 自动装配。
@@ -48,6 +51,37 @@ public class ChaosStorageAutoConfiguration {
         long maxSize = properties.getMaxObjectSize() == null ? 0 : properties.getMaxObjectSize().toBytes();
         StoragePolicy policy = new StoragePolicy(maxSize, new HashSet<>(properties.getAllowedContentTypes()));
         return new PolicyEnforcingObjectStorageClient(client, policy);
+    }
+
+    /**
+     * 显式配置 {@code chaos.storage.provider=minio} 或 {@code oss} 时校验对应 SDK 是否存在于类路径，避免静默跳过创建。
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "chaosStorageProviderVerifier")
+    public SmartInitializingSingleton chaosStorageProviderVerifier(
+            ChaosStorageProperties properties,
+            ConfigurableListableBeanFactory beanFactory) {
+        return () -> {
+            ClassLoader classLoader = beanFactory.getBeanClassLoader() != null
+                    ? beanFactory.getBeanClassLoader()
+                    : ChaosStorageAutoConfiguration.class.getClassLoader();
+            if (properties.getProvider() == ChaosStorageProperties.Provider.MINIO
+                    && !ClassUtils.isPresent("io.minio.MinioClient", classLoader)
+                    && beanFactory.getBeanNamesForType(ObjectStorageClient.class, false, false).length == 0) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "已配置 chaos.storage.provider=minio，但类路径缺少 MinIO SDK（io.minio.MinioClient）",
+                        "io.minio:minio 为可选依赖，未引入时无法创建 MinioClient 与 ObjectStorageClient",
+                        "在应用 POM 中引入 io.minio:minio（版本由 chaos-dependencies BOM 管理），或调整 chaos.storage.provider"));
+            }
+            if (properties.getProvider() == ChaosStorageProperties.Provider.OSS
+                    && !ClassUtils.isPresent("com.aliyun.oss.OSS", classLoader)
+                    && beanFactory.getBeanNamesForType(ObjectStorageClient.class, false, false).length == 0) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "已配置 chaos.storage.provider=oss，但类路径缺少阿里云 OSS SDK（com.aliyun.oss.OSS）",
+                        "com.aliyun.oss:aliyun-sdk-oss 为可选依赖，未引入时无法创建 OSS 客户端与 ObjectStorageClient",
+                        "在应用 POM 中引入 com.aliyun.oss:aliyun-sdk-oss（版本由 chaos-dependencies BOM 管理），或调整 chaos.storage.provider"));
+            }
+        };
     }
 
     @Configuration(proxyBeanMethods = false)
@@ -126,8 +160,10 @@ public class ChaosStorageAutoConfiguration {
         public ObjectStorageClient localObjectStorageClient(ChaosStorageProperties storageProperties) {
             String root = storageProperties.getLocalRootPath();
             if (root == null || root.isBlank()) {
-                throw new IllegalStateException(
-                        "chaos.storage.local-root-path must be configured when chaos.storage.provider=local");
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "本地对象存储缺少存储根目录配置",
+                        "chaos.storage.local-root-path must be configured when chaos.storage.provider=local（当前为空）",
+                        "配置 chaos.storage.local-root-path 为可写目录路径，或将 chaos.storage.provider 切换为 minio / oss"));
             }
             return withPolicy(new com.chaos.storage.local.LocalObjectStorageClient(java.nio.file.Path.of(root)),
                     storageProperties);

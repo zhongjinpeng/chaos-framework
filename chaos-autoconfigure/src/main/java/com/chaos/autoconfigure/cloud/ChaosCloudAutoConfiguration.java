@@ -1,8 +1,11 @@
 package com.chaos.autoconfigure.cloud;
 
+import com.chaos.autoconfigure.support.ConditionalOnMode;
+import com.chaos.autoconfigure.support.ServiceTokenSettings;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.resilience.ResilienceRegistry;
+import com.chaos.http.client.ClientCredentialsTokenProvider;
 import com.chaos.http.client.RequestBearerTokenProvider;
 import com.chaos.http.client.ServiceErrorTranslator;
 import com.chaos.http.client.ServiceHttpClients;
@@ -35,6 +38,8 @@ import org.springframework.cloud.openfeign.support.ResponseEntityDecoder;
 import org.springframework.cloud.openfeign.support.SpringDecoder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 /**
  * Cloud starter 自动装配。
@@ -52,14 +57,26 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties(ChaosCloudProperties.class)
 public class ChaosCloudAutoConfiguration {
 
-    static {
-        RequestBearerTokenProvider.registerContextPropagation();
+    /**
+     * 仅在 Servlet 环境存在 {@code HttpServletRequest} 时注册跨线程 Bearer 令牌传播访问器，
+     * 避免非 Servlet/WebFlux 应用加载自动装配类时急切触发 Servlet 类加载。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "jakarta.servlet.http.HttpServletRequest")
+    static class ServletBearerPropagationConfiguration {
+
+        ServletBearerPropagationConfiguration() {
+            RequestBearerTokenProvider.registerContextPropagation();
+        }
     }
 
     /**
      * 服务间受限 HTTP 客户端、{@link ServiceRestClients} 与弹性策略装配。
+     *
+     * <p>必须先于 {@link FeignTokenConfiguration} 处理，后者按 {@link ServiceTokenProvider} 是否存在决定装配。</p>
      */
     @Configuration(proxyBeanMethods = false)
+    @Order(Ordered.HIGHEST_PRECEDENCE)
     @ConditionalOnClass({ServiceHttpClients.class, RestTemplateBuilder.class})
     static class HttpClientConfiguration {
 
@@ -117,6 +134,32 @@ public class ChaosCloudAutoConfiguration {
             return new ServiceHttpClients(
                     builderProvider.getIfAvailable(RestTemplateBuilder::new),
                     resilienceRegistryProvider.getIfAvailable());
+        }
+
+        /**
+         * 以本服务身份申请 {@code client_credentials} 令牌。
+         */
+        @Bean
+        @ConditionalOnMissingBean(ServiceTokenProvider.class)
+        @ConditionalOnMode(property = "chaos.cloud.service-token.mode", value = "client-credentials")
+        public ServiceTokenProvider clientCredentialsTokenProvider(
+                ServiceHttpClients serviceHttpClients, ChaosCloudProperties properties) {
+            ChaosCloudProperties.ServiceToken token = properties.getServiceToken();
+            ServiceTokenSettings.requireClientCredentials("chaos.cloud.service-token",
+                    token.getAuthServerUrl(), token.getClientId(), token.getClientSecret());
+            return new ClientCredentialsTokenProvider(token.getAuthServerUrl(), token.getClientId(),
+                    token.getClientSecret(), token.getScope(), serviceHttpClients);
+        }
+
+        /**
+         * 透传当前 Servlet 请求的用户令牌。
+         */
+        @Bean
+        @ConditionalOnClass(name = "jakarta.servlet.http.HttpServletRequest")
+        @ConditionalOnMissingBean(ServiceTokenProvider.class)
+        @ConditionalOnMode(property = "chaos.cloud.service-token.mode", value = "relay")
+        public ServiceTokenProvider requestBearerTokenProvider() {
+            return new RequestBearerTokenProvider();
         }
 
         /**

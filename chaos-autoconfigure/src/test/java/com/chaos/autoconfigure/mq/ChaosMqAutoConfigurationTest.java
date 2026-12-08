@@ -15,23 +15,36 @@ import com.chaos.mq.consumer.ReliableMessageConsumerFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessagePublisher;
 import com.chaos.mq.kafka.ChaosKafkaRecordInterceptor;
+import com.chaos.mq.kafka.KafkaDeadLetterEndpoint;
 import com.chaos.mq.kafka.KafkaMessagePublisher;
+import com.chaos.mq.reliable.ExponentialRetryBackoffStrategy;
+import com.chaos.mq.reliable.FixedRetryBackoffStrategy;
 import com.chaos.mq.reliable.OutboxMessageRepository;
 import com.chaos.mq.reliable.OutboxPublisher;
 import com.chaos.mq.reliable.actuate.OutboxOpsEndpoint;
 import com.chaos.service.event.IntegrationEventOutboxPort;
 import com.chaos.mq.reliable.ReliableMessageDispatcher;
+import com.chaos.mq.rocketmq.RocketMqListenerContainerPostProcessor;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.listener.CommonErrorHandler;
+import org.springframework.kafka.transaction.KafkaAwareTransactionManager;
 
 /**
  * MQ 自动装配测试。
@@ -209,5 +222,70 @@ class ChaosMqAutoConfigurationTest {
                         assertThat(envelope.headers()).containsEntry(ChaosHeaders.TENANT_ID, "t-1");
                     });
                 });
+    }
+
+    @Test
+    void outboxGaugeCacheShouldThrottleCountQueriesWithinFiveSecondTtl() {
+        AtomicLong fakeNanoTime = new AtomicLong(1_000_000L);
+        AtomicInteger loadCalls = new AtomicInteger();
+        AtomicLong repoCount = new AtomicLong(42L);
+        ChaosMqOutboxAutoConfiguration.OutboxGaugeCache cache =
+                new ChaosMqOutboxAutoConfiguration.OutboxGaugeCache(
+                        () -> {
+                            loadCalls.incrementAndGet();
+                            return repoCount.get();
+                        },
+                        Duration.ofSeconds(5),
+                        fakeNanoTime::get);
+
+        assertThat(cache.getAsLong()).isEqualTo(42L);
+        repoCount.set(99L);
+        fakeNanoTime.addAndGet(Duration.ofSeconds(4).toNanos());
+        assertThat(cache.getAsLong()).isEqualTo(42L);
+        assertThat(loadCalls.get()).isEqualTo(1);
+
+        fakeNanoTime.addAndGet(Duration.ofSeconds(2).toNanos());
+        assertThat(cache.getAsLong()).isEqualTo(99L);
+        assertThat(loadCalls.get()).isEqualTo(2);
+    }
+
+    /**
+     * 默认注册等待占位的错误处理器；业务自定义处理器或 Kafka 事务存在时让位。
+     */
+    @Test
+    void shouldRegisterDefaultKafkaErrorHandlerUnlessCustomizedOrTransactional() {
+        contextRunner.run(context -> assertThat(context).hasBean("chaosKafkaDefaultErrorHandler"));
+        contextRunner.withBean("customErrorHandler", CommonErrorHandler.class, () -> mock(CommonErrorHandler.class))
+                .run(context -> assertThat(context).hasSingleBean(CommonErrorHandler.class)
+                        .hasBean("customErrorHandler"));
+        contextRunner.withBean(KafkaAwareTransactionManager.class, () -> mock(KafkaAwareTransactionManager.class))
+                .run(context -> assertThat(context).doesNotHaveBean(CommonErrorHandler.class));
+    }
+
+    @Test
+    void shouldSelectRetryStrategyByConfiguration() {
+        contextRunner.run(context -> assertThat(context).hasSingleBean(FixedRetryBackoffStrategy.class));
+        contextRunner.withPropertyValues("chaos.mq.outbox.dispatcher.retry-strategy=exponential")
+                .run(context -> assertThat(context).hasSingleBean(ExponentialRetryBackoffStrategy.class));
+        contextRunner.withPropertyValues("chaos.mq.outbox.dispatcher.retry-strategy=exponential",
+                        "chaos.mq.outbox.dispatcher.retry-max-backoff=1s")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void shouldRegisterRocketMqAutoWrapUnlessDisabled() {
+        contextRunner.run(context -> assertThat(context).hasSingleBean(RocketMqListenerContainerPostProcessor.class));
+        contextRunner.withPropertyValues("chaos.mq.consumer.rocketmq-auto-wrap=false")
+                .run(context -> assertThat(context).doesNotHaveBean(RocketMqListenerContainerPostProcessor.class));
+    }
+
+    @Test
+    void shouldExposeKafkaDeadLetterEndpointOnlyWhenEnabled() {
+        ApplicationContextRunner kafka = contextRunner
+                .withBean(ConsumerFactory.class, () -> new DefaultKafkaConsumerFactory<>(Map.of()))
+                .withBean(ProducerFactory.class, () -> new DefaultKafkaProducerFactory<>(Map.of()));
+        kafka.run(context -> assertThat(context).doesNotHaveBean(KafkaDeadLetterEndpoint.class));
+        kafka.withPropertyValues("chaos.mq.consumer.kafka-error-handler.replay-endpoint-enabled=true")
+                .run(context -> assertThat(context).hasSingleBean(KafkaDeadLetterEndpoint.class));
     }
 }

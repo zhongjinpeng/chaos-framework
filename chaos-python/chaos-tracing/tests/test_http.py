@@ -15,20 +15,36 @@ from chaos_tracing import (
     TraceContextASGIMiddleware,
     TraceContextWSGIMiddleware,
     async_httpx_request_hook,
+    build_async_httpx_event_hooks,
+    build_httpx_event_hooks,
     build_outgoing_headers,
     current_request_timing,
     current_trace_context,
     httpx_request_hook,
     inject_outgoing_headers,
     timing_stage,
+    trace_async_client_call,
+    trace_outbound_http,
 )
 
 TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-a1b2c3d4e5f60718-01"
 
 
 class _DummyRequest:
-    def __init__(self, headers: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        headers: dict[str, str] | None = None,
+        *,
+        with_extensions: bool = True,
+    ) -> None:
         self.headers: dict[str, str] = {} if headers is None else headers
+        if with_extensions:
+            self.extensions: dict[str, Any] = {}
+
+
+class _DummyResponse:
+    def __init__(self, request: _DummyRequest) -> None:
+        self.request = request
 
 
 def _asgi_scope(headers: list[tuple[bytes, bytes]]) -> dict[str, Any]:
@@ -286,3 +302,57 @@ def test_build_outgoing_headers_and_client_hooks_propagate_and_fallback() -> Non
             ]
         ),
     )
+
+
+def test_downstream_http_timing_hooks_and_generic_async_client_helpers() -> None:
+    captured_stages: dict[str, int] = {}
+
+    async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        # 1. Sync httpx event hooks (using WeakKeyDictionary fallback without .extensions)
+        sync_hooks = build_httpx_event_hooks("sync_order_api")
+        sync_req = _DummyRequest(with_extensions=False)
+        for req_hook in sync_hooks["request"]:
+            req_hook(sync_req)
+        for resp_hook in sync_hooks["response"]:
+            resp_hook(_DummyResponse(sync_req))
+
+        # 2. Async httpx event hooks (using .extensions dict)
+        async_hooks = build_async_httpx_event_hooks("async_crm_api")
+        async_req = _DummyRequest(with_extensions=True)
+        for async_req_hook in async_hooks["request"]:
+            await async_req_hook(async_req)
+        for async_resp_hook in async_hooks["response"]:
+            await async_resp_hook(_DummyResponse(async_req))
+
+        # 3. Generic async context manager + functional wrapper
+        async with trace_outbound_http("aiohttp_mall", {"X-Custom": "1"}) as outbound_headers:
+            assert outbound_headers["X-Custom"] == "1"
+            assert outbound_headers["x-tenant-id"] == "tenant-a"
+
+        async def _call(prepared: dict[str, str]) -> str:
+            return prepared["x-trace-id"]
+
+        returned_trace = await trace_async_client_call(_call, stage_name="sdk_inventory")
+        assert returned_trace == "4bf92f3577b34da6a3ce929d0e0e4736"
+
+        timing = current_request_timing()
+        assert timing is not None
+        captured_stages.update(timing.snapshot().stage_counts)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    _run_asgi(
+        TraceContextASGIMiddleware(app),
+        _asgi_scope(
+            [
+                (b"traceparent", TRACEPARENT.encode()),
+                (b"x-tenant-id", b"tenant-a"),
+            ]
+        ),
+    )
+
+    assert captured_stages == {
+        "aiohttp_mall": 1,
+        "async_crm_api": 1,
+        "sdk_inventory": 1,
+        "sync_order_api": 1,
+    }

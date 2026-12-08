@@ -8,12 +8,12 @@
 
 ## 依赖方式
 
-业务应用通过 `chaos-gateway-starter` 或 `chaos-web-service-starter` 自动引入；非 Web 应用可按需直接引入 `com.chaos:chaos-tenant`。
+业务应用通过 `chaos-tenant-starter`、`chaos-web-service-starter`、`chaos-cloud-reactive-starter` 或 `chaos-gateway-starter` 自动引入；纯契约模块可直接依赖 `com.chaos:chaos-tenant`（`servlet` 与 `reactive` 适配器包均为 optional 依赖）。
 
 ```xml
 <dependency>
     <groupId>com.chaos</groupId>
-    <artifactId>chaos-tenant</artifactId>
+    <artifactId>chaos-tenant-starter</artifactId>
 </dependency>
 ```
 
@@ -29,32 +29,49 @@ chaos:
       exclude-paths:
         - /actuator/**
         - /error
+    reactive-filter:
+      enabled: false         # WebFlux 响应式业务服务租户状态校验，默认关闭
+      exclude-paths:
+        - /actuator/**
+        - /error
 ```
 
-### Servlet 租户校验
+### Servlet 与 WebFlux 响应式租户门禁
 
-早期版本只有网关调用 `TenantAccessValidator`，绕过网关直接访问的 Servlet 服务完全不校验租户状态。
-`TenantAccessServletFilter`（`com.chaos.tenant.servlet`，Servlet / Spring Web 为可选依赖）补上这一环，
-自动装配只负责注册。开启后：
+早期版本只有网关调用 `TenantAccessValidator`，绕过网关内网直连的服务不校验租户生命周期状态。框架同时提供两套入口门禁：
 
-- 过滤器顺序为 `-90`，位于 Spring Security 过滤器链（`-100`）之后，读取认证结果写入 `RequestContext` 的租户 ID；
-- **不读取任何客户端请求头**；
-- 拒绝时返回 `403` 和统一 JSON，不回显租户状态细节，并计入 `chaos.tenant.denied` 指标。
+- **Servlet 栈（`TenantAccessServletFilter`，`com.chaos.tenant.servlet`）**：顺序 `-90`（位于 Spring Security `-100` 之后），读取已认证的 `RequestContext` 租户 ID，排除路径按应用内规范化路径匹配并直接拒绝含 `..` / `;` 等歧义路径；
+- **WebFlux 响应式栈（`ReactiveTenantAccessWebFilter`，`com.chaos.tenant.reactive`）**：由 `chaos.tenant.reactive-filter.enabled=true` 开启，在 `ReactiveBearerAuthenticationWebFilter` 之后从 Reactor `Context` 读取租户 ID 并校验状态；
+- 两者均**绝不直接读取不可信客户端请求头**，校验拒绝时返回统一 `403 ApiResult` JSON 并计入 `chaos.tenant.denied` 指标。
 
-### 接口租户访问策略
+### 接口租户访问策略与套餐特性门禁（`@RequireTenantAccess`）
 
-`TenantAccessServletFilter` 校验租户生命周期状态；接口允许哪类租户调用是另一层约束。Spring MVC 应用可以使用框架提供的策略机制：
+`TenantAccessServletFilter` 校验租户是否处于 `ACTIVE` 状态；接口允许哪类租户或哪种付费套餐调用则通过 `@RequireTenantAccess` 声明：
 
 ```java
+// 1. 按应用自定义租户策略名校验
 @RequireTenantAccess(TenantAccessPolicies.ORGANIZATION)
 @RestController
 class OrderController {
+
+    // 2. 按租户套餐特性 / 配额键（TenantPlan.quotas()）校验：要求目标特性配额 > 0（或由 TenantAccessAuthorizer 授权 "feature:ai_assistant"）
+    @PostMapping("/ai-summary")
+    @RequireTenantAccess(feature = "ai_assistant")
+    public SummaryVO generateSummary(@RequestBody SummaryRequest request) { ... }
 }
 ```
 
-策略名及含义由应用定义。应用实现 `TenantAccessAuthorizer` 判断当前 tenantId 是否满足策略，并通过 `TenantAccessDeniedHandler` 选择稳定的业务异常；随后把 `TenantPolicyAccessInterceptor` 注册到 MVC。框架负责方法级覆盖类级、OPTIONS/非 Controller 放行、从可信 `RequestContext` 获取租户以及执行/观察模式，不内置“平台租户”“公共读取”等业务概念。
+策略名及含义由应用定义。应用实现 `TenantAccessAuthorizer` 判断当前 `tenantId` 是否满足策略，并通过 `TenantAccessDeniedHandler` 选择稳定的业务异常；配置了 `feature` 属性时，自动校验当前租户 `TenantDescriptor.plan().quotas()` 中对应特性配额是否大于 0。框架负责方法级覆盖类级、OPTIONS/非 Controller 放行及从可信 `RequestContext` 获取租户。
 
-该注解只约束调用方，不授予跨租户行读取权限。公共数据可见性、写入归属和数据权限谓词仍须由应用服务与持久化层显式实现。
+未注册 `TenantAccessAuthorizer` 时使用默认的 `PlanTenantAccessAuthorizer`：`feature` 按 `TenantStatusProvider` 返回的套餐配额判定，自定义策略名一律拒绝并告警，不会静默放行。`chaos.tenant.fail-closed=false` 时只告警、不拒绝。
+
+WebFlux 注解控制器由 `ReactiveTenantPolicyWebFilter` 执行同样的规则，拒绝时返回统一 403（不使用 `TenantAccessDeniedHandler`）；函数式路由不受该注解约束。
+
+该注解只约束接口调用准入，不授予跨租户数据读取权限。
+
+### 与物理隔离动态数据源协作（`DATABASE` / `SCHEMA`）
+
+`TenantDescriptor.isolationMode()` 返回的 `TenantIsolationMode`（`SHARED_SCHEMA` / `SCHEMA` / `DATABASE`）已与 `chaos-mybatis` 打通：当开启 `chaos.mybatis.tenant.routing-enabled=true` 并提供 `TenantDataSourceProvider` 时，`ChaosDynamicRoutingDataSource` 会按当前租户隔离模式自动切换独立物理库或执行连接级 Schema 切换，且 `ChaosTenantLineHandler` 会对 `DATABASE` / `SCHEMA` 租户自动跳过行级 `tenant_id` SQL 改写（详见 [多租户与数据权限指南](../guides/multi-tenant-guide.md)）。
 
 ### 线程上下文清理
 
@@ -75,7 +92,9 @@ class OrderController {
 | RequireTenantAccess | 声明应用自定义的接口租户访问策略 |
 | TenantAccessAuthorizer | 应用解释策略名并执行访问判定的 SPI |
 | TenantAccessDeniedHandler | 应用创建拒绝异常的 SPI |
+| PlanTenantAccessAuthorizer | 默认判定器：特性按套餐配额判定，其他策略拒绝 |
 | TenantPolicyAccessInterceptor | Spring MVC 策略执行器 |
+| ReactiveTenantPolicyWebFilter | WebFlux 策略执行器 |
 
 ## 示例
 

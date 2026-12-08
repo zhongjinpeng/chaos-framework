@@ -99,7 +99,7 @@ public class ChaosMybatisAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean(name = "requestTimingMybatisInterceptor")
     public Interceptor requestTimingMybatisInterceptor(ChaosMybatisProperties properties) {
-        return new RequestTimingMybatisInterceptor(properties.getDbType().name());
+        return new RequestTimingMybatisInterceptor(resolveEffectiveDbType(properties).name());
     }
 
     /**
@@ -282,8 +282,7 @@ public class ChaosMybatisAutoConfiguration {
         Long workerId = idGenerator.getWorkerId();
         Long datacenterId = idGenerator.getDatacenterId();
         if ((workerId == null) != (datacenterId == null)) {
-            throw new IllegalStateException(
-                    "chaos.mybatis.id-generator.worker-id and datacenter-id must be configured together");
+            throw partialIdGeneratorDiagnostic();
         }
         ChaosMybatisProperties.NodeAllocation mode = idGenerator.getNodeAllocation();
         if (workerId != null) {
@@ -330,10 +329,17 @@ public class ChaosMybatisAutoConfiguration {
             return new SnowflakeIdGenerator();
         }
         if (workerId == null || datacenterId == null) {
-            throw new IllegalStateException(
-                    "chaos.mybatis.id-generator.worker-id and datacenter-id must be configured together");
+            throw partialIdGeneratorDiagnostic();
         }
         return new SnowflakeIdGenerator(workerId, datacenterId);
+    }
+
+    private static ChaosDiagnosticException partialIdGeneratorDiagnostic() {
+        return new ChaosDiagnosticException(ChaosDiagnostic.of(
+                "雪花 ID 生成器的 worker-id 与 datacenter-id 必须成对配置",
+                "chaos.mybatis.id-generator.worker-id and datacenter-id must be configured together（当前仅配置了其中一项）",
+                "同时配置 chaos.mybatis.id-generator.worker-id 与 chaos.mybatis.id-generator.datacenter-id（0..31），"
+                        + "或将两者一并删除以使用 Redis 租约/自动分配"));
     }
 
     /**
@@ -454,7 +460,8 @@ public class ChaosMybatisAutoConfiguration {
         DbType effectiveDbType = resolveEffectiveDbType(properties);
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
         if (properties.getTenant().isEnabled()) {
-            interceptor.addInnerInterceptor(new TenantLineInnerInterceptor(new ChaosTenantLineHandler(tenantIdProvider, properties)));
+            interceptor.addInnerInterceptor(
+                    new TenantLineInnerInterceptor(new ChaosTenantLineHandler(tenantIdProvider, properties, effectiveDbType)));
         }
         if (properties.getDataScope().isEnabled()) {
             interceptor.addInnerInterceptor(
@@ -477,9 +484,12 @@ public class ChaosMybatisAutoConfiguration {
     private DbType resolveEffectiveDbType(ChaosMybatisProperties properties) {
         Environment env = environmentProvider == null ? null : environmentProvider.getIfAvailable();
         if (env != null && env.getProperty("chaos.mybatis.db-type") == null) {
-            String url = env.getProperty("spring.datasource.url", "");
-            if (url.startsWith("jdbc:postgresql:")) {
+            String url = env.getProperty("spring.datasource.url", "").toLowerCase(java.util.Locale.ROOT);
+            if (url.startsWith("jdbc:postgresql:") || url.startsWith("jdbc:tc:postgresql:")) {
                 return DbType.POSTGRE_SQL;
+            }
+            if (url.startsWith("jdbc:mariadb:") || url.startsWith("jdbc:tc:mariadb:")) {
+                return DbType.MARIADB;
             }
             if (url.startsWith("jdbc:h2:")) {
                 return DbType.H2;
@@ -562,6 +572,43 @@ public class ChaosMybatisAutoConfiguration {
     }
 
     /**
+     * 启动期校验多租户物理路由与静态读写分离互斥关系，以及读写分离副本列表完整性。
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "chaosMybatisConfigurationVerifier")
+    public SmartInitializingSingleton chaosMybatisConfigurationVerifier(ChaosMybatisProperties properties) {
+        return () -> validateReadWriteAndTenantRouting(properties.getTenant().isRoutingEnabled(), properties.getReadWrite());
+    }
+
+    static void validateReadWriteAndTenantRouting(
+            boolean tenantRoutingEnabled,
+            ChaosMybatisProperties.ReadWrite readWrite) {
+        if (!readWrite.isEnabled()) {
+            return;
+        }
+        if (tenantRoutingEnabled) {
+            throw new ChaosDiagnosticException(new ChaosDiagnostic(
+                    "MyBatis 物理多租户路由与全局静态读写分离不能同时开启",
+                    List.of(
+                            "同时开启了 chaos.mybatis.tenant.routing-enabled=true 与 chaos.mybatis.read-write.enabled=true",
+                            "物理分库/分 Schema 多租户路由按租户动态切换底层库或 Schema，而全局静态 read-write.replicas 会将只读事务固定导向共享副本，导致只读事务绕过租户物理隔离"),
+                    List.of(
+                            "物理多租户模式下关闭静态读写分离：chaos.mybatis.read-write.enabled=false（可在 TenantDataSourceProvider 内部按租户维度维护主从）",
+                            "共享单库行级多租户模式下关闭物理路由：chaos.mybatis.tenant.routing-enabled=false")));
+        }
+        if (readWrite.getReplicas() == null || readWrite.getReplicas().isEmpty()) {
+            throw emptyReplicasDiagnostic();
+        }
+    }
+
+    private static ChaosDiagnosticException emptyReplicasDiagnostic() {
+        return new ChaosDiagnosticException(ChaosDiagnostic.of(
+                "读写分离已开启，但未配置任何只读副本数据源",
+                "chaos.mybatis.read-write.enabled=true，但 chaos.mybatis.read-write.replicas 为空",
+                "至少配置一个只读副本（如 chaos.mybatis.read-write.replicas[0].url / username / password），或设置 chaos.mybatis.read-write.enabled=false"));
+    }
+
+    /**
      * 读写分离：把 Spring Boot 创建的主数据源（Bean 名 {@code dataSource}）包装为
      * {@link LazyConnectionDataSourceProxy}，只读事务的连接取自副本。
      */
@@ -575,6 +622,10 @@ public class ChaosMybatisAutoConfiguration {
             ChaosMybatisProperties.ReadWrite readWrite = Binder.get(environment)
                     .bind("chaos.mybatis.read-write", ChaosMybatisProperties.ReadWrite.class)
                     .orElseGet(ChaosMybatisProperties.ReadWrite::new);
+            readWrite.setEnabled(true);
+            boolean tenantRoutingEnabled = Boolean.parseBoolean(
+                    environment.getProperty("chaos.mybatis.tenant.routing-enabled", "false"));
+            validateReadWriteAndTenantRouting(tenantRoutingEnabled, readWrite);
             return new ReadWriteDataSourcePostProcessor(readWrite);
         }
     }
@@ -598,7 +649,15 @@ public class ChaosMybatisAutoConfiguration {
                     || bean instanceof LazyConnectionDataSourceProxy) {
                 return bean;
             }
-            replicas = new RoundRobinDataSource(readWrite.getReplicas().stream().map(this::createReplica).toList());
+            List<ChaosMybatisProperties.Replica> configuredReplicas = readWrite.getReplicas();
+            if (configuredReplicas == null || configuredReplicas.isEmpty()) {
+                throw emptyReplicasDiagnostic();
+            }
+            List<DataSource> replicaDataSources = new ArrayList<>(configuredReplicas.size());
+            for (int index = 0; index < configuredReplicas.size(); index++) {
+                replicaDataSources.add(createReplica(configuredReplicas.get(index), index));
+            }
+            replicas = new RoundRobinDataSource(replicaDataSources);
             LazyConnectionDataSourceProxy proxy = new LazyConnectionDataSourceProxy(primary);
             proxy.setReadOnlyDataSource(replicas);
             return proxy;
@@ -611,12 +670,12 @@ public class ChaosMybatisAutoConfiguration {
             }
         }
 
-        private DataSource createReplica(ChaosMybatisProperties.Replica replica) {
+        private DataSource createReplica(ChaosMybatisProperties.Replica replica, int index) {
             if (replica.getUrl() == null || replica.getUrl().isBlank()) {
                 throw new ChaosDiagnosticException(ChaosDiagnostic.of(
                         "读写分离已开启，但只读副本缺少 url",
                         "chaos.mybatis.read-write.enabled=true 时 replicas 中每一项都必须配置 url",
-                        "配置 chaos.mybatis.read-write.replicas[0].url / username / password，或关闭读写分离"));
+                        "配置 chaos.mybatis.read-write.replicas[" + index + "].url / username / password，或关闭读写分离"));
             }
             DataSource dataSource = DataSourceBuilder.create()
                     .url(replica.getUrl())
@@ -626,7 +685,7 @@ public class ChaosMybatisAutoConfiguration {
             new Binder(new MapConfigurationPropertySource(Map.of(
                     "maximum-pool-size", String.valueOf(replica.getMaximumPoolSize()),
                     "read-only", "true",
-                    "pool-name", "chaos-replica")))
+                    "pool-name", "chaos-replica-" + index)))
                     .bind("", Bindable.ofInstance(dataSource));
             return dataSource;
         }

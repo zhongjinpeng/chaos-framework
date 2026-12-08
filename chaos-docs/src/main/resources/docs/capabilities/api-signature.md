@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `ApiSignatures` | chaos-security-api | 待签名串与签名算法，服务端与客户端 SDK 共用 |
 | `ApiSignatureVerifier` | chaos-security-api | 校验请求头、时间窗口、凭据、签名与 nonce |
-| `ApiCredentialProvider` | chaos-security-api | 按 AppKey 查凭据；默认 `StaticApiCredentialProvider` 读取配置 |
+| `ApiCredentialProvider` | chaos-security-api / chaos-security-redis | 按 AppKey 查凭据；支持 `StaticApiCredentialProvider`（配置）与 `RedisApiCredentialProvider`（Redis 动态凭据） |
 | `NonceStore` | chaos-security-api / chaos-security-redis | 默认 `InMemoryNonceStore`（仅开发）；引入 `chaos-redis-starter` 后为 `RedisNonceStore` |
 | `ApiSignatureFilter` | chaos-security | 资源服务器过滤器，加在 `BearerTokenAuthenticationFilter` 之前 |
 
@@ -68,7 +68,7 @@ chaos:
   进入业务代码，`@RequireAccess`、租户隔离、审计照常生效；签名失败直接返回 401，错误码见下表。
 - 这些路径**不需要**加入 `chaos.security.permit-all`。
 - 请求体会读入内存计算摘要，超过 `max-body-bytes` 直接拒绝；文件上传类接口不要放在签名路径下。
-- 调用方较多或需要在线开通、停用时，注册自己的 `ApiCredentialProvider` Bean（如查数据库并缓存），配置中的 `clients` 不再生效。
+- **在线动态开通与停用凭据**：将 `chaos.security.api-signature.credential-source` 设为 `redis`（默认 key 前缀 `chaos:security:api-signature:credential:`）即可启用 `RedisApiCredentialProvider`，无需重启实例即可在线下发、轮换或即时停用第三方 AppKey；需要对接自有租户开放平台表时，也可自行注册 `ApiCredentialProvider` Bean（建议带短期本地缓存）。
 
 | 错误码 | 原因 |
 | --- | --- |

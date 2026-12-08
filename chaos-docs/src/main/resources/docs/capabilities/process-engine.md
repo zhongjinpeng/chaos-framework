@@ -85,7 +85,7 @@ ProcessDefinition expenseApproval() {
 | 节点 | 行为 |
 | --- | --- |
 | `START` | 唯一，只有一条事件为 `START` 的出线 |
-| `USER_TASK` | 单人任务：候选用户或角色领取后办理；可设领取租约 `withClaimLease`、办理时限 `withDueIn`。会签：见下文 |
+| `USER_TASK` | 单人任务：候选用户或角色领取后办理；可设领取租约 `withClaimLease`、办理时限 `withDueIn` 与超时自动处置策略 `withTimeoutPolicy`。会签：见下文 |
 | `SERVICE_TASK` | 到达时同步执行按名称注册的 `ProcessServiceTask` Bean，可读写流程变量，然后沿唯一出线继续 |
 | `EXCLUSIVE_GATEWAY` | 按定义顺序对出线条件求值，第一条成立的生效；没有条件的出线是默认分支（至多一条）；都不成立且没有默认分支时操作失败（`PROCESS_BRANCH_UNMATCHED`） |
 | `END` | 可以有多个；到达的结束节点记在实例的 `endNodeKey`，业务据此判断结果 |
@@ -114,6 +114,23 @@ ProcessNode.userTask("review", Set.of(), Set.of())
 | 比例 | `MultiInstance.ratio(var, 0.6, ...)` | 通过人数达到比例即通过；剩余人数已无法达到比例即驳回 |
 
 结果确定后，其余未办理的任务自动取消，节点沿结果事件的出线继续。
+
+### 用户任务超时处置策略（`ProcessTimeoutPolicy`）
+
+配置了 `withDueIn(...)` 的用户任务可声明 `withTimeoutPolicy(...)`（`@Beta`），后台超时扫描任务会自动还原该任务所属的 `tenantId` 上下文（确保监听器或自动流转中的多租户数据访问正常工作）并执行对应动作：
+
+```java
+ProcessNode.userTask("managerReview", Set.of(), Set.of("manager"))
+        .withDueIn(Duration.ofHours(24))
+        .withTimeoutPolicy(ProcessTimeoutPolicy.autoTransfer("director-01", "经理 24h 未审批自动升级至总监"));
+```
+
+| 动作（`ProcessTimeoutAction`） | 工厂方法 | 行为 |
+| --- | --- | --- |
+| `NOTIFY_ONLY`（默认） | `ProcessTimeoutPolicy.notifyOnly()` | 仅标记任务超时并发布一次 `ProcessTaskOverdueEvent` |
+| `AUTO_CANCEL` | `ProcessTimeoutPolicy.autoCancel(reason)` | 超时后自动取消整个流程实例，触发 `ProcessCancelledEvent` |
+| `AUTO_COMPLETE` | `ProcessTimeoutPolicy.autoComplete(completionEvent, reason)` | 超时后按指定出线事件（如 `"approve"`）自动完成当前任务并继续推进流程 |
+| `AUTO_TRANSFER` | `ProcessTimeoutPolicy.autoTransfer(targetUserId, reason)` | 超时后自动将任务转交给预设的目标处理人，触发 `ProcessTaskAssignedEvent` |
 
 ## 操作
 
@@ -239,8 +256,10 @@ chaos:
 - `RUNNING` 超过 `stale-after` 未更新：执行进程视为已崩溃。崩溃时正在执行的那一步可能已经生效，也会被补偿，因此**每一步的补偿都必须幂等，并能处理正向没有发生的情况**。
 - `COMPENSATING` 超过 `stale-after` 未更新：继续补偿未完成的步骤。
 - `COMPENSATION_FAILED`：按 `max-attempts` 重试失败的补偿；超过后记录 ERROR，需要人工处理。
+- **多租户上下文持久化与恢复**：`SagaCoordinator` 在持久化 Saga 实例时一并保存发起时的 `tenantId`、`userId` 与 `traceId`，崩溃恢复线程执行逆序补偿前自动还原到 `RequestContext` 与 MDC，避免补偿 SQL 被多租户拦截器拒绝。
 - 多实例部署时恢复任务每轮只在拿到分布式锁的节点执行（没有 `DistributedLock` 时每个节点都执行），并以 `version` 乐观锁保证同一实例只被一个节点处理；执行进程发现实例已被接管时停止推进，结果的 `failure` 为 “taken over”。
-- 实例对应的 `SagaDefinition` 未注册（改名或下线）时跳过并记录 WARN；Saga 名称和步骤名称一旦上线不要修改。
+- 实例对应的 `SagaDefinition` 未注册（改名或下线）时非阻塞跳过并记录 WARN，不会造成队头阻塞影响同库其他正常 Saga 的恢复；Saga 名称和步骤名称一旦上线不要修改。
+- **运维端点（`/actuator/chaosProcessOps`）**：在独立内部管理端口（`management.server.port: 9090`）按需开启 `chaos.process.ops-endpoint.enabled=true` 后，可通过 `GET /actuator/chaosProcessOps` 分页查看 `COMPENSATION_FAILED` 异常 Saga，调用 `POST` 执行 `retry`（重置重试计数再次触发补偿）或 `resolve`（线下核销后人工标记结单），或调用 `DELETE` 归档清理过期终态 Saga 与已完结流程历史。
 - 涉及资金的流程在补偿之外仍应有对账。
 
 指标：`chaos.process.saga.executions`（outcome：`completed`、`compensated`、`compensation_failed`、`taken_over`）、
@@ -249,6 +268,6 @@ chaos:
 ## 边界
 
 - 没有流程设计器、BPMN 导入、可视化监控与管理后台；定义用 Java 代码（或自行从数据库加载后注册）。
-- 不支持并行网关、子流程、定时器节点、补签与加签；超时只发事件，不自动执行动作。
+- 不支持并行网关、子流程、任意定时器节点、补签与加签（用户任务的办理超时自动处置见上文 `ProcessTimeoutPolicy`）。
 - 服务任务在流程操作的事务内同步执行，不适合远程调用；需要可靠的异步步骤用集成事件或 Saga。
 - 复杂审批（动态加签、流程图回退到任意节点、可视化设计）需要时接入 Flowable 等成熟引擎，`ProcessEngine` 可以作为对它的适配接口。
