@@ -44,7 +44,7 @@
 - 新增对外模块：在本模块登记，否则 `chaos-architecture-tests` 架构测试失败；删除或改名模块时同步删除，否则同样失败（BOM 双向校验）。
 - 框架自身模块版本统一使用 `${revision}`，发布时由 `flatten-maven-plugin` 替换。
 - `nimbus-jose-jwt` 与 `oauth2-oidc-sdk` 需要成对升级，否则默认构建中的 `dependencyConvergence` 会失败。
-- `chaos-architecture-tests`、`chaos-examples`、`chaos-docs` 以及各 `*-parent` 聚合 POM 不进入 BOM。
+- `chaos-architecture-tests`、`chaos-benchmarks`、`chaos-examples`、`chaos-docs`（均设置 `maven.deploy.skip=true` 不发布）、`chaos-archetypes`（作为 Maven 工程脚手架发布，不作为运行时依赖进入 BOM）、`chaos-boot-parent` 以及各 `*-parent` 聚合 POM 不进入 BOM。
 
 ## 发布元数据
 

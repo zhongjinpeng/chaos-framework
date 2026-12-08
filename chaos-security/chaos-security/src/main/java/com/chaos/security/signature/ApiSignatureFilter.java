@@ -33,9 +33,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.server.PathContainer;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.GrantedAuthority;
@@ -74,6 +77,8 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
 
     private final ChaosMetrics metrics;
 
+    private final MessageSource messageSource;
+
     /**
      * 创建过滤器。
      *
@@ -82,7 +87,7 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
      * @param maxBodyBytes 请求体最大字节数
      */
     public ApiSignatureFilter(ApiSignatureVerifier verifier, List<String> paths, long maxBodyBytes) {
-        this(verifier, paths, maxBodyBytes, null, null);
+        this(verifier, paths, maxBodyBytes, null, null, null);
     }
 
     /**
@@ -98,7 +103,7 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
             List<String> paths,
             long maxBodyBytes,
             AuditEventPublisher auditEventPublisher) {
-        this(verifier, paths, maxBodyBytes, auditEventPublisher, null);
+        this(verifier, paths, maxBodyBytes, auditEventPublisher, null, null);
     }
 
     /**
@@ -116,11 +121,32 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
             long maxBodyBytes,
             AuditEventPublisher auditEventPublisher,
             ChaosMetrics metrics) {
+        this(verifier, paths, maxBodyBytes, auditEventPublisher, metrics, null);
+    }
+
+    /**
+     * 创建带审计事件、治理指标与国际化文案解析能力的签名校验过滤器。
+     *
+     * @param verifier 签名校验器
+     * @param paths 需要签名的路径
+     * @param maxBodyBytes 请求体最大字节数
+     * @param auditEventPublisher 审计事件发布器，可为 {@code null}
+     * @param metrics 治理指标上报器，可为 {@code null}
+     * @param messageSource 国际化消息源，可为 {@code null}（为 {@code null} 时回退错误码默认英文文案）
+     */
+    public ApiSignatureFilter(
+            ApiSignatureVerifier verifier,
+            List<String> paths,
+            long maxBodyBytes,
+            AuditEventPublisher auditEventPublisher,
+            ChaosMetrics metrics,
+            MessageSource messageSource) {
         this.verifier = Objects.requireNonNull(verifier, "verifier must not be null");
         this.paths = paths.stream().map(PathPatternParser.defaultInstance::parse).toList();
         this.maxBodyBytes = maxBodyBytes;
         this.auditEventPublisher = auditEventPublisher;
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
+        this.messageSource = messageSource;
     }
 
     @Override
@@ -134,6 +160,17 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String path = request.getRequestURI().substring(request.getContextPath().length());
         String appKey = request.getHeader(ChaosHeaders.APP_KEY);
+        String timestamp = request.getHeader(ChaosHeaders.TIMESTAMP);
+        String nonce = request.getHeader(ChaosHeaders.NONCE);
+        String signature = request.getHeader(ChaosHeaders.SIGNATURE);
+        // 先校验必需签名头齐全，避免未认证请求驱动大请求体读取与 SHA-256 哈希放大消耗。
+        if (isBlank(appKey) || isBlank(timestamp) || isBlank(nonce) || isBlank(signature)) {
+            ApiSignatureVerifier.Result missingResult = verifier.verify(new ApiSignatureVerifier.SignedRequest(
+                    request.getMethod(), path, request.getQueryString(),
+                    appKey, timestamp, nonce, signature, ""));
+            reject(request, response, path, appKey, missingResult.errorCode(), missingResult.errorCode().code());
+            return;
+        }
         long declaredLength = request.getContentLengthLong();
         if (declaredLength > maxBodyBytes) {
             reject(request, response, path, appKey, ApiSignatureErrorCode.API_SIGNATURE_INVALID_UNAUTHORIZED, "body_too_large");
@@ -146,8 +183,7 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
         }
         ApiSignatureVerifier.Result result = verifier.verify(new ApiSignatureVerifier.SignedRequest(
                 request.getMethod(), path, request.getQueryString(),
-                appKey, request.getHeader(ChaosHeaders.TIMESTAMP),
-                request.getHeader(ChaosHeaders.NONCE), request.getHeader(ChaosHeaders.SIGNATURE),
+                appKey, timestamp, nonce, signature,
                 ApiSignatures.sha256Hex(body)));
         if (!result.passed()) {
             reject(request, response, path, appKey, result.errorCode(), result.errorCode().code());
@@ -155,6 +191,10 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
         }
         SecurityContextHolder.getContext().setAuthentication(authentication(result.credential()));
         filterChain.doFilter(new CachedBodyRequest(request, body), response);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private void reject(
@@ -183,7 +223,7 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
                     .attributes(Map.copyOf(attributes))
                     .build());
         }
-        writeError(response, errorCode);
+        writeError(request, response, errorCode);
     }
 
     private static String sanitizeAuditValue(String value) {
@@ -211,13 +251,46 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
         return body.length > maxBodyBytes ? null : body;
     }
 
-    private static void writeError(HttpServletResponse response, ApiSignatureErrorCode errorCode) throws IOException {
+    private void writeError(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            ApiSignatureErrorCode errorCode) throws IOException {
         SecurityContextHolder.clearContext();
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json");
-        response.getWriter().write(ApiResultJson.failure(errorCode, errorCode.message(),
+        response.getWriter().write(ApiResultJson.failure(errorCode, resolveMessage(request, errorCode),
                 RequestContext.current().map(RequestContextSnapshot::traceId).orElse(null)));
+    }
+
+    private String resolveMessage(HttpServletRequest request, ApiSignatureErrorCode errorCode) {
+        if (messageSource == null) {
+            return errorCode.message();
+        }
+        String key = errorCode.messageKey();
+        if (key == null || key.isBlank()) {
+            return errorCode.message();
+        }
+        Locale locale = resolveLocale(request);
+        try {
+            String resolved = messageSource.getMessage(key, null, null, locale);
+            return (resolved == null || resolved.isBlank()) ? errorCode.message() : resolved;
+        } catch (RuntimeException ex) {
+            return errorCode.message();
+        }
+    }
+
+    private static Locale resolveLocale(HttpServletRequest request) {
+        if (LocaleContextHolder.getLocaleContext() != null) {
+            return LocaleContextHolder.getLocale();
+        }
+        if (request != null && request.getHeader("Accept-Language") != null) {
+            Locale requestLocale = request.getLocale();
+            if (requestLocale != null) {
+                return requestLocale;
+            }
+        }
+        return LocaleContextHolder.getLocale();
     }
 
     /**
@@ -265,8 +338,16 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
 
         @Override
         public BufferedReader getReader() {
-            String encoding = getCharacterEncoding() == null ? StandardCharsets.UTF_8.name() : getCharacterEncoding();
-            return new BufferedReader(new InputStreamReader(getInputStream(), Charset.forName(encoding)));
+            Charset charset = StandardCharsets.UTF_8;
+            String encoding = getCharacterEncoding();
+            if (encoding != null && !encoding.isBlank()) {
+                try {
+                    charset = Charset.forName(encoding);
+                } catch (RuntimeException ignored) {
+                    charset = StandardCharsets.UTF_8;
+                }
+            }
+            return new BufferedReader(new InputStreamReader(getInputStream(), charset));
         }
 
         @Override

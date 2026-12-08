@@ -25,6 +25,19 @@ public final class ProjectDoctor {
     private static final Pattern LOCALHOST_ISSUER = Pattern.compile(
             "(?im)^\\s*(?:[A-Za-z0-9_.-]*issuer(?:-uri)?|jwk-set-uri|introspection-uri)\\s*[:=].*(?:localhost|127\\.0\\.0\\.1)");
 
+    private static final Pattern ALLOW_UNSAFE_DEFAULTS = Pattern.compile(
+            "(?im)(?:^\\s*chaos\\.production-safety\\.allow-unsafe-defaults\\s*=\\s*[\"']?true[\"']?\\b"
+                    + "|\\ballow-unsafe-defaults\\s*[:=]\\s*[\"']?true[\"']?\\b)");
+
+    private static final Pattern PRODUCTION_SAFETY_FAIL_FAST_DISABLED_PROP = Pattern.compile(
+            "(?im)^\\s*chaos\\.(?:authorization\\.)?production-safety\\.fail-fast\\s*[:=]\\s*[\"']?false[\"']?\\b");
+
+    private static final Pattern PRODUCTION_SAFETY_FAIL_FAST_DISABLED_YAML = Pattern.compile(
+            "(?ms)^([ \\t]*)production-safety:\\s*\\n(?:\\1[ \\t]+[^\\n]*\\n)*?\\1[ \\t]+fail-fast\\s*:\\s*[\"']?false[\"']?\\b");
+
+    private static final Pattern PLACEHOLDER_BCRYPT_DIGEST = Pattern.compile(
+            "(?i)replaceWithRealBcryptDigest|\\{bcrypt\\}\\$2[aby]\\$\\d{2}\\$replace");
+
     private ProjectDoctor() {
     }
 
@@ -153,8 +166,12 @@ public final class ProjectDoctor {
         String activeLines = rawContent.lines()
                 .filter(line -> !line.trim().startsWith("#"))
                 .collect(Collectors.joining("\n"));
-        if (activeLines.contains("allow-unsafe-defaults: true") || activeLines.contains("allow-unsafe-defaults=true")) {
+        if (ALLOW_UNSAFE_DEFAULTS.matcher(activeLines).find()) {
             issues.add("生产配置文件开启了危险开关 allow-unsafe-defaults=true: " + displayPath);
+        }
+        if (PRODUCTION_SAFETY_FAIL_FAST_DISABLED_PROP.matcher(activeLines).find()
+                || PRODUCTION_SAFETY_FAIL_FAST_DISABLED_YAML.matcher(activeLines).find()) {
+            issues.add("生产配置文件关闭了生产安全门禁 chaos.production-safety.fail-fast=false: " + displayPath);
         }
         if ((activeLines.contains("trust-identity-headers: true") || activeLines.contains("trust-identity-headers=true"))
                 && !activeLines.contains("trusted-proxies")) {
@@ -162,6 +179,9 @@ public final class ProjectDoctor {
         }
         if (activeLines.contains("{noop}")) {
             issues.add("生产配置文件残留明文 {noop} 密钥，请改用 {bcrypt} 并通过 Secret 注入: " + displayPath);
+        }
+        if (PLACEHOLDER_BCRYPT_DIGEST.matcher(activeLines).find()) {
+            issues.add("生产配置文件残留占位 BCrypt 摘要（replaceWithRealBcryptDigest），请通过 Secret 注入真实摘要: " + displayPath);
         }
         if (LOCALHOST_ISSUER.matcher(activeLines).find()) {
             issues.add("生产配置文件残留 localhost/127.0.0.1 认证签发或验签地址: " + displayPath);

@@ -4,6 +4,7 @@ import com.chaos.core.resilience.ResiliencePolicy;
 import com.chaos.core.resilience.ResilienceRegistry;
 import com.chaos.core.resilience.SemaphoreBulkhead;
 import com.chaos.core.resilience.SlidingWindowCircuitBreaker;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.TimeoutException;
@@ -14,8 +15,10 @@ import org.springframework.cloud.gateway.route.Route;
 import org.springframework.cloud.gateway.support.ServerWebExchangeUtils;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.util.AntPathMatcher;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -37,13 +40,27 @@ public class GatewayResilienceFilter implements GlobalFilter, Ordered {
      */
     public static final int FILTER_ORDER = 10_100;
 
+    private static final List<String> DEFAULT_STREAM_PATH_PATTERNS = List.of("/api/push/connect", "/ws/**", "/sse/**");
+    private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
+
     private final ResilienceRegistry registry;
+    private final List<String> streamPathPatterns;
 
     /**
      * 创建 Gateway 弹性过滤器。
      */
     public GatewayResilienceFilter(ResilienceRegistry registry) {
+        this(registry, DEFAULT_STREAM_PATH_PATTERNS);
+    }
+
+    /**
+     * 创建支持自定义长连接豁免路径的 Gateway 弹性过滤器。
+     */
+    public GatewayResilienceFilter(ResilienceRegistry registry, List<String> streamPathPatterns) {
         this.registry = Objects.requireNonNull(registry, "registry must not be null");
+        this.streamPathPatterns = streamPathPatterns == null
+                ? DEFAULT_STREAM_PATH_PATTERNS
+                : List.copyOf(streamPathPatterns);
     }
 
     @Override
@@ -58,7 +75,8 @@ public class GatewayResilienceFilter implements GlobalFilter, Ordered {
         }
 
         SlidingWindowCircuitBreaker breaker = guard.circuitBreaker();
-        if (!breaker.tryAcquirePermission()) {
+        long permitEpoch = breaker.tryAcquirePermitEpoch();
+        if (permitEpoch < 0L) {
             if (bulkhead != null) {
                 bulkhead.release();
             }
@@ -78,10 +96,10 @@ public class GatewayResilienceFilter implements GlobalFilter, Ordered {
                     if (outcomeRecorded.compareAndSet(false, true)) {
                         HttpStatusCode status = exchange.getResponse().getStatusCode();
                         if (status != null && status.is5xxServerError()) {
-                            breaker.onFailure();
+                            breaker.onFailure(permitEpoch);
                             registry.recordCall("failure");
                         } else {
-                            breaker.onSuccess();
+                            breaker.onSuccess(permitEpoch);
                             registry.recordCall("success");
                         }
                     }
@@ -89,22 +107,22 @@ public class GatewayResilienceFilter implements GlobalFilter, Ordered {
                 .onErrorResume(ex -> {
                     if (outcomeRecorded.compareAndSet(false, true)) {
                         if (ex instanceof TimeoutException) {
-                            breaker.onFailure();
+                            breaker.onFailure(permitEpoch);
                             registry.recordCall("timeout");
                             return GatewayErrorResponseWriter.serviceUnavailable(exchange);
                         }
                         if (isServerError(ex)) {
-                            breaker.onFailure();
+                            breaker.onFailure(permitEpoch);
                             registry.recordCall("failure");
                         } else {
-                            breaker.onSuccess();
+                            breaker.onSuccess(permitEpoch);
                         }
                     }
                     return Mono.<Void>error(ex);
                 })
                 .doFinally(signal -> {
                     if (outcomeRecorded.compareAndSet(false, true)) {
-                        breaker.releasePermission();
+                        breaker.releasePermission(permitEpoch);
                         registry.recordCall("cancelled");
                     }
                     if (bulkhead != null) {
@@ -126,13 +144,35 @@ public class GatewayResilienceFilter implements GlobalFilter, Ordered {
         return "gateway-unmatched";
     }
 
-    private static boolean isLongLivedStream(ServerWebExchange exchange) {
+    /**
+     * 仅对 GET 方法且显式标注为流式路由（metadata {@code chaos.stream=true}）或命中流式路径白名单的 SSE/WebSocket 握手豁免舱壁与超时，
+     * 防止外部客户端在普通 REST 接口伪造 {@code Accept: text/event-stream} 或 {@code Upgrade: websocket} 绕过网关弹性保护。
+     */
+    private boolean isLongLivedStream(ServerWebExchange exchange) {
+        if (exchange.getRequest().getMethod() != HttpMethod.GET) {
+            return false;
+        }
         HttpHeaders headers = exchange.getRequest().getHeaders();
-        if ("websocket".equalsIgnoreCase(headers.getUpgrade())) {
+        boolean websocketHeader = "websocket".equalsIgnoreCase(headers.getUpgrade());
+        String accept = headers.getFirst(HttpHeaders.ACCEPT);
+        boolean sseHeader = accept != null && accept.toLowerCase(Locale.ROOT).contains(MediaType.TEXT_EVENT_STREAM_VALUE);
+        if (!websocketHeader && !sseHeader) {
+            return false;
+        }
+        Route route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
+        if (route != null && Boolean.TRUE.equals(route.getMetadata().get("chaos.stream"))) {
             return true;
         }
-        String accept = headers.getFirst(HttpHeaders.ACCEPT);
-        return accept != null && accept.toLowerCase(Locale.ROOT).contains(MediaType.TEXT_EVENT_STREAM_VALUE);
+        String path = exchange.getRequest().getURI().getPath();
+        if (path == null) {
+            return false;
+        }
+        for (String pattern : streamPathPatterns) {
+            if (PATH_MATCHER.match(pattern, path)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isServerError(Throwable ex) {

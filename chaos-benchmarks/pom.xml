@@ -16,12 +16,17 @@
 
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>
+        <chaos.api.check.skip>true</chaos.api.check.skip>
     </properties>
 
     <dependencies>
         <dependency>
             <groupId>com.chaos</groupId>
             <artifactId>chaos-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.chaos</groupId>
+            <artifactId>chaos-trace</artifactId>
         </dependency>
         <dependency>
             <groupId>com.chaos</groupId>

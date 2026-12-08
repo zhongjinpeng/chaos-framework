@@ -43,7 +43,7 @@ public final class ClientCredentialsTokenProvider implements ServiceTokenProvide
      * @param authBase 固定 OAuth2 授权服务地址
      * @param clientId 已注册的服务客户端标识
      * @param secret 环境提供的服务密钥，不得记录日志
-     * @param scope 该客户端申请的最小 OAuth2 scope
+     * @param scope 该客户端申请的最小 OAuth2 scope，为空时由授权服务决定
      * @param clients 禁用重定向并设置超时的 HTTP 工厂
      */
     public ClientCredentialsTokenProvider(
@@ -75,7 +75,9 @@ public final class ClientCredentialsTokenProvider implements ServiceTokenProvide
             headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
             var form = new LinkedMultiValueMap<String, String>();
             form.add("grant_type", "client_credentials");
-            form.add("scope", scope);
+            if (scope != null && !scope.isBlank()) {
+                form.add("scope", scope);
+            }
             Map<?, ?> response = http.postForObject(tokenUri, new HttpEntity<>(form, headers), Map.class);
             if (response == null
                     || !(response.get("access_token") instanceof String value)

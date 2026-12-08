@@ -15,7 +15,7 @@ services:
     container_name: chaos-mysql
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-chaos_root}
-      # 首次启动时通过 init-mysql.sql 自动初始化 chaos_order、chaos_mall、chaos_crm 三个数据库
+      # 首次启动时通过 init-mysql.sql 自动初始化 chaos_auth、chaos_order、chaos_mall、chaos_crm 四库及治理表
       MYSQL_DATABASE: chaos_order
       TZ: Asia/Shanghai
     ports:
@@ -48,7 +48,7 @@ services:
       retries: 12
 
   kafka:
-    image: apache/kafka:3.9.0
+    image: apache/kafka:3.9.2
     container_name: chaos-kafka
     environment:
       KAFKA_NODE_ID: 1
@@ -69,3 +69,59 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+
+  minio:
+    # 官方 minio/minio 镜像已不能公开拉取，使用相同版本的 Bitnami 归档镜像（自带启动命令，控制台端口 9001）
+    image: bitnamilegacy/minio:2024.11.7-debian-12-r2
+    container_name: chaos-minio
+    profiles: ["storage"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-chaos_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-chaos_minio_secret}
+    ports:
+      - "9005:9000"
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: chaos-prometheus
+    profiles: ["observability"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../deploy/observability/prometheus:/etc/prometheus:ro
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-lifecycle
+    ports:
+      - "9091:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: chaos-grafana
+    profiles: ["observability"]
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-chaos_admin}
+    volumes:
+      - ../deploy/observability/grafana:/var/lib/grafana/dashboards:ro
+      - ../deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5

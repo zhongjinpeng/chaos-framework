@@ -51,7 +51,8 @@ chaos:
 | --- | --- | --- |
 | `chaos.web.forwarding.trusted-proxies` | 空 | 只有直连对端命中该列表时才解析 `X-Forwarded-For`，并从右向左取第一个非可信地址 |
 | `chaos.web.forwarding.trust-identity-headers` | `false` | 开启后，仅当直连对端命中 `trusted-proxies` 时才采纳 `X-User-Id`/`X-Tenant-Id` |
-| `chaos.web.xss-enabled` | `false` | 1.0.3 起默认关闭 |
+| `chaos.web.forwarding.trust-gray-header` | `false` | 默认仅采信来自 `trusted-proxies` 的 `X-Gray-Tag`；内网直连联调可显式开启 |
+| `chaos.web.xss-enabled` | `false` | 默认关闭（推荐输出端按上下文编码） |
 
 ### Swagger OAuth2 登录
 
@@ -157,33 +158,33 @@ public OrderDTO draft() { ... }
 public CaptchaDTO captcha() { ... }
 ```
 
-- 幂等 key 格式：`idem:{method}:{path}:t={tenantId}:u={userId}:{key}`，不同用户、租户使用相同 key 不会互相阻塞。
+- 幂等 key 格式：`idem:{method}:{path}:t={tenantId}:u={userId}:{key}`，不同用户、租户使用相同 key 不会互相阻塞；开启 `chaos.web.idempotent.include-payload-digest=true` 时，还会将请求查询参数与请求体的 SHA-256 摘要拼入幂等键，防止客户端误把不同请求体复用同一 `Idempotency-Key`。
 - 不再使用 traceId 兜底（traceId 每个请求都不同，等于没有保护）。
 - 请求头 key 允许 1-128 个非空格可打印 ASCII 字符。
 - 引入 springdoc 时，Chaos 会在 Swagger 中为 `@Idempotent` 接口自动添加 `Idempotency-Key` 请求头输入框；
   `requireKey` 决定是否必填，配置了注解固定 `key` 的接口不要求调用方传入。
 - 每个新的业务操作使用新 key；网络重试或超时重发同一次操作时复用原 key。Swagger 不会自动生成随机值，
   避免每次重试换 key 后绕过幂等保护。
-- 请求失败（异常被全局异常处理器转换、或响应状态码 >= 400）后释放占位，客户端可用同一个 key 重试；
-  成功后保留占位直到 TTL 到期。
+- 占位获取与失败释放采用 `IdempotentRepository#acquire` 与 `release(key, ownerToken)` 持有者令牌安全释放：请求失败（抛异常或响应状态码 >= 400）后仅当持有者令牌匹配才删除占位，绝不会误删并发或后续重试请求已重新获取的占位。
 
 ### 重复请求响应回放
 
 默认重复请求返回 409。客户端因网络超时重发时拿到 409，并不能据此判断第一次是否成功，只能再调一次查询接口对账。
-开启回放后，重复请求直接返回首次执行的状态码、响应体和 `Location` 头，并带上 `Idempotency-Replayed: true`：
+开启回放后，重复请求直接返回首次执行的状态码、响应体和 `stored-headers`（支持多值响应头，默认 `Location`），并带上 `Idempotency-Replayed: true`：
 
 ```yaml
 chaos:
   web:
     idempotent:
+      include-payload-digest: false
       replay:
         enabled: true       # 默认 false
-        max-body-size: 64KB # 超出则不保存快照，重复请求退回 409
+        max-body-size: 64KB # 超出上限时自动放弃缓冲，不阻碍原始流式写出，重复请求退回 409
 ```
 
 - 首次请求仍在执行中时返回 409（还没有快照可回放），稍后重试即可拿到回放结果。
-- 开启后 `POST`/`PUT`/`PATCH`/`DELETE` 的响应体会被 `IdempotentResponseReplayFilter` 缓存一份用于采集，
-  `GET`/`HEAD` 不受影响；每个 `@Idempotent` 请求另有一次快照查询开销。
+- `IdempotentResponseReplayFilter` 使用有界流式旁路缓冲 `BoundedBodyCaptureResponseWrapper`：响应写出时透传底层输出流并仅在 `max-body-size` 上限内旁路复制字节，超出上限立即停止复制并计入 `chaos.idempotent.record.skipped{reason="too-large"}`，杜绝大文件导出时整包缓冲引发 OOM。
+- 完整支持 Spring MVC 异步控制器返回值（`CompletableFuture`、`DeferredResult`、`Callable`），在异步 `ASYNC` 派发完成后准确采集最终状态码与响应体。
 - 集群部署必须配合 `chaos-redis-starter`：内存快照只存在于单个实例上，生产模式下会被 ProductionSafety 阻断启动。
 - 完整边界见 [幂等能力文档](../capabilities/idempotency.md)。
 
@@ -255,9 +256,9 @@ curl -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' \
 - 非法的 `X-Trace-Id`（非 `[A-Za-z0-9_-]{1,64}`）会被丢弃并重新生成，不会写回响应头。
 - 响应头会写回 `X-Trace-Id`、`X-Span-Id`、`traceparent` 和 `tracestate`，便于调用方定位链路。
 
-## 升级影响（1.0.3）
+## 默认安全行为约定
 
-| 变更 | 影响 | 迁移方式 |
+| 行为约定 | 影响 | 接入方式 |
 | --- | --- | --- |
 | 身份请求头默认不信任 | 依赖网关透传 `X-User-Id`/`X-Tenant-Id` 且未引入认证的服务拿不到身份 | 引入 chaos-security，或配置 `forwarding.trusted-proxies` + `trust-identity-headers=true` |
 | `@Idempotent` 缺少 key 返回 400 | 未传 `Idempotency-Key` 的客户端 | 客户端补充请求头，或设置 `requireKey = false` |

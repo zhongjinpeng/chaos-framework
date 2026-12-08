@@ -1,10 +1,9 @@
 package com.chaos.autoconfigure.web;
 
+import com.chaos.autoconfigure.support.EnumDictionaries;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
 import com.chaos.core.constant.ChaosHeaders;
-import com.chaos.core.diagnostic.ChaosDiagnostic;
-import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.dict.DictionaryProvider;
 import com.chaos.core.dict.EnumDictionaryProvider;
 import com.chaos.core.idempotent.IdempotentRecordStore;
@@ -41,6 +40,7 @@ import com.chaos.web.idempotent.IdempotentInterceptor;
 import com.chaos.web.idempotent.IdempotentKeyGenerator;
 import com.chaos.web.idempotent.IdempotentPayloadCachingFilter;
 import com.chaos.web.idempotent.IdempotentResponseReplayFilter;
+import com.chaos.web.openapi.ChaosSchemaPropertyCustomizer;
 import com.chaos.web.openapi.ResultOperationCustomizer;
 import com.chaos.web.push.PushController;
 import com.chaos.web.push.PushReplayHandler;
@@ -58,27 +58,18 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.binder.MeterBinder;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
-import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.media.StringSchema;
 import io.swagger.v3.oas.models.parameters.Parameter;
-import io.swagger.v3.oas.models.security.OAuthFlow;
-import io.swagger.v3.oas.models.security.OAuthFlows;
-import io.swagger.v3.oas.models.security.Scopes;
-import io.swagger.v3.oas.models.security.SecurityRequirement;
-import io.swagger.v3.oas.models.security.SecurityScheme;
-import java.net.URI;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.customizers.OperationCustomizer;
+import org.springdoc.core.customizers.PropertyCustomizer;
 import org.springdoc.core.models.GroupedOpenApi;
 import org.springdoc.core.properties.SwaggerUiOAuthProperties;
 import org.springframework.beans.factory.ObjectProvider;
@@ -96,11 +87,11 @@ import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilde
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.MessageSource;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
-import org.springframework.util.ClassUtils;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.DispatcherServlet;
 
@@ -187,24 +178,7 @@ public class ChaosWebAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public EnumDictionaryProvider enumDictionaryProvider(ChaosWebProperties properties) {
-        Map<String, Class<?>> enums = new LinkedHashMap<>();
-        properties.getDict().getEnums().forEach((type, className) -> {
-            try {
-                enums.put(type, ClassUtils.forName(className, ChaosWebAutoConfiguration.class.getClassLoader()));
-            } catch (ClassNotFoundException | LinkageError ex) {
-                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
-                        "字典 " + type + " 的枚举类不存在：" + className,
-                        "chaos.web.dict.enums 中的类名写错，或枚举已改名、移动",
-                        "改为实现 DictEnum 的枚举类全名"), ex);
-            }
-        });
-        try {
-            return new EnumDictionaryProvider(enums);
-        } catch (IllegalArgumentException ex) {
-            throw new ChaosDiagnosticException(ChaosDiagnostic.of("枚举字典配置无效：" + ex.getMessage(),
-                    "chaos.web.dict.enums 登记的类必须是实现 DictEnum 的枚举，且编码不能重复",
-                    "让枚举实现 com.chaos.core.dict.DictEnum，检查重复的 code()"), ex);
-        }
+        return EnumDictionaries.create("chaos.web.dict.enums", properties.getDict().getEnums());
     }
 
     /**
@@ -269,6 +243,40 @@ public class ChaosWebAutoConfiguration {
                     push.getHeartbeatInterval(),
                     push.getMaxConnectionsPerUser(),
                     push.getMaxTotalConnections());
+        }
+
+        /**
+         * 在 Web 容器进入优雅停机等待（{@code WebServerGracefulShutdownLifecycle}，phase 为
+         * {@code DEFAULT_PHASE - 1024}）之前主动完成全部活跃 {@code SseEmitter}，消除长连接导致的 30 秒停机阻塞。
+         */
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosSseGracefulShutdownLifecycle")
+        SmartLifecycle chaosSseGracefulShutdownLifecycle(SseConnectionRegistry sseConnectionRegistry) {
+            return new SmartLifecycle() {
+
+                private volatile boolean running;
+
+                @Override
+                public void start() {
+                    this.running = true;
+                }
+
+                @Override
+                public void stop() {
+                    this.running = false;
+                    sseConnectionRegistry.close();
+                }
+
+                @Override
+                public boolean isRunning() {
+                    return this.running;
+                }
+
+                @Override
+                public int getPhase() {
+                    return SmartLifecycle.DEFAULT_PHASE;
+                }
+            };
         }
 
         @Bean
@@ -398,14 +406,19 @@ public class ChaosWebAutoConfiguration {
     }
 
     /**
-     * 注册生产安全检查器。
+     * 注册生产安全检查器（实现 {@link SmartInitializingSingleton}）。
      */
     @Bean
-    @ConditionalOnMissingBean(name = "chaosWebProductionSafetyChecker")
-    public SmartInitializingSingleton chaosWebProductionSafetyChecker(
+    @ConditionalOnMissingBean(ProductionSafetyEnforcer.class)
+    public ProductionSafetyEnforcer chaosWebProductionSafetyChecker(
             Environment environment,
             ConfigurableListableBeanFactory beanFactory) {
-        return new ProductionSafetyEnforcer(environment, beanFactory);
+        return requireInitializer(new ProductionSafetyEnforcer(environment, beanFactory));
+    }
+
+    private static ProductionSafetyEnforcer requireInitializer(ProductionSafetyEnforcer enforcer) {
+        SmartInitializingSingleton initializer = enforcer;
+        return (ProductionSafetyEnforcer) initializer;
     }
 
     /**
@@ -570,15 +583,42 @@ public class ChaosWebAutoConfiguration {
     }
 
     /**
-     * Springdoc 幂等请求头集成。
+     * Springdoc 统一响应包装、幂等请求头及 {@code @Sensitive}/{@code @Dict} Schema 增强集成。
      */
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass({Operation.class, OperationCustomizer.class, Idempotent.class})
+    @ConditionalOnClass({
+            Operation.class,
+            OperationCustomizer.class,
+            PropertyCustomizer.class,
+            Idempotent.class,
+            ResultOperationCustomizer.class,
+            ChaosSchemaPropertyCustomizer.class
+    })
     static class OpenApiIdempotencyConfiguration {
 
         private static final String HEADER_LOCATION = "header";
         private static final String REQUEST_KEY_PATTERN = "^[!-~]{1,"
                 + DefaultIdempotentKeyGenerator.MAX_REQUEST_KEY_LENGTH + "}$";
+
+        /**
+         * 全局注册 {@link ResultOperationCustomizer}，确保默认 {@code /v3/api-docs} 与所有分组文档统一生效；
+         * 当 {@code chaos.web.response-wrap-enabled=false} 时自动跳过包装。
+         */
+        @Bean
+        @ConditionalOnMissingBean(ResultOperationCustomizer.class)
+        @ConditionalOnProperty(prefix = "chaos.web", name = "response-wrap-enabled", havingValue = "true", matchIfMissing = true)
+        ResultOperationCustomizer chaosResultOperationCustomizer() {
+            return new ResultOperationCustomizer();
+        }
+
+        /**
+         * 为标注 {@code @Sensitive} 与 {@code @Dict} 的属性补充 OpenAPI Schema 描述与扩展说明。
+         */
+        @Bean
+        @ConditionalOnMissingBean(ChaosSchemaPropertyCustomizer.class)
+        PropertyCustomizer chaosSchemaPropertyCustomizer() {
+            return new ChaosSchemaPropertyCustomizer();
+        }
 
         /**
          * 为需要调用方提供幂等 key 的接口补充 OpenAPI 请求头参数。
@@ -630,7 +670,7 @@ public class ChaosWebAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean(name = "chaosOAuth2OpenApiCustomizer")
         OpenApiCustomizer chaosOAuth2OpenApiCustomizer(ChaosOpenApiOAuth2Properties properties) {
-            return openApi -> customizeOAuth2(openApi, properties);
+            return openApi -> OpenApiOAuth2Customizers.customizeOAuth2(openApi, properties);
         }
 
         /**
@@ -643,50 +683,12 @@ public class ChaosWebAutoConfiguration {
                 @Override
                 public Object postProcessAfterInitialization(Object bean, String beanName) {
                     if (bean instanceof SwaggerUiOAuthProperties swaggerUiOAuthProperties) {
-                        ChaosOpenApiOAuth2Properties properties = propertiesProvider.getObject();
-                        swaggerUiOAuthProperties.setClientId(properties.getClientId());
-                        swaggerUiOAuthProperties.setClientSecret(properties.getClientSecret());
-                        swaggerUiOAuthProperties.setScopes(new ArrayList<>(properties.getScopes().keySet()));
+                        OpenApiOAuth2Customizers.applySwaggerUiDefaults(
+                                swaggerUiOAuthProperties, propertiesProvider.getObject());
                     }
                     return bean;
                 }
             };
-        }
-
-        private static void customizeOAuth2(OpenAPI openApi, ChaosOpenApiOAuth2Properties properties) {
-            Components components = openApi.getComponents();
-            if (components == null) {
-                components = new Components();
-                openApi.setComponents(components);
-            }
-
-            Scopes scopes = new Scopes();
-            properties.getScopes().forEach(scopes::addString);
-            ArrayList<String> requiredScopes = new ArrayList<>(properties.getScopes().keySet());
-            for (var entry : properties.getSchemes().entrySet()) {
-                ChaosOpenApiOAuth2Properties.Scheme configuredScheme = entry.getValue();
-                SecurityScheme securityScheme = new SecurityScheme()
-                        .type(SecurityScheme.Type.OAUTH2)
-                        .description(configuredScheme.getDescription())
-                        .flows(new OAuthFlows().password(new OAuthFlow()
-                                .tokenUrl(resolveTokenUrl(properties.getTokenUrlBase(), configuredScheme.getTokenUrl()))
-                                .scopes(scopes)));
-                components.addSecuritySchemes(entry.getKey(), securityScheme);
-                if (properties.isGlobalSecurityRequirement()) {
-                    openApi.addSecurityItem(new SecurityRequirement()
-                            .addList(entry.getKey(), requiredScopes));
-                }
-            }
-        }
-
-        private static String resolveTokenUrl(String tokenUrlBase, String configuredTokenUrl) {
-            URI tokenUri = URI.create(configuredTokenUrl.trim());
-            if (tokenUri.isAbsolute() || tokenUrlBase == null || tokenUrlBase.isBlank()) {
-                return tokenUri.toString();
-            }
-            String normalizedBase = tokenUrlBase.trim().replaceFirst("/+$", "") + "/";
-            String relativeTokenUrl = configuredTokenUrl.trim().replaceFirst("^/+", "");
-            return URI.create(normalizedBase).resolve(relativeTokenUrl).toString();
         }
     }
 
@@ -732,16 +734,22 @@ public class ChaosWebAutoConfiguration {
 
     /**
      * 注册默认 OpenAPI 分组；只有配置了分组名称的服务才会注册。
+     *
+     * <p>{@link ResultOperationCustomizer} 已作为全局 {@code GlobalOperationCustomizer} Bean 注册，
+     * 分组内无需重复挂载，避免双层嵌套以及确保 {@code chaos.web.response-wrap-enabled=false} 时一致跳过包装。</p>
      */
     @Bean
     @ConditionalOnClass(name = "org.springdoc.core.models.GroupedOpenApi")
     @ConditionalOnMissingBean(GroupedOpenApi.class)
     @ConditionalOnProperty(prefix = "chaos.web.open-api", name = "group")
     public GroupedOpenApi chaosOpenApiGroup(ChaosWebProperties properties) {
+        java.util.List<String> configuredPaths = properties.getOpenApi().getPaths();
+        String[] pathsToMatch = (configuredPaths == null || configuredPaths.isEmpty())
+                ? new String[]{"/**"}
+                : configuredPaths.toArray(String[]::new);
         return GroupedOpenApi.builder()
                 .group(properties.getOpenApi().getGroup())
-                .pathsToMatch(properties.getOpenApi().getPaths().toArray(String[]::new))
-                .addOperationCustomizer(new ResultOperationCustomizer())
+                .pathsToMatch(pathsToMatch)
                 .build();
     }
 }

@@ -16,6 +16,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import org.springframework.cache.Cache;
 import org.springframework.cache.support.SimpleValueWrapper;
@@ -44,6 +46,8 @@ public class TwoLevelCache implements Cache {
     private static final Duration DEFAULT_L1_TTL = Duration.ofMinutes(5);
 
     private static final Duration DEFAULT_NULL_VALUE_TTL = Duration.ofSeconds(30);
+
+    private static final long SINGLE_FLIGHT_WAIT_SECONDS = 30L;
 
     private final String name;
     private final com.github.benmanes.caffeine.cache.Cache<Object, Object> l1Cache;
@@ -297,9 +301,11 @@ public class TwoLevelCache implements Cache {
             return loadAndPopulate(key, scopedKey, valueLoader);
         }
         try {
-            return (T) existingFlight.future().get();
+            return (T) existingFlight.future().get(SINGLE_FLIGHT_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            throw new ValueRetrievalException(key, valueLoader, ex);
+        } catch (TimeoutException ex) {
             throw new ValueRetrievalException(key, valueLoader, ex);
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause();
@@ -313,26 +319,31 @@ public class TwoLevelCache implements Cache {
     @Override
     public void put(Object key, Object value) {
         Object scopedKey = resolveScopedKey(key);
-        putScoped(scopedKey, value);
+        putScoped(scopedKey, value, true);
     }
 
-    private void putScoped(Object scopedKey, Object value) {
+    private void putScoped(Object scopedKey, Object value, boolean broadcast) {
         if (value == null && !cacheNullValues) {
             evictScoped(scopedKey);
             return;
         }
         Object l1Entry = value == null ? NullValue.INSTANCE : value;
-        l1Cache.put(scopedKey, l1Entry);
+        // 活跃事务内延迟至 afterCommit 再同步写入 L2 与共享 L1，避免未提交数据通过共享 L1 泄漏给其他并发线程形成脏读
         boolean deferred = TransactionalCacheSynchronizer.registerIfActive(
                 () -> {
                     l2Cache.put(scopedKey, value);
                     l1Cache.put(scopedKey, l1Entry);
-                    broadcastEvict(scopedKey);
+                    if (broadcast) {
+                        broadcastEvict(scopedKey);
+                    }
                 },
-                () -> l1Cache.invalidate(scopedKey));
+                null);
         if (!deferred) {
+            l1Cache.put(scopedKey, l1Entry);
             l2Cache.put(scopedKey, value);
-            broadcastEvict(scopedKey);
+            if (broadcast) {
+                broadcastEvict(scopedKey);
+            }
         }
     }
 
@@ -342,14 +353,12 @@ public class TwoLevelCache implements Cache {
         if (value == null && !cacheNullValues) {
             return getScoped(scopedKey);
         }
-        boolean activeTx = TransactionalCacheSynchronizer.registerIfActive(null, null);
-        if (activeTx) {
+        if (TransactionalCacheSynchronizer.isActive()) {
             ValueWrapper current = getScoped(scopedKey);
             if (current != null) {
                 return current;
             }
             Object l1Entry = value == null ? NullValue.INSTANCE : value;
-            l1Cache.put(scopedKey, l1Entry);
             TransactionalCacheSynchronizer.registerIfActive(
                     () -> {
                         ValueWrapper existing = l2Cache.putIfAbsent(scopedKey, value);
@@ -360,7 +369,7 @@ public class TwoLevelCache implements Cache {
                             cacheExistingInL1(scopedKey, existing);
                         }
                     },
-                    () -> l1Cache.invalidate(scopedKey));
+                    null);
             return null;
         }
         ValueWrapper existing = l2Cache.putIfAbsent(scopedKey, value);
@@ -501,7 +510,8 @@ public class TwoLevelCache implements Cache {
             throw new ValueRetrievalException(rawKey, valueLoader, ex);
         }
         if (loaded != null || cacheNullValues) {
-            putScoped(scopedKey, loaded);
+            // 读穿透回源仅回填缺失条目，无需向其他节点广播失效通知避免放大 Redis Pub/Sub 流量
+            putScoped(scopedKey, loaded, false);
         }
         return loaded;
     }

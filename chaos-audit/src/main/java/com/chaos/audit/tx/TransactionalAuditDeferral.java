@@ -26,7 +26,7 @@ public final class TransactionalAuditDeferral {
 
     private static final boolean AVAILABLE = detect();
 
-    private static final ThreadLocal<Boolean> IN_AFTER_COMMIT = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<Boolean> IN_AFTER_COMMIT = new ThreadLocal<>();
 
     private TransactionalAuditDeferral() {
     }

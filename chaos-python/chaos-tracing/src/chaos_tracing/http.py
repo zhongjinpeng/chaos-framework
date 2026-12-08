@@ -3,9 +3,20 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Iterator, MutableMapping
+import time
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    MutableMapping,
+)
+from contextlib import asynccontextmanager
 from contextvars import Token
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
+from weakref import WeakKeyDictionary
 
 from chaos_tracing.context import (
     REQUEST_ID_HEADER,
@@ -22,18 +33,23 @@ from chaos_tracing.timing import (
     RequestTimingOptions,
     _RequestTimingToken,
     bind_request_timing,
+    current_request_timing,
     reset_request_timing,
+    timing_stage,
 )
 
 logger = logging.getLogger(__name__)
 
 _SLOW_REQUEST_THRESHOLD_MS = 1000.0
+_REQUEST_START_EXTENSION_KEY = "_chaos_started_at_ns"
+_FALLBACK_START_TIMES: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
 
 Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
 Send = Callable[[MutableMapping[str, Any]], Awaitable[None]]
 BindContextHook = Callable[[TraceContext], object]
 ResetContextHook = Callable[[object], None]
+T = TypeVar("T")
 
 
 class SupportsHeaders(Protocol):
@@ -41,6 +57,13 @@ class SupportsHeaders(Protocol):
 
     @property
     def headers(self) -> MutableMapping[str, str]: ...
+
+
+class SupportsResponse(Protocol):
+    """Minimal response protocol satisfied by ``httpx.Response``."""
+
+    @property
+    def request(self) -> SupportsHeaders: ...
 
 
 def build_outgoing_headers(
@@ -72,14 +95,128 @@ def inject_outgoing_headers(
     return target
 
 
+def _mark_request_start(request: SupportsHeaders) -> None:
+    started_at_ns = time.perf_counter_ns()
+    extensions = getattr(request, "extensions", None)
+    if isinstance(extensions, MutableMapping):
+        extensions[_REQUEST_START_EXTENSION_KEY] = started_at_ns
+        return
+    try:
+        _FALLBACK_START_TIMES[request] = started_at_ns
+    except TypeError:
+        return
+
+
+def _consume_request_start(request: SupportsHeaders) -> int | None:
+    extensions = getattr(request, "extensions", None)
+    if isinstance(extensions, MutableMapping):
+        raw = extensions.pop(_REQUEST_START_EXTENSION_KEY, None)
+        return raw if isinstance(raw, int) else None
+    try:
+        return _FALLBACK_START_TIMES.pop(request, None)
+    except TypeError:
+        return None
+
+
+def _record_response_timing(response: SupportsResponse, stage_name: str) -> None:
+    timing = current_request_timing()
+    started_at_ns = _consume_request_start(response.request)
+    if timing is None or started_at_ns is None or not stage_name:
+        return
+    timing.record(stage_name, time.perf_counter_ns() - started_at_ns)
+
+
 def httpx_request_hook(request: SupportsHeaders) -> None:
-    """Synchronous HTTP client event hook injecting Chaos trace headers onto outgoing requests."""
+    """Synchronous HTTP client event hook injecting Chaos trace headers and marking start time."""
+    _mark_request_start(request)
     inject_outgoing_headers(request.headers)
+
+
+def httpx_response_hook(response: SupportsResponse, *, stage_name: str = "http_client") -> None:
+    """Synchronous HTTP client response hook recording downstream duration into ``RequestTiming``."""
+    _record_response_timing(response, stage_name)
 
 
 async def async_httpx_request_hook(request: SupportsHeaders) -> None:
     """Asynchronous HTTP client event hook for ``httpx.AsyncClient(event_hooks={'request': [...]})``."""
+    _mark_request_start(request)
     inject_outgoing_headers(request.headers)
+
+
+async def async_httpx_response_hook(
+    response: SupportsResponse,
+    *,
+    stage_name: str = "http_client",
+) -> None:
+    """Asynchronous HTTP client response hook recording downstream duration into ``RequestTiming``."""
+    _record_response_timing(response, stage_name)
+
+
+def build_httpx_event_hooks(
+    stage_name: str = "http_client",
+) -> dict[str, list[Callable[..., None]]]:
+    """Build ``event_hooks`` for ``httpx.Client`` linking trace propagation and ``RequestTiming``."""
+
+    def on_response(response: SupportsResponse) -> None:
+        httpx_response_hook(response, stage_name=stage_name)
+
+    return {
+        "request": [httpx_request_hook],
+        "response": [on_response],
+    }
+
+
+def build_async_httpx_event_hooks(
+    stage_name: str = "http_client",
+) -> dict[str, list[Callable[..., Awaitable[None]]]]:
+    """Build ``event_hooks`` for ``httpx.AsyncClient`` linking trace propagation and ``RequestTiming``."""
+
+    async def on_response(response: SupportsResponse) -> None:
+        await async_httpx_response_hook(response, stage_name=stage_name)
+
+    return {
+        "request": [async_httpx_request_hook],
+        "response": [on_response],
+    }
+
+
+@asynccontextmanager
+async def trace_outbound_http(
+    stage_name: str = "http_client",
+    headers: Mapping[str, str] | None = None,
+    *,
+    context: TraceContext | None = None,
+    strict: bool = False,
+    overwrite: bool = True,
+) -> AsyncIterator[dict[str, str]]:
+    """Generic async context manager injecting trace headers and recording downstream stage latency.
+
+    Works with any async HTTP client (``aiohttp``, ``httpx``, or custom SDK wrappers).
+    """
+    prepared: dict[str, str] = dict(headers) if headers is not None else {}
+    inject_outgoing_headers(prepared, context, strict=strict, overwrite=overwrite)
+    with timing_stage(stage_name):
+        yield prepared
+
+
+async def trace_async_client_call(
+    call: Callable[[dict[str, str]], Awaitable[T]],
+    *,
+    stage_name: str = "http_client",
+    headers: Mapping[str, str] | None = None,
+    context: TraceContext | None = None,
+    strict: bool = False,
+    overwrite: bool = True,
+) -> T:
+    """Execute an outbound async HTTP client call with propagated trace headers and stage timing."""
+    async with trace_outbound_http(
+        stage_name,
+        headers,
+        context=context,
+        strict=strict,
+        overwrite=overwrite,
+    ) as prepared_headers:
+        return await call(prepared_headers)
 
 
 def _headers_from_asgi(scope: Scope) -> dict[str, str]:

@@ -18,8 +18,8 @@
 | 装配构造器 `AuthorizationManagerBuilder`（资源服务器与网关共用同一套拼装规则） | chaos-security-api |
 | Redis 动态策略 `RedisAuthorizationPolicySource` | chaos-security-redis |
 | 网关粗粒度鉴权 `AccessControlGatewayFilter` | chaos-gateway |
-| 注解 `@Permission`（只看权限编码）、`@RequireAccess` + `@AccessAttribute`（动作 + 资源 + 属性） | chaos-security |
-| 切面 `PermissionAspect`、`RequireAccessAspect`，表达式求值 `AccessExpressionEvaluator` | chaos-security |
+| 注解 `@Permission`（只看权限编码，`""` 空编码拒绝）、`@RequireAccess` + `@AccessAttribute`（动作 + 资源 + 属性） | chaos-security |
+| 顾问与切面 `SecurityAnnotationAdvisor`（按运行时目标 Bean 类匹配，覆盖继承方法）、`PermissionAspect`、`RequireAccessAspect`，表达式求值 `AccessExpressionEvaluator` | chaos-security |
 | 主体构造 `AccessSubjectFactory`、权限补全 `PermissionResolver`、主体属性 `SubjectAttributeResolver` | chaos-security |
 | 环境属性 `TimeContextContributor`、`RequestContextContributor`、`ServletRequestContextContributor` | chaos-security |
 
@@ -139,7 +139,7 @@ chaos:
 | `CONTAINS` | 集合包含全部指定值；字符串包含全部子串 |
 
 比较规则：依次尝试数值、时间戳、日期时间、日期、时间，都不适用时按字符串比较。
-只有一侧能解析为数值/时间时视为类型不兼容，条件不命中——避免出现 `"abc" > "100"` 这种反直觉的放行。
+只有一侧能解析为数值/时间时视为类型不兼容，条件不命中——避免出现 `"abc" > "100"` 这种反直觉的放行。对于 `DENY` 策略中的 `NOT_EQ` / `NOT_IN` 条件，若引用的属性缺失（`null`），统一按命中拒绝处理，防止通过省略属性绕过否定限制。
 
 ### 环境属性
 
@@ -236,9 +236,9 @@ chaos:
               values: ["(?!10\\.).*"]
 ```
 
-- 规则按顺序匹配，第一条命中的生效；**没有命中任何规则的请求直接放行**——网关规则是额外加固，不是唯一防线，
-  漏配一条不该把整个站点挡死。
-- 白名单路径（`chaos.gateway.whitelist`）不做鉴权；路径穿越、歧义编码的请求不参与规则匹配。
+- 规则按顺序匹配，第一条命中的生效；正常规范化路径**没有命中任何规则时直接放行**——网关规则是粗粒度前置加固，不是唯一防线。
+- 白名单路径（`chaos.gateway.whitelist`）不做鉴权；**当存在访问规则且请求路径含穿越或歧义编码（`..`、`%2e`、`%2f`、`;`、反斜杠等）时，直接以 403 拒绝**（即使显式关闭了全局 `reject-ambiguous-path`，也绝不会因“未命中规则”而绕过放行）。
+- 网关 ABAC 决策自动脱离 Netty I/O 线程执行，避免动态 Redis 策略首次拉取或刷新阻塞事件循环。
 - 主体来自 token 解析结果（JWT claim 或 introspection 结果中的 `roles`、`permissions`），不读任何请求头。
 - 环境属性可用 `clientIp`、`http.method`、`http.path`、`uri`、`tenantId`。
 - 边界：网关看不到请求体，也不该为了鉴权去查业务数据。"只能改自己的订单"这类判断仍由下游服务的

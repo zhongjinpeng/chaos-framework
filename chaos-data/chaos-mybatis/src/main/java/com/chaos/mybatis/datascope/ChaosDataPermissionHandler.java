@@ -27,8 +27,10 @@ import net.sf.jsqlparser.schema.Table;
  * 基于 MyBatis Plus 官方数据权限扩展点的 SQL 条件处理器。
  *
  * <p>字段名和别名按标识符白名单校验；条件值通过 {@link SqlLiterals} 按数据库方言转义后再生成字面量。
- * 当数据库类型为 PostgreSQL 同系方言且 {@code EQ}/{@code IN}/{@code BETWEEN} 条件值全部为规范 64 位整数时，
- * 自动输出 {@link LongValue} 数值字面量，避免触发 PostgreSQL 严格类型检查 {@code bigint = character varying} 异常。</p>
+ * 默认输出单引号 SQL 字面量（PostgreSQL 会将未标注类型的字符串字面量隐式推导为 {@code bigint} 或 {@code varchar}，
+ * 避免 {@code created_by} 等 {@code VARCHAR} 列遇到纯数字用户 ID 时触发 {@code character varying = integer} 异常）；
+ * 仅当列名显式配置在 {@code chaos.mybatis.data-scope.numeric-columns} 且条件值全部为规范 64 位整数时，
+ * 才在 PostgreSQL 同系方言下输出 {@link LongValue} 数值字面量。</p>
  *
  * <p>重要契约：MyBatis-Plus {@link MultiDataPermissionHandler#getSqlSegment} 只返回<strong>增量</strong>数据权限表达式
  * （未启用、显式 {@code ALL} 全量授权或忽略表时返回 {@code null}），由外层 {@code DataPermissionInterceptor} 自动以 {@code AND}
@@ -149,6 +151,15 @@ public class ChaosDataPermissionHandler implements MultiDataPermissionHandler {
         }
         if (rule.operator() == DataScopeCondition.Operator.LIKE
                 || rule.operator() == DataScopeCondition.Operator.ALL) {
+            return false;
+        }
+        List<String> numericColumns = properties.getDataScope().getNumericColumns();
+        if (numericColumns == null || numericColumns.isEmpty()) {
+            return false;
+        }
+        boolean matchedColumn = numericColumns.stream()
+                .anyMatch(col -> col != null && col.trim().equalsIgnoreCase(rule.column()));
+        if (!matchedColumn) {
             return false;
         }
         return !rule.values().isEmpty() && rule.values().stream().allMatch(ChaosDataPermissionHandler::isCanonicalLong);

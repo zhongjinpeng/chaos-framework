@@ -7,10 +7,10 @@ import com.chaos.core.context.RequestContext;
 import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.trace.log.MdcKeys;
 import com.chaos.trace.log.MdcSupport;
-import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.MDC;
 
 /**
@@ -23,7 +23,7 @@ import org.slf4j.MDC;
  */
 public final class TraceContext {
 
-    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final HexFormat HEX_FORMAT = HexFormat.of();
 
     private static final ThreadLocal<TracePropagationContext> PROPAGATION_CONTEXT = new ThreadLocal<>();
 
@@ -280,17 +280,29 @@ public final class TraceContext {
     }
 
     /**
-     * 生成 128 位 traceId。
+     * 生成 128 位 traceId（无锁 {@link ThreadLocalRandom}，避免虚拟线程钉住与全局锁竞争）。
      */
     public static String newId() {
-        return randomNonZeroHex(16);
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        long high;
+        long low;
+        do {
+            high = random.nextLong();
+            low = random.nextLong();
+        } while ((high | low) == 0L);
+        return HEX_FORMAT.toHexDigits(high) + HEX_FORMAT.toHexDigits(low);
     }
 
     /**
-     * 生成 64 位 spanId。
+     * 生成 64 位 spanId（无锁 {@link ThreadLocalRandom}，避免虚拟线程钉住与全局锁竞争）。
      */
     public static String newSpanId() {
-        return randomNonZeroHex(8);
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        long value;
+        do {
+            value = random.nextLong();
+        } while (value == 0L);
+        return HEX_FORMAT.toHexDigits(value);
     }
 
     /**
@@ -402,15 +414,5 @@ public final class TraceContext {
             return upstreamW3cContext.traceId();
         }
         return normalizeId(legacyTraceId, newId());
-    }
-
-    private static String randomNonZeroHex(int byteLength) {
-        String value;
-        do {
-            byte[] bytes = new byte[byteLength];
-            RANDOM.nextBytes(bytes);
-            value = HexFormat.of().formatHex(bytes);
-        } while (value.chars().allMatch(ch -> ch == '0'));
-        return value;
     }
 }

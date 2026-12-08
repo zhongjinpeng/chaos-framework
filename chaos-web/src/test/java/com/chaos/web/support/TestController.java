@@ -143,6 +143,11 @@ public class TestController {
         throw new ChaosException(CommonErrorCode.INTERNAL_ERROR, "jdbc:mysql://10.0.0.1 password=secret");
     }
 
+    @GetMapping("/biz-too-many-requests")
+    public String bizTooManyRequests() {
+        throw new BizException(CommonErrorCode.TOO_MANY_REQUESTS);
+    }
+
     @GetMapping("/header")
     public String header(@RequestHeader("X-Required") String required) {
         return required;

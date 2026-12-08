@@ -29,6 +29,11 @@ final class AttributeValues {
      */
     private static final int PATTERN_CACHE_LIMIT = 256;
 
+    /**
+     * 正则匹配待测文本最大长度，限制灾难性回溯（ReDoS）风险。
+     */
+    private static final int MAX_REGEX_INPUT_LENGTH = 2048;
+
     private static final Map<String, Pattern> PATTERN_CACHE = new ConcurrentHashMap<>();
 
     private AttributeValues() {
@@ -48,27 +53,35 @@ final class AttributeValues {
         if (left == null || right == null || leftText.isBlank() || rightText.isBlank()) {
             return OptionalInt.empty();
         }
-        List<Function<String, ? extends Comparable<?>>> parsers = List.of(
-                BigDecimal::new,
-                AttributeValues::parseInstant,
-                LocalDateTime::parse,
-                LocalDate::parse,
-                LocalTime::parse);
-        for (Function<String, ? extends Comparable<?>> parser : parsers) {
-            ComparisonAttempt attempt = compareAs(leftText, rightText, parser);
-            if (attempt.applicable()) {
-                return attempt.result();
+        if (looksNumeric(leftText) || looksNumeric(rightText)) {
+            ComparisonAttempt numeric = compareAs(leftText, rightText, AttributeValues::tryParseBigDecimal);
+            if (numeric.applicable()) {
+                return numeric.result();
+            }
+        }
+        if (looksTemporal(leftText) || looksTemporal(rightText)) {
+            for (Function<String, ? extends Comparable<?>> parser : TEMPORAL_PARSERS) {
+                ComparisonAttempt attempt = compareAs(leftText, rightText, parser);
+                if (attempt.applicable()) {
+                    return attempt.result();
+                }
             }
         }
         return OptionalInt.of(leftText.compareTo(rightText));
     }
 
+    private static final List<Function<String, ? extends Comparable<?>>> TEMPORAL_PARSERS = List.of(
+            AttributeValues::tryParseInstant,
+            AttributeValues::tryParseLocalDateTime,
+            AttributeValues::tryParseLocalDate,
+            AttributeValues::tryParseLocalTime);
+
     /**
-     * 判断属性值是否完整匹配正则表达式，正则非法时返回 false。
+     * 判断属性值是否完整匹配正则表达式，正则非法或输入超长时返回 false。
      */
     static boolean regexMatches(Object value, String regex) {
         String text = AccessCollections.normalizeString(value);
-        if (value == null || regex == null || regex.isBlank()) {
+        if (value == null || regex == null || regex.isBlank() || text.length() > MAX_REGEX_INPUT_LENGTH) {
             return false;
         }
         return compile(regex).map(pattern -> pattern.matcher(text).matches()).orElse(false);
@@ -79,8 +92,8 @@ final class AttributeValues {
             String left,
             String right,
             Function<String, ? extends Comparable<?>> parser) {
-        Comparable<Object> parsedLeft = (Comparable<Object>) parse(left, parser);
-        Comparable<Object> parsedRight = (Comparable<Object>) parse(right, parser);
+        Comparable<Object> parsedLeft = (Comparable<Object>) parser.apply(left);
+        Comparable<Object> parsedRight = (Comparable<Object>) parser.apply(right);
         if (parsedLeft != null && parsedRight != null) {
             return new ComparisonAttempt(true, OptionalInt.of(parsedLeft.compareTo(parsedRight)));
         }
@@ -90,19 +103,72 @@ final class AttributeValues {
         return new ComparisonAttempt(false, OptionalInt.empty());
     }
 
-    private static Comparable<?> parse(String text, Function<String, ? extends Comparable<?>> parser) {
+    private static boolean looksNumeric(String text) {
+        char first = text.charAt(0);
+        return (first >= '0' && first <= '9') || first == '-' || first == '+' || first == '.';
+    }
+
+    private static boolean looksTemporal(String text) {
+        char first = text.charAt(0);
+        return first >= '0' && first <= '9' && (text.indexOf('-') > 0 || text.indexOf(':') > 0);
+    }
+
+    private static BigDecimal tryParseBigDecimal(String text) {
+        if (!looksNumeric(text)) {
+            return null;
+        }
         try {
-            return parser.apply(text);
-        } catch (NumberFormatException | DateTimeParseException ex) {
+            return new BigDecimal(text);
+        } catch (NumberFormatException ex) {
             return null;
         }
     }
 
-    private static Instant parseInstant(String text) {
+    private static Instant tryParseInstant(String text) {
+        if (!looksTemporal(text) || text.indexOf('T') < 0) {
+            return null;
+        }
         try {
             return Instant.parse(text);
         } catch (DateTimeParseException ex) {
-            return OffsetDateTime.parse(text).toInstant();
+            try {
+                return OffsetDateTime.parse(text).toInstant();
+            } catch (DateTimeParseException ignored) {
+                return null;
+            }
+        }
+    }
+
+    private static LocalDateTime tryParseLocalDateTime(String text) {
+        if (!looksTemporal(text) || text.indexOf('T') < 0) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(text);
+        } catch (DateTimeParseException ex) {
+            return null;
+        }
+    }
+
+    private static LocalDate tryParseLocalDate(String text) {
+        if (!looksTemporal(text) || text.indexOf('-') < 0 || text.indexOf('T') >= 0) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text);
+        } catch (DateTimeParseException ex) {
+            return null;
+        }
+    }
+
+    private static LocalTime tryParseLocalTime(String text) {
+        if (!looksTemporal(text) || text.indexOf(':') < 0 || text.indexOf('-') >= 0) {
+            return null;
+        }
+        try {
+            return LocalTime.parse(text);
+        } catch (DateTimeParseException ex) {
+            return null;
         }
     }
 

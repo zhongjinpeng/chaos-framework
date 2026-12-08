@@ -8,7 +8,7 @@ MDC 字段、JSON logback include 和访问日志字段约定。
 
 ## 依赖方式
 
-通过 `chaos-web-starter` 或 `chaos-gateway-starter` 间接引入（二者都依赖 `chaos-trace`）。
+通过 `chaos-web-starter`、`chaos-cloud-reactive-starter` 或 `chaos-gateway-starter` 间接引入（三者都依赖 `chaos-trace`）。
 
 ```xml
 <dependency>
@@ -16,6 +16,24 @@ MDC 字段、JSON logback include 和访问日志字段约定。
     <artifactId>chaos-trace</artifactId>
 </dependency>
 ```
+
+## 统一 MDC 字段约定（`MdcKeys`）
+
+| MDC 字段 | 常量 | 说明 |
+| --- | --- | --- |
+| `traceId` | `MdcKeys.TRACE_ID` | W3C `traceparent` / `X-Trace-Id` 链路追踪 ID（与 Micrometer Tracing 同名） |
+| `spanId` | `MdcKeys.SPAN_ID` | 当前调用跨度 ID |
+| `tenantId` | `MdcKeys.TENANT_ID` | 当前认证或上下文租户 ID |
+| `userId` | `MdcKeys.USER_ID` | 当前认证用户 ID |
+| `grayTag` | `MdcKeys.GRAY_TAG` | 全链路灰度流量标签（`X-Gray-Tag`） |
+| `appName` | `MdcKeys.APP_NAME` | 应用名称（`spring.application.name`） |
+| `uri` | `MdcKeys.URI` | 当前请求路径 |
+| `ip` | `MdcKeys.IP` | 经可信代理校验后的客户端真实 IP |
+| `cost` | `MdcKeys.COST` | 请求处理耗时（毫秒，配合 `event=request_timing` 结构化访问日志） |
+
+- **Servlet / 异步线程池 / 虚拟线程**：由 `TraceFilter` 写入并在 `finally` 中清理，`TraceContextTaskDecorator` 跨线程自动传播；
+- **WebFlux 响应式服务 / 网关**：由 `ReactiveTraceWebFilter` / `TraceContextFilter` 写入 Reactor `Context` 并在响应式算子全信号边界自动桥接与清理 SLF4J MDC；
+- **Python 跨语言异构服务**：由 `chaos-python/chaos-tracing` 的 `TraceContextLoggingFilter` 注入同名日志字段（`trace_id`、`span_id`、`tenant_id`、`user_id`、`gray_tag`），与 Java 日志在同一观测平台按 `traceId` 串联检索。
 
 
 ## 配置

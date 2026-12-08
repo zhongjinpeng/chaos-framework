@@ -59,4 +59,40 @@ class ResultOperationCustomizerTest {
     ResponseEntity<Result<Object>> result() { return null; }
     ResponseEntity<byte[]> file() { return null; }
     ResponseEntity<String> text() { return null; }
+
+    @Test
+    void enhancesSensitiveAndDictPropertiesInSchema() throws Exception {
+        var customizer = new ChaosSchemaPropertyCustomizer();
+        var parent = new io.swagger.v3.oas.models.media.ObjectSchema();
+
+        var mobileField = DemoSchemaDto.class.getDeclaredField("mobile");
+        var mobileSchema = new StringSchema().description("联系手机号");
+        customizer.customize(mobileSchema, new io.swagger.v3.core.converter.AnnotatedType()
+                .propertyName("mobile")
+                .parent(parent)
+                .ctxAnnotations(mobileField.getAnnotations()));
+        assertThat(mobileSchema.getExtensions())
+                .containsEntry(ChaosSchemaPropertyCustomizer.EXT_SENSITIVE, "MOBILE");
+        assertThat(mobileSchema.getDescription()).contains("联系手机号").contains("MOBILE");
+
+        var statusField = DemoSchemaDto.class.getDeclaredField("status");
+        var statusSchema = new StringSchema();
+        customizer.customize(statusSchema, new io.swagger.v3.core.converter.AnnotatedType()
+                .propertyName("status")
+                .parent(parent)
+                .ctxAnnotations(statusField.getAnnotations()));
+        assertThat(statusSchema.getExtensions())
+                .containsEntry(ChaosSchemaPropertyCustomizer.EXT_DICT, "order_status")
+                .containsEntry(ChaosSchemaPropertyCustomizer.EXT_DICT_LABEL_FIELD, "statusLabel");
+        assertThat(statusSchema.getDescription()).contains("order_status").contains("statusLabel");
+        assertThat(parent.getProperties()).containsKey("statusLabel");
+    }
+
+    static final class DemoSchemaDto {
+        @com.chaos.core.sensitive.Sensitive(com.chaos.core.sensitive.SensitiveStrategy.MOBILE)
+        String mobile;
+
+        @com.chaos.core.dict.Dict("order_status")
+        String status;
+    }
 }

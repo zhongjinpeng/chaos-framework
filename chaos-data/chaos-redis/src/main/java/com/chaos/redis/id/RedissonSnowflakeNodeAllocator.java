@@ -12,6 +12,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
@@ -61,6 +63,10 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
     private final String namespace;
 
     private final Duration leaseTime;
+
+    private final AtomicReference<String> renewScriptSha = new AtomicReference<>();
+
+    private final AtomicReference<String> releaseScriptSha = new AtomicReference<>();
 
     /**
      * 创建分配器。
@@ -114,10 +120,43 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
         return keyPrefix.apply("chaos:snowflake-node:" + namespace + ":" + slot);
     }
 
+    private Long evalScriptCached(
+            AtomicReference<String> shaCache,
+            String lua,
+            List<Object> keys,
+            Object... values) {
+        RScript script = redissonClient.getScript(StringCodec.INSTANCE);
+        String sha = shaCache.get();
+        if (sha == null) {
+            try {
+                sha = script.scriptLoad(lua);
+            } catch (RuntimeException ignored) {
+                sha = null;
+            }
+            if (sha != null && !sha.isBlank()) {
+                shaCache.compareAndSet(null, sha);
+            }
+        }
+        if (sha != null && !sha.isBlank()) {
+            try {
+                return script.evalSha(RScript.Mode.READ_WRITE, sha, RScript.ReturnType.INTEGER, keys, values);
+            } catch (RuntimeException ex) {
+                if (ex.getMessage() != null && ex.getMessage().contains("NOSCRIPT")) {
+                    shaCache.compareAndSet(sha, null);
+                } else {
+                    throw ex;
+                }
+            }
+        }
+        return script.eval(RScript.Mode.READ_WRITE, lua, RScript.ReturnType.INTEGER, keys, values);
+    }
+
     /**
      * Redis 租约：后台单线程续期，故障期间拒绝发号并在 Redis 恢复后自动重新抢占槽位自愈。
      */
     private final class RedisLease implements SnowflakeNodeLease {
+
+        private final ReentrantLock stateLock = new ReentrantLock();
 
         private volatile String key;
 
@@ -178,13 +217,14 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
                 return;
             }
             long startedAt = System.nanoTime();
+            String currentKey = this.key;
+            String currentToken = this.token;
             try {
-                Long renewed = redissonClient.getScript(StringCodec.INSTANCE).eval(
-                        RScript.Mode.READ_WRITE,
+                Long renewed = evalScriptCached(
+                        renewScriptSha,
                         RENEW_SCRIPT,
-                        RScript.ReturnType.INTEGER,
-                        List.of(key),
-                        token,
+                        List.of(currentKey),
+                        currentToken,
                         String.valueOf(leaseTime.toMillis()));
                 if (renewed != null && renewed == 1L) {
                     expiresAtNanos = startedAt + leaseTime.toNanos();
@@ -197,7 +237,7 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
                 if (remaining < leaseTime.toNanos() / 3) {
                     invalidate("renewal failed and the remaining lease is too short: " + ex.getMessage());
                 } else {
-                    log.warn("Snowflake node lease renewal failed, will retry: key={}", key, ex);
+                    log.warn("Snowflake node lease renewal failed, will retry: key={}", currentKey, ex);
                 }
             }
         }
@@ -210,18 +250,35 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
                 String newToken = UUID.randomUUID().toString();
                 int preferredSlot = (int) (datacenterId * 32 + workerId);
                 for (int i = 0; i < SLOT_COUNT; i++) {
+                    if (closed.get()) {
+                        return;
+                    }
                     int slot = (preferredSlot + i) % SLOT_COUNT;
                     String candidateKey = slotKey(slot);
                     long startedAt = System.nanoTime();
                     boolean acquired = redissonClient.<String>getBucket(candidateKey, StringCodec.INSTANCE)
                             .setIfAbsent(newToken, leaseTime);
                     if (acquired) {
-                        this.key = candidateKey;
-                        this.token = newToken;
-                        this.workerId = slot % 32;
-                        this.datacenterId = slot / 32;
-                        this.expiresAtNanos = startedAt + leaseTime.toNanos();
-                        this.valid.set(true);
+                        boolean releasedOnClose = false;
+                        stateLock.lock();
+                        try {
+                            if (closed.get()) {
+                                releasedOnClose = true;
+                            } else {
+                                this.key = candidateKey;
+                                this.token = newToken;
+                                this.workerId = slot % 32;
+                                this.datacenterId = slot / 32;
+                                this.expiresAtNanos = startedAt + leaseTime.toNanos();
+                                this.valid.set(true);
+                            }
+                        } finally {
+                            stateLock.unlock();
+                        }
+                        if (releasedOnClose) {
+                            releaseKeySilently(candidateKey, newToken);
+                            return;
+                        }
                         log.info("Re-acquired snowflake node lease workerId={}, datacenterId={} on {}",
                                 this.workerId, this.datacenterId, candidateKey);
                         return;
@@ -242,20 +299,28 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
 
         @Override
         public void close() {
-            if (!closed.compareAndSet(false, true)) {
-                return;
-            }
-            valid.set(false);
-            renewer.shutdownNow();
+            String keyToRelease;
+            String tokenToRelease;
+            stateLock.lock();
             try {
-                redissonClient.getScript(StringCodec.INSTANCE).eval(
-                        RScript.Mode.READ_WRITE,
-                        RELEASE_SCRIPT,
-                        RScript.ReturnType.INTEGER,
-                        List.of(key),
-                        token);
+                if (!closed.compareAndSet(false, true)) {
+                    return;
+                }
+                valid.set(false);
+                keyToRelease = this.key;
+                tokenToRelease = this.token;
+            } finally {
+                stateLock.unlock();
+            }
+            renewer.shutdownNow();
+            releaseKeySilently(keyToRelease, tokenToRelease);
+        }
+
+        private void releaseKeySilently(String leaseKey, String leaseToken) {
+            try {
+                evalScriptCached(releaseScriptSha, RELEASE_SCRIPT, List.of(leaseKey), leaseToken);
             } catch (RuntimeException ex) {
-                log.warn("Failed to release snowflake node lease {}, it will expire in {}", key, leaseTime, ex);
+                log.warn("Failed to release snowflake node lease {}, it will expire in {}", leaseKey, leaseTime, ex);
             }
         }
     }

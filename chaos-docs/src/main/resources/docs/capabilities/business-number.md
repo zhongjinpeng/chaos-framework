@@ -33,10 +33,10 @@ String orderNo = businessNumberGenerator.next("order", tenantId); // 定时任�
 | 存储 | 实现 | 连续性 | 前提 |
 | --- | --- | --- | --- |
 | `redis` | `RedisSequenceStore`，`INCR`，周期结束后 key 自动过期 | 连续 | `chaos-redis-starter`；Redis 必须开启 AOF，否则 Redis 重启后从 1 开始会重复 |
-| `jdbc` | `JdbcSequenceStore`，按号段（默认 100 个）在独立事务中分配 | 重启后跳号，不重复；`step: 1` 时连续 | `chaos-sequence` 表（chaos-service 的 `db/chaos-sequence-schema-*.sql`） |
+| `jdbc` | `JdbcSequenceStore`，按号段（默认 100 个）在独立事务中分配 | 重启后跳号，不重复；`step: 1` 时连续 | `chaos_sequence` 表（执行 `chaos-service` 中的 `db/chaos-sequence-schema-{mysql,postgresql,h2}.sql`） |
 | `memory` | `InMemorySequenceStore` | — | 仅开发；生产模式下启动失败 |
 
-计数器 key 为 `bizno:<规则>[:<租户>]:<周期>`，周期由 `reset` 决定（每天为 `20261205`），跨周期自动从 1 开始。
+计数器 key 为 `bizno:<规则>[:<租户>]:<周期>`，周期由 `reset` 决定（每天为 `20261205`），跨周期自动从 1 开始。每次取号上报治理指标 `chaos.number.generated`（标签 `rule`、`outcome`：`success` / `failure`）。
 
 ## 边界
 

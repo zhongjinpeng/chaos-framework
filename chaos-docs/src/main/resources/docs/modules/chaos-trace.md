@@ -42,7 +42,7 @@ management:
 
 chaos.web.trace-enabled=true。
 
-`chaos-trace` 本身不强制依赖 OpenTelemetry SDK，`trace.monitor` 包提供 Micrometer Observation 过滤器，Web、Gateway、Feign 和 MQ 统一透传：
+`chaos-trace` 本身不强制依赖 OpenTelemetry SDK，`trace.monitor` 包提供 Micrometer Observation 过滤器，Web、WebFlux、Gateway、Feign、`RestClient`、`WebClient` 和 MQ 统一透传：
 
 ```text
 X-Trace-Id
@@ -52,9 +52,18 @@ tracestate
 baggage
 X-User-Id
 X-Tenant-Id
+X-Gray-Tag
 ```
 
-W3C 头用于兼容 OpenTelemetry、Micrometer Observation 和 SkyWalking agent。Legacy `X-Trace-Id` / `X-Span-Id` 用于兼容企业内部旧系统。
+W3C 头用于兼容 OpenTelemetry、Micrometer Observation 和 SkyWalking agent。Legacy `X-Trace-Id` / `X-Span-Id` 用于兼容企业内部旧系统；`X-Gray-Tag` 用于全链路灰度流量染色，并同步写入 SLF4J MDC `grayTag` 字段与 `RequestContext#grayTag()`。
+
+### 全链路灰度负载均衡（`GrayTagServiceInstanceListSupplier`）
+
+`com.chaos.trace.loadbalancer.GrayTagServiceInstanceListSupplier`（`spring-cloud-loadbalancer` 为 optional 依赖，由 `ChaosLoadBalancerAutoConfiguration` 按 `chaos.cloud.gray.*` 自动装配）在客户端负载均衡选路时读取出站请求头 `X-Gray-Tag` 或 `RequestContext.grayTag()`：
+
+- **灰度请求**：优先匹配服务实例元数据 `chaos.gray=<tag>` 的灰度节点；若下游服务未部署对应灰度节点，自动平滑回退到无灰度元数据的基线节点；
+- **普通请求**：优先选择无 `chaos.gray` 元数据的基线节点，避免基线流量误入灰度实例。
+- 完整网关染色与服务发现配置见 [chaos-cloud](chaos-cloud.md) 与 [chaos-gateway](chaos-gateway.md)。
 
 ## 示例
 
@@ -122,14 +131,19 @@ MessageEnvelope<OrderCreated> envelope = new MessageEnvelope<>(
 
 ## 接入监控与链路系统
 
-Prometheus 抓取各服务的 `/actuator/prometheus`（端点暴露见上文配置）：
+Prometheus 抓取各服务内部管理端口（生产环境统一拆分 `management.server.port: 9090`，不经外部 Ingress 暴露，Kubernetes 集群由 `deploy/k8s/servicemonitor.yaml` 自动发现采集）的 `/actuator/prometheus`：
 
 ```yaml
 scrape_configs:
   - job_name: chaos-services
     metrics_path: /actuator/prometheus
     static_configs:
-      - targets: ['example-auth-server:9000', 'example-order-service:8081', 'example-gateway:8080']
+      - targets:
+          - 'example-auth-server:9090'
+          - 'example-gateway:9090'
+          - 'example-order-service:9090'
+          - 'example-mall-service:9090'
+          - 'example-crm-service:9090'
 ```
 
 SkyWalking 以 Java agent 方式采集 span，框架的 MDC 字段继续用于日志检索：

@@ -7,10 +7,10 @@
 
 ## 1. 身份适配
 
-- [ ] 已实现 `ChaosAuthorizationUserService` 对接用户中心（密码策略、账号状态、租户、角色与权限）。
+- [ ] 已实现 `ChaosAuthorizationUserService` 对接用户中心（密码策略、账号状态、租户、角色与权限；并覆盖 `loadByUserId`，否则刷新令牌时不会重载角色权限，也不会拒绝已禁用账号）。
 - [ ] archetype 生成的 `DevIdentityConfiguration`（演示账号）已删除；它在 `prod`/`production`/`prd` profile 下不会加载，
       未提供实现时框架默认拒绝所有登录。
-- [ ] 启用短信登录时提供真实的 `SmsCodeVerifier`。
+- [ ] 启用短信登录时已注册 `SmsSender` Bean（激活内置多租户 Redis 验证码存储与冷却限频，`chaos.authorization.sms.require-captcha=true` 防短信炸弹）或自定义 `SmsCodeVerifier`。
 
 ## 2. 生产模式识别
 
@@ -21,25 +21,24 @@
 
 - [ ] **[启动拦截]** `chaos.authorization.issuer` 为对外可访问地址，不是 localhost，且与网关 / 业务服务配置的 issuer 一致。
 - [ ] **[启动拦截]** 客户端密钥不是 `{noop}` 明文，使用 `{bcrypt}` 等格式并从 Secret 注入。
-- [ ] **[启动拦截]** 配置固定 JWK 密钥对（`jwk.key-id`、`private-key-location`、`public-key-location`）；
-      轮换时把旧公钥放入 `jwk.previous-public-keys`，保证轮换期间已签发 token 仍可验签。
-- [ ] token 有效期（`access-token-ttl`、`refresh-token-ttl`）已按安全要求评估。
+- [ ] **[启动拦截]** 配置持久化 JWK 签名密钥：推荐多实例集群开启 `chaos.authorization.jwt.store-type=redis`（`RedisJwkSource` 共享密钥集与在线热轮换，CLI 生产模板默认），或配置固定 PEM（`jwk.key-id`、`private-key-location`、`public-key-location`，轮换时把旧公钥放入 `jwk.previous-public-keys`）。
+- [ ] token 有效期（`access-token-ttl`、`refresh-token-ttl`）已按安全要求评估，保持 `reuse-refresh-tokens=false` 与 `refresh-token.security-enabled=true`（Redis 跨实例重放墓碑检测并联动吊销整个令牌家族）。
 
 ## 4. 存储与撤销
 
-- [ ] **[启动拦截]** 授权记录使用持久化存储（模板为 Redis 引用 token；JWT 模式使用 JDBC 存储），不是内存实现。
-- [ ] **[启动拦截]** token 黑名单为 Redis 实现，不是 `NoopJwtRevocationService`；资源服务 / 网关与授权服务器共用同一 Redis 黑名单 key。
+- [ ] **[启动拦截]** 客户端与授权记录使用持久化存储：CLI 默认生产体制采用 `token.type=jwt` + `client.store-type=jdbc`（先执行多方言脚本 `classpath:db/chaos-authorization-schema-{mysql,postgresql,h2}.sql`）；集中式引用令牌备选方案采用 `token.type=redis` + `client.store-type=redis`（见 `templates/auth-server/application-prod.yml`）。
+- [ ] **[启动拦截]** token 黑名单为 Redis 实现（`RedisJwtRevocationService`），不是 `NoopJwtRevocationService`；资源服务 / 网关与授权服务器共用同一 Redis 黑名单 key。
 - [ ] **[启动拦截]** 启用踢人下线时，会话注册表为 Redis 实现。
-- [ ] **[启动拦截]** 提供有效的审计发布器（接入 `spring-boot-starter-jdbc` 并设置 `chaos.audit.jdbc.enabled=true` 可落库）。
+- [ ] **[启动拦截]** 提供有效的审计发布器（接入 `spring-boot-starter-jdbc` 并执行 `db/chaos-audit-schema-{mysql,postgresql,h2}.sql`、开启 `chaos.audit.jdbc.enabled=true` + `chaos.audit.async.enabled=true`）。
 
 ## 5. 暴力破解防护
 
 - [ ] `chaos.authorization.login-lock` 保持启用，`max-failures` / `lock-duration` 已评估。
-- [ ] 网关对 `/oauth2/token` 限流（不要把它加入 `rate-limit.skip-paths`）。
+- [ ] 网关对 `/oauth2/token` 及 `/api/v1/auth/sms/send` 限流（不要把它们加入 `rate-limit.skip-paths`）。
 
-## 6. 可观测性与验证
+## 6. 独立管理端口与可观测性验证
 
-- [ ] 启动报告无 WARN 诊断；`/actuator/health` 的完整详情按部署要求配置了访问边界。
-- [ ] 验证：登录 → 访问业务接口 → 注销 → 同一 token 立即失效；连续输错密码触发锁定。
+- [ ] 生产环境已配置独立内部管理端口 `management.server.port: 9090`（不经外部 Ingress 暴露），K8s 探针与 Prometheus `ServiceMonitor` 均抓取内部 `9090` 端口；主业务端口 `9000` 仅开放 OAuth2 协议端点与 `/actuator/health/**`（若按需开启 `chaos.authorization.session-endpoint.enabled=true` 暴露 `/actuator/chaosAuthSessions`，严禁暴露到公网端口）。
+- [ ] 启动报告无 WARN 诊断；验证登录 → 访问业务接口 → 注销 / 重复使用旧 Refresh Token 重放 → 关联 token 立即全部失效；连续输错密码触发锁定。
 
 参考：[chaos-authorization](../modules/chaos-authorization.md) · [启动诊断](../diagnostics.md) · [配置参考](../configuration-reference.md)

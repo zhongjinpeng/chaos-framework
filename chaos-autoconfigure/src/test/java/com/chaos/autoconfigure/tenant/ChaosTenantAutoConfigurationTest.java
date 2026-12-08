@@ -15,9 +15,11 @@ import com.chaos.tenant.TenantIsolationMode;
 import com.chaos.tenant.TenantPlan;
 import com.chaos.tenant.TenantStatus;
 import com.chaos.tenant.TenantStatusProvider;
+import com.chaos.tenant.access.PlanTenantAccessAuthorizer;
 import com.chaos.tenant.access.RequireTenantAccess;
 import com.chaos.tenant.access.TenantAccessAuthorizer;
 import com.chaos.tenant.reactive.ReactiveTenantAccessWebFilter;
+import com.chaos.tenant.reactive.ReactiveTenantPolicyWebFilter;
 import com.chaos.tenant.servlet.TenantAccessServletFilter;
 import java.util.ArrayList;
 import java.util.List;
@@ -194,5 +196,22 @@ class ChaosTenantAutoConfigurationTest {
         TenantStatusProvider tenantStatusProvider() {
             return tenantId -> null;
         }
+    }
+
+    /**
+     * 没有自定义判定器时注解仍必须生效，不能静默放行。
+     */
+    @Test
+    void shouldEnforceTenantAccessAnnotationWithoutCustomAuthorizer() {
+        new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class))
+                .run(context -> {
+                    assertThat(context).hasSingleBean(PlanTenantAccessAuthorizer.class);
+                    assertThat(context).hasBean("chaosTenantPolicyWebMvcConfigurer");
+                });
+        new ReactiveWebApplicationContextRunner()
+                .withClassLoader(new FilteredClassLoader("org.springframework.cloud.gateway"))
+                .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class))
+                .run(context -> assertThat(context).hasSingleBean(ReactiveTenantPolicyWebFilter.class));
     }
 }

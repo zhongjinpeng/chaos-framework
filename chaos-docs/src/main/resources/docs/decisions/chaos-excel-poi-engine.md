@@ -1,11 +1,9 @@
 # 决策记录：chaos-excel 采用 Apache POI 单引擎
 
-> 状态：P0/P1 核心已落地（2026-10-23）。当前实现见 [chaos-excel](../modules/chaos-excel.md)。
-> 已落地：POI `5.5.1`、`@ExcelColumn` 映射、StAX 导入、SXSSF 导出、多 Sheet 模板、独立示例页、下拉、错误文件、`ImportPlan`/`ImportResult`；已删除 `processBatches`/`readVisibleSheets`/旧模板 DSL/`ImportOperationType`。
-> 尚未落地：级联下拉、异步导入、token 下载、模板元数据（P2/P3）。
-> 范围：`chaos-excel` 的导入、导出、模板下载、错误文件能力（模块现位于仓库顶层 `chaos-excel/`）。
-> 不包含：业务校验规则、数据库事务编排、导入任务调度。
-> 选型前提：按当前偏好采用 **Apache POI 单引擎**，不再把 FastExcel / Fesod 作为主引擎；Fesod 仅作为对比项保留。
+> **现状注记（同步至当前代码）**：
+> - **已全面落地**：Apache POI `5.5.1` 单引擎、`@ExcelColumn` 映射（含 `@ExcelColumn(dictType = "...")` 对接 `DictionaryProvider` 导出值转标签/导入标签转编码与模板下拉自动填充）、StAX 流式导入、`SXSSFWorkbook` 流式导出、多 Sheet 模板（独立 `示例-<sheet>` 页、隐藏字典命名区域下拉、填写说明页）、`ImportPlan` / `ImportResult` 与错误报告流式下载、文档魔数与 ZIP 炸弹防护（`FileSignatures` / `OfficeDocuments`），以及 `chaos-excel-starter`、`ChaosExcelAutoConfiguration` 和对接 `FileTaskService` + `chaos-storage` 的异步导入导出门面 `ExcelFileTaskHelper`。
+> - **仍暂缓（未纳入当前范围）**：省市区等多级 `INDIRECT` 级联下拉、`_chaos_meta` 隐藏工作簿版本强校验、`.xls`/CSV 兼容读取。
+> - **阅读提示**：模块现位于仓库顶层 `chaos-excel/`（后文历史章节中出现的 `chaos-data/chaos-excel` 路径与“不新增 starter / 不做异步导入”均属 2026-10 决策当时的阶段背景，最新用法以 [chaos-excel](../modules/chaos-excel.md) 与 [异步导入导出任务](../capabilities/file-task.md) 为准）。
 
 ## 0. 结论摘要
 

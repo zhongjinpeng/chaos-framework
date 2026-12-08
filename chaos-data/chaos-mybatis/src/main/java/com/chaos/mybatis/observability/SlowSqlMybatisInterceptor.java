@@ -1,5 +1,6 @@
 package com.chaos.mybatis.observability;
 
+import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
 import java.time.Duration;
@@ -37,7 +38,7 @@ import org.slf4j.LoggerFactory;
 })
 public class SlowSqlMybatisInterceptor implements Interceptor {
 
-    public static final String METRIC_SLOW_SQL = "chaos.mybatis.slow.sql";
+    public static final String METRIC_SLOW_SQL = ChaosMeterNames.MYBATIS_SLOW_SQL;
 
     private static final Logger log = LoggerFactory.getLogger(SlowSqlMybatisInterceptor.class);
 

@@ -26,13 +26,12 @@ import java.util.function.Supplier;
 /**
  * 基于 {@code chaos-excel} 与 {@link FileTaskService} 的异步导入导出模板助手。
  *
- * <p>封装两类高频场景：
+ * <p>封装两类高频场景：</p>
  * <ul>
  *     <li>异步导出：支持一次性集合写出与流式分批（{@code SXSSFWorkbook}）写出，自动写入对象存储并统计导出行数；</li>
  *     <li>异步导入（带错误报告回传）：暂存上传流、执行 {@link ImportPlan}，若存在行级错误则自动生成带批注样式的
  *     {@code .xlsx} 错误报告并上传至对象存储供提交人下载，无错误时不产生冗余文件。</li>
  * </ul>
- * </p>
  *
  * @author Michael
  * @since 1.0.0

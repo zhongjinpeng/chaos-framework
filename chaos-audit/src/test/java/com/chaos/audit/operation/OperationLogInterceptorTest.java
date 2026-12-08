@@ -104,6 +104,16 @@ class OperationLogInterceptorTest {
                 .doesNotContain("(truncated)");
     }
 
+    @Test
+    void shouldCapTemplateCacheAtMaxSizeAndStillEvaluateUncachedTemplates() {
+        OperationLogInterceptor interceptor = new OperationLogInterceptor(events::add, Object::toString);
+        for (int i = 0; i < OperationLogInterceptor.MAX_CACHED_TEMPLATES + 50; i++) {
+            assertThat(interceptor.resolveTemplate("操作模板-" + i + "-#{1 + 1}")).isNotNull();
+        }
+
+        assertThat(interceptor.cachedTemplateCount()).isEqualTo(OperationLogInterceptor.MAX_CACHED_TEMPLATES);
+    }
+
     record CancelCommand(String orderNo, String reason) {
     }
 

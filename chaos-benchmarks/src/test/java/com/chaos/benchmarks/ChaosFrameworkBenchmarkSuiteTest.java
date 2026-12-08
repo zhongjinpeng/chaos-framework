@@ -23,7 +23,7 @@ class ChaosFrameworkBenchmarkSuiteTest {
         assertThat(loaderCalls).isEqualTo(1);
 
         List<BenchmarkMetric> metrics = ChaosFrameworkBenchmarkSuite.runAll();
-        assertThat(metrics).hasSize(6);
+        assertThat(metrics).hasSize(8);
         for (BenchmarkMetric metric : metrics) {
             assertThat(metric.throughputOpsPerSec()).isGreaterThan(1_000.0);
             assertThat(metric.p99Nanos()).isGreaterThanOrEqualTo(metric.p50Nanos());

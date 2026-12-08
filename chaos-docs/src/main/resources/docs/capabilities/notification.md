@@ -1,18 +1,19 @@
 # 消息通知
 
-统一的通知发送入口：邮件、Webhook 由框架提供，短信、企业微信、钉钉等与服务商绑定的渠道由业务实现同一接口。
+统一的通知发送入口：邮件、HMAC 签名 Webhook 与站内 SSE 实时推送由框架提供，短信、企业微信、钉钉等与服务商绑定的渠道由业务实现同一接口。
 
 ## 组成（chaos-service，包 `com.chaos.service.notify`）
 
 | 类型 | 说明 |
 | --- | --- |
-| `NotificationService` | 按 `Notification.channel()` 路由到渠道 |
+| `NotificationService` | 按 `Notification.channel()` 路由到渠道，内置可选退避重试与 `chaos.notifications` 指标埋点 |
 | `Notification` | 渠道、接收方、标题、正文、扩展参数 |
 | `NotificationChannel` | 渠道 SPI；注册为 Bean 即生效 |
 | `MailNotificationChannel` | `mail`：基于 Spring `JavaMailSender`，配置了 `spring.mail.host` 时注册 |
-| `WebhookNotificationChannel` | `webhook`：POST JSON + HMAC-SHA256 签名 |
+| `WebhookNotificationChannel` | `webhook`：POST JSON + HMAC-SHA256 签名（支持 `idempotencyKey` 请求头） |
+| `PushNotificationChannel` | `push`：对接 `PushRelay`（单实例本地转发或多实例 Redis Pub/Sub）向在线 SSE 连接实时推送站内通知 |
 
-邮件渠道需要应用引入 `spring-boot-starter-mail`。
+邮件渠道需要应用引入 `spring-boot-starter-mail`；站内推送渠道在开启 `chaos.web.push.enabled=true`（存在 `PushRelay` Bean）且 `chaos.service.notify.push-enabled=true` 时自动注册。
 
 ## 配置
 
@@ -27,6 +28,10 @@ chaos:
   service:
     notify:
       mail-from: noreply@example.com
+      push-enabled: true           # 存在 PushRelay 时自动注册 push 站内通知渠道
+      retry-enabled: false         # 是否开启渠道发送失败自动重试
+      max-attempts: 3              # 开启重试后的最大尝试次数
+      backoff-ms: 200              # 重试退避间隔（毫秒）
       webhook-timeout: 5s
       webhook-endpoints:
         ops:
@@ -37,10 +42,17 @@ chaos:
 ## 使用
 
 ```java
+// 1. 邮件通知
 notificationService.send(new Notification("mail", List.of(customer.email()), "账单已出", html,
         Map.of("html", "true")));
 
-notificationService.send(new Notification("webhook", List.of("ops"), "库存告警", "SKU-1 低于安全库存", null));
+// 2. 签名 Webhook 通知
+notificationService.send(new Notification("webhook", List.of("ops"), "库存告警", "SKU-1 低于安全库存",
+        Map.of("idempotencyKey", "stock-alert-" + alertId)));
+
+// 3. 站内 SSE 实时推送（接收方传用户 ID 列表；传 "*" 表示向当前租户全部在线用户广播）
+notificationService.send(new Notification("push", List.of(assigneeUserId), "新审批待办", "报销单 EXP-102 待您审批",
+        Map.of("event", "todo-assigned", "eventId", "evt-" + taskId)));
 ```
 
 Webhook 请求体为 `{"subject","content","attributes","timestamp"}`，请求头 `X-Timestamp`（毫秒）与

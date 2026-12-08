@@ -94,7 +94,20 @@ public class FieldEncryptor {
      * @return 已采用当前主密钥前缀加密时返回 {@code true}
      */
     public boolean isEncryptedWithPrimaryKey(String stored) {
-        return stored != null && stored.startsWith(primaryKeyId + ":");
+        String prefix = primaryKeyId + ":";
+        if (stored == null || !stored.startsWith(prefix)) {
+            return false;
+        }
+        String encoded = stored.substring(prefix.length());
+        if (encoded.isEmpty()) {
+            return false;
+        }
+        try {
+            byte[] decoded = Base64.getDecoder().decode(encoded);
+            return decoded.length >= IV_LENGTH + (TAG_BITS / 8);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
     }
 
     /**

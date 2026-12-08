@@ -71,7 +71,13 @@ public class RedisPushRelay implements PushRelay, MessageListener {
             LOGGER.warn("Ignored malformed push message on channel {}", channel, ex);
             return;
         }
-        subscribers.forEach(subscriber -> subscriber.accept(pushMessage));
+        for (Consumer<PushMessage> subscriber : subscribers) {
+            try {
+                subscriber.accept(pushMessage);
+            } catch (RuntimeException ex) {
+                LOGGER.warn("Push subscriber failed on channel {}", channel, ex);
+            }
+        }
     }
 
     /**

@@ -39,7 +39,10 @@ public class GatewayTraceFilter implements GlobalFilter, Ordered {
                 .map(W3cTraceContext::traceId)
                 .orElseGet(() -> resolveTraceId(request));
         String spanId = TraceContext.newSpanId();
-        Optional<W3cTraceContext> outgoingW3cContext = W3cTraceContext.from(traceId, spanId);
+        String traceFlags = upstreamW3cContext
+                .map(W3cTraceContext::traceFlags)
+                .orElse(W3cTraceContext.SAMPLED_FLAGS);
+        Optional<W3cTraceContext> outgoingW3cContext = W3cTraceContext.from(traceId, spanId, traceFlags);
         ServerHttpRequest mutated = request.mutate().headers(headers -> {
                     headers.set(ChaosHeaders.TRACE_ID, traceId);
                     headers.set(ChaosHeaders.SPAN_ID, spanId);

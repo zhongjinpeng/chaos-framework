@@ -29,6 +29,12 @@ public final class ReactiveRequestContext {
      */
     public static final String PROPAGATION_ATTRIBUTE = TracePropagationContext.class.getName();
 
+    /**
+     * 前置过滤器已完成认证的标记，Bearer 认证过滤器据此放行；只能由服务端代码写入。
+     */
+    public static final String PRE_AUTHENTICATED_ATTRIBUTE =
+            ReactiveRequestContext.class.getName() + ".preAuthenticated";
+
     private ReactiveRequestContext() {
     }
 

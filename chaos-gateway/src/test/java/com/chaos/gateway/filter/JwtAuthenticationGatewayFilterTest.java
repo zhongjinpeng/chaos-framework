@@ -3,12 +3,16 @@ package com.chaos.gateway.filter;
 import static com.chaos.gateway.filter.GatewayFilterTestSupport.responseBody;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.chaos.test.audit.CapturingAuditEventPublisher;
+import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.gateway.config.ChaosGatewayProperties;
 import com.chaos.security.api.token.JwtRevocationService;
+import com.chaos.test.audit.CapturingAuditEventPublisher;
 import com.chaos.trace.RequestTiming;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -165,6 +169,117 @@ class JwtAuthenticationGatewayFilterTest {
             assertThat(next.getRequest().getHeaders().containsKey("X-User-Id")).isFalse();
             return Mono.empty();
         })).verifyComplete();
+    }
+
+    /**
+     * 黑名单存储超时且 revocationFailOpen=false（默认）时应受控返回 503 JSON 响应而非 500。
+     */
+    @Test
+    void shouldReturn503JsonWhenRevocationServiceFailsAndFailClosed() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        ReactiveJwtDecoder decoder = token -> Mono.just(jwt());
+        JwtRevocationService brokenRevocation = new JwtRevocationService() {
+            @Override
+            public boolean isRevoked(String tokenId) {
+                throw new IllegalStateException("Redis timeout");
+            }
+
+            @Override
+            public void revoke(String tokenId, Duration ttl) {
+            }
+        };
+        List<String> recordedMetrics = new ArrayList<>();
+        JwtAuthenticationGatewayFilter filter = new JwtAuthenticationGatewayFilter(
+                properties,
+                decoder,
+                brokenRevocation,
+                new CapturingAuditEventPublisher(),
+                (name, tags) -> recordedMetrics.add(name + ":" + String.join(",", tags)));
+        MockServerWebExchange exchange = exchangeWithBearer();
+        AtomicBoolean downstreamCalled = new AtomicBoolean();
+
+        StepVerifier.create(filter.filter(exchange, next -> {
+            downstreamCalled.set(true);
+            return Mono.empty();
+        })).verifyComplete();
+
+        assertThat(downstreamCalled).isFalse();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(responseBody(exchange)).contains("\"code\":\"COMMON_SERVICE_UNAVAILABLE\"");
+        assertThat(recordedMetrics).contains(
+                ChaosMeterNames.SECURITY_AUTH_FAILED + ":source,gateway,reason,revocation-unavailable");
+    }
+
+    /**
+     * 黑名单存储超时且显式开启 revocationFailOpen=true 时应记录指标并放行。
+     */
+    @Test
+    void shouldAllowAndRecordMetricWhenRevocationServiceFailsAndFailOpenEnabled() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        properties.getJwt().setRevocationFailOpen(true);
+        ReactiveJwtDecoder decoder = token -> Mono.just(jwt());
+        JwtRevocationService brokenRevocation = new JwtRevocationService() {
+            @Override
+            public boolean isRevoked(String tokenId) {
+                throw new IllegalStateException("Redis timeout");
+            }
+
+            @Override
+            public void revoke(String tokenId, Duration ttl) {
+            }
+        };
+        List<String> recordedMetrics = new ArrayList<>();
+        JwtAuthenticationGatewayFilter filter = new JwtAuthenticationGatewayFilter(
+                properties,
+                decoder,
+                brokenRevocation,
+                new CapturingAuditEventPublisher(),
+                (name, tags) -> recordedMetrics.add(name + ":" + String.join(",", tags)));
+        MockServerWebExchange exchange = exchangeWithBearer();
+        AtomicBoolean downstreamCalled = new AtomicBoolean();
+
+        StepVerifier.create(filter.filter(exchange, next -> {
+            downstreamCalled.set(true);
+            return Mono.empty();
+        })).verifyComplete();
+
+        assertThat(downstreamCalled).isTrue();
+        assertThat(recordedMetrics).contains(
+                ChaosMeterNames.SECURITY_AUTH_FAILED + ":source,gateway,reason,revocation-error-fail-open");
+    }
+
+    /**
+     * revocationCheckEnabled=false 时不调用 JwtRevocationService。
+     */
+    @Test
+    void shouldSkipRevocationCheckWhenDisabled() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        properties.getJwt().setRevocationCheckEnabled(false);
+        ReactiveJwtDecoder decoder = token -> Mono.just(jwt());
+        AtomicBoolean revocationCalled = new AtomicBoolean();
+        JwtRevocationService revocationService = new JwtRevocationService() {
+            @Override
+            public boolean isRevoked(String tokenId) {
+                revocationCalled.set(true);
+                return true;
+            }
+
+            @Override
+            public void revoke(String tokenId, Duration ttl) {
+            }
+        };
+        JwtAuthenticationGatewayFilter filter =
+                new JwtAuthenticationGatewayFilter(properties, decoder, revocationService);
+        MockServerWebExchange exchange = exchangeWithBearer();
+        AtomicBoolean downstreamCalled = new AtomicBoolean();
+
+        StepVerifier.create(filter.filter(exchange, next -> {
+            downstreamCalled.set(true);
+            return Mono.empty();
+        })).verifyComplete();
+
+        assertThat(revocationCalled).isFalse();
+        assertThat(downstreamCalled).isTrue();
     }
 
     private MockServerWebExchange exchangeWithBearer() {

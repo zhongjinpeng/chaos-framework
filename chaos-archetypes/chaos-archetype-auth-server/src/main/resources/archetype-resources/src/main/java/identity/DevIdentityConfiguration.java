@@ -2,6 +2,7 @@ package ${package}.identity;
 
 import com.chaos.authorization.core.ChaosAuthorizationUserService;
 import com.chaos.security.api.auth.LoginUser;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -43,6 +44,17 @@ public class DevIdentityConfiguration {
             @Override
             public LoginUser loadByMobile(String mobile) {
                 throw new BadCredentialsException("开发环境未开启短信登录");
+            }
+
+            /**
+             * 刷新令牌时重新读取用户，使角色权限变更生效；用户已不存在或被禁用时抛出认证异常拒绝刷新。
+             */
+            @Override
+            public Optional<LoginUser> loadByUserId(String tenantId, String userId) {
+                if (admin.userId().equals(userId) && admin.tenantId().equals(tenantId)) {
+                    return Optional.of(admin);
+                }
+                throw new BadCredentialsException("用户不存在或已停用");
             }
         };
     }

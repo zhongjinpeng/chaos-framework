@@ -1,9 +1,7 @@
 package com.chaos.autoconfigure.service;
 
 import com.chaos.core.exception.BizException;
-import com.chaos.trace.monitor.ChaosObservationFilter;
 import com.chaos.service.context.ChaosContextThreadLocalAccessor;
-import com.chaos.service.context.TraceContextTaskDecorator;
 import com.chaos.service.cqrs.CommandBus;
 import com.chaos.service.cqrs.CommandHandler;
 import com.chaos.service.cqrs.QueryBus;
@@ -25,12 +23,8 @@ import com.chaos.service.transaction.TransactionExecutor;
 import com.chaos.service.transaction.TransactionalSideEffects;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.context.ContextRegistry;
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.observation.ObservationRegistry;
 import java.util.List;
 import org.springframework.beans.factory.InitializingBean;
-import org.springframework.boot.actuate.autoconfigure.metrics.MeterRegistryCustomizer;
-import org.springframework.boot.actuate.autoconfigure.observation.ObservationRegistryCustomizer;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -41,7 +35,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.task.TaskDecorator;
 import org.springframework.retry.annotation.EnableRetry;
 import org.springframework.retry.support.RetryTemplate;
 import org.springframework.retry.support.RetryTemplateBuilder;
@@ -192,58 +185,6 @@ public class ChaosServiceAutoConfiguration {
                 domainEventPublisher,
                 outboxPortProvider.getIfAvailable(),
                 converters.orderedStream().<IntegrationEventConverter<?, ?>>map(c -> c).toList());
-    }
-
-    /**
-     * 注册异步任务上下文装饰器，自动传播 trace、租户、用户和 MDC。
-     *
-     * <p>按类型判断缺失：Boot 的 TaskExecutionAutoConfiguration 通过 {@code getIfUnique()} 获取装饰器，
-     * 原实现按 Bean 名判断，用户再定义任意 TaskDecorator 时会同时存在两个，结果两个都不生效、上下文静默丢失。
-     * 需要组合多个装饰器时，请自行声明
-     * {@code new CompositeTaskDecorator(List.of(new TraceContextTaskDecorator(), yourDecorator))}。</p>
-     */
-    @Bean
-    @ConditionalOnMissingBean(TaskDecorator.class)
-    public TaskDecorator chaosTraceContextTaskDecorator() {
-        return new TraceContextTaskDecorator();
-    }
-
-    /**
-     * 注册框架通用指标标签。
-     *
-     * <p>只追加低基数的 {@code framework=chaos}。原实现给所有指标打上 {@code meter.namespace=http.server.requests}，
-     * JVM、数据源等无关指标也带上 HTTP 语义，属于错误标签。</p>
-     */
-    @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(name = {
-            "io.micrometer.core.instrument.MeterRegistry",
-            "org.springframework.boot.actuate.autoconfigure.metrics.MeterRegistryCustomizer"
-    })
-    static class MetricsConfiguration {
-
-        @Bean
-        @ConditionalOnMissingBean(name = "chaosMeterRegistryCustomizer")
-        MeterRegistryCustomizer<MeterRegistry> chaosMeterRegistryCustomizer() {
-            return registry -> registry.config().commonTags("framework", "chaos");
-        }
-    }
-
-    /**
-     * 注册 Micrometer Observation 统一过滤器（需要 actuator 与 chaos-trace）。
-     */
-    @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(name = {
-            "io.micrometer.observation.ObservationRegistry",
-            "org.springframework.boot.actuate.autoconfigure.observation.ObservationRegistryCustomizer",
-            "com.chaos.trace.monitor.ChaosObservationFilter"
-    })
-    static class ObservationConfiguration {
-
-        @Bean
-        @ConditionalOnMissingBean(name = "chaosObservationRegistryCustomizer")
-        ObservationRegistryCustomizer<ObservationRegistry> chaosObservationRegistryCustomizer() {
-            return registry -> registry.observationConfig().observationFilter(new ChaosObservationFilter());
-        }
     }
 
     /**

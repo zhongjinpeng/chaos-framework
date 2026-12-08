@@ -372,4 +372,13 @@ class ChaosSecurityAutoConfigurationTest {
                      assertThat(delegation.toCallerMap()).containsKey("gateway-client");
                  });
      }
+
+     @Test
+     void shouldRejectInvalidOpaqueTokenCacheMaxSizeViaBeanValidation() {
+         contextRunner
+                 .withConfiguration(AutoConfigurations.of(
+                         org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration.class))
+                 .withPropertyValues("chaos.security.opaque-token.cache-max-size=0")
+                 .run(context -> assertThat(context).hasFailed());
+     }
  }

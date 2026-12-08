@@ -154,9 +154,10 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
     public boolean publishWithOutcome(AuditEvent event) {
         Objects.requireNonNull(event, "event must not be null");
         try {
-            // 成功审计不能先于业务提交；失败/拒绝审计仍由独立事务保留。
+            // 成功审计不能先于业务提交；但在只读事务内（或失败/拒绝审计时）需走独立读写事务，避免只读连接写库失败。
             if (transactionOperations == null || (event.outcome() == AuditOutcome.SUCCESS
-                    && TransactionSynchronizationManager.isActualTransactionActive())) {
+                    && TransactionSynchronizationManager.isActualTransactionActive()
+                    && !TransactionSynchronizationManager.isCurrentTransactionReadOnly())) {
                 insert(event);
             } else {
                 transactionOperations.executeWithoutResult(status -> insert(event));

@@ -24,6 +24,11 @@ import org.springframework.lang.Nullable;
 @Endpoint(id = "chaosAuthSessions")
 public class AuthorizationSessionsEndpoint {
 
+    /**
+     * 单次查询会话摘要允许返回的最大条数，防止大租户或全量查询一次性反序列化过多 Redis 会话引发 OOM。
+     */
+    public static final int MAX_LIMIT = 500;
+
     private final AuthorizationSessionOperations sessionOperations;
 
     /**
@@ -36,23 +41,49 @@ public class AuthorizationSessionsEndpoint {
     }
 
     /**
-     * 查询指定租户和/或用户下的活跃会话摘要列表。
+     * 按默认上限查询指定租户和/或用户下的活跃会话摘要列表（兼容双参调用）。
      *
-     * @param tenantId 租户 ID，可为空
-     * @param userId 用户 ID，可为空
+     * @param tenantId 租户 ID，可为空（但不可与 {@code userId} 同时为空）
+     * @param userId 用户 ID，可为空（但不可与 {@code tenantId} 同时为空）
+     * @return 活跃会话数量与脱敏摘要列表
+     */
+    public Map<String, Object> sessions(
+            @Nullable String tenantId,
+            @Nullable String userId) {
+        return sessions(tenantId, userId, null);
+    }
+
+    /**
+     * 查询指定租户和/或用户下的活跃会话摘要列表（单次最多返回 {@value #MAX_LIMIT} 条）。
+     *
+     * @param tenantId 租户 ID，可为空（但不可与 {@code userId} 同时为空）
+     * @param userId 用户 ID，可为空（但不可与 {@code tenantId} 同时为空）
+     * @param limit 单次返回条数上限（可选，取值 {@code 1..500}，超过 {@value #MAX_LIMIT} 时截断至 {@value #MAX_LIMIT}）
      * @return 活跃会话数量与脱敏摘要列表
      */
     @ReadOperation
     public Map<String, Object> sessions(
             @Nullable String tenantId,
-            @Nullable String userId) {
-        Set<AuthorizationSession> matched = sessionOperations.findSessions(tenantId, userId);
+            @Nullable String userId,
+            @Nullable Integer limit) {
+        boolean hasTenant = tenantId != null && !tenantId.isBlank();
+        boolean hasUser = userId != null && !userId.isBlank();
+        if (!hasTenant && !hasUser) {
+            throw new IllegalArgumentException("At least one of tenantId or userId must be provided");
+        }
+        if (limit != null && limit < 1) {
+            throw new IllegalArgumentException("limit must be at least 1");
+        }
+        int effectiveLimit = limit == null ? MAX_LIMIT : Math.min(limit, MAX_LIMIT);
+        Set<AuthorizationSession> matched = sessionOperations.findSessions(tenantId, userId, effectiveLimit);
         List<Map<String, Object>> items = matched.stream()
+                .limit(effectiveLimit)
                 .map(AuthorizationSessionsEndpoint::toSummary)
                 .toList();
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("tenantId", tenantId == null ? "" : tenantId.trim());
-        result.put("userId", userId == null ? "" : userId.trim());
+        result.put("tenantId", hasTenant ? tenantId.trim() : "");
+        result.put("userId", hasUser ? userId.trim() : "");
+        result.put("limit", effectiveLimit);
         result.put("count", items.size());
         result.put("sessions", items);
         return result;

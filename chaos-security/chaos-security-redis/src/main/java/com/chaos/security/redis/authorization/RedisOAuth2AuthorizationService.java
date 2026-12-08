@@ -12,10 +12,16 @@ import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.security.oauth2.core.OAuth2DeviceCode;
 import org.springframework.security.oauth2.core.OAuth2Token;
+import org.springframework.security.oauth2.core.OAuth2UserCode;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.oidc.endpoint.OidcParameterNames;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationCode;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 
@@ -57,13 +63,12 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
     public void save(OAuth2Authorization authorization) {
         OAuth2Authorization existing = findById(authorization.getId());
         if (existing != null) {
-            deleteTokenIndex(existing.getAccessToken());
-            deleteTokenIndex(existing.getRefreshToken());
+            deleteAllTokenIndices(existing);
         }
-        redisTemplate.opsForValue().set(authorizationKey(authorization.getId()), authorization, authorizationTtl(authorization));
-        indexToken(authorization, authorization.getAccessToken());
-        indexToken(authorization, authorization.getRefreshToken());
-        indexPrincipal(authorization);
+        Duration authTtl = authorizationTtl(authorization);
+        redisTemplate.opsForValue().set(authorizationKey(authorization.getId()), authorization, authTtl);
+        indexAllTokens(authorization, authTtl);
+        indexPrincipal(authorization, authTtl);
     }
 
     /**
@@ -75,8 +80,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
             return;
         }
         redisTemplate.delete(authorizationKey(authorization.getId()));
-        deleteTokenIndex(authorization.getAccessToken());
-        deleteTokenIndex(authorization.getRefreshToken());
+        deleteAllTokenIndices(authorization);
         redisTemplate.opsForSet().remove(principalClientKey(authorization.getPrincipalName(), authorization.getRegisteredClientId()),
                 authorization.getId());
         redisTemplate.opsForSet().remove(principalGlobalKey(authorization.getPrincipalName()), authorization.getId());
@@ -257,11 +261,21 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
             return null;
         }
         if (tokenType == null) {
-            String accessTokenAuthorizationId = resolveTokenAuthorizationId(OAuth2ParameterNames.ACCESS_TOKEN, token);
-            if (accessTokenAuthorizationId != null) {
-                return accessTokenAuthorizationId;
+            for (String candidateType : new String[] {
+                    OAuth2ParameterNames.ACCESS_TOKEN,
+                    OAuth2ParameterNames.REFRESH_TOKEN,
+                    OAuth2ParameterNames.CODE,
+                    OAuth2ParameterNames.STATE,
+                    OidcParameterNames.ID_TOKEN,
+                    OAuth2ParameterNames.USER_CODE,
+                    OAuth2ParameterNames.DEVICE_CODE
+            }) {
+                String authorizationId = resolveTokenAuthorizationId(candidateType, token);
+                if (authorizationId != null) {
+                    return authorizationId;
+                }
             }
-            return resolveTokenAuthorizationId(OAuth2ParameterNames.REFRESH_TOKEN, token);
+            return null;
         }
         if (OAuth2TokenType.ACCESS_TOKEN.equals(tokenType)) {
             return resolveTokenAuthorizationId(OAuth2ParameterNames.ACCESS_TOKEN, token);
@@ -285,29 +299,56 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         return value instanceof String id ? id : null;
     }
 
-    private void indexToken(OAuth2Authorization authorization, OAuth2Authorization.Token<? extends OAuth2Token> token) {
-        if (token == null) {
-            return;
+    private void indexAllTokens(OAuth2Authorization authorization, Duration authTtl) {
+        indexToken(authorization, OAuth2ParameterNames.ACCESS_TOKEN, authorization.getAccessToken());
+        indexToken(authorization, OAuth2ParameterNames.REFRESH_TOKEN, authorization.getRefreshToken());
+        indexToken(authorization, OAuth2ParameterNames.CODE, authorization.getToken(OAuth2AuthorizationCode.class));
+        indexToken(authorization, OidcParameterNames.ID_TOKEN, authorization.getToken(OidcIdToken.class));
+        indexToken(authorization, OAuth2ParameterNames.USER_CODE, authorization.getToken(OAuth2UserCode.class));
+        indexToken(authorization, OAuth2ParameterNames.DEVICE_CODE, authorization.getToken(OAuth2DeviceCode.class));
+        String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
+        if (state != null && !state.isBlank()) {
+            redisTemplate.opsForValue().set(tokenKey(OAuth2ParameterNames.STATE, state), authorization.getId(), authTtl);
         }
-        String tokenType = token.getToken() == authorization.getAccessToken().getToken()
-                ? OAuth2ParameterNames.ACCESS_TOKEN
-                : OAuth2ParameterNames.REFRESH_TOKEN;
-        redisTemplate.opsForValue().set(tokenKey(tokenType, token.getToken().getTokenValue()), authorization.getId(), tokenTtl(token));
     }
 
-    private void deleteTokenIndex(OAuth2Authorization.Token<? extends OAuth2Token> token) {
-        if (token == null) {
+    private void deleteAllTokenIndices(OAuth2Authorization authorization) {
+        deleteTokenIndex(OAuth2ParameterNames.ACCESS_TOKEN, authorization.getAccessToken());
+        deleteTokenIndex(OAuth2ParameterNames.REFRESH_TOKEN, authorization.getRefreshToken());
+        deleteTokenIndex(OAuth2ParameterNames.CODE, authorization.getToken(OAuth2AuthorizationCode.class));
+        deleteTokenIndex(OidcParameterNames.ID_TOKEN, authorization.getToken(OidcIdToken.class));
+        deleteTokenIndex(OAuth2ParameterNames.USER_CODE, authorization.getToken(OAuth2UserCode.class));
+        deleteTokenIndex(OAuth2ParameterNames.DEVICE_CODE, authorization.getToken(OAuth2DeviceCode.class));
+        String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
+        if (state != null && !state.isBlank()) {
+            redisTemplate.delete(tokenKey(OAuth2ParameterNames.STATE, state));
+            redisTemplate.delete(legacyPlainTokenKey(OAuth2ParameterNames.STATE, state));
+        }
+    }
+
+    private void indexToken(
+            OAuth2Authorization authorization,
+            String tokenType,
+            OAuth2Authorization.Token<? extends OAuth2Token> token) {
+        if (token == null || token.getToken() == null || token.getToken().getTokenValue() == null) {
+            return;
+        }
+        redisTemplate.opsForValue().set(
+                tokenKey(tokenType, token.getToken().getTokenValue()),
+                authorization.getId(),
+                tokenTtl(token));
+    }
+
+    private void deleteTokenIndex(String tokenType, OAuth2Authorization.Token<? extends OAuth2Token> token) {
+        if (token == null || token.getToken() == null || token.getToken().getTokenValue() == null) {
             return;
         }
         String raw = token.getToken().getTokenValue();
-        redisTemplate.delete(tokenKey(OAuth2ParameterNames.ACCESS_TOKEN, raw));
-        redisTemplate.delete(tokenKey(OAuth2ParameterNames.REFRESH_TOKEN, raw));
-        redisTemplate.delete(legacyPlainTokenKey(OAuth2ParameterNames.ACCESS_TOKEN, raw));
-        redisTemplate.delete(legacyPlainTokenKey(OAuth2ParameterNames.REFRESH_TOKEN, raw));
+        redisTemplate.delete(tokenKey(tokenType, raw));
+        redisTemplate.delete(legacyPlainTokenKey(tokenType, raw));
     }
 
-    private void indexPrincipal(OAuth2Authorization authorization) {
-        Duration ttl = authorizationTtl(authorization);
+    private void indexPrincipal(OAuth2Authorization authorization, Duration ttl) {
         String clientKey = principalClientKey(authorization.getPrincipalName(), authorization.getRegisteredClientId());
         String globalKey = principalGlobalKey(authorization.getPrincipalName());
         redisTemplate.opsForSet().add(clientKey, authorization.getId());
@@ -320,10 +361,10 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
                     loginContext.deviceId()
             );
             redisTemplate.opsForSet().add(deviceKey, authorization.getId());
-            redisTemplate.expire(deviceKey, ttl);
+            extendExpire(deviceKey, ttl);
         }
-        redisTemplate.expire(clientKey, ttl);
-        redisTemplate.expire(globalKey, ttl);
+        extendExpire(clientKey, ttl);
+        extendExpire(globalKey, ttl);
 
         String tenantId = AuthorizationSession.resolveTenantId(authorization);
         if (!tenantId.isEmpty()) {
@@ -334,9 +375,9 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
             redisTemplate.opsForSet().add(tKey, authorization.getId());
             redisTemplate.opsForSet().add(tpGlobalKey, authorization.getId());
             redisTemplate.opsForSet().add(tpClientKey, authorization.getId());
-            redisTemplate.expire(tKey, ttl);
-            redisTemplate.expire(tpGlobalKey, ttl);
-            redisTemplate.expire(tpClientKey, ttl);
+            extendExpire(tKey, ttl);
+            extendExpire(tpGlobalKey, ttl);
+            extendExpire(tpClientKey, ttl);
             if (loginContext.hasDeviceId()) {
                 String tpDeviceKey = tenantPrincipalClientDeviceKey(
                         tenantId,
@@ -345,9 +386,25 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
                         loginContext.deviceId()
                 );
                 redisTemplate.opsForSet().add(tpDeviceKey, authorization.getId());
-                redisTemplate.expire(tpDeviceKey, ttl);
+                extendExpire(tpDeviceKey, ttl);
             }
         }
+    }
+
+    /**
+     * 单调延长共享索引 Set 的过期时间，防止短生命期会话覆盖并缩短同用户/同租户长生命期会话的索引 TTL。
+     */
+    private void extendExpire(String key, Duration ttl) {
+        long targetSeconds = Math.max(1L, ttl.toSeconds());
+        try {
+            Long currentSeconds = redisTemplate.getExpire(key, TimeUnit.SECONDS);
+            if (currentSeconds != null && currentSeconds >= targetSeconds) {
+                return;
+            }
+        } catch (RuntimeException ignored) {
+            // 测试替身未实现 getExpire 时退化为直接设置 TTL
+        }
+        redisTemplate.expire(key, ttl);
     }
 
     private Set<String> readSet(String key) {
@@ -361,18 +418,32 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
     }
 
     private Duration authorizationTtl(OAuth2Authorization authorization) {
-        Instant expiresAt = null;
-        if (authorization.getRefreshToken() != null) {
-            expiresAt = authorization.getRefreshToken().getToken().getExpiresAt();
-        }
-        if (expiresAt == null && authorization.getAccessToken() != null) {
-            expiresAt = authorization.getAccessToken().getToken().getExpiresAt();
-        }
-        if (expiresAt == null) {
+        Instant maxExpiresAt = maxInstant(
+                tokenExpiresAt(authorization.getRefreshToken()),
+                tokenExpiresAt(authorization.getAccessToken()),
+                tokenExpiresAt(authorization.getToken(OAuth2AuthorizationCode.class)),
+                tokenExpiresAt(authorization.getToken(OidcIdToken.class)),
+                tokenExpiresAt(authorization.getToken(OAuth2UserCode.class)),
+                tokenExpiresAt(authorization.getToken(OAuth2DeviceCode.class)));
+        if (maxExpiresAt == null) {
             return MIN_TTL;
         }
-        Duration ttl = Duration.between(Instant.now(), expiresAt);
+        Duration ttl = Duration.between(Instant.now(), maxExpiresAt);
         return ttl.compareTo(MIN_TTL) < 0 ? MIN_TTL : ttl.plus(MIN_TTL);
+    }
+
+    private static Instant tokenExpiresAt(OAuth2Authorization.Token<? extends OAuth2Token> token) {
+        return token == null || token.getToken() == null ? null : token.getToken().getExpiresAt();
+    }
+
+    private static Instant maxInstant(Instant... candidates) {
+        Instant max = null;
+        for (Instant candidate : candidates) {
+            if (candidate != null && (max == null || candidate.isAfter(max))) {
+                max = candidate;
+            }
+        }
+        return max;
     }
 
     private Duration tokenTtl(OAuth2Authorization.Token<? extends OAuth2Token> token) {

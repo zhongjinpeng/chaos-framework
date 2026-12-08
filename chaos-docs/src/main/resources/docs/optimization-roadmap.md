@@ -22,14 +22,16 @@
 
 ### 功能未闭环
 
-无。
+| 事项 | 现状 |
+| --- | --- |
+| 示例覆盖 | 示例没有消息消费者（`example-order` 的 Outbox 只写日志），也没有文件任务、通知、推送、盲索引、API 签名、两级缓存、对象存储、Excel、功能开关与响应式服务示例 |
 
 ### 运行时验证
 
 | 事项 | 现状 |
 | --- | --- |
 | CI 首次完整运行 | CI、CodeQL、Dependabot、dependency-review 与发布流水线 `release.yml` 的实际行为有待在 GitHub 上首次运行验证；发布流水线还需要真实集群与 `KUBE_CONFIG` |
-| 集成测试覆盖面 | 已有 13 个可执行 `*IT`（覆盖 MySQL 流程/Saga/审计/单号/多租户/变更加密、PostgreSQL 流程引擎、Redis 基础设施/单号推送/动态策略/签名 Nonce/JWT 黑名单、Kafka 端到端收发）；RocketMQ 收发、MinIO / OSS、Nacos 动态路由、Outbox 多实例真实数据库抢占、PostgreSQL 其余 JDBC/MyBatis 模块、MySQL 真实主从读写分离及授权服务器 Redis/JDBC 存储仍有待补充 `*IT` |
+| 集成测试覆盖面 | Testcontainers `*IT` 已覆盖 MySQL（流程/Saga/审计/单号/多租户/数据变更与字段加密/JDBC Outbox）、PostgreSQL（流程引擎）、Redis（`chaos-redis` 锁/幂等/限流/单号/SSE、`chaos-security-redis` JWT 黑名单/动态策略/签名 Nonce/授权会话存储、`chaos-web-reactive` 响应式限流与幂等、`chaos-gateway` 网关限流与动态鉴权）、Kafka（端到端收发）与 MinIO（`chaos-storage` 对象存储）；RocketMQ 容器链路、阿里云 OSS 云端网关、Nacos 动态路由容器联调及真实主从复制延迟下的读写分离仍有待按需补充 |
 | 示例链路冒烟 | `scripts/smoke-examples-jwt.sh` 需要 Redis，只在主干 push 时由 CI 运行 |
 | 服务级性能 | 只有组件微基准（见 [chaos-benchmarks](modules/chaos-benchmarks.md)），没有接口吞吐、GC 与连接池压测 |
 | 虚拟线程 | 已验证 `spring.threads.virtual.enabled=true` 下上下文传播；仍需在真实连接池与 Redisson 下观察 pin 线程表现 |

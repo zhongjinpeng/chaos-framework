@@ -7,6 +7,7 @@ import com.chaos.security.api.access.PolicyDefinition;
 import com.chaos.security.api.signature.ApiSignatureProperties;
 import com.chaos.security.service.ServiceDelegationFilter;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
@@ -82,6 +83,8 @@ public class ChaosSecurityProperties {
      * 开放 API 签名校验：命中路径的请求以 AppKey + HMAC 签名代替 Bearer token 认证。
      */
     @NestedConfigurationProperty
+    @Valid
+    @NotNull(message = "chaos.security.api-signature must not be null")
     private ApiSignatureProperties apiSignature = new ApiSignatureProperties();
 
     public ApiSignatureProperties getApiSignature() {
@@ -369,6 +372,7 @@ public class ChaosSecurityProperties {
         /**
          * 远端策略的本地缓存时长，也是策略改动生效的最大延迟；拉取失败时继续使用上一份快照。
          */
+        @NotNull(message = "chaos.security.access.policy-cache-ttl must not be null")
         private Duration policyCacheTtl = Duration.ofSeconds(30);
 
         /**
@@ -431,7 +435,7 @@ public class ChaosSecurityProperties {
         }
 
         public void setPolicyCacheTtl(Duration policyCacheTtl) {
-            this.policyCacheTtl = policyCacheTtl == null ? Duration.ofSeconds(30) : policyCacheTtl;
+            this.policyCacheTtl = policyCacheTtl;
         }
 
         public String getPolicyRedisKey() {
@@ -533,21 +537,25 @@ public class ChaosSecurityProperties {
          *
          * <p>缓存能避免每个请求都同步调用授权服务器，代价是 token 撤销后最多在该时长内仍被接受。</p>
          */
+        @NotNull(message = "chaos.security.opaque-token.cache-ttl must not be null")
         private Duration cacheTtl = Duration.ofSeconds(30);
 
         /**
          * introspection 本地缓存最大条目数，默认 10000。
          */
+        @Min(value = 1, message = "chaos.security.opaque-token.cache-max-size must be positive")
         private int cacheMaxSize = 10_000;
 
         /**
          * 连接授权服务器 introspection 端点的超时时间，默认 1 秒。
          */
+        @NotNull(message = "chaos.security.opaque-token.connect-timeout must not be null")
         private Duration connectTimeout = Duration.ofSeconds(1);
 
         /**
          * 读取 introspection 响应的超时时间，默认 3 秒；避免授权服务器变慢时长期占用业务线程。
          */
+        @NotNull(message = "chaos.security.opaque-token.read-timeout must not be null")
         private Duration readTimeout = Duration.ofSeconds(3);
 
         public Duration getCacheTtl() {

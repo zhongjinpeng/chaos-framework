@@ -40,11 +40,12 @@ public class ChaosFeignErrorDecoder implements ErrorDecoder {
 
     @Override
     public Exception decode(String methodKey, Response response) {
+        byte[] buffered = null;
         if (response.body() != null) {
             try (InputStream in = response.body().asInputStream()) {
-                byte[] bytes = in.readNBytes(64 * 1024);
-                if (bytes.length > 0) {
-                    JsonNode tree = objectMapper.readTree(bytes);
+                buffered = in.readNBytes(64 * 1024);
+                if (buffered.length > 0) {
+                    JsonNode tree = objectMapper.readTree(buffered);
                     if (tree != null && tree.isObject() && tree.hasNonNull("code")) {
                         String code = tree.path("code").asText("");
                         if (!code.isBlank()) {
@@ -57,6 +58,7 @@ public class ChaosFeignErrorDecoder implements ErrorDecoder {
                 // 非 JSON 响应体回退给默认解码器。
             }
         }
-        return fallback.decode(methodKey, response);
+        Response replayable = buffered != null ? response.toBuilder().body(buffered).build() : response;
+        return fallback.decode(methodKey, replayable);
     }
 }

@@ -25,6 +25,11 @@ public final class MessageHeaders {
      */
     public static final String PAYLOAD_TYPE = "chaos-payload-type";
 
+    /**
+     * 死信重放的目标消费组；存在时其他消费组跳过该消息。
+     */
+    public static final String REPLAY_TARGET_GROUP = "chaos-replay-target-group";
+
     private MessageHeaders() {
     }
 }

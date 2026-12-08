@@ -131,6 +131,12 @@ public class CachingReactiveOpaqueTokenIntrospector implements ReactiveOpaqueTok
 
     private static Instant expiresAt(OAuth2AuthenticatedPrincipal principal) {
         Object exp = principal.getAttributes().get(OAuth2TokenIntrospectionClaimNames.EXP);
-        return exp instanceof Instant instant ? instant : null;
+        if (exp instanceof Instant instant) {
+            return instant;
+        }
+        if (exp instanceof Number number) {
+            return Instant.ofEpochSecond(number.longValue());
+        }
+        return null;
     }
 }

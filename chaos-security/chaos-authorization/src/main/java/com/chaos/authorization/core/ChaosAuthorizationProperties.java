@@ -52,6 +52,15 @@ public class ChaosAuthorizationProperties {
     private boolean reuseRefreshTokens = false;
 
     /**
+     * 授权服务器默认安全链（非 OAuth2 协议端点）额外放行的匿名访问路径列表。
+     *
+     * <p>默认已包含 {@code /login}、{@code /error}、{@code /actuator/health/**} 以及按开关启用的验证码、退出登录、短信发码路径；
+     * 业务若需在内网暴露 {@code /actuator/prometheus}、{@code /actuator/info} 或自定义公开接口，可通过本配置项显式追加。</p>
+     */
+    @NotNull(message = "chaos.authorization.permit-all-paths must not be null")
+    private List<String> permitAllPaths = new ArrayList<>();
+
+    /**
      * token 存储与格式配置。
      */
     @Valid
@@ -187,6 +196,14 @@ public class ChaosAuthorizationProperties {
 
     public void setReuseRefreshTokens(boolean reuseRefreshTokens) {
         this.reuseRefreshTokens = reuseRefreshTokens;
+    }
+
+    public List<String> getPermitAllPaths() {
+        return List.copyOf(permitAllPaths);
+    }
+
+    public void setPermitAllPaths(List<String> permitAllPaths) {
+        this.permitAllPaths = permitAllPaths == null ? new ArrayList<>() : new ArrayList<>(permitAllPaths);
     }
 
     public Token getToken() {

@@ -1,7 +1,8 @@
 # chaos-iam（设计方案，未在本仓库落地）
 
-> **注意**：本仓库中不存在 `chaos-iam`、`chaos-iam-api`、`chaos-iam-service` 模块，下文“已落地”“当前实现”描述的是规划中的设计，
-> 并非当前代码。BOM 中曾错误声明过这两个 artifact，已移除。实际可用的认证/授权能力见 [chaos-authorization](../modules/chaos-authorization.md) 和 [chaos-security](../modules/chaos-security.md)。
+> **现状注记（未独立建模块，底座能力已收口至安全与数据模块）**：
+> - 本仓库**不存在** `chaos-iam`、`chaos-iam-api`、`chaos-iam-service` 模块，下文正文保留早期独立 IAM 业务中心方案草稿（含早期 REST 路径示例，实际业务开发请遵循 [开发规范](../standards/development-standards.md) 的仅 `GET`/`POST` 无路径参数约定）。
+> - 提案中的通用平台底座能力已在现有模块闭环落地：多租户 `password` / `sms_code` 登录与 `SmsSender` SPI、登录失败锁定、`RedisJwkSource` 集群共享密钥热轮换、多方言 JDBC 客户端/授权存储、Refresh Token 实时重载用户权限与防重放墓碑、活跃会话索引与 `/actuator/chaosAuthSessions` 强制下线均位于 [chaos-authorization](../modules/chaos-authorization.md) 与 [chaos-security-redis](../modules/chaos-security-redis.md)；RBAC/ABAC 动态策略与标准角色/部门/本人数据权限（`StandardDataScopeProvider`）位于 [chaos-security](../modules/chaos-security.md) 与 [chaos-mybatis](../modules/chaos-mybatis.md)。业务侧只需基于上述 SPI 实现自身的 `sys_user` / `sys_role` / `sys_menu` 管理表即可。
 
 ## 职责
 

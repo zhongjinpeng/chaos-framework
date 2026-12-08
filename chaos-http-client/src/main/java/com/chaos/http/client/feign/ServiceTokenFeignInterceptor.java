@@ -23,8 +23,10 @@ public class ServiceTokenFeignInterceptor implements RequestInterceptor {
 
     @Override
     public void apply(RequestTemplate template) {
-        if (template.headers().containsKey(AUTHORIZATION_HEADER)) {
-            return;
+        for (String headerName : template.headers().keySet()) {
+            if (AUTHORIZATION_HEADER.equalsIgnoreCase(headerName)) {
+                return;
+            }
         }
         String token = tokenProvider.token();
         if (token != null && !token.isBlank()) {

@@ -8,10 +8,13 @@ import com.chaos.service.task.FileTaskStatus;
 import com.chaos.service.task.JdbcFileTaskRepository;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeAll;
@@ -58,14 +61,22 @@ class ServiceJdbcMySqlIT {
                 "chaos_sequence", 20);
         Set<Long> issued = ConcurrentHashMap.newKeySet();
         ExecutorService executor = Executors.newFixedThreadPool(16);
-        for (int i = 0; i < 1000; i++) {
-            JdbcSequenceStore store = i % 2 == 0 ? nodeA : nodeB;
-            executor.submit(() -> issued.add(store.next("bizno:order:20261205", null)));
+        // 每个新周期的首次分配最容易冲突，多换几个 key 覆盖
+        for (int period = 0; period < 20; period++) {
+            String key = "bizno:order:" + (20261201 + period);
+            issued.clear();
+            List<Future<?>> futures = new ArrayList<>();
+            for (int i = 0; i < 100; i++) {
+                JdbcSequenceStore store = i % 2 == 0 ? nodeA : nodeB;
+                futures.add(executor.submit(() -> issued.add(store.next(key, null))));
+            }
+            for (Future<?> future : futures) {
+                // 取号异常必须暴露出来，不能只体现为数量不足
+                future.get(60, TimeUnit.SECONDS);
+            }
+            assertThat(issued).hasSize(100);
         }
         executor.shutdown();
-        assertThat(executor.awaitTermination(60, TimeUnit.SECONDS)).isTrue();
-
-        assertThat(issued).hasSize(1000);
     }
 
     @Test

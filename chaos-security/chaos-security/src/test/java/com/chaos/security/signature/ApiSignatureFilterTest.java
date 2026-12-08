@@ -7,6 +7,7 @@ import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.security.api.signature.ApiCredential;
+import com.chaos.security.api.signature.ApiSignatureErrorCode;
 import com.chaos.security.api.signature.ApiSignatureVerifier;
 import com.chaos.security.api.signature.ApiSignatures;
 import com.chaos.security.api.signature.InMemoryNonceStore;
@@ -18,10 +19,13 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.context.support.StaticMessageSource;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -54,6 +58,7 @@ class ApiSignatureFilterTest {
     @AfterEach
     void clearContext() {
         SecurityContextHolder.clearContext();
+        LocaleContextHolder.resetLocaleContext();
     }
 
     @Test
@@ -94,7 +99,8 @@ class ApiSignatureFilterTest {
 
         assertThat(response.getStatus()).isEqualTo(401);
         assertThat(response.getContentAsString(StandardCharsets.UTF_8))
-                .contains("API_SIGNATURE_INVALID_UNAUTHORIZED");
+                .contains("API_SIGNATURE_INVALID_UNAUTHORIZED")
+                .contains(ApiSignatureErrorCode.API_SIGNATURE_INVALID_UNAUTHORIZED.message());
         assertThat(chain.getRequest()).isNull();
         assertThat(recordedMetrics).containsExactly(
                 ChaosMeterNames.SECURITY_AUTH_FAILED + ":source,resource-server,reason,invalid-signature");
@@ -114,6 +120,37 @@ class ApiSignatureFilterTest {
 
         assertThat(chain.getRequest()).isSameAs(request);
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+    }
+
+    @Test
+    void shouldResolveLocalizedMessageFromMessageSourceAndFallbackToEnglishDefault() throws Exception {
+        StaticMessageSource messageSource = new StaticMessageSource();
+        messageSource.addMessage(
+                ApiSignatureErrorCode.API_SIGNATURE_MISSING_UNAUTHORIZED.messageKey(),
+                Locale.SIMPLIFIED_CHINESE,
+                "缺少开放 API 签名请求头");
+        ApiSignatureFilter i18nFilter = new ApiSignatureFilter(
+                new ApiSignatureVerifier(
+                        new StaticApiCredentialProvider(List.of()),
+                        new InMemoryNonceStore(),
+                        Duration.ofMinutes(5),
+                        Clock.systemUTC()),
+                List.of("/open/**"),
+                1024,
+                null,
+                null,
+                messageSource);
+
+        LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
+        MockHttpServletResponse zhResponse = new MockHttpServletResponse();
+        i18nFilter.doFilter(new MockHttpServletRequest("POST", "/open/orders"), zhResponse, new MockFilterChain());
+        assertThat(zhResponse.getContentAsString(StandardCharsets.UTF_8)).contains("缺少开放 API 签名请求头");
+
+        LocaleContextHolder.setLocale(Locale.ENGLISH);
+        MockHttpServletResponse enResponse = new MockHttpServletResponse();
+        i18nFilter.doFilter(new MockHttpServletRequest("POST", "/open/orders"), enResponse, new MockFilterChain());
+        assertThat(enResponse.getContentAsString(StandardCharsets.UTF_8))
+                .contains(ApiSignatureErrorCode.API_SIGNATURE_MISSING_UNAUTHORIZED.message());
     }
 
     private static MockHttpServletRequest signedRequest(String path, String body, String nonce) {

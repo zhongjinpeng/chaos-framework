@@ -316,4 +316,26 @@ class ChaosWebAutoConfigurationTest {
                     assertThat(registry.get(ChaosMeterNames.PUSH_CONNECTIONS).gauge().value()).isEqualTo(1.0);
                 });
     }
+
+    @Test
+    void pushSmartLifecycleShouldRunBeforeWebServerGracefulShutdownAndCloseActiveEmitters() {
+        contextRunner.withPropertyValues("chaos.web.push.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(com.chaos.autoconfigure.support.ProductionSafetyEnforcer.class);
+                    org.springframework.context.SmartLifecycle lifecycle =
+                            context.getBean("chaosSseGracefulShutdownLifecycle",
+                                    org.springframework.context.SmartLifecycle.class);
+                    assertThat(lifecycle.getPhase())
+                            .isEqualTo(org.springframework.context.SmartLifecycle.DEFAULT_PHASE)
+                            .isGreaterThan(org.springframework.context.SmartLifecycle.DEFAULT_PHASE - 1024);
+
+                    SseConnectionRegistry registry = context.getBean(SseConnectionRegistry.class);
+                    registry.connect("t1", "u1");
+                    assertThat(registry.connectionCount()).isEqualTo(1);
+
+                    lifecycle.stop();
+                    assertThat(lifecycle.isRunning()).isFalse();
+                    assertThat(registry.connectionCount()).isZero();
+                });
+    }
 }

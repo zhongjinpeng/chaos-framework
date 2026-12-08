@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.process.DefaultProcessEngine;
@@ -84,9 +85,26 @@ class ChaosProcessAutoConfigurationTest {
     }
 
     @Test
-    void shouldNotCreatePersistentEngineWithoutItsInfrastructureBean() {
+    void shouldFailFastWithDiagnosticWhenJdbcEngineOrJdbcSagaStoreLacksJdbcOperations() {
         contextRunner.withPropertyValues("chaos.process.engine=jdbc")
-                .run(context -> assertThat(context).doesNotHaveBean(ProcessEngine.class));
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("chaos.process.engine=jdbc")
+                        .hasMessageContaining("JdbcOperations"));
+
+        contextRunner.withPropertyValues("chaos.process.saga.store=jdbc")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("chaos.process.saga.store=jdbc")
+                        .hasMessageContaining("JdbcOperations"));
+
+        contextRunner
+                .withConfiguration(AutoConfigurations.of(
+                        org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration.class))
+                .withPropertyValues("chaos.process.overdue.batch-size=0")
+                .run(context -> assertThat(context).hasFailed());
     }
 
     @Test

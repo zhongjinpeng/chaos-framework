@@ -2,12 +2,16 @@ package com.chaos.autoconfigure.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.chaos.autoconfigure.diagnostics.ChaosDiagnosticsAutoConfiguration;
 import com.chaos.autoconfigure.security.ChaosResourceServerProperties;
+import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.autoconfigure.tenant.ChaosTenantAutoConfiguration;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.ratelimit.RateLimiter;
 import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
 import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.security.api.token.JwtRevocationService;
+import com.chaos.security.api.token.NoopJwtRevocationService;
 import com.chaos.gateway.filter.AccessControlGatewayFilter;
 import com.chaos.gateway.filter.GatewayAccessLogFilter;
 import com.chaos.gateway.filter.GatewayDownstreamTimingFilter;
@@ -28,6 +32,8 @@ import com.chaos.security.api.access.AuthorizationRequest;
 import com.chaos.security.api.access.AuthorizationResource;
 import com.chaos.gateway.ratelimit.GatewayRateLimiter;
 import com.chaos.gateway.ratelimit.RateLimiterGatewayAdapter;
+import com.chaos.tenant.TenantDescriptor;
+import com.chaos.tenant.TenantStatusProvider;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -411,6 +417,42 @@ class ChaosGatewayAutoConfigurationTest {
             assertThat(context.getBean(ChaosGatewayProperties.class).getInternalHeaders())
                     .contains("X-User-Id", "X-Tenant-Id", "X-Gray-Tag");
         });
+    }
+
+    /**
+     * 生产模式下未引入 Redis JWT 黑名单且开启撤销检查时，应通过 NoopJwtRevocationService 兜底 Bean fail-fast 阻断启动；
+     * 同时网关与诊断模块应共享唯一的 ProductionSafetyEnforcer。
+     */
+    @Test
+    void shouldFailFastOnNoopJwtRevocationServiceInProductionModeAndDeduplicateEnforcer() {
+        contextRunner
+                .withConfiguration(AutoConfigurations.of(ChaosDiagnosticsAutoConfiguration.class))
+                .withBean(RateLimiter.class, () -> req -> true)
+                .withPropertyValues(
+                        "chaos.diagnostics.web-stack-check.enabled=false",
+                        "chaos.production-safety.production-mode=true",
+                        "chaos.gateway.jwt.issuer-uri=http://auth-server:9000",
+                        "chaos.gateway.jwt.audiences[0]=gateway")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .hasMessageContaining("NoopJwtRevocationService"));
+
+        contextRunner
+                .withConfiguration(AutoConfigurations.of(ChaosDiagnosticsAutoConfiguration.class))
+                .withBean(RateLimiter.class, () -> req -> true)
+                .withBean(TenantStatusProvider.class, () -> TenantDescriptor::active)
+                .withPropertyValues(
+                        "chaos.diagnostics.web-stack-check.enabled=false",
+                        "chaos.production-safety.production-mode=true",
+                        "chaos.gateway.jwt.revocation-check-enabled=false",
+                        "chaos.gateway.jwt.issuer-uri=http://auth-server:9000",
+                        "chaos.gateway.jwt.audiences[0]=gateway")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(ProductionSafetyEnforcer.class);
+                    assertThat(context).doesNotHaveBean(NoopJwtRevocationService.class);
+                    assertThat(context).doesNotHaveBean(JwtRevocationService.class);
+                });
     }
 
 }

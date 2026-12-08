@@ -31,12 +31,16 @@ public final class ChaosFeatureCatalog {
             entry("web-reactive", "web.reactive.ChaosWebReactiveAutoConfiguration", context -> settings(
                     "rate-limiter", beanTypes(context, "com.chaos.web.reactive.ratelimit.ReactiveRateLimiter"),
                     "idempotent-repository", beanTypes(context, "com.chaos.web.reactive.idempotent.ReactiveIdempotentRepository"),
+                    "security.enabled", value(context, "chaos.web.reactive.security.enabled", "false"),
+                    "trusted-proxies", count(context, "chaos.web.reactive.forwarding.trusted-proxies"),
                     "response-wrap", value(context, "chaos.web.reactive.response-wrap-enabled", "true"),
                     "xss-enabled", value(context, "chaos.web.reactive.xss-enabled", "true"))),
             entry("excel", "excel.ChaosExcelAutoConfiguration", context -> Map.of()),
             entry("application", "service.ChaosServiceAutoConfiguration", context -> Map.of()),
             entry("tenant", "tenant.ChaosTenantAutoConfiguration", context -> settings(
-                    "servlet-filter", value(context, "chaos.tenant.servlet-filter.enabled", "false"))),
+                    "servlet-filter", value(context, "chaos.tenant.servlet-filter.enabled", "false"),
+                    "reactive-filter", value(context, "chaos.tenant.reactive-filter.enabled", "false"),
+                    "status-provider", beanTypes(context, "com.chaos.tenant.TenantStatusProvider"))),
             entry("time", "time.ChaosTimeAutoConfiguration", context -> settings(
                     "zone-id", value(context, "chaos.time.zone-id", "Asia/Shanghai"))),
             entry("audit", "audit.ChaosAuditAutoConfiguration", context -> settings(
@@ -45,9 +49,12 @@ public final class ChaosFeatureCatalog {
             entry("audit-jdbc", "audit.jdbc.ChaosAuditJdbcAutoConfiguration", context -> Map.of()),
             entry("security", "security.ChaosSecurityAutoConfiguration", context -> settings(
                     "token.type", value(context, "chaos.security.token.type", "JWT"),
+                    "issuer-uri", endpoint(context, "spring.security.oauth2.resourceserver.jwt.issuer-uri"),
                     "jwk-set-uri", endpoint(context, "spring.security.oauth2.resourceserver.jwt.jwk-set-uri"),
                     "introspection-uri", endpoint(context, "chaos.security.opaque-token.introspection-uri"),
                     "revocation-service", beanTypes(context, "com.chaos.security.api.token.JwtRevocationService"),
+                    "api-signature", value(context, "chaos.security.api-signature.enabled", "false"),
+                    "service-delegation", value(context, "chaos.security.service-delegation.enabled", "false"),
                     "access.admin-roles", count(context, "chaos.security.access.admin-roles"),
                     "access.policies", indexedCount(context, "chaos.security.access.policies", "id"),
                     "access.combining-algorithm",
@@ -96,6 +103,8 @@ public final class ChaosFeatureCatalog {
                     "health", value(context, "chaos.mq.outbox.health.enabled", "true"))),
             entry("metrics", "metrics.ChaosMetricsAutoConfiguration", context -> settings(
                     "reporter", beanTypes(context, "com.chaos.core.metrics.ChaosMetrics"))),
+            entry("trace", "trace.ChaosTraceAutoConfiguration", context -> settings(
+                    "task-decorator", beanTypes(context, "org.springframework.core.task.TaskDecorator"))),
             entry("job", "job.ChaosJobAutoConfiguration", context -> settings(
                     "scheduling-enabled", value(context, "chaos.job.scheduling-enabled", "true"))),
             entry("process", "process.ChaosProcessAutoConfiguration", context -> settings(

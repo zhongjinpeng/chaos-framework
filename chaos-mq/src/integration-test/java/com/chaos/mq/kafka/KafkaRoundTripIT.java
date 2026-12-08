@@ -34,7 +34,7 @@ import org.testcontainers.kafka.KafkaContainer;
 class KafkaRoundTripIT {
 
     @Container
-    private static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.9.0");
+    private static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.9.2");
 
     @Test
     void publishedEnvelopeShouldBeRestoredByConsumerAdapter() {

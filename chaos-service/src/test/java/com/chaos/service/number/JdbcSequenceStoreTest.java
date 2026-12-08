@@ -2,6 +2,12 @@ package com.chaos.service.number;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.time.LocalDate;
 import java.util.Set;
@@ -12,10 +18,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -92,5 +101,27 @@ class JdbcSequenceStoreTest {
         assertThat(store.next("bizno:order:20261201", null)).isEqualTo(1);
         // 未过期的周期继续递增
         assertThat(store.next("bizno:perm:all", null)).isEqualTo(2);
+    }
+
+    /**
+     * 新周期首次分配时两个实例可能在 MySQL 上互相死锁，被回滚的一方必须重试而不是让取号失败。
+     */
+    @Test
+    void shouldRetryWhenFirstAllocationIsDeadlockVictim() {
+        JdbcOperations jdbc = mock(JdbcOperations.class);
+        when(jdbc.update(startsWith("update"), any(Object[].class))).thenReturn(0, 1);
+        when(jdbc.update(startsWith("insert"), any(Object[].class)))
+                .thenThrow(new CannotAcquireLockException("Deadlock found when trying to get lock"));
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(40L);
+        TransactionTemplate transactions = new TransactionTemplate(mock(PlatformTransactionManager.class));
+
+        assertThat(new JdbcSequenceStore(jdbc, transactions, "chaos_sequence", 20).next("bizno:order:1", null))
+                .isEqualTo(21L);
+
+        when(jdbc.update(startsWith("update"), any(Object[].class)))
+                .thenThrow(new CannotAcquireLockException("still locked"));
+        assertThatThrownBy(() -> new JdbcSequenceStore(jdbc, transactions, "chaos_sequence", 20)
+                .next("bizno:order:2", null))
+                .isInstanceOf(IllegalStateException.class).hasCauseInstanceOf(CannotAcquireLockException.class);
     }
 }

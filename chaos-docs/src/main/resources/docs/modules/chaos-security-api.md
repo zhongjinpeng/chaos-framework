@@ -17,7 +17,7 @@
 
 网关（WebFlux）、持久层（chaos-mybatis）和 Redis 适配只需要 claim 名称、撤销 SPI、数据权限上下文这些契约。
 它们不依赖 `chaos-security`，因此 Servlet 过滤器、AOP、aspectjweaver 不会被带进网关 classpath。
-2.0 起这些模块只依赖 `chaos-security-api`，并由架构测试固化：
+这些模块只依赖 `chaos-security-api`，并由架构测试固化：
 
 - 规则 2：`chaos-security-api` 只能依赖 `chaos-core`，源码不得 import `org.springframework.*`；
 - 规则 3：`chaos-gateway`、`chaos-mybatis`、`chaos-redis` 不得依赖 `chaos-security` / `chaos-authorization` / `chaos-security-redis`。

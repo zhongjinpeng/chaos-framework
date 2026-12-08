@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -28,11 +29,15 @@ public class XssRequestWrapper extends HttpServletRequestWrapper {
      * 这些请求头承载协议语义或认证凭据，转义会破坏其含义，保持原值。
      */
     private static final Set<String> RAW_HEADERS = Set.of(
-            "authorization", "cookie", "content-type", "accept",
+            "authorization", "cookie", "content-type", "accept", "accept-language", "accept-encoding",
+            "host", "idempotency-key", "x-request-id", "x-trace-id", "x-span-id",
+            "x-app-key", "x-timestamp", "x-nonce", "x-signature",
             "traceparent", "tracestate", "baggage",
             "if-none-match", "if-match", "if-modified-since", "if-unmodified-since",
             "origin", "referer", "user-agent"
     );
+
+    private Map<String, String[]> cachedParameterMap;
 
     /**
      * 创建 XSS 请求包装器。
@@ -58,14 +63,17 @@ public class XssRequestWrapper extends HttpServletRequestWrapper {
     }
 
     /**
-     * 返回已转义的参数 Map，供 Spring 数据绑定使用。
+     * 返回已转义的参数 Map，供 Spring 数据绑定使用（惰性缓存避免单请求重复拷贝转义）。
      */
     @Override
     public Map<String, String[]> getParameterMap() {
-        Map<String, String[]> original = super.getParameterMap();
-        Map<String, String[]> cleaned = new LinkedHashMap<>(original.size());
-        original.forEach((key, values) -> cleaned.put(key, cleanAll(values)));
-        return Collections.unmodifiableMap(cleaned);
+        if (cachedParameterMap == null) {
+            Map<String, String[]> original = super.getParameterMap();
+            Map<String, String[]> cleaned = new LinkedHashMap<>(original.size());
+            original.forEach((key, values) -> cleaned.put(key, cleanAll(values)));
+            cachedParameterMap = Collections.unmodifiableMap(cleaned);
+        }
+        return cachedParameterMap;
     }
 
     /**
@@ -91,7 +99,7 @@ public class XssRequestWrapper extends HttpServletRequestWrapper {
     }
 
     private static boolean isRawHeader(String name) {
-        return name != null && RAW_HEADERS.contains(name.toLowerCase());
+        return name != null && RAW_HEADERS.contains(name.toLowerCase(Locale.ROOT));
     }
 
     private static String[] cleanAll(String[] values) {

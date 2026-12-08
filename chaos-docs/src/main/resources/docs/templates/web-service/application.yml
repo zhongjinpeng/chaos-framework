@@ -2,6 +2,9 @@
 #
 # 其余 chaos.* 配置均有开箱即用的默认值（统一响应、全局异常、Trace、租户上下文、审计、内存限流/幂等）。
 # 本地运行需要授权服务器签发 JWT，可直接使用 templates/auth-server 模板启动一个。
+server:
+  shutdown: graceful
+
 spring:
   application:
     name: demo-service

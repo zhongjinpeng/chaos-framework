@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 /**
@@ -128,5 +129,32 @@ class ChaosStorageAutoConfigurationTest {
                             .isInstanceOf(ChaosDiagnosticException.class)
                             .hasStackTraceContaining("LocalObjectStorageClient");
                 });
+    }
+
+    @Test
+    void shouldFailFastWithDiagnosticWhenProviderSdkIsMissingOrLocalRootPathBlank() {
+        contextRunner
+                .withClassLoader(new FilteredClassLoader(MinioClient.class))
+                .withPropertyValues("chaos.storage.provider=minio")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("io.minio:minio"));
+
+        contextRunner
+                .withClassLoader(new FilteredClassLoader(OSS.class))
+                .withPropertyValues("chaos.storage.provider=oss")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("com.aliyun.oss:aliyun-sdk-oss"));
+
+        contextRunner
+                .withPropertyValues("chaos.storage.provider=local")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .rootCause()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("chaos.storage.local-root-path"));
     }
 }

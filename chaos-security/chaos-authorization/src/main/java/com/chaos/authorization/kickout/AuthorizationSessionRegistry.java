@@ -52,6 +52,22 @@ public interface AuthorizationSessionRegistry {
     }
 
     /**
+     * 查询指定租户下的活跃授权会话，最多返回 {@code maxResults} 条。
+     *
+     * @param tenantId 租户 ID
+     * @param maxResults 最大返回条数（必须大于 0）
+     * @return 授权会话集合
+     */
+    default Set<AuthorizationSession> findByTenant(String tenantId, int maxResults) {
+        if (maxResults <= 0) {
+            return Set.of();
+        }
+        return findByTenant(tenantId).stream()
+                .limit(maxResults)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /**
      * 查询指定租户与用户下的全部授权会话；当 {@code tenantId} 为空时兼容回退至 {@link #findByPrincipal(String)}。
      *
      * @param tenantId 租户 ID，可为空
@@ -66,6 +82,23 @@ public interface AuthorizationSessionRegistry {
         String normalized = tenantId.trim();
         return sessions.stream()
                 .filter(session -> session.tenantId().isEmpty() || normalized.equals(session.tenantId()))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /**
+     * 查询指定租户与用户下的授权会话，最多返回 {@code maxResults} 条。
+     *
+     * @param tenantId 租户 ID，可为空
+     * @param principalName 用户主体标识
+     * @param maxResults 最大返回条数（必须大于 0）
+     * @return 授权会话集合
+     */
+    default Set<AuthorizationSession> findByTenantAndPrincipal(String tenantId, String principalName, int maxResults) {
+        if (maxResults <= 0) {
+            return Set.of();
+        }
+        return findByTenantAndPrincipal(tenantId, principalName).stream()
+                .limit(maxResults)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
@@ -144,6 +177,22 @@ public interface AuthorizationSessionRegistry {
      * @return 授权会话集合
      */
     Set<AuthorizationSession> findByPrincipal(String principalName);
+
+    /**
+     * 查询指定用户的授权会话，最多返回 {@code maxResults} 条。
+     *
+     * @param principalName 用户主体标识
+     * @param maxResults 最大返回条数（必须大于 0）
+     * @return 授权会话集合
+     */
+    default Set<AuthorizationSession> findByPrincipal(String principalName, int maxResults) {
+        if (maxResults <= 0) {
+            return Set.of();
+        }
+        return findByPrincipal(principalName).stream()
+                .limit(maxResults)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
 
     /**
      * 删除授权会话索引。

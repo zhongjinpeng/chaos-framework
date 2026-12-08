@@ -1,5 +1,6 @@
 package com.chaos.mybatis.tenant;
 
+import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.extension.plugins.handler.TenantLineHandler;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
@@ -32,14 +33,25 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
 
     private final ChaosMybatisProperties properties;
 
+    private final DbType effectiveDbType;
+
     private final Pattern tenantIdPattern;
 
     /**
      * 创建多租户 SQL 改写处理器。
      */
     public ChaosTenantLineHandler(TenantIdProvider tenantIdProvider, ChaosMybatisProperties properties) {
+        this(tenantIdProvider, properties, null);
+    }
+
+    /**
+     * 创建多租户 SQL 改写处理器并指定自动识别后的有效数据库方言。
+     */
+    public ChaosTenantLineHandler(
+            TenantIdProvider tenantIdProvider, ChaosMybatisProperties properties, DbType effectiveDbType) {
         this.tenantIdProvider = Objects.requireNonNull(tenantIdProvider, "tenantIdProvider must not be null");
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
+        this.effectiveDbType = effectiveDbType;
         this.tenantIdPattern = Pattern.compile(properties.getTenant().getIdPattern());
     }
 
@@ -61,7 +73,7 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
                                 "任务与消息：使用 DistributedJobRunner、ContextRestoringMessageConsumer，或用 RequestContext 显式设置租户",
                                 "确实不需要租户隔离的表：加入 chaos.mybatis.tenant.ignore-tables 或 ignore-table-prefixes")));
             }
-            return SqlLiterals.stringValue("", properties.getDbType());
+            return SqlLiterals.stringValue("", resolveDbType());
         }
         if (!tenantIdPattern.matcher(tenantId).matches()) {
             // 不回显租户值本身：非法值可能就是注入载荷，写进日志同样有风险。
@@ -71,7 +83,11 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
                     "检查租户来源（token claim、网关透传）是否被篡改；业务确实使用其他格式时调整 chaos.mybatis.tenant.id-pattern，"
                             + "并同步 chaos-core 的租户 ID 白名单"));
         }
-        return SqlLiterals.stringValue(tenantId, properties.getDbType());
+        return SqlLiterals.stringValue(tenantId, resolveDbType());
+    }
+
+    private DbType resolveDbType() {
+        return effectiveDbType == null ? properties.getDbType() : effectiveDbType;
     }
 
     @Override

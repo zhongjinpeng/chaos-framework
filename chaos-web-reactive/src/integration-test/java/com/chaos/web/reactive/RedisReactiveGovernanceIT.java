@@ -1,0 +1,103 @@
+package com.chaos.web.reactive;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.chaos.test.containers.ChaosContainers;
+import com.chaos.web.reactive.idempotent.RedisReactiveIdempotentRepository;
+import com.chaos.web.reactive.ratelimit.RedisReactiveRateLimiter;
+import java.time.Duration;
+import java.util.List;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import reactor.core.publisher.Flux;
+
+/**
+ * 基于真实 Redis 7 容器的 {@code chaos-web-reactive} 分布式限流与幂等互斥集成测试。
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
+@Testcontainers
+class RedisReactiveGovernanceIT {
+
+    @Container
+    private static final GenericContainer<?> REDIS = ChaosContainers.redis();
+
+    private static LettuceConnectionFactory connectionFactory;
+
+    private static ReactiveStringRedisTemplate reactiveRedisTemplate;
+
+    @BeforeAll
+    static void setUpRedis() {
+        connectionFactory = new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379));
+        connectionFactory.afterPropertiesSet();
+        connectionFactory.start();
+        reactiveRedisTemplate = new ReactiveStringRedisTemplate(connectionFactory);
+    }
+
+    @AfterAll
+    static void tearDownRedis() {
+        if (connectionFactory != null) {
+            connectionFactory.destroy();
+        }
+    }
+
+    /**
+     * 验证真实 Redis Lua 脚本限流窗口并发原子计数与跨窗口自动恢复。
+     */
+    @Test
+    void shouldEnforceAtomicLuaRateLimitAndRecoverInNextWindow() throws InterruptedException {
+        RedisReactiveRateLimiter rateLimiter =
+                new RedisReactiveRateLimiter(reactiveRedisTemplate, "it:web-reactive:rl:");
+
+        // 对齐秒级窗口起点，避免并发突发恰好横跨自然秒边界导致断言抖动
+        while (System.currentTimeMillis() % 1000L > 650L) {
+            Thread.sleep(50L);
+        }
+
+        List<Boolean> decisions = Flux.range(0, 10)
+                .flatMap(index -> rateLimiter.tryAcquire("user:1001:/api/orders", 3))
+                .collectList()
+                .block(Duration.ofSeconds(5));
+
+        assertThat(decisions).isNotNull().hasSize(10);
+        assertThat(decisions.stream().filter(Boolean.TRUE::equals).count()).isEqualTo(3L);
+        assertThat(decisions.stream().filter(Boolean.FALSE::equals).count()).isEqualTo(7L);
+
+        // 等待进入下一秒窗口后应重新放行
+        Thread.sleep(1_100L);
+        Boolean nextWindowAllowed = rateLimiter.tryAcquire("user:1001:/api/orders", 3)
+                .block(Duration.ofSeconds(5));
+        assertThat(nextWindowAllowed).isTrue();
+    }
+
+    /**
+     * 验证真实 Redis 响应式幂等仓储在高并发下的唯一占位互斥及失败释放重入。
+     */
+    @Test
+    void shouldGuaranteeConcurrentMutualExclusionAndAllowReacquireAfterRemove() {
+        RedisReactiveIdempotentRepository repository =
+                new RedisReactiveIdempotentRepository(reactiveRedisTemplate, "it:web-reactive:idem:");
+
+        List<Boolean> concurrentResults = Flux.range(0, 16)
+                .flatMap(index -> repository.saveIfAbsent("t1:u1:POST:/api/orders:key-01", Duration.ofSeconds(30)))
+                .collectList()
+                .block(Duration.ofSeconds(5));
+
+        assertThat(concurrentResults).isNotNull().hasSize(16);
+        assertThat(concurrentResults.stream().filter(Boolean.TRUE::equals).count()).isEqualTo(1L);
+        assertThat(concurrentResults.stream().filter(Boolean.FALSE::equals).count()).isEqualTo(15L);
+
+        // 释放后允许再次成功抢占
+        repository.remove("t1:u1:POST:/api/orders:key-01").block(Duration.ofSeconds(5));
+        Boolean reacquired = repository.saveIfAbsent("t1:u1:POST:/api/orders:key-01", Duration.ofSeconds(30))
+                .block(Duration.ofSeconds(5));
+        assertThat(reacquired).isTrue();
+    }
+}

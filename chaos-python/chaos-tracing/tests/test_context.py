@@ -1,20 +1,30 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import pytest
 
+import chaos_tracing
 from chaos_tracing import (
     TraceContextLoggingFilter,
     bind_trace_context,
     build_outgoing_metadata,
     current_trace_context,
+    format_baggage,
+    parse_baggage,
     reset_trace_context,
     resolve_inbound_trace_context,
+    with_baggage_entry,
 )
 
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 UPSTREAM_SPAN_ID = "00f067aa0ba902b7"
+
+
+def test_package_ships_pep561_py_typed_marker() -> None:
+    package_dir = Path(chaos_tracing.__file__).resolve().parent
+    assert (package_dir / "py.typed").is_file()
 
 
 def test_inherits_w3c_trace_and_governance_headers() -> None:
@@ -38,6 +48,7 @@ def test_inherits_w3c_trace_and_governance_headers() -> None:
     assert context.traceparent == f"00-{TRACE_ID}-{context.span_id}-01"
     assert context.trace_state == "vendor=state"
     assert context.baggage == "tenant=acme"
+    assert context.baggage_entries == {"tenant": "acme"}
     assert context.tenant_id == "tenant-acme"
     assert context.user_id == "user@acme.com"
     assert context.gray_tag == "canary-v2.1"
@@ -128,6 +139,38 @@ def test_parses_future_traceparent_version_forward_compatibly() -> None:
 
     assert context.trace_id == TRACE_ID
     assert context.parent_span_id == UPSTREAM_SPAN_ID
+
+
+def test_structured_w3c_baggage_parse_format_and_update() -> None:
+    assert parse_baggage(None) == {}
+    assert parse_baggage("   ") == {}
+
+    parsed = parse_baggage(
+        "channel=miniapp;prop=1, region = cn-east , bad key=val, ok=v2, too_long=" + ("a" * 300)
+    )
+    assert parsed == {"channel": "miniapp", "region": "cn-east", "ok": "v2"}
+
+    formatted = format_baggage(
+        {
+            "channel": "web",
+            "invalid key": "ignored",
+            "bad_val": "has,comma",
+            "experiment": "checkout-v2",
+        }
+    )
+    assert formatted == "channel=web,experiment=checkout-v2"
+    assert format_baggage({}) == ""
+
+    base = resolve_inbound_trace_context({"baggage": "channel=app"})
+    updated = with_baggage_entry("experiment", "v2", base).with_baggage("channel", "h5")
+    assert updated.baggage == "channel=h5,experiment=v2"
+    assert updated.baggage_entries == {"channel": "h5", "experiment": "v2"}
+    assert dict(build_outgoing_metadata(updated))["baggage"] == "channel=h5,experiment=v2"
+
+    with pytest.raises(ValueError, match="Invalid W3C baggage"):
+        with_baggage_entry("bad key", "ok", base)
+    with pytest.raises(ValueError, match="Invalid W3C baggage"):
+        with_baggage_entry("valid_key", "bad;value", base)
 
 
 def test_logging_filter_injects_logback_compatible_fields() -> None:

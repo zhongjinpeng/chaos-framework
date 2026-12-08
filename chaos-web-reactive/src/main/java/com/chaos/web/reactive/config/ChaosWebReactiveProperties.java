@@ -8,8 +8,11 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
 
 /**
@@ -88,6 +91,42 @@ public class ChaosWebReactiveProperties {
     @Valid
     @NotNull(message = "chaos.web.reactive.client must not be null")
     private Client client = new Client();
+
+    /**
+     * 响应式 JSON 序列化配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.web.reactive.jackson must not be null")
+    private Jackson jackson = new Jackson();
+
+    /**
+     * 服务端推送（SSE）配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.web.reactive.push must not be null")
+    private Push push = new Push();
+
+    public Push getPush() {
+        return push;
+    }
+
+    public void setPush(Push push) {
+        this.push = push == null ? new Push() : push;
+    }
+
+    /**
+     * 字典与枚举翻译配置。
+     */
+    @NotNull(message = "chaos.web.reactive.dict must not be null")
+    private Dict dict = new Dict();
+
+    public Dict getDict() {
+        return dict;
+    }
+
+    public void setDict(Dict dict) {
+        this.dict = dict == null ? new Dict() : dict;
+    }
 
     public boolean isEnabled() {
         return enabled;
@@ -177,6 +216,33 @@ public class ChaosWebReactiveProperties {
 
     public void setClient(Client client) {
         this.client = client == null ? new Client() : client;
+    }
+
+    public Jackson getJackson() {
+        return jackson;
+    }
+
+    public void setJackson(Jackson jackson) {
+        this.jackson = jackson == null ? new Jackson() : jackson;
+    }
+
+    /**
+     * 响应式 Jackson 序列化增强配置（{@code chaos.web.reactive.jackson.*}）。
+     */
+    public static class Jackson {
+
+        /**
+         * 是否将超出 JavaScript 安全整数范围（{@code ±(2^53 - 1)}）的大 {@code Long} 序列化为字符串，避免前端精度丢失。默认 {@code true}。
+         */
+        private boolean longToString = true;
+
+        public boolean isLongToString() {
+            return longToString;
+        }
+
+        public void setLongToString(boolean longToString) {
+            this.longToString = longToString;
+        }
     }
 
     /**
@@ -354,6 +420,21 @@ public class ChaosWebReactiveProperties {
          */
         @NotBlank(message = "chaos.web.reactive.idempotent.key-prefix must not be blank")
         private String keyPrefix = "chaos:web-reactive:idempotent:";
+
+        /**
+         * 重复请求回放首次响应的配置。
+         */
+        @Valid
+        @NotNull(message = "chaos.web.reactive.idempotent.replay must not be null")
+        private Replay replay = new Replay();
+
+        public Replay getReplay() {
+            return replay;
+        }
+
+        public void setReplay(Replay replay) {
+            this.replay = replay == null ? new Replay() : replay;
+        }
 
         public boolean isEnabled() {
             return enabled;
@@ -706,6 +787,13 @@ public class ChaosWebReactiveProperties {
         @NotNull(message = "chaos.web.reactive.client.resilience must not be null")
         private Resilience resilience = new Resilience();
 
+        /**
+         * 服务间调用令牌配置，只作用于 {@code @LoadBalanced WebClient.Builder}。
+         */
+        @Valid
+        @NotNull(message = "chaos.web.reactive.client.service-token must not be null")
+        private ServiceToken serviceToken = new ServiceToken();
+
         public boolean isEnabled() {
             return enabled;
         }
@@ -728,6 +816,14 @@ public class ChaosWebReactiveProperties {
 
         public void setResilience(Resilience resilience) {
             this.resilience = resilience == null ? new Resilience() : resilience;
+        }
+
+        public ServiceToken getServiceToken() {
+            return serviceToken;
+        }
+
+        public void setServiceToken(ServiceToken serviceToken) {
+            this.serviceToken = serviceToken == null ? new ServiceToken() : serviceToken;
         }
     }
 
@@ -863,6 +959,285 @@ public class ChaosWebReactiveProperties {
 
         public void setCallTimeout(Duration callTimeout) {
             this.callTimeout = callTimeout;
+        }
+    }
+
+    /**
+     * 服务间调用令牌模式。
+     */
+    public enum ServiceTokenMode {
+        /** 不附加令牌。 */
+        NONE,
+        /** 透传当前请求已认证的用户令牌。 */
+        RELAY,
+        /** 以本服务身份申请 {@code client_credentials} 令牌。 */
+        CLIENT_CREDENTIALS
+    }
+
+    /**
+     * 服务间调用令牌配置。
+     */
+    public static class ServiceToken {
+
+        /**
+         * 令牌模式：{@code none} 不附加；{@code relay} 透传当前用户令牌；{@code client-credentials} 申请本服务令牌。
+         */
+        @NotNull(message = "chaos.web.reactive.client.service-token.mode must not be null")
+        private ServiceTokenMode mode = ServiceTokenMode.NONE;
+
+        /**
+         * 授权服务地址（不含 {@code /oauth2/token}），{@code client-credentials} 模式必填。
+         */
+        private String authServerUrl = "";
+
+        /**
+         * 服务客户端标识，{@code client-credentials} 模式必填。
+         */
+        private String clientId = "";
+
+        /**
+         * 服务客户端密钥，{@code client-credentials} 模式必填，应通过环境变量注入。
+         */
+        private String clientSecret = "";
+
+        /**
+         * 申请的 OAuth2 scope，多个以空格分隔；为空时由授权服务决定。
+         */
+        private String scope = "";
+
+        public ServiceTokenMode getMode() {
+            return mode;
+        }
+
+        public void setMode(ServiceTokenMode mode) {
+            this.mode = mode;
+        }
+
+        public String getAuthServerUrl() {
+            return authServerUrl;
+        }
+
+        public void setAuthServerUrl(String authServerUrl) {
+            this.authServerUrl = authServerUrl == null ? "" : authServerUrl.trim();
+        }
+
+        public String getClientId() {
+            return clientId;
+        }
+
+        public void setClientId(String clientId) {
+            this.clientId = clientId == null ? "" : clientId.trim();
+        }
+
+        public String getClientSecret() {
+            return clientSecret;
+        }
+
+        public void setClientSecret(String clientSecret) {
+            this.clientSecret = clientSecret == null ? "" : clientSecret;
+        }
+
+        public String getScope() {
+            return scope;
+        }
+
+        public void setScope(String scope) {
+            this.scope = scope == null ? "" : scope.trim();
+        }
+    }
+
+    /**
+     * 响应式幂等响应回放配置。
+     */
+    public static class Replay {
+
+        /**
+         * 是否回放首次响应；默认关闭，重复请求返回 409。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 单次响应体最大缓存大小，超过则不保存快照，该 key 的重复请求退回 409。
+         */
+        @NotNull(message = "chaos.web.reactive.idempotent.replay.max-body-size must not be null")
+        private DataSize maxBodySize = DataSize.ofKilobytes(64);
+
+        /**
+         * 需要一并回放的响应头。
+         */
+        @NotNull(message = "chaos.web.reactive.idempotent.replay.stored-headers must not be null")
+        private List<String> storedHeaders = new ArrayList<>(List.of("Location"));
+
+        /**
+         * 内存响应快照存储最多保留的条数，仅在没有 Redis 实现时生效。
+         */
+        @Min(value = 1, message = "chaos.web.reactive.idempotent.replay.max-local-records must be positive")
+        private int maxLocalRecords = 1_000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public DataSize getMaxBodySize() {
+            return maxBodySize;
+        }
+
+        public void setMaxBodySize(DataSize maxBodySize) {
+            this.maxBodySize = maxBodySize;
+        }
+
+        public List<String> getStoredHeaders() {
+            return storedHeaders;
+        }
+
+        public void setStoredHeaders(List<String> storedHeaders) {
+            this.storedHeaders = storedHeaders == null ? new ArrayList<>() : storedHeaders;
+        }
+
+        public int getMaxLocalRecords() {
+            return maxLocalRecords;
+        }
+
+        public void setMaxLocalRecords(int maxLocalRecords) {
+            this.maxLocalRecords = maxLocalRecords;
+        }
+    }
+
+    /**
+     * 响应式字典与枚举翻译配置。
+     */
+    public static class Dict {
+
+        /**
+         * 是否为标注 {@code @Dict} 的响应字段追加 {@code <字段名>Label}。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 枚举字典：字典类型 → 实现 DictEnum 的枚举类全名，如 order_status: com.acme.order.OrderStatus。
+         */
+        private Map<String, String> enums = new LinkedHashMap<>();
+
+        /**
+         * 是否开放字典查询接口 GET /api/dicts/items?type=，供前端渲染选项；需要登录访问。
+         */
+        private boolean endpointEnabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Map<String, String> getEnums() {
+            return enums;
+        }
+
+        public void setEnums(Map<String, String> enums) {
+            this.enums = enums == null ? new LinkedHashMap<>() : enums;
+        }
+
+        public boolean isEndpointEnabled() {
+            return endpointEnabled;
+        }
+
+        public void setEndpointEnabled(boolean endpointEnabled) {
+            this.endpointEnabled = endpointEnabled;
+        }
+    }
+
+    /**
+     * 响应式服务端推送（SSE）配置。
+     */
+    public static class Push {
+
+        /**
+         * 是否开启 SSE 推送：注册 /api/push/connect、/api/push/tickets 与 ReactivePushService。多实例部署需要 chaos-redis-starter 转发消息。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 单个连接的最长时长，到期后浏览器 EventSource 自动重连。
+         */
+        @NotNull(message = "chaos.web.reactive.push.connection-timeout must not be null")
+        private Duration connectionTimeout = Duration.ofMinutes(30);
+
+        /**
+         * 心跳间隔，应小于网关、Nginx、负载均衡的空闲超时。
+         */
+        @NotNull(message = "chaos.web.reactive.push.heartbeat-interval must not be null")
+        private Duration heartbeatInterval = Duration.ofSeconds(25);
+
+        /**
+         * 同一用户在本实例上的最大连接数，超过时关闭最早的连接。
+         */
+        @Min(value = 1, message = "chaos.web.reactive.push.max-connections-per-user must be positive")
+        private int maxConnectionsPerUser = 5;
+
+        /**
+         * 本实例最大连接数，超出时返回 429。
+         */
+        @Min(value = 1, message = "chaos.web.reactive.push.max-total-connections must be positive")
+        private int maxTotalConnections = 10_000;
+
+        /**
+         * 一次性连接票据的有效期。
+         */
+        @NotNull(message = "chaos.web.reactive.push.ticket-ttl must not be null")
+        private Duration ticketTtl = Duration.ofSeconds(30);
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getConnectionTimeout() {
+            return connectionTimeout;
+        }
+
+        public void setConnectionTimeout(Duration connectionTimeout) {
+            this.connectionTimeout = connectionTimeout;
+        }
+
+        public Duration getHeartbeatInterval() {
+            return heartbeatInterval;
+        }
+
+        public void setHeartbeatInterval(Duration heartbeatInterval) {
+            this.heartbeatInterval = heartbeatInterval;
+        }
+
+        public int getMaxConnectionsPerUser() {
+            return maxConnectionsPerUser;
+        }
+
+        public void setMaxConnectionsPerUser(int maxConnectionsPerUser) {
+            this.maxConnectionsPerUser = maxConnectionsPerUser;
+        }
+
+        public int getMaxTotalConnections() {
+            return maxTotalConnections;
+        }
+
+        public void setMaxTotalConnections(int maxTotalConnections) {
+            this.maxTotalConnections = maxTotalConnections;
+        }
+
+        public Duration getTicketTtl() {
+            return ticketTtl;
+        }
+
+        public void setTicketTtl(Duration ticketTtl) {
+            this.ticketTtl = ticketTtl;
         }
     }
 }

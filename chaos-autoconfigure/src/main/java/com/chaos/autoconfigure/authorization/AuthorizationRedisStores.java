@@ -8,6 +8,8 @@ import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.password.LoginFailureLimiter;
 import com.chaos.authorization.sms.SmsCodeStore;
 import com.chaos.authorization.token.RefreshTokenTombstoneStore;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.redis.authorization.RedisAuthorizationKickoutService;
 import com.chaos.security.redis.authorization.RedisAuthorizationSessionRegistry;
@@ -78,7 +80,14 @@ final class AuthorizationRedisStores {
     }
 
     static CaptchaStore captchaStore(BeanFactory beanFactory, ChaosAuthorizationProperties properties) {
-        return new RedisCaptchaStore(beanFactory.getBean(StringRedisTemplate.class), properties.getCaptcha().getRedisKeyPrefix());
+        StringRedisTemplate redisTemplate = beanFactory.getBeanProvider(StringRedisTemplate.class).getIfAvailable();
+        if (redisTemplate == null) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "授权服务器图形验证码缺少 StringRedisTemplate",
+                    "Captcha requires a StringRedisTemplate bean（已启用 chaos.authorization.captcha.enabled=true）",
+                    "引入 spring-boot-starter-data-redis（或 com.chaos:chaos-redis-starter）并配置 Redis 连接，或设置 chaos.authorization.captcha.enabled=false"));
+        }
+        return new RedisCaptchaStore(redisTemplate, properties.getCaptcha().getRedisKeyPrefix());
     }
 
     static RefreshTokenTombstoneStore refreshTokenTombstoneStore(
@@ -104,7 +113,10 @@ final class AuthorizationRedisStores {
             List<JWK> previousPublicKeys) {
         StringRedisTemplate redisTemplate = beanFactory.getBeanProvider(StringRedisTemplate.class).getIfAvailable();
         if (redisTemplate == null) {
-            throw new IllegalStateException("Redis JWK store mode requires a StringRedisTemplate bean");
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "授权服务器 Redis JWK 模式缺少 StringRedisTemplate",
+                    "Redis JWK store mode requires a StringRedisTemplate bean（已配置 chaos.authorization.jwt.store-type=redis 或 chaos.authorization.jwk.store-type=redis）",
+                    "引入 spring-boot-starter-data-redis（或 com.chaos:chaos-redis-starter）并配置 spring.data.redis.*，或将 store-type 改为 local"));
         }
         boolean viaJwtPrefix = properties.getJwt().getStoreType() == ChaosAuthorizationProperties.JwkStoreType.REDIS;
         String redisKey = viaJwtPrefix ? properties.getJwt().getRedisKey() : properties.getJwk().getRedisKey();
@@ -170,7 +182,10 @@ final class AuthorizationRedisStores {
     private static RedisTemplate<Object, Object> requireObjectRedisTemplate(BeanFactory beanFactory, String mode) {
         RedisTemplate<Object, Object> redisTemplate = objectRedisTemplate(beanFactory);
         if (redisTemplate == null) {
-            throw new IllegalStateException(mode + " requires a RedisTemplate bean");
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "授权服务器 " + mode + " 缺少 RedisTemplate",
+                    mode + " requires a RedisTemplate bean",
+                    "引入 spring-boot-starter-data-redis（或 com.chaos:chaos-redis-starter）并配置 spring.data.redis.*，或切换为 memory/jdbc 存储模式"));
         }
         if (redisTemplate.getConnectionFactory() != null) {
             return com.chaos.autoconfigure.redis.RedisSerializationSupport.createAuthorizationRedisTemplate(

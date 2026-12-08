@@ -62,24 +62,33 @@ public final class ProjectScaffolder {
         }
 
         if (template == ProjectTemplateType.MICROSERVICE && !"module".equalsIgnoreCase(kind)) {
+            String serviceModule = name + "-service";
             write(projectDir, "pom.xml", renderMultiModuleRootPom(groupId, name), dryRun, created);
             write(projectDir, name + "-api/pom.xml", renderApiModulePom(groupId, name), dryRun, created);
-            write(projectDir, name + "-service/pom.xml",
-                    renderChildModulePom(groupId, name, "0.1.0-SNAPSHOT", name + "-service", ProjectTemplateType.DDD),
+            write(projectDir, serviceModule + "/pom.xml",
+                    renderChildModulePom(groupId, name, "0.1.0-SNAPSHOT", serviceModule, ProjectTemplateType.DDD),
                     dryRun, created);
-            scaffoldJavaAndResources(projectDir.resolve(name + "-service"), name + "-service/",
+            scaffoldJavaAndResources(projectDir.resolve(serviceModule), serviceModule + "/",
                     name, basePackage, ProjectTemplateType.DDD, dryRun, created);
-            write(projectDir, "Dockerfile", CloudNativeManifestGenerator.renderDockerfile(name, 8080), dryRun, created);
+            write(projectDir.resolve(serviceModule), "Dockerfile",
+                    CloudNativeManifestGenerator.renderDockerfile(name, defaultPort(ProjectTemplateType.DDD)),
+                    dryRun, created, serviceModule + "/");
             scaffoldDesignDocs(projectDir, name, ProjectTemplateType.MICROSERVICE, dryRun, created);
             return List.copyOf(created);
         }
 
         write(projectDir, "pom.xml", renderSingleServicePom(groupId, name, template), dryRun, created);
         scaffoldJavaAndResources(projectDir, "", name, basePackage, template, dryRun, created);
-        write(projectDir, "Dockerfile",
-                CloudNativeManifestGenerator.renderDockerfile(name, defaultPort(template)), dryRun, created);
+        String dockerfile = isNonWebWorker(template)
+                ? CloudNativeManifestGenerator.renderWorkerDockerfile(name)
+                : CloudNativeManifestGenerator.renderDockerfile(name, defaultPort(template));
+        write(projectDir, "Dockerfile", dockerfile, dryRun, created);
         scaffoldDesignDocs(projectDir, name, template, dryRun, created);
         return List.copyOf(created);
+    }
+
+    private static boolean isNonWebWorker(ProjectTemplateType template) {
+        return template == ProjectTemplateType.JOB_WORKER || template == ProjectTemplateType.MQ_CONSUMER;
     }
 
     private static boolean isAggregatorPom(Path pomFile) {
@@ -393,6 +402,10 @@ public final class ProjectScaffolder {
                             <artifactId>chaos-cloud-reactive-starter</artifactId>
                         </dependency>
                         <dependency>
+                            <groupId>com.chaos</groupId>
+                            <artifactId>chaos-redis-starter</artifactId>
+                        </dependency>
+                        <dependency>
                             <groupId>org.springframework.boot</groupId>
                             <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
                         </dependency>
@@ -470,6 +483,14 @@ public final class ProjectScaffolder {
                             <scope>test</scope>
                         </dependency>
                 %s    </dependencies>
+                    <build>
+                        <plugins>
+                            <plugin>
+                                <groupId>org.springframework.boot</groupId>
+                                <artifactId>spring-boot-maven-plugin</artifactId>
+                            </plugin>
+                        </plugins>
+                    </build>
                 </project>
                 """.formatted(parentBlock, starters, usesDatabase(template) ? """
                             <!-- 启动测试用内存数据库代替真实数据库，见 src/test/resources/application-test.yml -->
@@ -627,6 +648,17 @@ public final class ProjectScaffolder {
                         reactive:
                           enabled: true
                           trace-enabled: true
+                          security:
+                            enabled: true
+                            permit-all:
+                              - /actuator/health/**
+                              - /v3/api-docs/**
+                              - /swagger-ui/**
+                            jwt:
+                              jwk-set-uri: ${AUTH_SERVER_URI:http://localhost:9000}/oauth2/jwks
+                              issuer-uri: ${AUTH_SERVER_URI:http://localhost:9000}
+                              audiences:
+                                - chaos-client
                     """.formatted(appName);
             default -> """
                     spring:
@@ -656,12 +688,20 @@ public final class ProjectScaffolder {
     }
 
     /**
-     * 按不同工程模板精准生成生产环境基线配置（仅包含数据库访问的模板才生成 {@code chaos.mybatis.*}）。
+     * 按不同工程模板精准生成生产环境基线配置：
+     * 全线统一采用 JWT + Redis 黑名单撤销体制，Web 类服务统一拆分内部管理端口 {@code 9090} 并启用优雅下线。
      */
     private static String renderApplicationProdYml(ProjectTemplateType template) {
         return switch (template) {
             case GATEWAY -> """
-                    # 生产环境网关配置（严禁开启 allow-unsafe-defaults，多副本必须使用 Redis 分布式限流与黑名单）
+                    # 生产环境网关配置（JWT 验签 + Redis 黑名单撤销 + 独立内部管理端口 9090）
+                    server:
+                      shutdown: graceful
+
+                    management:
+                      server:
+                        port: 9090
+
                     spring:
                       data:
                         redis:
@@ -677,11 +717,13 @@ public final class ProjectScaffolder {
                           - 10.0.0.0/8
                         whitelist:
                           - /actuator/health/**
+                        token:
+                          type: jwt
                         jwt:
                           validation-enabled: true
                           revocation-check-enabled: true
-                          issuer-uri: ${CHAOS_AUTH_ISSUER_URI:https://auth.example.internal}
-                          jwk-set-uri: ${CHAOS_AUTH_JWK_SET_URI:https://auth.example.internal/oauth2/jwks}
+                          issuer-uri: ${CHAOS_AUTH_ISSUER_URI}
+                          jwk-set-uri: ${CHAOS_AUTH_JWK_SET_URI}
                           audiences:
                             - chaos-client
                         rate-limit:
@@ -691,15 +733,21 @@ public final class ProjectScaffolder {
                             - /actuator/health/**
                           fail-open: true
                         tenant:
+                          # 多租户场景注册真实 TenantStatusProvider Bean 后改为 true（未注册时生产安全检查会阻断）
                           enabled: false
                           fail-closed: true
-                      tenant:
-                        enabled: false
                       redis:
                         key-prefix: ${spring.application.name}
                     """;
             case AUTH_SERVER -> """
-                    # 生产环境授权服务器配置（正式域名 issuer + Redis 持久化存储 + BCrypt 密钥 + 固定 PEM JWK）
+                    # 生产环境授权服务器配置（JWT 签发 + Redis 集群共享签名密钥与黑名单 + 独立内部管理端口 9090）
+                    server:
+                      shutdown: graceful
+
+                    management:
+                      server:
+                        port: 9090
+
                     spring:
                       data:
                         redis:
@@ -711,20 +759,21 @@ public final class ProjectScaffolder {
                       production-safety:
                         fail-fast: true
                       authorization:
-                        issuer: ${CHAOS_AUTH_ISSUER_URI:https://auth.example.internal}
+                        # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
+                        permit-all-paths:
+                          - /actuator/prometheus
+                        issuer: ${CHAOS_AUTH_ISSUER_URI}
                         token:
-                          type: redis
+                          type: jwt
+                        jwt:
+                          store-type: redis
                         client:
                           store-type: redis
                           registrations:
                             chaos-client:
                               client-id: ${CHAOS_CLIENT_ID:chaos-client}
-                              # 密钥由 Secret / Vault 注入 BCrypt 摘要，严禁提交明文口令
-                              secret: ${CHAOS_CLIENT_SECRET:{bcrypt}$2a$10$replaceWithRealBcryptDigestInSecretStore}
-                        jwk:
-                          key-id: ${CHAOS_JWK_KEY_ID:prod-auth-key}
-                          private-key-location: ${CHAOS_JWK_PRIVATE_KEY_LOCATION:file:/etc/chaos/keys/jwt-private.pem}
-                          public-key-location: ${CHAOS_JWK_PUBLIC_KEY_LOCATION:file:/etc/chaos/keys/jwt-public.pem}
+                              # 必须由 Secret / Vault 注入真实 {bcrypt} 摘要，禁止硬编码占位摘要或明文口令
+                              secret: ${CHAOS_CLIENT_SECRET_HASH}
                         kickout:
                           enabled: true
                           session-registry-type: redis
@@ -733,7 +782,14 @@ public final class ProjectScaffolder {
                           lock-duration: 15m
                     """;
             case REACTIVE_SERVICE -> """
-                    # 生产环境响应式业务服务配置（使用响应式 Redis 支撑分布式限流与幂等）
+                    # 生产环境响应式业务服务配置（JWT 验签 + Redis 黑名单撤销 + 独立内部管理端口 9090）
+                    server:
+                      shutdown: graceful
+
+                    management:
+                      server:
+                        port: 9090
+
                     spring:
                       data:
                         redis:
@@ -753,6 +809,19 @@ public final class ProjectScaffolder {
                             key-prefix: "${spring.application.name}:ratelimit:"
                           idempotent:
                             key-prefix: "${spring.application.name}:idempotent:"
+                          security:
+                            enabled: true
+                            token-type: jwt
+                            permit-all:
+                              - /actuator/health/**
+                            jwt:
+                              revocation-check-enabled: true
+                              issuer-uri: ${CHAOS_AUTH_ISSUER_URI}
+                              jwk-set-uri: ${CHAOS_AUTH_JWK_SET_URI}
+                              audiences:
+                                - chaos-client
+                      redis:
+                        key-prefix: ${spring.application.name}
                     """;
             case JOB_WORKER -> """
                     # 生产环境分布式任务执行器配置（基于 Redis 分布式锁保证多副本互斥调度）
@@ -803,7 +872,14 @@ public final class ProjectScaffolder {
                         """
                         : "";
                 yield """
-                        # 生产环境安全基线配置（严禁开启 allow-unsafe-defaults）
+                        # 生产环境安全基线配置（JWT 验签 + Redis 黑名单撤销 + 独立内部管理端口 9090）
+                        server:
+                          shutdown: graceful
+
+                        management:
+                          server:
+                            port: 9090
+
                         spring:
                           data:
                             redis:
@@ -814,8 +890,8 @@ public final class ProjectScaffolder {
                             oauth2:
                               resourceserver:
                                 jwt:
-                                  issuer-uri: ${CHAOS_AUTH_ISSUER_URI:https://auth.example.internal}
-                                  jwk-set-uri: ${CHAOS_AUTH_JWK_SET_URI:https://auth.example.internal/oauth2/jwks}
+                                  issuer-uri: ${CHAOS_AUTH_ISSUER_URI}
+                                  jwk-set-uri: ${CHAOS_AUTH_JWK_SET_URI}
 
                         chaos:
                           production-safety:
@@ -827,6 +903,12 @@ public final class ProjectScaffolder {
                           security:
                             permit-all:
                               - /actuator/health/**
+                              # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
+                              - /actuator/prometheus
+                            token:
+                              type: jwt
+                            jwt:
+                              revocation-check-enabled: true
                           number:
                             store: redis
                           redis:
@@ -899,6 +981,7 @@ public final class ProjectScaffolder {
 
                 import com.chaos.authorization.core.ChaosAuthorizationUserService;
                 import com.chaos.security.api.auth.LoginUser;
+                import java.util.Optional;
                 import java.util.Set;
                 import org.springframework.context.annotation.Bean;
                 import org.springframework.context.annotation.Configuration;
@@ -943,6 +1026,17 @@ public final class ProjectScaffolder {
                             @Override
                             public LoginUser loadByMobile(String mobile) {
                                 throw new BadCredentialsException("开发环境未开启短信验证码登录");
+                            }
+
+                            /**
+                             * 刷新令牌时重新读取用户，使角色权限变更生效；用户已不存在或被禁用时抛出认证异常拒绝刷新。
+                             */
+                            @Override
+                            public Optional<LoginUser> loadByUserId(String tenantId, String userId) {
+                                if (admin.userId().equals(userId) && admin.tenantId().equals(tenantId)) {
+                                    return Optional.of(admin);
+                                }
+                                throw new BadCredentialsException("用户不存在或已停用");
                             }
                         };
                     }

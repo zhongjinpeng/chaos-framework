@@ -12,15 +12,23 @@ import com.chaos.redis.number.RedisSequenceStore;
 import com.chaos.service.number.JdbcSequenceStore;
 import java.time.Clock;
 import java.time.ZoneId;
+import java.util.Map;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -28,6 +36,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 业务单号生成器自动装配。计数器存储由 {@code chaos.number.store} 选择；选择的存储缺少基础设施时启动失败并说明原因。
+ *
+ * <p>仅当配置了 {@code chaos.number.rules.*} 或显式指定了 {@code chaos.number.store} 时才启用，
+ * 避免未使用业务单号的服务（如网关、授权中心）在生产模式因默认内存计数器被误拦。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -40,8 +51,30 @@ import org.springframework.transaction.support.TransactionTemplate;
         "org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration"
 })
 @ConditionalOnClass(name = "com.chaos.core.number.BusinessNumberGenerator")
+@Conditional(ChaosNumberAutoConfiguration.OnNumberConfiguredCondition.class)
 @EnableConfigurationProperties(ChaosNumberProperties.class)
 public class ChaosNumberAutoConfiguration {
+
+    /**
+     * 仅在应用实际配置了单号规则或显式选择了计数器存储时启用自动装配。
+     */
+    static final class OnNumberConfiguredCondition extends SpringBootCondition {
+
+        @Override
+        public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            String store = context.getEnvironment().getProperty("chaos.number.store");
+            if (store != null && !store.isBlank()) {
+                return ConditionOutcome.match("chaos.number.store is configured");
+            }
+            Map<String, Object> rules = Binder.get(context.getEnvironment())
+                    .bind("chaos.number.rules", Bindable.mapOf(String.class, Object.class))
+                    .orElse(Map.of());
+            if (!rules.isEmpty()) {
+                return ConditionOutcome.match("chaos.number.rules is configured");
+            }
+            return ConditionOutcome.noMatch("neither chaos.number.rules nor chaos.number.store is configured");
+        }
+    }
 
     /**
      * 注册单号生成器。

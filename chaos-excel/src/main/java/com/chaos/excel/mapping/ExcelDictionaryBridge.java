@@ -12,12 +12,11 @@ import java.util.function.Supplier;
 /**
  * Excel 导入导出数据字典转换桥接器（无 Spring 依赖）。
  *
- * <p>基于 {@code chaos-core} 的 {@link DictionaryProvider} 与 {@link RequestContext#tenantId()}：
+ * <p>基于 {@code chaos-core} 的 {@link DictionaryProvider} 与 {@link RequestContext#tenantId()}：</p>
  * <ul>
  *     <li>导出阶段（{@link #resolveExportValue}）：将字段存储编码（如 {@code PAID} 或 {@code 1}）转换为字典展示文案（如 {@code 已支付}）；</li>
  *     <li>导入阶段（{@link #resolveImportValue}）：将单元格展示文案（如 {@code 已支付}）或编码反查为存储编码，若字典已定义且匹配失败则抛出 {@link RowMappingException}。</li>
  * </ul>
- * </p>
  *
  * @author Michael
  * @since 1.0.0

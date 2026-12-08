@@ -17,13 +17,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 K8S_NAMESPACE="${K8S_NAMESPACE:-chaos-system}"
 ROLLOUT_TIMEOUT="${ROLLOUT_TIMEOUT:-300s}"
-# Deployment 名 / 容器名 / 镜像名
+# Deployment 名 / 容器名 / 镜像名 / 清单文件基名
 SERVICES=(
-  "example-auth-server auth-server chaos-example-auth-server"
-  "example-order-service order-service chaos-example-order-service"
-  "example-mall-service mall-service chaos-example-mall-service"
-  "example-crm-service crm-service chaos-example-crm-service"
-  "example-gateway gateway chaos-example-gateway"
+  "example-auth-server auth-server chaos-example-auth-server auth-server"
+  "example-order-service order-service chaos-example-order-service order-service"
+  "example-mall-service mall-service chaos-example-mall-service mall-service"
+  "example-crm-service crm-service chaos-example-crm-service crm-service"
+  "example-gateway gateway chaos-example-gateway gateway"
 )
 
 usage() {
@@ -33,12 +33,12 @@ usage() {
 
 rollback_all() {
   for entry in "${SERVICES[@]}"; do
-    read -r deployment _ _ <<<"${entry}"
+    read -r deployment _ _ _ <<<"${entry}"
     echo "==> 回滚 ${deployment}"
     kubectl -n "${K8S_NAMESPACE}" rollout undo "deployment/${deployment}" || true
   done
   for entry in "${SERVICES[@]}"; do
-    read -r deployment _ _ <<<"${entry}"
+    read -r deployment _ _ _ <<<"${entry}"
     kubectl -n "${K8S_NAMESPACE}" rollout status "deployment/${deployment}" --timeout="${ROLLOUT_TIMEOUT}" || true
   done
 }
@@ -46,8 +46,8 @@ rollback_all() {
 deploy() {
   local tag="$1"
   local registry="${IMAGE_REGISTRY:?请设置 IMAGE_REGISTRY，例如 ghcr.io/acme}"
-  echo "==> 应用清单（跳过 secret.yaml）"
-  for manifest in namespace configmap auth-server order-service mall-service crm-service gateway ingress; do
+  echo "==> 应用基础清单（跳过 secret.yaml）"
+  for manifest in namespace configmap networkpolicy ingress; do
     kubectl apply -f "${ROOT_DIR}/deploy/k8s/${manifest}.yaml"
   done
   # ServiceMonitor 需要 Prometheus Operator 的 CRD，集群没有时跳过。
@@ -55,16 +55,18 @@ deploy() {
     kubectl apply -f "${ROOT_DIR}/deploy/k8s/servicemonitor.yaml"
   fi
 
+  # 内存中替换目标镜像后一次性 kubectl apply，避免先写入占位 :1.0.0 再 set image 产生双次滚动导致 rollout undo 回滚错版本。
   for entry in "${SERVICES[@]}"; do
-    read -r deployment container image <<<"${entry}"
-    echo "==> ${deployment} -> ${registry}/${image}:${tag}"
-    kubectl -n "${K8S_NAMESPACE}" set image "deployment/${deployment}" "${container}=${registry}/${image}:${tag}"
+    read -r deployment _ image manifest <<<"${entry}"
+    echo "==> 应用 ${deployment} -> ${registry}/${image}:${tag}"
+    sed -E "s|(image:[[:space:]]*)[^[:space:]]*/${image}:[^[:space:]]+|\\1${registry}/${image}:${tag}|g" \
+      "${ROOT_DIR}/deploy/k8s/${manifest}.yaml" | kubectl apply -f -
     kubectl -n "${K8S_NAMESPACE}" annotate "deployment/${deployment}" \
       kubernetes.io/change-cause="deploy ${tag}" --overwrite
   done
 
   for entry in "${SERVICES[@]}"; do
-    read -r deployment _ _ <<<"${entry}"
+    read -r deployment _ _ _ <<<"${entry}"
     echo "==> 等待 ${deployment} 就绪（超时 ${ROLLOUT_TIMEOUT}）"
     if ! kubectl -n "${K8S_NAMESPACE}" rollout status "deployment/${deployment}" --timeout="${ROLLOUT_TIMEOUT}"; then
       echo "!! ${deployment} 未在超时内就绪，回滚全部服务" >&2

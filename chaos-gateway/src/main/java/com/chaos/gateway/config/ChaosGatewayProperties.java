@@ -478,9 +478,17 @@ public class ChaosGatewayProperties {
         private boolean validationEnabled = true;
 
         /**
-         * 是否在网关检查 JWT 黑名单。
+         * 是否在网关检查 JWT 撤销黑名单（需接入 {@code JwtRevocationService}，如 {@code chaos-redis-starter}）。
          */
         private boolean revocationCheckEnabled = true;
+
+        /**
+         * JWT 撤销黑名单服务（如 Redis）发生超时或不可用异常时是否放行请求。
+         *
+         * <p>默认 {@code false}（fail-closed，受控返回 503 JSON 响应）：已退出登录或被强制下线的令牌不会因为黑名单存储抖动而重新放行；
+         * 对网关可用性优先级高于撤销实时性的场景可显式设为 {@code true}，此时异常记录告警日志与治理指标后放行。</p>
+         */
+        private boolean revocationFailOpen = false;
 
         /**
          * JWK Set URI。
@@ -554,6 +562,14 @@ public class ChaosGatewayProperties {
 
         public void setRevocationCheckEnabled(boolean revocationCheckEnabled) {
             this.revocationCheckEnabled = revocationCheckEnabled;
+        }
+
+        public boolean isRevocationFailOpen() {
+            return revocationFailOpen;
+        }
+
+        public void setRevocationFailOpen(boolean revocationFailOpen) {
+            this.revocationFailOpen = revocationFailOpen;
         }
 
         public String getJwkSetUri() {

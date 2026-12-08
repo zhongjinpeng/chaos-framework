@@ -30,4 +30,14 @@ public class InMemoryReactiveIdempotentRepository implements ReactiveIdempotentR
     public Mono<Void> remove(String key) {
         return Mono.fromRunnable(() -> delegate.remove(key));
     }
+
+    @Override
+    public Mono<String> acquire(String key, Duration ttl) {
+        return Mono.fromSupplier(() -> delegate.acquire(key, ttl).orElse(null));
+    }
+
+    @Override
+    public Mono<Void> release(String key, String ownerToken) {
+        return Mono.fromRunnable(() -> delegate.release(key, ownerToken));
+    }
 }

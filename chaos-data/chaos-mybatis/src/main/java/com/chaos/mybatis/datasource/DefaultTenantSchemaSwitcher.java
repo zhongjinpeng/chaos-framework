@@ -102,17 +102,46 @@ public class DefaultTenantSchemaSwitcher implements TenantSchemaSwitcher {
         switch (dialect) {
             case POSTGRESQL -> executeOrSetSchema(connection, "SET search_path TO " + schema, schema);
             case H2 -> executeOrSetSchema(connection, "SET SCHEMA " + schema, schema);
-            case MYSQL -> {
-                Statement stmt = connection.createStatement();
-                if (stmt != null) {
-                    try (stmt) {
-                        stmt.execute("USE `" + schema + "`");
-                    }
-                } else {
-                    connection.setCatalog(schema);
-                }
-            }
+            // 使用 JDBC 标准 setCatalog 而不是 USE 语句，HikariCP 才能追踪 catalog 脏状态。
+            case MYSQL -> connection.setCatalog(schema);
             case GENERIC -> connection.setSchema(schema);
+        }
+    }
+
+    private static void restoreSchemaSafely(Connection delegate, Dialect dialect, String restoreSchema)
+            throws SQLException {
+        if (delegate.isClosed()) {
+            return;
+        }
+        if (dialect == Dialect.POSTGRESQL) {
+            try {
+                if (restoreSchema != null && !restoreSchema.isEmpty()) {
+                    applySchema(delegate, dialect, restoreSchema);
+                } else {
+                    executeOrSetSchema(delegate, "RESET search_path", "public");
+                }
+            } catch (SQLException ex) {
+                // PostgreSQL 中止事务下执行 SET search_path 会失败；先回滚再 RESET search_path，避免脏 schema 归还连接池。
+                if (!delegate.getAutoCommit()) {
+                    try {
+                        delegate.rollback();
+                    } catch (SQLException rollbackEx) {
+                        ex.addSuppressed(rollbackEx);
+                        throw ex;
+                    }
+                    if (restoreSchema != null && !restoreSchema.isEmpty()) {
+                        applySchema(delegate, dialect, restoreSchema);
+                    } else {
+                        executeOrSetSchema(delegate, "RESET search_path", "public");
+                    }
+                    return;
+                }
+                throw ex;
+            }
+            return;
+        }
+        if (restoreSchema != null && !restoreSchema.isEmpty()) {
+            applySchema(delegate, dialect, restoreSchema);
         }
     }
 
@@ -191,9 +220,7 @@ public class DefaultTenantSchemaSwitcher implements TenantSchemaSwitcher {
                 if (closed.compareAndSet(false, true)) {
                     SQLException primaryError = null;
                     try {
-                        if (restoreSchema != null && !restoreSchema.isEmpty() && !delegate.isClosed()) {
-                            applySchema(delegate, dialect, restoreSchema);
-                        }
+                        restoreSchemaSafely(delegate, dialect, restoreSchema);
                     } catch (SQLException ex) {
                         primaryError = ex;
                     } finally {

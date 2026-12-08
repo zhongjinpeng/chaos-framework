@@ -194,7 +194,7 @@ Chaos 默认将 `management.endpoint.health.show-components` 和 `show-details` 
 同时默认关闭没有实际依赖探测价值的 `ping`、空 SSL、refresh scope 以及未初始化的 Discovery 健康项，保留磁盘、
 数据库、Redis 等真实依赖指标。所有默认值使用最低优先级，业务配置可以覆盖。
 
-生产环境同样可以使用 `always`，但应把管理端点放在独立管理端口或内网并配置访问控制。框架会屏蔽键名含
+生产环境同样可以使用 `always`，但**必须拆分独立内部管理端口**（推荐统一配置 `management.server.port: 9090`，不经外部 Ingress 暴露，由 K8s `NetworkPolicy` 限制仅集群探针与 Prometheus `ServiceMonitor` 可访问；主业务端口默认仅开放 `/actuator/health/**`，不开放 `/actuator/prometheus`）。框架会屏蔽键名含
 `password`、`secret`、`token`、`private-key`、`access-key`、`api-key` 的值，
 并清理 URL 凭据、查询参数、Bearer token 和 JVM `-D` 敏感参数，但键名和运行环境结构本身仍可能属于敏感信息。
 
@@ -261,8 +261,8 @@ ChaosDiagnosticRule orderTimeoutRule() {
 | 授权服务器生产安全检查未通过 | 生产模式下授权服务器使用默认密钥、临时 JWK、localhost issuer、内存存储等 | 阻断启动；列出违规项和 `chaos.authorization.production-safety.*` 放行开关 |
 | Servlet 与 WebFlux 运行栈混用 | Servlet 应用的类路径中存在 chaos-gateway（通常是同时引入了网关与业务服务 starter） | 阻断启动；说明网关/业务服务分别应移除哪个 starter；`chaos.diagnostics.web-stack-check.enabled=false` 可关闭 |
 | 网关缺少 JWT 解码器 | `chaos.gateway.auth-enabled=true`、token 类型 JWT、开启验签，但未配置 `chaos.gateway.jwt.jwk-set-uri` 也没有自定义 `ReactiveJwtDecoder` | 阻断启动（此前会在运行期对所有请求返回 401） |
-| 网关未限定签发方或受众 | 未配置 `chaos.gateway.jwt.issuer-uri` / `audiences` | 启动 WARN |
-| opaque introspection 缺少凭据 | `chaos.security.opaque-token.*` 配置了 `introspection-uri` 但缺少 `client-id` / `client-secret` | 阻断启动，指出缺少的配置项 |
+| 网关未限定签发方、受众或缺少 Redis 黑名单 | 开启网关 JWT 验签但未配置 `chaos.gateway.jwt.issuer-uri` / `audiences`，或仍使用 `NoopJwtRevocationService` | 开发模式启动输出 WARN/INFO 诊断；**生产模式下按 `chaos.production-safety` 默认阻断启动** |
+| opaque introspection 缺少凭据 | `chaos.security.opaque-token.*` 或 `chaos.gateway.opaque-token.*` 配置了 `introspection-uri` 但缺少 `client-id` / `client-secret` | 阻断启动，指出缺少的配置项 |
 | outbox 表不可访问 | 存在 JDBC outbox 仓储，但表不存在或无权限 | 启动 WARN（不阻断），给出按数据库方言选择的建表脚本路径 `classpath:db/chaos-mq-outbox-schema-{mysql,postgresql,h2}.sql`；`chaos.diagnostics.outbox-schema-check.enabled=false` 可关闭 |
 | 缺少租户上下文 | 多租户 SQL 执行时当前线程没有租户（默认 `missing-tenant-behavior=DENY`） | SQL 执行失败；说明常见来源（未认证、任务/消息线程未建立上下文）与处理方式 |
 | 租户 ID 格式非法 | 租户 ID 不匹配 `chaos.mybatis.tenant.id-pattern` | SQL 执行失败；**不回显租户值本身**（可能是注入载荷），只给出长度与白名单 |
@@ -292,6 +292,23 @@ Spring Boot 3.5 只从 `META-INF/spring.factories` 加载 `FailureAnalyzer`，�
 
 ### 多实例部署时雪花 ID 重复？
 
-未显式配置 `worker-id` / `datacenter-id` 时，开发环境按本机网卡推断节点号，多个 Pod 可能冲突。
-生产环境配置 `chaos.mybatis.id-generator.node-allocation=redis`，由 `RedissonSnowflakeNodeAllocator` 通过 Redis 租约分配节点号。
+`chaos.mybatis.id-generator.node-allocation` 默认为 `auto`：当容器存在 Redisson（引入了 `chaos-redis-starter`）且未显式指定静态 `worker-id` / `datacenter-id` 时，框架会自动通过 `RedissonSnowflakeNodeAllocator` 基于 Redis 租约分配集群唯一节点号（租约意外失效后立即拒绝发号防冲突）。若未引入 Redis 且未显式配置静态 `worker-id`，生产模式下会被启动检查拦截（开发模式按网卡推断仅作单机调试）；无 Redis 集群请为每个实例注入唯一 `worker-id` / `datacenter-id`，或引入 `chaos-redis-starter` 保持 `node-allocation=auto`（亦可强制设为 `redis`）。
+
+## 6. 可选 Actuator 运维端点总表（默认全部关闭）
+
+除始终注册在 `/actuator/health` 下的只读健康组件（`chaosRuntime`、`chaosMqOutbox`）外，各业务模块还提供 **5 个可选的 Actuator 运维治理端点**，用于线上应急排障、死信重放、异常 Saga 恢复与强制下线。
+
+| Actuator 端点 ID | 所属模块 | 显式启用开关（默认均为 `false`） | 支持操作与能力摘要 | 详情参考 |
+| --- | --- | --- | --- | --- |
+| `chaosAuthSessions` | `chaos-authorization` | `chaos.authorization.session-endpoint.enabled=true` | `GET` 按 `tenantId` / `userId` 查询脱敏活跃会话摘要（上限 500 条）；`DELETE` 按 `authorizationId`、用户或整租户强制下线并同步拉黑 JWT | [chaos-authorization](modules/chaos-authorization.md) |
+| `chaosMqOutboxOps` | `chaos-mq` | `chaos.mq.outbox.ops-endpoint.enabled=true` | `GET` 查询各状态统计与死信列表；`POST` 单条（`messageId`）或批量重放死信；`DELETE` 清理早于保留期的历史死信 | [chaos-mq](modules/chaos-mq.md) |
+| `chaosProcessOps` | `chaos-process` | `chaos.process.ops-endpoint.enabled=true` | `GET` 分页查询 `COMPENSATION_FAILED` 等状态 Saga 实例；`POST` 触发补偿重试（`retry`）或人工结单（`resolve`）；`DELETE` 清理过期终态 Saga 与已完结流程 | [process-engine](capabilities/process-engine.md) |
+| `chaosAuditEvents` | `chaos-audit` | `chaos.audit.jdbc.query-endpoint.enabled=true` | `GET` 按租户、主体、动作前缀、结果与时间范围跨租户分页检索 JDBC 审计事件（单页上限 200） | [chaos-audit](modules/chaos-audit.md) |
+| `chaosFileTasks` | `chaos-service` | `chaos.service.file-task.ops-endpoint.enabled=true` | `GET` 按状态或提交人分页查询异步导入导出任务；`POST` 手工触发超时僵死任务回收（`sweep`）或过期结果清理（`purge`） | [file-task](capabilities/file-task.md) |
+
+**生产安全边界（强制要求）**：
+
+1. **双重显式开启**：端点既需将对应的 `*.enabled=true` 打开，又需加入 `management.endpoints.web.exposure.include` 列表才会对外暴露。
+2. **严禁挂在公网业务端口**：开启任何读写型运维端点时，**必须**配置 `management.server.port: 9090` 拆分独立内部管理端口，不经外部 Ingress 转发，并配合 Kubernetes `NetworkPolicy` 或内网运维网关做来源与身份管控。
+
 

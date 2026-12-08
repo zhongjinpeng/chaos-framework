@@ -127,12 +127,36 @@ public class AccessExpressionEvaluator {
         }
     }
 
+    private final java.util.concurrent.ConcurrentMap<Method, String[]> parameterNamesCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private final ParameterNameDiscoverer cachingParameterNameDiscoverer = new ParameterNameDiscoverer() {
+        @Override
+        public String[] getParameterNames(Method method) {
+            String[] cached = parameterNamesCache.get(method);
+            if (cached != null) {
+                return cached.length == 0 ? null : cached;
+            }
+            String[] discovered = parameterNameDiscoverer.getParameterNames(method);
+            String[] stored = discovered == null ? new String[0] : discovered;
+            if (parameterNamesCache.size() < EXPRESSION_CACHE_LIMIT) {
+                parameterNamesCache.putIfAbsent(method, stored);
+            }
+            return discovered;
+        }
+
+        @Override
+        public String[] getParameterNames(java.lang.reflect.Constructor<?> ctor) {
+            return parameterNameDiscoverer.getParameterNames(ctor);
+        }
+    };
+
     private EvaluationContext context(Method method, Object[] args, Object target, LoginUser user) {
         MethodBasedEvaluationContext context = new MethodBasedEvaluationContext(
                 target,
                 method,
                 args == null ? new Object[0] : args,
-                parameterNameDiscoverer);
+                cachingParameterNameDiscoverer);
         context.setTypeLocator(DISABLED_TYPE_LOCATOR);
         context.setConstructorResolvers(List.of());
         context.setBeanResolver(null);

@@ -50,4 +50,45 @@ class ChaosJobAutoConfigurationTest {
         contextRunner.withPropertyValues("chaos.job.enabled=false")
                 .run(context -> assertThat(context).doesNotHaveBean(DistributedJobRunner.class));
     }
+
+    /**
+     * {@code @Scheduled} 每次触发自动分配独立 traceId 并在 finally 清理全部已注册上下文，杜绝跨轮次污染租户上下文。
+     */
+    @Test
+    void shouldAssignFreshTraceIdAndClearPollutedContextAfterEachScheduledTick() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        ChaosJobAutoConfiguration.class,
+                        org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration.class))
+                .withPropertyValues(
+                        "spring.application.name=job-demo",
+                        "spring.task.scheduling.pool.size=1")
+                .run(context -> {
+                    org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler scheduler =
+                            context.getBean(org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler.class);
+
+                    java.util.List<String> observedTenantsAtEntry = new java.util.concurrent.CopyOnWriteArrayList<>();
+                    java.util.List<String> observedTraceIds = new java.util.concurrent.CopyOnWriteArrayList<>();
+                    java.util.concurrent.CountDownLatch twoTicks = new java.util.concurrent.CountDownLatch(2);
+
+                    java.util.concurrent.ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(() -> {
+                        observedTenantsAtEntry.add(com.chaos.core.context.RequestContext.tenantId());
+                        observedTraceIds.add(com.chaos.trace.TraceContext.traceId());
+                        // 故意在任务内污染租户上下文且不手工清理
+                        com.chaos.core.context.RequestContext.setTenantId("polluted-tenant");
+                        twoTicks.countDown();
+                    }, java.time.Duration.ofMillis(10));
+                    try {
+                        assertThat(twoTicks.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    } finally {
+                        future.cancel(false);
+                    }
+
+                    assertThat(observedTenantsAtEntry).hasSizeGreaterThanOrEqualTo(2)
+                            .allMatch(String::isEmpty);
+                    assertThat(observedTraceIds).hasSizeGreaterThanOrEqualTo(2)
+                            .allMatch(id -> !id.isBlank());
+                    assertThat(observedTraceIds.get(0)).isNotEqualTo(observedTraceIds.get(1));
+                });
+    }
 }

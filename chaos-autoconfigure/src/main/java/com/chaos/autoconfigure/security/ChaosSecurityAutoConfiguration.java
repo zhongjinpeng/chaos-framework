@@ -71,9 +71,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Role;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -126,6 +128,9 @@ public class ChaosSecurityAutoConfiguration {
 
     @Autowired
     private ObjectProvider<ChaosMetrics> metricsProvider;
+
+    @Autowired(required = false)
+    private ObjectProvider<MessageSource> messageSourceProvider;
 
     /**
      * 注册 JWT 到 LoginUser 的转换器。
@@ -210,7 +215,8 @@ public class ChaosSecurityAutoConfiguration {
                             apiSignature.getPaths(),
                             apiSignature.getMaxBodyBytes(),
                             auditPublisher,
-                            metrics),
+                            metrics,
+                            resolveSignatureMessageSource()),
                     BearerTokenAuthenticationFilter.class);
         }
         if (properties.isHttpBasicEnabled()) {
@@ -335,15 +341,22 @@ public class ChaosSecurityAutoConfiguration {
     @ConditionalOnMissingBean(name = "chaosSecurityProductionSafetyChecker")
     public SmartInitializingSingleton chaosSecurityProductionSafetyChecker(
             Environment environment,
-            ConfigurableListableBeanFactory beanFactory) {
-        return () -> ProductionSafety.warnUnsafeDefaultBeans(
-                environment,
-                beanFactory,
-                Map.of(
-                        NoopJwtRevocationService.class.getName(),
-                        "chaos-security: 生产环境不能使用 NoopJwtRevocationService，请引入 Redis JWT 黑名单实现或关闭 JWT 撤销检查"
-                )
-        );
+            ConfigurableListableBeanFactory beanFactory,
+            ChaosSecurityProperties properties) {
+        return () -> {
+            if (properties.getToken().getType() != ChaosSecurityProperties.TokenType.JWT
+                    || !properties.getJwt().isRevocationCheckEnabled()) {
+                return;
+            }
+            ProductionSafety.warnUnsafeDefaultBeans(
+                    environment,
+                    beanFactory,
+                    Map.of(
+                            NoopJwtRevocationService.class.getName(),
+                            "chaos-security: 生产环境不能使用 NoopJwtRevocationService，请引入 Redis JWT 黑名单实现或关闭 JWT 撤销检查"
+                    )
+            );
+        };
     }
 
     /**
@@ -642,6 +655,48 @@ public class ChaosSecurityAutoConfiguration {
 
     private ChaosMetrics resolveMetrics() {
         return metricsProvider == null ? null : metricsProvider.getIfAvailable();
+    }
+
+    private MessageSource resolveSignatureMessageSource() {
+        ResourceBundleMessageSource coreBundle = new ResourceBundleMessageSource();
+        coreBundle.setBasename("com.chaos.core.i18n.messages.chaos-core");
+        coreBundle.setDefaultEncoding("UTF-8");
+        coreBundle.setFallbackToSystemLocale(false);
+        MessageSource applicationMessageSource =
+                messageSourceProvider == null ? null : messageSourceProvider.getIfAvailable();
+        if (applicationMessageSource == null) {
+            return coreBundle;
+        }
+        return new MessageSource() {
+            @Override
+            public String getMessage(String code, Object[] args, String defaultMessage, java.util.Locale locale) {
+                String resolved = applicationMessageSource.getMessage(code, args, null, locale);
+                if (resolved != null) {
+                    return resolved;
+                }
+                return coreBundle.getMessage(code, args, defaultMessage, locale);
+            }
+
+            @Override
+            public String getMessage(String code, Object[] args, java.util.Locale locale) {
+                String resolved = applicationMessageSource.getMessage(code, args, null, locale);
+                if (resolved != null) {
+                    return resolved;
+                }
+                return coreBundle.getMessage(code, args, locale);
+            }
+
+            @Override
+            public String getMessage(
+                    org.springframework.context.MessageSourceResolvable resolvable,
+                    java.util.Locale locale) {
+                try {
+                    return applicationMessageSource.getMessage(resolvable, locale);
+                } catch (org.springframework.context.NoSuchMessageException ex) {
+                    return coreBundle.getMessage(resolvable, locale);
+                }
+            }
+        };
     }
 
     /**

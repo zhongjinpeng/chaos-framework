@@ -27,6 +27,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.util.ClassUtils;
 
 /**
  * Chaos 运行诊断自动装配：启动报告、Actuator 健康详情与 Web 运行栈检查。
@@ -42,6 +43,10 @@ import org.springframework.core.env.MapPropertySource;
 public class ChaosDiagnosticsAutoConfiguration {
 
     static final String CHAOS_GATEWAY_MARKER = "com.chaos.gateway.config.ChaosGatewayProperties";
+
+    static final String CHAOS_WEB_MARKER = "com.chaos.web.filter.TraceFilter";
+
+    static final String CHAOS_WEB_REACTIVE_MARKER = "com.chaos.web.reactive.filter.ReactiveTraceWebFilter";
 
     private static final String HEALTH_DEFAULTS_PROPERTY_SOURCE = "chaosHealthDefaults";
 
@@ -130,25 +135,57 @@ public class ChaosDiagnosticsAutoConfiguration {
     }
 
     /**
-     * Servlet 应用中出现 chaos-gateway 时阻断启动。
+     * Servlet 应用中出现 chaos-gateway 或 chaos-web-reactive 时阻断启动。
      *
-     * <p>chaos-gateway 只能运行在 WebFlux 上。业务服务与网关的 starter 被同时引入时，Spring Boot 优先选择 Servlet，
-     * 网关的鉴权、限流、租户过滤器会被静默跳过——这比启动失败更危险。</p>
+     * <p>chaos-gateway 与 chaos-web-reactive 只能运行在 WebFlux 上。业务服务与网关/响应式 starter 被同时引入时，
+     * Spring Boot 优先选择 Servlet，WebFlux 鉴权、限流、租户过滤器会被静默跳过——这比启动失败更危险。</p>
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-    @ConditionalOnClass(name = CHAOS_GATEWAY_MARKER)
     @ConditionalOnProperty(prefix = "chaos.diagnostics.web-stack-check", name = "enabled", havingValue = "true",
             matchIfMissing = true)
     static class WebStackCheckConfiguration {
 
         /**
-         * 在所有单例创建完成后抛出可操作的启动失败信息。
+         * 在所有单例创建完成后校验 Servlet 应用是否混入 WebFlux 专属模块。
          */
         @Bean
-        SmartInitializingSingleton chaosWebStackVerifier() {
+        SmartInitializingSingleton chaosWebStackVerifier(ConfigurableListableBeanFactory beanFactory) {
             return () -> {
-                throw new ChaosDiagnosticException(mixedWebStackDiagnostic());
+                ClassLoader classLoader = beanFactory.getBeanClassLoader() != null
+                        ? beanFactory.getBeanClassLoader()
+                        : ChaosDiagnosticsAutoConfiguration.class.getClassLoader();
+                if (ClassUtils.isPresent(CHAOS_GATEWAY_MARKER, classLoader)) {
+                    throw new ChaosDiagnosticException(mixedWebStackDiagnostic());
+                }
+                if (ClassUtils.isPresent(CHAOS_WEB_REACTIVE_MARKER, classLoader)) {
+                    throw new ChaosDiagnosticException(servletWithWebReactiveDiagnostic());
+                }
+            };
+        }
+    }
+
+    /**
+     * WebFlux（网关或响应式服务）应用中出现 Servlet 专属的 chaos-web 时阻断启动。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
+    @ConditionalOnProperty(prefix = "chaos.diagnostics.web-stack-check", name = "enabled", havingValue = "true",
+            matchIfMissing = true)
+    static class ReactiveWebStackCheckConfiguration {
+
+        /**
+         * 在所有单例创建完成后校验 WebFlux 应用是否混入 Servlet 专属模块。
+         */
+        @Bean
+        SmartInitializingSingleton chaosReactiveWebStackVerifier(ConfigurableListableBeanFactory beanFactory) {
+            return () -> {
+                ClassLoader classLoader = beanFactory.getBeanClassLoader() != null
+                        ? beanFactory.getBeanClassLoader()
+                        : ChaosDiagnosticsAutoConfiguration.class.getClassLoader();
+                if (ClassUtils.isPresent(CHAOS_WEB_MARKER, classLoader)) {
+                    throw new ChaosDiagnosticException(reactiveWithServletWebDiagnostic());
+                }
             };
         }
     }
@@ -183,7 +220,7 @@ public class ChaosDiagnosticsAutoConfiguration {
     }
 
     /**
-     * Servlet 与 WebFlux 运行栈混用时的诊断信息。
+     * Servlet 应用混入 chaos-gateway 时的诊断信息。
      */
     static ChaosDiagnostic mixedWebStackDiagnostic() {
         return new ChaosDiagnostic(
@@ -194,6 +231,36 @@ public class ChaosDiagnosticsAutoConfiguration {
                 List.of(
                         "网关服务：移除 chaos-web-service-starter、chaos-web-starter 和 spring-boot-starter-web，只保留 chaos-gateway-starter",
                         "业务服务：移除 chaos-gateway-starter / chaos-gateway 依赖",
+                        "确实需要两者共存（例如测试）：设置 chaos.diagnostics.web-stack-check.enabled=false"));
+    }
+
+    /**
+     * Servlet 应用混入 chaos-web-reactive 时的诊断信息。
+     */
+    static ChaosDiagnostic servletWithWebReactiveDiagnostic() {
+        return new ChaosDiagnostic(
+                "当前是 Servlet 应用，但类路径中存在只能运行在 WebFlux 上的 chaos-web-reactive",
+                List.of(
+                        "通常是同时引入了 chaos-web-reactive（或 chaos-cloud-reactive-starter）与 chaos-web-service-starter / chaos-web-starter",
+                        "两者同时存在时 Spring Boot 优先选择 Servlet，响应式 WebFilter、鉴权、限流与统一异常处理不会生效"),
+                List.of(
+                        "响应式服务：移除 chaos-web-service-starter、chaos-web-starter 和 spring-boot-starter-web",
+                        "Servlet 业务服务：移除 chaos-web-reactive / chaos-cloud-reactive-starter 依赖",
+                        "确实需要两者共存（例如测试）：设置 chaos.diagnostics.web-stack-check.enabled=false"));
+    }
+
+    /**
+     * WebFlux 应用混入 chaos-web 时的诊断信息。
+     */
+    static ChaosDiagnostic reactiveWithServletWebDiagnostic() {
+        return new ChaosDiagnostic(
+                "当前是响应式（WebFlux）应用，但类路径中存在只能运行在 Servlet 上的 chaos-web",
+                List.of(
+                        "通常是网关或响应式服务误引入了 chaos-web-starter / chaos-web-service-starter",
+                        "WebFlux 运行栈中 Servlet Filter 与 HandlerInterceptor（TraceFilter、RateLimitInterceptor、GlobalExceptionHandler）均不会生效"),
+                List.of(
+                        "网关服务：移除 chaos-web-starter / chaos-web-service-starter，只保留 chaos-gateway-starter",
+                        "响应式业务服务：移除 chaos-web-starter / chaos-web-service-starter，使用 chaos-web-reactive",
                         "确实需要两者共存（例如测试）：设置 chaos.diagnostics.web-stack-check.enabled=false"));
     }
 }

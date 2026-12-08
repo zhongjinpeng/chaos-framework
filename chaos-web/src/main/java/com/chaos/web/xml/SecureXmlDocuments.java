@@ -1,6 +1,8 @@
 package com.chaos.web.xml;
 
 import com.chaos.core.exception.BizException;
+import com.chaos.core.exception.ChaosException;
+import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.exception.ErrorCode;
 
 import org.w3c.dom.Document;
@@ -92,9 +94,10 @@ public final class SecureXmlDocuments {
                     });
             return builder.parse(new ByteArrayInputStream(content));
         } catch (ParserConfigurationException ex) {
-            throw new IllegalStateException("XML 解析器初始化失败", ex);
+            throw new ChaosException(CommonErrorCode.INTERNAL_ERROR, CommonErrorCode.INTERNAL_ERROR.message(), ex);
         } catch (SAXException | IOException ex) {
-            throw new BizException(errorCode, "XML 文档不是合法格式", ex);
+            ErrorCode resolved = errorCode != null ? errorCode : CommonErrorCode.BAD_REQUEST;
+            throw new BizException(resolved, resolved.message(), ex);
         }
     }
 }

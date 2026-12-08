@@ -121,12 +121,17 @@ public final class PeriodicTask {
             }
             work.run();
             return true;
-        } catch (RuntimeException ex) {
+        } catch (Exception ex) {
             // 吞掉异常：抛出会让 ScheduledExecutorService 取消后续调度。
             LOGGER.log(System.Logger.Level.ERROR, "Periodic task " + name + " failed", ex);
             return false;
         } finally {
-            handle.ifPresent(LockHandle::unlock);
+            try {
+                handle.ifPresent(LockHandle::unlock);
+            } catch (RuntimeException ex) {
+                LOGGER.log(System.Logger.Level.WARNING,
+                        "Periodic task " + name + " failed to release distributed lock", ex);
+            }
         }
     }
 

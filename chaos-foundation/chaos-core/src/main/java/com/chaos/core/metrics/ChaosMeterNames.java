@@ -22,17 +22,17 @@ public final class ChaosMeterNames {
     public static final String RATE_LIMIT_ERRORS = "chaos.ratelimit.errors";
 
     /**
-     * 被幂等拒绝的重复请求数（首次请求仍在执行中，无快照可回放）。
+     * 被幂等拒绝的重复请求数（首次请求仍在执行中，无快照可回放）。标签：{@link #TAG_SOURCE}（web / web-reactive）。
      */
     public static final String IDEMPOTENT_REJECTED = "chaos.idempotent.rejected";
 
     /**
-     * 命中响应回放的重复请求数。
+     * 命中响应回放的重复请求数。标签：{@link #TAG_SOURCE}（web）。
      */
     public static final String IDEMPOTENT_REPLAYED = "chaos.idempotent.replayed";
 
     /**
-     * 保存响应快照失败或被跳过的次数。标签：{@link #TAG_REASON}（too-large / async / error）。
+     * 保存响应快照失败或被跳过的次数。标签：{@link #TAG_REASON}（too-large / streaming / async / error）。
      */
     public static final String IDEMPOTENT_RECORD_SKIPPED = "chaos.idempotent.record.skipped";
 
@@ -42,7 +42,7 @@ public final class ChaosMeterNames {
     public static final String TENANT_DENIED = "chaos.tenant.denied";
 
     /**
-     * 权限校验被拒次数。标签：{@link #TAG_SOURCE}（permission / data-scope）。
+     * 权限校验被拒次数。标签：{@link #TAG_SOURCE}（permission / data-scope / require-access / gateway）。
      */
     public static final String SECURITY_ACCESS_DENIED = "chaos.security.access.denied";
 
@@ -52,7 +52,7 @@ public final class ChaosMeterNames {
     public static final String SECURITY_AUTH_FAILED = "chaos.security.auth.failed";
 
     /**
-     * token 撤销检查命中次数（token 已被拉黑）。
+     * token 撤销检查命中次数（token 已被拉黑）。标签：{@link #TAG_SOURCE}（gateway / resource-server）。
      */
     public static final String SECURITY_TOKEN_REVOKED = "chaos.security.token.revoked";
 
@@ -62,7 +62,7 @@ public final class ChaosMeterNames {
     public static final String SECURITY_INTROSPECTION_CACHE = "chaos.security.introspection.cache";
 
     /**
-     * 分布式锁获取次数。标签：{@link #TAG_OUTCOME}（acquired / missed）。
+     * 分布式锁获取次数。标签：{@link #TAG_OUTCOME}（acquired / contended / interrupted）。
      */
     public static final String LOCK_ACQUIRE = "chaos.lock.acquire";
 
@@ -87,7 +87,7 @@ public final class ChaosMeterNames {
     public static final String MQ_OUTBOX_DEAD_LETTER = "chaos.mq.outbox.dead.letter";
 
     /**
-     * 审计事件投递次数。标签：{@link #TAG_OUTCOME}（published / dropped）。
+     * 审计事件投递次数。标签：{@link #TAG_OUTCOME}（queued / published / failed / dropped）。
      */
     public static final String AUDIT_EVENTS = "chaos.audit.events";
 
@@ -151,6 +151,11 @@ public final class ChaosMeterNames {
      * 断路器状态切换次数。标签：{@link #TAG_SOURCE}、{@link #TAG_OUTCOME}（目标状态名，小写）。
      */
     public static final String RESILIENCE_STATE_TRANSITIONS = "chaos.resilience.state.transitions";
+
+    /**
+     * MyBatis 慢 SQL 触发次数。标签：{@code command}（SELECT / INSERT / UPDATE / DELETE）。
+     */
+    public static final String MYBATIS_SLOW_SQL = "chaos.mybatis.slow.sql";
 
     /**
      * HTTP 服务端请求指标名（Spring Boot 内置，列在这里便于统一引用）。

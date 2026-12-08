@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
 
 /**
  * SSE 短期一次性连接票据身份兑换过滤器。
@@ -36,7 +37,9 @@ public class PushTicketAuthenticationFilter extends OncePerRequestFilter {
      */
     static final String TICKET_ATTEMPTED_ATTR = PushTicketAuthenticationFilter.class.getName() + ".ATTEMPTED";
 
-    private static final String CONNECT_PATH_SUFFIX = "/api/push/connect";
+    private static final String CONNECT_PATH = "/api/push/connect";
+
+    private static final UrlPathHelper PATH_HELPER = new UrlPathHelper();
 
     private final PushTicketStore ticketStore;
 
@@ -54,8 +57,8 @@ public class PushTicketAuthenticationFilter extends OncePerRequestFilter {
         if (!"GET".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
-        String uri = request.getRequestURI();
-        if (uri == null || !uri.endsWith(CONNECT_PATH_SUFFIX)) {
+        String appPath = PATH_HELPER.getPathWithinApplication(request);
+        if (!CONNECT_PATH.equals(appPath)) {
             return true;
         }
         String ticket = request.getParameter("ticket");

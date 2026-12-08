@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS chaos_process_instance (
     instance_json LONGTEXT NOT NULL COMMENT '实例 JSON 快照',
     PRIMARY KEY (instance_id),
     UNIQUE KEY chaos_process_active_uq (tenant_id, process_code, business_type, business_id, running_marker),
-    KEY chaos_process_started_ix (tenant_id, started_by, started_at)
+    KEY chaos_process_started_ix (tenant_id, started_by, started_at),
+    KEY idx_process_instance_status_ended (status, ended_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='流程实例';
 
 CREATE TABLE IF NOT EXISTS chaos_process_task (
@@ -81,7 +82,8 @@ CREATE TABLE IF NOT EXISTS chaos_process_request (
     request_type VARCHAR(16) NOT NULL COMMENT '操作类型（START / COMPLETE）',
     entity_id VARCHAR(64) NOT NULL COMMENT '结果实例或任务 ID',
     fingerprint LONGTEXT NOT NULL COMMENT '命令指纹',
-    PRIMARY KEY (tenant_id, request_id)
+    PRIMARY KEY (tenant_id, request_id),
+    KEY idx_process_request_type_entity (request_type, entity_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='流程幂等请求';
 
 CREATE TABLE IF NOT EXISTS chaos_saga_instance (

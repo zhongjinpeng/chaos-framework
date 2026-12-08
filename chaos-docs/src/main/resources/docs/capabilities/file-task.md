@@ -8,10 +8,12 @@
 | 类型 | 说明 |
 | --- | --- |
 | `FileTaskService` | 提交导出 / 导入任务、查询任务、下载结果；有界线程池，提交时的租户、用户、trace 在后台线程中恢复 |
+| `ExcelFileTaskHelper` | `@Beta`，结合 `chaos-excel` 的高层异步导入导出助手（支持一次性导出、流式分批导出及带 `.xlsx` 错误报告回传的异步导入） |
 | `FileTaskJob` / `FileTaskContext` | 业务逻辑：读上传文件 `input()`、写结果文件 `output()`、上报进度 `progress()`、结果说明 `message()` |
 | `FileTaskRepository` | 任务存储：`InMemoryFileTaskRepository`（仅开发）、`JdbcFileTaskRepository`（`chaos_file_task` 表） |
+| `FileTasksEndpoint` | 可选 Actuator 运维端点 `/actuator/chaosFileTasks`（默认关闭，仅在内部管理端口 `9090` 暴露） |
 
-依赖 `chaos-storage-starter` 提供的 `ObjectStorageClient`（MinIO / OSS / 本地）。
+依赖 `chaos-storage-starter` 提供的 `ObjectStorageClient`（MinIO / OSS / 本地开发）。
 
 ## 配置
 
@@ -23,39 +25,56 @@ chaos:
       store: jdbc                # memory（仅开发）| jdbc
       concurrency: 2             # 同时执行的任务数
       queue-capacity: 100        # 排队上限，满了拒绝提交（FILE_TASK_RATE_LIMITED，429）
-      stale-after: 30m           # 启动时把超过该时间未更新的 PENDING / RUNNING 任务标记为失败
+      max-import-bytes: 20971520 # ExcelFileTaskHelper 异步导入单文件上限（默认 20 MiB）
+      stale-after: 30m           # 超过该时间未更新心跳的 RUNNING 任务标记为失败
+      pending-stale-after: 2h    # 长时间滞留未消费的 PENDING 僵尸任务标记为失败
+      retention: 7d              # 定期清理超过保留期的终态任务记录及对象存储结果文件
+      ops-endpoint:
+        enabled: false           # 按需在内部管理端口 9090 开启 /actuator/chaosFileTasks
 ```
 
-`store: jdbc` 前按方言执行 chaos-service 中的 `db/chaos-file-task-schema-{mysql,postgresql,h2}.sql`。
+`store: jdbc` 前按方言执行 `chaos-service` 中的 `db/chaos-file-task-schema-{mysql,postgresql,h2}.sql`。
 
 ## 使用
 
-导出（`chaos-excel` 写 xlsx）：
+### 方式一：结合 `chaos-excel` 使用 `ExcelFileTaskHelper`（推荐）
+
+引入 `chaos-excel-starter` 后框架自动注册 `ExcelFileTaskHelper`，免去手工暂存文件、统计行数与写出错误报告的样板代码：
 
 ```java
+// 1. 异步导出（大数据量可用 submitBatchExport 流式分批写出）
 @PostMapping("/export")
 public FileTaskResponse export(@RequestBody @Valid OrderExportQuery query) {
-    FileTask task = fileTaskService.submitExport("order-export", "订单.xlsx", context -> {
-        List<OrderExportRow> rows = orderQueryService.listForExport(query);   // 后台线程中租户隔离照常生效
-        context.progress(50);
-        excelExporter.write(rows, OrderExportRow.class, context.output());
-        context.message("导出 " + rows.size() + " 行");
-    });
+    FileTask task = excelFileTaskHelper.submitExport(
+            "order-export", "订单.xlsx", OrderExportRow.class,
+            () -> orderQueryService.listForExport(query)); // 后台线程自动恢复租户与用户上下文
+    return new FileTaskResponse(task.taskId());
+}
+
+// 2. 异步导入（存在行级错误时自动生成 <原文件名>-导入错误报告.xlsx 上传至对象存储供下载）
+@PostMapping("/import")
+public FileTaskResponse importCustomers(@RequestParam("file") MultipartFile file) throws IOException {
+    FileTask task = excelFileTaskHelper.submitSingleSheetImport(
+            "customer-import", file.getOriginalFilename(), file.getInputStream(),
+            "客户", CustomerImportRow.class, 10_000, 200,
+            customerImportService::validateRow,
+            customerImportService::saveRow);
     return new FileTaskResponse(task.taskId());
 }
 ```
 
-导入（错误行写入结果文件作为错误报告）：
+### 方式二：直接使用底层 `FileTaskService`（自定义 CSV / PDF / 压缩包）
+
+导出：
 
 ```java
-@PostMapping("/import")
-public FileTaskResponse importCustomers(@RequestParam("file") MultipartFile file) throws IOException {
-    FileTask task = fileTaskService.submitImport("customer-import", file.getInputStream(), "导入错误报告.xlsx", context -> {
-        ImportResult result = customerImportService.importFrom(context.input(), context::progress);
-        if (result.hasErrors()) {
-            result.writeErrorReport(context.output());
-        }
-        context.message("成功 " + result.successCount() + " 行，失败 " + result.errorCount() + " 行");
+@PostMapping("/export-csv")
+public FileTaskResponse exportCsv(@RequestBody @Valid OrderExportQuery query) {
+    FileTask task = fileTaskService.submitExport("order-csv-export", "订单.csv", context -> {
+        List<OrderExportRow> rows = orderQueryService.listForExport(query);
+        context.progress(50);
+        csvWriter.write(rows, context.output());
+        context.message("导出 " + rows.size() + " 行");
     });
     return new FileTaskResponse(task.taskId());
 }
@@ -82,7 +101,7 @@ public String downloadUrl(@RequestParam("taskId") String taskId) {
 - 只有提交人能查询和下载任务（同租户同用户）；其他人查询返回 `FILE_TASK_NOT_FOUND`，不区分“不存在”和“无权限”。
 - 任务抛出 `BizException` 时失败原因为其消息；其他异常记录 ERROR 日志，失败原因为通用提示，不把内部错误暴露给用户。
 - 导入的上传文件在提交时复制到临时文件（multipart 临时文件在请求结束后会被删除），任务结束后删除。
-- 结果文件名只作为展示名保存，对象 key 为 `file-tasks/<日期>/<任务ID>/result.<扩展名>`；结果文件的清理由对象存储的生命周期规则负责。
-- 任务在进程内执行：进程重启会中断正在执行的任务，启动时这些任务被标记为失败，用户需要重新提交。长任务应定期调用 `progress()`，
-  它同时刷新任务的最近更新时间（至少每分钟一次），避免被其他实例重启时误判为中断。
+- 结果文件名只作为展示名保存，对象 key 为 `file-tasks/<日期>/<任务ID>/result.<扩展名>`；框架后台定时任务会按 `chaos.service.file-task.retention`（默认 `7d`）自动清理过期终态任务记录并联动删除对象存储中的结果文件（对象存储桶仍可配置生命周期规则作为兜底）。
+- 任务在进程内执行：进程重启会中断正在执行的任务，后台巡检与启动巡检会将超过 `stale-after` 未刷新心跳的 `RUNNING` 任务和超过 `pending-stale-after` 未消费的僵尸 `PENDING` 任务标记为失败，用户需要重新提交。长任务应定期调用 `progress()`，它同时刷新任务的最近更新时间（至少每分钟一次），避免被其他实例误判为中断。
+- **监控与运维**：框架自动上报 `chaos.file.tasks` 指标（标签 `type`、`outcome`：`succeeded`/`failed`/`error`/`rejected`）；在内部管理端口（`management.server.port: 9090`）按需开启 `chaos.service.file-task.ops-endpoint.enabled=true` 后，可通过 `/actuator/chaosFileTasks` 查询跨租户任务积压并手动触发 `sweep`（清理僵尸任务）或 `purge`（归档过期任务）。
 - 不适合需要跨实例调度、失败自动重试的任务，这类需求使用 MQ 或调度平台。

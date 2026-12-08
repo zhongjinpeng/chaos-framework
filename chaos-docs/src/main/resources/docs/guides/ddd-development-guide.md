@@ -63,9 +63,9 @@ flowchart TB
 | 值对象 | `com.chaos.domain.model.ValueObject` | 不可变（推荐 Java `record`），按全量值属性相等，构造期自校验 |
 | 强类型 ID | `com.chaos.domain.model.Identifier<T>` | 消除原始类型偏执（如误传 `buyerId` 到 `orderId` 参数位） |
 | 聚合根 | `com.chaos.domain.model.AggregateRoot<ID>` | 封装状态机不变量、维护乐观锁 `version()`、通过 `registerEvent` / `pullDomainEvents()` 管理领域事件 |
-| 业务规约 | `com.chaos.domain.model.Specification<T>` | 支持 `and` / `or` / `not` 组合复杂业务准入条件 |
-| 领域服务 | `com.chaos.domain.model.DomainService` | 跨多个聚合协同计算的纯领域逻辑标记契约 |
-| 仓储端口 | `com.chaos.domain.model.Repository<A, ID>` | 仅面向聚合根提供 `save` / `findById` / `remove`，不暴露分页读视图 |
+| 业务规约 | `com.chaos.domain.specification.Specification<T>` | 支持 `and` / `or` / `not` 组合复杂业务准入条件 |
+| 领域服务 | `com.chaos.domain.service.DomainService` | 跨多个聚合协同计算的纯领域逻辑标记契约 |
+| 仓储端口 | `com.chaos.domain.repository.Repository<A, ID>` | 仅面向聚合根提供 `save` / `findById` / `remove`，不暴露分页读视图 |
 
 ### 富领域模型示例（拒绝贫血模型）
 

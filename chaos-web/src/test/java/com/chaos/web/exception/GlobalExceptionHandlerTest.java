@@ -99,6 +99,22 @@ class GlobalExceptionHandlerTest {
     }
 
     /**
+     * 4xx {@code BizException(ErrorCode)} 携带默认错误码文案时，应按 {@code Accept-Language} 正常国际化。
+     */
+    @Test
+    void shouldLocalize4xxBizExceptionWithDefaultErrorCodeMessage() throws Exception {
+        mockMvc.perform(get("/biz-too-many-requests").header(HttpHeaders.ACCEPT_LANGUAGE, "zh-CN"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("COMMON_TOO_MANY_REQUESTS"))
+                .andExpect(jsonPath("$.message").value("请求过于频繁，请稍后重试"));
+
+        mockMvc.perform(get("/biz-too-many-requests").header(HttpHeaders.ACCEPT_LANGUAGE, "en-US"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("COMMON_TOO_MANY_REQUESTS"))
+                .andExpect(jsonPath("$.message").value("too many requests"));
+    }
+
+    /**
      * 未知异常返回 500 且不泄露异常原文。
      */
     @Test

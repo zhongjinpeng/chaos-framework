@@ -85,17 +85,24 @@ class CodeGeneratorOverwriteProtectionTest {
     @Test
     void manualEditInsidePreserveRegionShouldMergeOnEveryRegeneration() throws Exception {
         generate(DDL, OverwritePolicy.PRESERVE_REGIONS, false);
-        write(AGGREGATE, read(AGGREGATE).replace(
-                "// @chaos-preserve-start:domain-methods\n",
-                "// @chaos-preserve-start:domain-methods\n    public boolean issued() { return true; }\n"));
+        write(AGGREGATE, read(AGGREGATE)
+                .replace(
+                        "// @chaos-preserve-start:custom-imports\n",
+                        "// @chaos-preserve-start:custom-imports\nimport java.math.RoundingMode;\n")
+                .replace(
+                        "// @chaos-preserve-start:domain-methods\n",
+                        "// @chaos-preserve-start:domain-methods\n    public RoundingMode rounding() { return RoundingMode.HALF_UP; }\n"));
 
         assertThat(action(generate(EVOLVED_DDL, OverwritePolicy.PRESERVE_REGIONS, false), AGGREGATE))
                 .isEqualTo(GeneratedArtifact.Action.UPDATE);
-        // 第二次演进：清单记录的是合并后骨架，保护区内代码不影响判定
+        // 第二次演进：清单记录的是合并后骨架，保护区内自定义 import 与自定义方法均不触发冲突
         assertThat(action(generate(DDL, OverwritePolicy.PRESERVE_REGIONS, false), AGGREGATE))
                 .isEqualTo(GeneratedArtifact.Action.UPDATE);
 
-        assertThat(read(AGGREGATE)).contains("public boolean issued()").doesNotContain("buyerName");
+        assertThat(read(AGGREGATE))
+                .contains("import java.math.RoundingMode;")
+                .contains("public RoundingMode rounding()")
+                .doesNotContain("buyerName");
     }
 
     @Test

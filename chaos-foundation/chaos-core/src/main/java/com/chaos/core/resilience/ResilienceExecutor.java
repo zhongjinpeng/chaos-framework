@@ -100,30 +100,37 @@ public final class ResilienceExecutor {
         }
         BulkheadPermit permit = new BulkheadPermit(bulkhead);
         SlidingWindowCircuitBreaker breaker = guard.circuitBreaker();
-        boolean breakerAcquired = false;
+        long permitEpoch = -1L;
         try {
-            if (!breaker.tryAcquirePermission()) {
+            permitEpoch = breaker.tryAcquirePermitEpoch();
+            if (permitEpoch < 0L) {
                 registry.recordCall("circuit-open");
                 throw new CircuitBreakerOpenException(resourceName);
             }
-            breakerAcquired = true;
             T result = invokeWithOptionalTimeout(resourceName, guard.policy(), action, permit);
-            breaker.onSuccess();
+            breaker.onSuccess(permitEpoch);
             registry.recordCall("success");
             return result;
         } catch (CallTimeoutExceededException ex) {
-            if (breakerAcquired) {
-                breaker.onFailure();
+            if (permitEpoch >= 0L) {
+                breaker.onFailure(permitEpoch);
             }
             registry.recordCall("timeout");
             throw ex;
+        } catch (InterruptedException ex) {
+            if (permitEpoch >= 0L) {
+                breaker.releasePermission(permitEpoch);
+            }
+            registry.recordCall("cancelled");
+            throw ex;
         } catch (Throwable ex) {
-            if (breakerAcquired) {
+            if (permitEpoch >= 0L) {
                 if (countsAsFailure.test(ex)) {
-                    breaker.onFailure();
+                    breaker.onFailure(permitEpoch);
                     registry.recordCall("failure");
                 } else {
-                    breaker.onSuccess();
+                    breaker.onSuccess(permitEpoch);
+                    registry.recordCall("success");
                 }
             }
             if (ex instanceof Exception exception) {
@@ -168,7 +175,7 @@ public final class ResilienceExecutor {
             }
         });
         try {
-            return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return future.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException ex) {
             permit.detachToTask();
             future.cancel(true);

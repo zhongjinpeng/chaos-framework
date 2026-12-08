@@ -58,4 +58,42 @@ class ServiceHttpClientsTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void shouldCloseEvictedAndOwnedJdkHttpClientsToReleaseSelectorManagerThreads() throws Exception {
+        ServiceHttpClients clients = new ServiceHttpClients(new RestTemplateBuilder());
+
+        RestTemplate first = clients.forTimeouts(100, 100);
+        java.net.http.HttpClient firstHttpClient = extractJdkHttpClient(first);
+        assertThat(firstHttpClient.isTerminated()).isFalse();
+
+        // 填满 MAX_CLIENTS（32）后触发第 33 个组合，淘汰并关闭旧 HttpClient
+        for (int i = 2; i <= ServiceHttpClients.MAX_CLIENTS + 1; i++) {
+            clients.forTimeouts(100 + i, 100 + i);
+        }
+        assertThat(firstHttpClient.isTerminated()).isTrue();
+
+        // 当前活跃客户端在 close() 后同样终止底层 HttpClient
+        RestTemplate latest = clients.forTimeouts(500, 500);
+        java.net.http.HttpClient latestHttpClient = extractJdkHttpClient(latest);
+        assertThat(latestHttpClient.isTerminated()).isFalse();
+
+        clients.close();
+        assertThat(latestHttpClient.isTerminated()).isTrue();
+    }
+
+    private static java.net.http.HttpClient extractJdkHttpClient(RestTemplate restTemplate) throws Exception {
+        Object factory = restTemplate.getRequestFactory();
+        while (factory instanceof org.springframework.http.client.AbstractClientHttpRequestFactoryWrapper wrapper) {
+            java.lang.reflect.Field delegateField =
+                    org.springframework.http.client.AbstractClientHttpRequestFactoryWrapper.class
+                            .getDeclaredField("requestFactory");
+            delegateField.setAccessible(true);
+            factory = delegateField.get(wrapper);
+        }
+        java.lang.reflect.Field httpClientField =
+                org.springframework.http.client.JdkClientHttpRequestFactory.class.getDeclaredField("httpClient");
+        httpClientField.setAccessible(true);
+        return (java.net.http.HttpClient) httpClientField.get(factory);
+    }
 }

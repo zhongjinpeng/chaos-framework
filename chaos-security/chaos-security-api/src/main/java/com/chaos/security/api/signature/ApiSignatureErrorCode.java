@@ -13,22 +13,22 @@ public enum ApiSignatureErrorCode implements ErrorCode {
     /**
      * 缺少签名请求头或格式错误。
      */
-    API_SIGNATURE_MISSING_UNAUTHORIZED("缺少签名请求头或格式错误：X-App-Key、X-Timestamp、X-Nonce、X-Signature"),
+    API_SIGNATURE_MISSING_UNAUTHORIZED("missing or malformed signature headers: X-App-Key, X-Timestamp, X-Nonce, X-Signature"),
 
     /**
      * 时间戳超出允许的时间窗口。
      */
-    API_SIGNATURE_EXPIRED_UNAUTHORIZED("请求时间戳超出允许范围，请校准客户端时钟"),
+    API_SIGNATURE_EXPIRED_UNAUTHORIZED("request timestamp out of allowed window; check client clock"),
 
     /**
      * nonce 已被使用。
      */
-    API_SIGNATURE_REPLAYED_UNAUTHORIZED("请求已处理，nonce 不能重复使用"),
+    API_SIGNATURE_REPLAYED_UNAUTHORIZED("duplicate nonce; request already processed"),
 
     /**
      * AppKey 不存在、已停用或签名不匹配。
      */
-    API_SIGNATURE_INVALID_UNAUTHORIZED("签名无效");
+    API_SIGNATURE_INVALID_UNAUTHORIZED("invalid api signature");
 
     private final String message;
 

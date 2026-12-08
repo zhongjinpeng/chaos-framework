@@ -1,4 +1,4 @@
-# Chaos 平台统一外部流量入口 Ingress（TLS 终止与安全响应头加固）
+# Chaos 平台统一外部流量入口 Ingress（TLS 终止与业务端口隔离，绝不暴露内部 9090 管理端口）
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

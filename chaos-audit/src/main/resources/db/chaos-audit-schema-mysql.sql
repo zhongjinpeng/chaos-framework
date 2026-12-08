@@ -17,5 +17,6 @@ CREATE TABLE IF NOT EXISTS chaos_audit_event (
     KEY idx_chaos_audit_event_trace_id (trace_id),
     KEY idx_chaos_audit_event_principal_id (principal_id),
     KEY idx_chaos_audit_event_tenant_id (tenant_id),
+    KEY idx_audit_tenant_occurred (tenant_id, occurred_at),
     KEY idx_chaos_audit_event_action (action)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'chaos 审计事件表';

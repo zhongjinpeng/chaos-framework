@@ -2,19 +2,21 @@
 
 ## 职责
 
-> 相关能力：[服务端推送](../capabilities/server-push.md)（`redis.push.RedisPushRelay` 多实例转发）；两级缓存命中率指标 `chaos.cache.gets` 见 [治理指标](../capabilities/metrics.md)
+> 相关能力：[缓存 key 与两级缓存](../capabilities/cache-key.md)（`redis.key` 与 `redis.cache`）· [服务端推送](../capabilities/server-push.md)（`redis.push.RedisPushRelay` 与 `RedisPushTicketStore`）· [业务单号](../capabilities/business-number.md)（`redis.number.RedisSequenceStore`）；两级缓存命中率指标 `chaos.cache.gets` 见 [治理指标](../capabilities/metrics.md)
 
-基于 Redisson 的基础设施实现：分布式锁、幂等存储、集群限流、布隆过滤器、延迟队列、Lua 执行、带前缀的缓存 key 策略。锁、幂等、限流、缓存 key 的**接口**位于 `chaos-core` / `chaos-domain`（不存在独立的 chaos-lock、chaos-idempotent、chaos-cache 模块）。
+基于 Redisson 的基础设施实现：分布式锁、幂等存储、集群限流、布隆过滤器、延迟队列、Lua 执行、多租户隔离缓存 key 策略及两级缓存。锁、幂等、限流的**接口**位于 `chaos-core`，缓存 key 契约 `CacheKeyStrategy` 直接位于本模块 `com.chaos.redis.key`（不存在独立的 `chaos-lock`、`chaos-idempotent`、`chaos-cache` 模块）。
 
 | 接口（模块） | Redis 实现 |
 | --- | --- |
 | `com.chaos.core.lock.DistributedLock`（chaos-core） | `RedissonDistributedLock` |
-| `com.chaos.core.idempotent.IdempotentRepository`（chaos-core） | `RedissonIdempotentRepository` |
+| `com.chaos.core.idempotent.IdempotentRepository`（chaos-core） | `RedissonIdempotentRepository`（支持 `acquire` 与 Lua 比较后删除 `release(key, ownerToken)`） |
 | `com.chaos.core.idempotent.IdempotentRecordStore`（chaos-core） | `RedissonIdempotentRecordStore` |
 | `com.chaos.core.ratelimit.RateLimiter`（chaos-core） | `RedissonRateLimiter` |
-| `com.chaos.redis.key.CacheKeyStrategy`（chaos-domain） | `PrefixedCacheKeyStrategy`（同时通过 `chaosRedisCachePrefixCustomizer` 作用于 Spring Cache `RedisCacheManager`） |
-| Spring `CacheManager` / 显式缓存模板 | `TwoLevelCacheManager` / `TwoLevelCache`（Caffeine L1 + Redis L2，含 Redis Pub/Sub 跨实例 L1 广播失效）与 `CacheAsideTemplate`（防穿透空值 + 单飞防击穿） |
-| `JwtRevocationService`（chaos-security-api） | 不在本模块：统一实现 `RedisJwtRevocationService` 位于 chaos-security-redis，由 `ChaosSecurityRedisAutoConfiguration` 装配 |
+| `com.chaos.redis.key.CacheKeyStrategy`（chaos-redis） | 默认 `TenantAwareCacheKeyStrategy`（`chaos.redis.tenant-isolation-enabled=true`）；关闭租户隔离时回退 `PrefixedCacheKeyStrategy` |
+| Spring `CacheManager` / 显式缓存模板 | `TwoLevelCacheManager` / `TwoLevelCache`（Caffeine L1 + Redis L2，含租户隔离、空值短 TTL、L2 防雪崩抖动、`TransactionalCacheSynchronizer` 与 Pub/Sub 跨实例 L1 广播失效）与 `CacheAsideTemplate` |
+| `com.chaos.core.push.PushRelay` / `PushTicketStore`（chaos-core） | `RedisPushRelay`、`RedisPushTicketStore` |
+| `com.chaos.core.number.SequenceStore`（chaos-core） | `RedisSequenceStore` |
+| `JwtRevocationService`（chaos-security-api） | **不在本模块**：统一实现 `RedisJwtRevocationService` 位于 `chaos-security-redis`，由 `ChaosSecurityRedisAutoConfiguration` 装配（架构测试规则 4 禁止 `chaos-redis` 包含安全概念） |
 
 ## 依赖方式
 
@@ -34,13 +36,20 @@ chaos:
   redis:
     # 幂等、锁、限流、缓存 key、布隆过滤器、延迟队列的统一前缀，默认空（兼容旧 key）
     key-prefix: ${spring.application.name}
-    # 可选：启用 Caffeine（L1）+ Redis（L2）两级缓存（默认 false，需 classpath 存在 caffeine）
+    # 默认 true：开启缓存 key 与两级缓存的多租户作用域隔离（自动注入 t:<tenantId> 段）
+    tenant-isolation-enabled: true
+    # 跨租户全局共享的公共缓存命名空间白名单（不区分租户，如公共字典、行政区划）
+    global-cache-names:
+      - public-dicts
+    # 可选：启用 Caffeine（L1）+ Redis（L2）两级缓存（默认 false，开启后自动启用 Spring @EnableCaching）
     two-level-cache:
       enabled: true
       l1-max-size: 10000
       l1-ttl: 5m
       l2-ttl: 30m
+      l2-ttl-jitter-factor: 0.1     # ±10% 随机过期抖动防缓存雪崩（取值 0.0 ~ 0.5）
       cache-null-values: true
+      null-value-ttl: 30s           # 空值占位符独立短 TTL，避免长 l2-ttl 导致新写入数据长时间不可见
       single-flight: true
       broadcast-invalidation: true
       invalidation-topic: "chaos:cache:invalidation"
@@ -65,8 +74,15 @@ distributedLock.execute("order:submit:" + orderId, Duration.ofSeconds(1), null, 
 
 ### RedissonIdempotentRepository
 
-- `saveIfAbsent` 使用 `SET NX PX` 原子写入；TTL 必须为正。
-- `remove` 真正删除 key。旧版本没有实现 `remove`（接口默认空操作），导致 MQ 消费失败后重投被丢弃、HTTP 失败后重试被拒。
+- `acquire(key, ttl)` 使用 `SET NX PX` 原子写入唯一 `ownerToken`；TTL 必须为正。
+- `release(key, ownerToken)` 使用 Lua 脚本按 `ownerToken` **比较后原子删除**：当 HTTP 请求或 MQ 消费失败释放占位时，绝不会误删其他并发或重试请求已重新获取的新占位（同时保留兼容旧调用的 `saveIfAbsent` / `remove`）。
+
+### TwoLevelCache 与事务缓存一致性（`TransactionalCacheSynchronizer`）
+
+开启 `chaos.redis.two-level-cache.enabled=true` 后（详见 [缓存 key 与两级缓存](../capabilities/cache-key.md)）：
+
+- **多租户自动隔离**：默认按当前 `TenantContext` / `RequestContext` 租户隔离 L1 与 L2 缓存空间（列入 `global-cache-names` 的公共缓存除外），跨租户绝不串读；
+- **事务同步（`TransactionalCacheSynchronizer`）**：在活跃的 Spring 数据库事务内执行 `@CacheEvict` / `evict` / `put` 时，L2 更新与跨实例 Redis Pub/Sub 失效广播会延迟至事务 `afterCommit` 执行；若事务回滚则自动清理本地脏缓存，防止出现“事务回滚但缓存已写入脏数据”或“广播过早触发导致并发读回填旧值”。
 
 ### RedissonRateLimiter
 
@@ -99,7 +115,7 @@ key 形如 `{prefix}chaos:rate-limit:{业务key}:{窗口序号}`，业务 key �
 
 ## 自动装配顺序
 
-`ChaosRedisAutoConfiguration` 在 `RedissonAutoConfigurationV2` 之后、`ChaosSecurityAutoConfiguration`、`ChaosAuthorizationAutoConfiguration`、`ChaosWebAutoConfiguration` 之前执行，保证 Redis 实现先于 Noop/InMemory 兜底实现注册。JWT 黑名单 Bean 放在 `@ConditionalOnClass` 嵌套配置中，未引入 chaos-security 的应用不会因缺类启动失败。
+`ChaosRedisAutoConfiguration` 在 `RedissonAutoConfigurationV2` 之后、`ChaosWebAutoConfiguration`、`ChaosJobAutoConfiguration`、`ChaosNumberAutoConfiguration` 之前执行，保证 Redis 版锁、幂等、限流、单号与推送转发先于 Noop/InMemory 兜底实现注册；安全领域的 Redis JWT 黑名单与动态授权策略则由独立的 `ChaosSecurityRedisAutoConfiguration` 先于 `ChaosSecurityAutoConfiguration` / `ChaosAuthorizationAutoConfiguration` 装配。
 
 ## 测试
 

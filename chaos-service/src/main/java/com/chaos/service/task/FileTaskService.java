@@ -149,6 +149,24 @@ public class FileTaskService {
     }
 
     /**
+     * 返回当前正在执行的异步文件任务数。
+     *
+     * @return 当前活跃执行的任务数
+     */
+    public int activeTaskCount() {
+        return executor.getActiveCount();
+    }
+
+    /**
+     * 返回当前在线程池队列中等待执行的异步文件任务数。
+     *
+     * @return 队列等待中的任务数
+     */
+    public int queuedTaskCount() {
+        return executor.getQueue().size();
+    }
+
+    /**
      * 提交导出任务。
      *
      * @param taskType 业务类型，如 {@code order-export}

@@ -308,4 +308,103 @@ class CodeGeneratorTest {
         assertThat(Files.readString(out.resolve("src/main/java/com/acme/trade/domain/TradeOrder.java"),
                 StandardCharsets.UTF_8)).contains("class TradeOrder");
     }
+
+    @Test
+    void shouldRecognizeColumnMetadataTagsGeneratePageQueryFiltersAndEmitUnitTests() throws Exception {
+        String taggedDdl = """
+                CREATE TABLE biz_customer_profile (
+                    id BIGINT PRIMARY KEY COMMENT '客户ID',
+                    customer_name VARCHAR(64) NOT NULL COMMENT '客户名称',
+                    order_status VARCHAR(32) NOT NULL COMMENT '订单状态 @dict(order_status)',
+                    mobile VARCHAR(128) NOT NULL COMMENT '联系电话 @sensitive(PHONE) @encrypted',
+                    mobile_index VARCHAR(64) NOT NULL COMMENT '电话盲索引 @blindIndex(mobile)',
+                    tenant_id VARCHAR(64) NOT NULL COMMENT '租户ID',
+                    deleted INT NOT NULL DEFAULT 0 COMMENT '逻辑删除'
+                ) COMMENT='客户档案';
+                """;
+        List<TableModel> tables = new SqlDdlSchemaParser().parse(taggedDdl);
+        assertThat(tables).hasSize(1);
+        TableModel table = tables.get(0);
+
+        CodeGenerator generator = new CodeGenerator();
+
+        // 1. DDD 模式：PO 加密与盲索引、Response 字典与脱敏、PageQuery 筛选字段、ApplicationServiceTest
+        Path dddOut = tempDir.resolve("tagged-ddd");
+        generator.generate(new GenerationRequest(
+                dddOut, "com.acme.crm", "Michael", ArchitectureStyle.DDD,
+                Set.of(ArtifactKind.ALL, ArtifactKind.TEST), OverwritePolicy.PRESERVE_REGIONS,
+                false, null, new DefaultNamingStrategy(), tables, null));
+
+        String poSource = Files.readString(
+                dddOut.resolve("src/main/java/com/acme/crm/infrastructure/persistence/po/CustomerProfilePO.java"),
+                StandardCharsets.UTF_8);
+        assertThat(poSource)
+                .contains("@TableName(value = \"biz_customer_profile\", autoResultMap = true)")
+                .contains("@TableField(typeHandler = EncryptedStringTypeHandler.class)")
+                .contains("@BlindIndex(sourceField = \"mobile\")");
+
+        String mapperXml = Files.readString(
+                dddOut.resolve("src/main/resources/mapper/CustomerProfileMapper.xml"),
+                StandardCharsets.UTF_8);
+        assertThat(mapperXml)
+                .contains("typeHandler=\"com.chaos.mybatis.crypto.EncryptedStringTypeHandler\"");
+
+        String responseSource = Files.readString(
+                dddOut.resolve("src/main/java/com/acme/crm/interfaces/rest/response/CustomerProfileResponse.java"),
+                StandardCharsets.UTF_8);
+        assertThat(responseSource)
+                .contains("import com.chaos.core.dict.Dict;")
+                .contains("import com.chaos.core.sensitive.Sensitive;")
+                .contains("import com.chaos.core.sensitive.SensitiveStrategy;")
+                .contains("@Dict(\"order_status\")")
+                .contains("@Sensitive(SensitiveStrategy.MOBILE)")
+                .doesNotContain("mobileIndex");
+
+        String dddPageQuery = Files.readString(
+                dddOut.resolve("src/main/java/com/acme/crm/application/query/CustomerProfilePageQuery.java"),
+                StandardCharsets.UTF_8);
+        assertThat(dddPageQuery)
+                .contains("String customerName")
+                .contains("String orderStatus")
+                .doesNotContain("String mobile,")
+                .doesNotContain("mobileIndex")
+                .contains("public CustomerProfilePageQuery(long current, long size)");
+
+        Path dddTestPath = dddOut.resolve(
+                "src/test/java/com/acme/crm/application/CustomerProfileApplicationServiceTest.java");
+        assertThat(dddTestPath).exists();
+        assertThat(Files.readString(dddTestPath, StandardCharsets.UTF_8))
+                .contains("class CustomerProfileApplicationServiceTest")
+                .contains("shouldCreateAndPublishDomainEvents")
+                .contains("// @chaos-preserve-start:custom-imports")
+                .contains("// @chaos-preserve-start:custom-tests");
+
+        // 2. LAYERED 模式：Entity 加密与盲索引、VO 字典与脱敏、ServiceImpl 分页筛选条件、ServiceImplTest
+        Path layeredOut = tempDir.resolve("tagged-layered");
+        generator.generate(new GenerationRequest(
+                layeredOut, "com.acme.crm", "Michael", ArchitectureStyle.LAYERED,
+                Set.of(ArtifactKind.ALL, ArtifactKind.TEST), OverwritePolicy.PRESERVE_REGIONS,
+                false, null, new DefaultNamingStrategy(), tables, null));
+
+        String voSource = Files.readString(
+                layeredOut.resolve("src/main/java/com/acme/crm/model/vo/CustomerProfileVO.java"),
+                StandardCharsets.UTF_8);
+        assertThat(voSource)
+                .contains("@Dict(\"order_status\")")
+                .contains("@Sensitive(SensitiveStrategy.MOBILE)");
+
+        String serviceImplSource = Files.readString(
+                layeredOut.resolve("src/main/java/com/acme/crm/service/impl/CustomerProfileServiceImpl.java"),
+                StandardCharsets.UTF_8);
+        assertThat(serviceImplSource)
+                .contains("wrapper.like(query.customerName() != null && !query.customerName().isBlank()")
+                .contains("wrapper.eq(query.orderStatus() != null && !query.orderStatus().isBlank()");
+
+        Path layeredTestPath = layeredOut.resolve(
+                "src/test/java/com/acme/crm/service/CustomerProfileServiceImplTest.java");
+        assertThat(layeredTestPath).exists();
+        assertThat(Files.readString(layeredTestPath, StandardCharsets.UTF_8))
+                .contains("class CustomerProfileServiceImplTest")
+                .contains("shouldCreateAndReturnVo");
+    }
 }

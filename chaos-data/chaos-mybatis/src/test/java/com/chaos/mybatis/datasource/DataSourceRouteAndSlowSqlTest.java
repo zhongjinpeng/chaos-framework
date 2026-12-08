@@ -31,6 +31,7 @@ import org.apache.ibatis.mapping.MappedStatement;
 import org.apache.ibatis.plugin.Invocation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -186,10 +187,14 @@ class DataSourceRouteAndSlowSqlTest {
         Connection mysqlConn = mockDialectConnection("jdbc:mysql://localhost:3306/main_db", "main_db", executedMysqlSql);
         Mockito.when(mysqlConn.getCatalog()).thenReturn("main_db");
         try (Connection ignored = switcher.switchSchema(mysqlConn, "tenant_mysql")) {
-            assertThat(executedMysqlSql).containsExactly("USE `tenant_mysql`");
+            Mockito.verify(mysqlConn).setCatalog("tenant_mysql");
         }
-        assertThat(executedMysqlSql).containsExactly("USE `tenant_mysql`", "USE `main_db`");
-        Mockito.verify(mysqlConn).close();
+        // 必须走 JDBC setCatalog 而不是 USE 语句，HikariCP 才能跟踪 catalog 并在归还时复位
+        assertThat(executedMysqlSql).isEmpty();
+        InOrder mysqlOrder = Mockito.inOrder(mysqlConn);
+        mysqlOrder.verify(mysqlConn).setCatalog("tenant_mysql");
+        mysqlOrder.verify(mysqlConn).setCatalog("main_db");
+        mysqlOrder.verify(mysqlConn).close();
 
         assertThatThrownBy(() -> DefaultTenantSchemaSwitcher.validateSchemaIdentifier("tenant-a; DROP SCHEMA public"))
                 .isInstanceOf(IllegalArgumentException.class);

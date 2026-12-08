@@ -77,4 +77,52 @@ class ReactiveTenantAccessWebFilterTest {
         filter.filter(disabledExchange, ex -> Mono.empty()).block();
         assertThat(disabledExchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     }
+
+    @Test
+    void shouldExecuteValidationOnBoundedElasticAndReturn503OnValidatorException() {
+        AtomicReference<String> validatorThreadName = new AtomicReference<>();
+        TenantAccessValidator threadCheckingValidator = new TenantAccessValidator(
+                id -> {
+                    validatorThreadName.set(Thread.currentThread().getName());
+                    if ("boom".equals(id)) {
+                        throw new IllegalStateException("tenant db unreachable");
+                    }
+                    return TenantDescriptor.active(id);
+                },
+                true);
+        ReactiveTenantAccessWebFilter filter = new ReactiveTenantAccessWebFilter(
+                threadCheckingValidator, List.of(), null);
+
+        // 1. 验证默认在 boundedElastic 线程执行校验而非调用者线程
+        MockServerWebExchange okExchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/orders").build());
+        filter.filter(okExchange, ex -> Mono.empty())
+                .contextWrite(ctx -> ctx.put(RequestContextSnapshot.class,
+                        new RequestContextSnapshot("t-ok", "s1", "tenant-ok", "u1", "app")))
+                .block();
+        assertThat(validatorThreadName.get()).contains("boundedElastic");
+
+        // 2. 验证校验器抛出异常（如 failOpen=false 时 provider 故障或 validator 自身异常）返回 503 JSON
+        TenantAccessValidator throwingValidator = new TenantAccessValidator(id -> TenantDescriptor.active(id), false) {
+            @Override
+            public com.chaos.tenant.TenantAccessDecision validate(String tenantId) {
+                throw new IllegalStateException("tenant repository timeout");
+            }
+        };
+        ReactiveTenantAccessWebFilter failingFilter = new ReactiveTenantAccessWebFilter(
+                throwingValidator, List.of(), null);
+        MockServerWebExchange failExchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/orders").build());
+        failingFilter.filter(failExchange, ex -> Mono.empty())
+                .contextWrite(ctx -> ctx.put(RequestContextSnapshot.class,
+                        new RequestContextSnapshot("trace-503", "s1", "boom", "u1", "app")))
+                .block();
+
+        assertThat(failExchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        String body = failExchange.getResponse().getBodyAsString().block();
+        assertThat(body)
+                .contains("\"code\":\"COMMON_SERVICE_UNAVAILABLE\"")
+                .contains("\"traceId\":\"trace-503\"")
+                .doesNotContain("tenant repository timeout");
+    }
 }

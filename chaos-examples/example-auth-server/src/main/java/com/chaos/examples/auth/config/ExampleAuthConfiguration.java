@@ -4,6 +4,7 @@ import com.chaos.authorization.core.ChaosAuthorizationUserService;
 import com.chaos.authorization.sms.SmsCodeVerifier;
 import com.chaos.security.api.auth.LoginUser;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -35,7 +36,18 @@ public class ExampleAuthConfiguration {
                     "13800000000",
                     "tenant-a",
                     Set.of("admin"),
-                    Set.of("order:read", "order:create", "order:cancel")
+                    Set.of(
+                            "order:read",
+                            "order:create",
+                            "order:pay",
+                            "order:cancel",
+                            "checkout:submit",
+                            "crm:customer:create",
+                            "crm:customer:read",
+                            "crm:points:read",
+                            "crm:points:grant",
+                            "crm:points:approve",
+                            "crm:ticket:create")
             ),
             "operator", new ExampleUser(
                     "10002",
@@ -70,6 +82,18 @@ public class ExampleAuthConfiguration {
                         .findFirst()
                         .map(ExampleUser::toLoginUser)
                         .orElseThrow(() -> new BadCredentialsException("手机号未绑定用户"));
+            }
+
+            /**
+             * 刷新令牌时重新读取用户，使角色权限变更生效；用户已不存在或被禁用时抛出认证异常拒绝刷新。
+             */
+            @Override
+            public Optional<LoginUser> loadByUserId(String tenantId, String userId) {
+                return Optional.of(USERS.values().stream()
+                        .filter(user -> user.userId().equals(userId) && user.tenantId().equals(tenantId))
+                        .findFirst()
+                        .map(ExampleUser::toLoginUser)
+                        .orElseThrow(() -> new BadCredentialsException("用户不存在或已停用")));
             }
         };
     }

@@ -42,7 +42,8 @@ class RedisSmsCodeStoreTest {
         when(redisTemplate.execute(
                 any(RedisScript.class),
                 eq(List.of("chaos:test:sms:code:tenant-a:13800138000")),
-                eq("digest-abc")))
+                eq("digest-abc"),
+                eq("5")))
                 .thenReturn(1L, 0L);
 
         assertThat(store.consume("tenant-a", "13800138000", "digest-abc")).isTrue();

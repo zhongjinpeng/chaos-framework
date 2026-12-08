@@ -157,11 +157,18 @@ class FileTaskServiceTest {
         await().pollInSameThread().atMost(Duration.ofSeconds(5))
                 .until(() -> fileTaskService.find(running.taskId()).status() == FileTaskStatus.RUNNING);
         fileTaskService.submitExport("queued", "b.csv", blocking);
+        assertThat(fileTaskService.activeTaskCount()).isEqualTo(1);
+        assertThat(fileTaskService.queuedTaskCount()).isEqualTo(1);
 
         assertThatThrownBy(() -> fileTaskService.submitExport("rejected", "c.csv", blocking))
                 .isInstanceOf(BizException.class).hasMessageContaining("排队任务较多");
         assertThat(recordedMetrics).contains("chaos.file.tasks:type,rejected,outcome,rejected");
         release.countDown();
+        await().atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> {
+                    assertThat(fileTaskService.activeTaskCount()).isZero();
+                    assertThat(fileTaskService.queuedTaskCount()).isZero();
+                });
     }
 
     @Test

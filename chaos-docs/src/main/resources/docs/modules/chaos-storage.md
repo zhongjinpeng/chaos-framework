@@ -24,11 +24,20 @@
 ```yaml
 chaos:
   storage:
-    provider: minio        # 必须显式配置 oss|minio，否则不创建默认 ObjectStorageClient
+    provider: minio        # 可选值：none（默认，不注册）| local（仅本地开发，生产阻断）| minio | oss
     minio:
       endpoint: http://localhost:9000
       access-key: ${MINIO_ACCESS_KEY}
       secret-key: ${MINIO_SECRET_KEY}
+```
+
+本地开发模式（`provider: local`，自动装配带 `@UnsafeForProduction` 标记的 `LocalObjectStorageClient`，生产模式下默认阻断启动）：
+
+```yaml
+chaos:
+  storage:
+    provider: local
+    local-root-path: ./target/local-storage   # 为空时默认使用系统临时目录下的隔离目录
 ```
 
 OSS：
@@ -43,7 +52,7 @@ chaos:
       access-key-secret: ${OSS_ACCESS_KEY_SECRET}
 ```
 
-上传限制对 OSS 与 MinIO 同时生效：
+上传限制对 Local、OSS 与 MinIO 同时生效：
 
 ```yaml
 chaos:
@@ -53,6 +62,8 @@ chaos:
       - image/*
       - application/pdf
 ```
+
+> **可执行内容防存储型 XSS 保护**：即使 `allowed-content-types` 配置了 `image/*` 或 `text/*` 通配符，`StoragePolicy` 仍会**强制拦截** `image/svg+xml`、`text/html`、`application/xhtml+xml`、`text/javascript`、`application/javascript` 等可内嵌脚本的高危 MIME 类型（除非业务显式精确配置该完整 MIME 类型并自行隔离域名）。
 
 ## 参数校验规则
 
@@ -94,7 +105,7 @@ URL url = objectStorageClient.presignedGetUrl("user-files", key, Duration.ofMinu
 
 `com.chaos.storage.local.LocalObjectStorage` 提供有约束的相对键、原子写入、流式大小和 SHA-256；调用方拥有输入流并负责授权。根目录内部拒绝符号链接，宿主必须禁止非可信进程并发修改卷。
 
-`LocalObjectStorageClient` 实现已有 `ObjectStorageClient` 的 put/get/delete，bucket 为独立子目录，大小返回实际写入值。显式构造使用，不新增默认 Bean；`presignedGetUrl` 抛出 `UnsupportedOperationException`，由应用提供鉴权下载。
+`LocalObjectStorageClient` 实现 `ObjectStorageClient` 的 `put`/`get`/`delete`，bucket 为独立子目录，大小返回实际写入值；设置 `chaos.storage.provider=local` 时由自动装配注册默认开发 Bean（带 `@UnsafeForProduction`，生产 profile 下阻断启动）。`presignedGetUrl` 抛出 `UnsupportedOperationException`，本地模式由应用接口提供鉴权流式下载。
 
 文档格式校验工具 `FileSignatures` 与 `OfficeDocuments` 现归入 `chaos-excel`（`com.chaos.excel.document`）。前者仅识别 PDF/图片/OLE/OOXML 签名，不代表安全或完全可解析；后者严格检查 Office 主内容类型、宏和加密，抛出携带技术 Reason 的 `Rejected`，由业务映射错误。该能力依赖 POI，不包含在默认 `chaos-storage-starter` 中。
 

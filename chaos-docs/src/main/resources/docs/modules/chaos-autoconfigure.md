@@ -2,27 +2,32 @@
 
 ## 职责
 
-全部 chaos 功能的 Spring Boot 自动装配集中在这一个模块（参照 `spring-boot-autoconfigure` 的组织方式）：
+全部 chaos 功能的 Spring Boot 自动装配集中在这一个模块（参照 `spring-boot-autoconfigure` 的组织方式），共登记 **30 个**顶层 `@AutoConfiguration` 类：
 
-| 包 | 自动装配 |
+| 包 | 自动装配类（共 30 个） |
 | --- | --- |
 | `com.chaos.autoconfigure.web` | `ChaosWebAutoConfiguration` |
-| `...service` | `ChaosServiceAutoConfiguration` |
+| `...web.reactive` | `ChaosWebReactiveAutoConfiguration` |
+| `...service` | `ChaosServiceAutoConfiguration`、`ChaosFileTaskAutoConfiguration`、`ChaosNotificationAutoConfiguration` |
 | `...tenant` | `ChaosTenantAutoConfiguration` |
 | `...audit` / `...audit.jdbc` | `ChaosAuditAutoConfiguration`、`ChaosAuditJdbcAutoConfiguration` |
 | `...security` / `...security.redis` | `ChaosSecurityAutoConfiguration`、`ChaosSecurityRedisAutoConfiguration` |
 | `...authorization` | `ChaosAuthorizationAutoConfiguration` |
 | `...gateway` / `...gateway.nacos` | `ChaosGatewayAutoConfiguration`、`ChaosGatewayNacosAutoConfiguration` |
-| `...cloud` / `...cloud.nacos` | `ChaosCloudAutoConfiguration`、`ChaosCloudNacosAutoConfiguration` |
+| `...cloud` / `...cloud.loadbalancer` / `...cloud.nacos` | `ChaosCloudAutoConfiguration`、`ChaosLoadBalancerAutoConfiguration`、`ChaosCloudNacosAutoConfiguration` |
+| `...excel` | `ChaosExcelAutoConfiguration` |
+| `...feature` | `ChaosFeatureAutoConfiguration` |
 | `...job` | `ChaosJobAutoConfiguration` |
+| `...metrics` | `ChaosMetricsAutoConfiguration` |
 | `...mq` | `ChaosMqAutoConfiguration`、`ChaosMqOutboxAutoConfiguration` |
 | `...mybatis` | `ChaosMybatisAutoConfiguration` |
+| `...number` | `ChaosNumberAutoConfiguration` |
 | `...process` | `ChaosProcessAutoConfiguration` |
 | `...redis` | `ChaosRedisAutoConfiguration`、`ChaosRedisCacheAsideAutoConfiguration` |
 | `...storage` | `ChaosStorageAutoConfiguration` |
 | `...time` | `ChaosTimeAutoConfiguration` |
 | `...diagnostics` | `ChaosDiagnosticsAutoConfiguration` |
-| `...support` | 生产安全检查：`ProductionSafety`、`ProductionSafetyEnforcer`、`@UnsafeForProduction` |
+| `...support` | 生产安全与后台周期任务支撑：`ProductionSafety`、`ProductionSafetyEnforcer`、`@UnsafeForProduction`、`PeriodicTaskLifecycle`（统一托管 Saga 恢复、流程超时扫描、文件任务回收、审计保留期清理等 `PeriodicTask`，存在 `DistributedLock` 时保证单实例执行） |
 
 所有自动装配登记在唯一的 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`。
 
@@ -63,18 +68,20 @@ chaos:
 | `enabled` | `true` | 总开关 |
 | `production-mode` | 空 | 显式声明生产模式；为空时按 `profiles` 判断 |
 | `profiles` | `prod,production,prd` | 视为生产的 profile。K8s 等不设置 profile 的部署请显式配置 `production-mode=true` |
-| `fail-fast` | `true` | 1.0.3 起默认阻断启动 |
+| `fail-fast` | `true` | 默认阻断启动（`false` 时降级为 WARN 日志） |
 | `allow-unsafe-defaults` | `false` | 迁移期临时放行 |
 
 ## 行为
 
-生产模式下检测到以下危险兜底实现时，默认抛出 `IllegalStateException` 阻断启动：
+生产模式下检测到以下危险兜底实现时，默认抛出异常阻断启动：
 
-- chaos-web：`InMemoryRateLimiter`、`InMemoryIdempotentRepository`
+- chaos-web / chaos-web-reactive：`InMemoryRateLimiter`、`InMemoryIdempotentRepository`、`InMemoryIdempotentResponseStore`、`InMemoryPushTicketStore`
+- chaos-security / chaos-gateway：`NoopJwtRevocationService`、网关未限定 `issuer-uri`/`audiences`
 - chaos-tenant：`NoopTenantStatusProvider`
+- chaos-mybatis / chaos-process / chaos-storage / chaos-number：`NoopDataScopeProvider`、`InMemoryProcessStore`、`LocalObjectStorageClient`、`InMemorySequenceStore`
 - 其他模块通过 `@UnsafeForProduction` 或 `ProductionSafety.checkUnsafeDefaultBeans` 声明的实现
 
-旧版本只输出 WARN，服务会带着本地限流、Noop 撤销等缺陷上线，与"启动时拒绝"的承诺不符。
+直接阻断启动可避免服务带着单机内存限流、空操作撤销或本地临时存储静默上线。
 
 ## 扩展点
 
@@ -100,4 +107,4 @@ public SmartInitializingSingleton chaosFooProductionSafetyChecker(Environment en
 
 - `ProductionSafetyEnforcer` 会把 CGLIB 代理的配置类还原为用户类后再扫描 `@Bean` 方法，`@Configuration` 默认的
   `proxyBeanMethods=true` 不会再导致漏检。
-- 升级到 1.0.3 后，如果生产环境仍依赖内存/Noop 实现，启动会失败；请先接入 Redis 等生产实现，或临时开启 `allow-unsafe-defaults`。
+- 生产环境如果仍依赖内存/Noop 实现，启动会直接失败；上线前请先引入 `chaos-redis-starter` 等生产基础设施实现，仅在迁移期临时开启 `allow-unsafe-defaults`。

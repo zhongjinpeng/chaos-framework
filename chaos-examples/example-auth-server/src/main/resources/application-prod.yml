@@ -1,4 +1,11 @@
 # example-auth-server 生产环境配置（绑定 deploy/k8s/configmap.yaml 与 secret.yaml 环境变量）
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 9090
+
 spring:
   data:
     redis:
@@ -10,9 +17,12 @@ chaos:
   production-safety:
     fail-fast: true
   authorization:
+    # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
+    permit-all-paths:
+      - /actuator/prometheus
     issuer: ${AUTH_ISSUER_URI}
     token:
-      type: ${AUTH_TOKEN_TYPE:redis}
+      type: ${AUTH_TOKEN_TYPE:jwt}
       redis-key-prefix: chaos:auth:token
     jwt:
       store-type: redis
@@ -22,7 +32,7 @@ chaos:
       registrations:
         chaos-client:
           client-id: ${OAUTH2_CLIENT_ID:chaos-client}
-          secret: ${OAUTH2_CLIENT_SECRET}
+          secret: ${OAUTH2_CLIENT_SECRET_HASH}
           scopes:
             - read
             - write

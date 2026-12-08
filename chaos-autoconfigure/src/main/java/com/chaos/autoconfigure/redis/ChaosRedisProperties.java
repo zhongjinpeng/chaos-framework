@@ -46,6 +46,13 @@ public class ChaosRedisProperties {
     @NotNull(message = "chaos.redis.two-level-cache must not be null")
     private TwoLevelCache twoLevelCache = new TwoLevelCache();
 
+    /**
+     * Redis 序列化安全配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.redis.serializer must not be null")
+    private Serializer serializer = new Serializer();
+
     public String getKeyPrefix() {
         return keyPrefix;
     }
@@ -76,6 +83,34 @@ public class ChaosRedisProperties {
 
     public void setTwoLevelCache(TwoLevelCache twoLevelCache) {
         this.twoLevelCache = twoLevelCache == null ? new TwoLevelCache() : twoLevelCache;
+    }
+
+    public Serializer getSerializer() {
+        return serializer;
+    }
+
+    public void setSerializer(Serializer serializer) {
+        this.serializer = serializer == null ? new Serializer() : serializer;
+    }
+
+    /**
+     * Redis 序列化安全白名单配置。
+     */
+    public static class Serializer {
+
+        /**
+         * 业务方额外允许 {@code SafeJacksonRedisSerializer} 多态反序列化的包前缀或全限定类名白名单
+         * （默认已放行 JDK 安全值类型与 {@code com.chaos.}，业务自定义包如 {@code com.acme.mall.} 应在此配置）。
+         */
+        private Set<String> allowedPackages = new LinkedHashSet<>();
+
+        public Set<String> getAllowedPackages() {
+            return allowedPackages;
+        }
+
+        public void setAllowedPackages(Set<String> allowedPackages) {
+            this.allowedPackages = allowedPackages == null ? new LinkedHashSet<>() : new LinkedHashSet<>(allowedPackages);
+        }
     }
 
     /**

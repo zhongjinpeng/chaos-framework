@@ -38,12 +38,16 @@ class RequestBearerTokenProviderTest {
     }
 
     @Test
-    void shouldReturnRawAuthorizationWhenNoBearerPrefix() {
+    void shouldNotForwardNonBearerCredentials() {
         MockHttpServletRequest request = new MockHttpServletRequest();
-        request.addHeader(HttpHeaders.AUTHORIZATION, "raw-token");
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Basic dXNlcjpwYXNz");
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        assertThat(provider.token()).isNull();
 
-        assertThat(provider.token()).isEqualTo("raw-token");
+        MockHttpServletRequest rawRequest = new MockHttpServletRequest();
+        rawRequest.addHeader(HttpHeaders.AUTHORIZATION, "raw-token");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(rawRequest));
+        assertThat(provider.token()).isNull();
     }
 
     @Test

@@ -94,7 +94,10 @@ public class ReactiveResultHandler extends ResponseBodyResultHandler {
     @Override
     public Mono<Void> handleResult(ServerWebExchange exchange, HandlerResult result) {
         String path = exchange.getRequest().getPath().value();
-        if (isExcludedPath(path) || isStreamingResponse(exchange, result)) {
+        org.springframework.http.HttpStatusCode statusCode = exchange.getResponse().getStatusCode();
+        if (isExcludedPath(path)
+                || isStreamingResponse(exchange, result)
+                || (statusCode != null && statusCode.value() == 204)) {
             return super.handleResult(exchange, result);
         }
         String traceId = ReactiveRequestContext.traceId(exchange);

@@ -40,7 +40,9 @@ import org.springframework.context.annotation.Configuration;
                 com.chaos.autoconfigure.audit.jdbc.ChaosAuditJdbcAutoConfiguration.class,
                 com.chaos.autoconfigure.cloud.ChaosCloudAutoConfiguration.class,
                 com.chaos.autoconfigure.mq.ChaosMqOutboxAutoConfiguration.class,
-                com.chaos.autoconfigure.process.ChaosProcessAutoConfiguration.class
+                com.chaos.autoconfigure.process.ChaosProcessAutoConfiguration.class,
+                com.chaos.autoconfigure.mybatis.ChaosMybatisAutoConfiguration.class,
+                com.chaos.autoconfigure.redis.ChaosRedisAutoConfiguration.class
         })
 public class ChaosMetricsAutoConfiguration {
 

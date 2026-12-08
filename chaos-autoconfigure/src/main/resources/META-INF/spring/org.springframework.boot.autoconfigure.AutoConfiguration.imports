@@ -26,5 +26,6 @@ com.chaos.autoconfigure.service.ChaosServiceAutoConfiguration
 com.chaos.autoconfigure.storage.ChaosStorageAutoConfiguration
 com.chaos.autoconfigure.tenant.ChaosTenantAutoConfiguration
 com.chaos.autoconfigure.time.ChaosTimeAutoConfiguration
+com.chaos.autoconfigure.trace.ChaosTraceAutoConfiguration
 com.chaos.autoconfigure.web.ChaosWebAutoConfiguration
 com.chaos.autoconfigure.web.reactive.ChaosWebReactiveAutoConfiguration

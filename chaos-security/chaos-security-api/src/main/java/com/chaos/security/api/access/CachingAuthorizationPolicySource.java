@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -28,6 +29,8 @@ public class CachingAuthorizationPolicySource implements AuthorizationPolicySour
     private final Consumer<RuntimeException> failureHandler;
 
     private final AtomicReference<Snapshot> snapshot = new AtomicReference<>();
+
+    private final ReentrantLock refreshLock = new ReentrantLock();
 
     /**
      * 创建带缓存的策略来源。
@@ -72,13 +75,22 @@ public class CachingAuthorizationPolicySource implements AuthorizationPolicySour
         if (current != null && now < current.expiresAt()) {
             return current.policies();
         }
+        // TTL 到期时单飞刷新，避免高并发瞬间击穿远端策略源；刷新失败仍 fail-closed 向上传播。
+        refreshLock.lock();
         try {
+            long checkNow = clock.getAsLong();
+            Snapshot doubleChecked = snapshot.get();
+            if (doubleChecked != null && checkNow < doubleChecked.expiresAt()) {
+                return doubleChecked.policies();
+            }
             List<AuthorizationPolicy> loaded = load();
-            snapshot.set(new Snapshot(loaded, now + ttlMillis));
+            snapshot.set(new Snapshot(loaded, checkNow + ttlMillis));
             return loaded;
         } catch (RuntimeException ex) {
             failureHandler.accept(ex);
             throw ex;
+        } finally {
+            refreshLock.unlock();
         }
     }
 

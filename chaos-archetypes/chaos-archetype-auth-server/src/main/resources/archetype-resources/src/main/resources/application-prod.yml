@@ -2,6 +2,13 @@
 #
 # 下列任一项缺失，生产安全检查都会阻断启动：非 localhost 的 issuer、非 {noop} 客户端密钥、固定 JWK 密钥对、
 # 持久化授权存储（本模板使用 Redis 引用 token）、Redis token 黑名单。
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 9090
+
 spring:
   data:
     redis:
@@ -11,6 +18,9 @@ spring:
 
 chaos:
   authorization:
+    # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
+    permit-all-paths:
+      - /actuator/prometheus
     # 对外可访问的 issuer，必须与网关 / 资源服务配置的 issuer 保持一致。
     issuer: ${CHAOS_AUTH_ISSUER_URI}
     token:

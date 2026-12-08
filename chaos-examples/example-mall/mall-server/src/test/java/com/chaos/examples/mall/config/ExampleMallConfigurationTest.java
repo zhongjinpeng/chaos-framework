@@ -35,11 +35,15 @@ class ExampleMallConfigurationTest {
 
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer mall-jwt-token");
+        request.addHeader("Idempotency-Key", "checkout-001");
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
 
         RequestTemplate template = new RequestTemplate();
+        template.method(feign.Request.HttpMethod.POST);
         interceptor.apply(template);
+        configuration.mallIdempotencyFeignInterceptor().apply(template);
         assertThat(template.headers().get("Authorization")).containsExactly("Bearer mall-jwt-token");
+        assertThat(template.headers().get("Idempotency-Key")).containsExactly("mall-checkout-001");
 
         assertThat(tenantStatusProvider.get("tenant-a").status()).isEqualTo(TenantStatus.ACTIVE);
         assertThat(tenantStatusProvider.get("tenant-frozen").status()).isEqualTo(TenantStatus.FROZEN);

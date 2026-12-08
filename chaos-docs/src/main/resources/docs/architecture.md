@@ -39,8 +39,8 @@ chaos-framework
 │   ├── 场景 starter                  chaos-web-service-starter、chaos-gateway-starter、chaos-authorization-starter（一个应用选一个）
 │   └── 能力 starter                  application, audit, cloud, cloud-nacos, cloud-reactive, excel, mq, mybatis,
 │                                     observability, process, redis, security, storage, tenant, web
-├── chaos-codegen                     多模式代码生成器（DDD + 传统分层、JDBC/DDL 双输入、保护区防覆盖合并）
-├── chaos-cli                         开发者命令行工具（10 套项目模板初始化、代码生成、工程合规体检、K8s 清单生成）
+├── chaos-codegen                     多模式代码生成器（DDD + 传统分层、JDBC/DDL 双输入、保护区防覆盖合并、单测生成）
+├── chaos-cli                         开发者命令行工具（11 套项目模板初始化、子模块挂载、代码生成、工程合规体检、K8s 清单生成）
 ├── chaos-benchmarks                  核心热路径微基准压测套件（不发布）
 ├── chaos-archetypes                  项目脚手架：chaos-archetype-web-service / -gateway / -auth-server（发布，不进 BOM）
 ├── chaos-test-support                业务项目测试支持：上下文夹具、LoginUser/MockMvc、内存 RedisTemplate、Testcontainers（test scope 引入）
@@ -77,7 +77,7 @@ flowchart TB
         audit["chaos-audit（含可选 JDBC）"]
         tenant["chaos-tenant"]
         trace["chaos-trace"]
-        process["chaos-process<br/>状态机与流程引擎（含可选 JDBC/Redis）"]
+        process["chaos-process<br/>状态机、流程引擎与 Saga（含可选 JDBC）"]
     end
     subgraph contracts["契约层"]
         securityApi["chaos-security-api<br/>（不依赖 Spring）"]
@@ -94,13 +94,14 @@ flowchart TB
     securityRedis --> securityApi
     gateway --> securityApi
     mybatis --> securityApi
-    redis --> domain
+    redis --> securityApi
     web --> trace
     web --> domain
     service --> domain
     securityApi --> core
     domain --> core
     process --> core
+    redis --> core
     trace --> core
     tenant --> core
     mq --> core
@@ -125,7 +126,7 @@ flowchart TB
 | 7 | 只有 starter 可以依赖 `chaos-autoconfigure`，库模块与示例不得依赖 | `autoConfigurationShouldLiveInSingleModuleWithBoot3Imports` |
 | 8 | `chaos-test-support` 只能以 test scope 被依赖 | `testSupportShouldOnlyBeUsedInTestScope` |
 | 9 | 每个模块的 Java 包位于基础包 `com.chaos.<module>` 下，且不落入其他模块更具体的基础包；新增模块须在规则表中登记基础包 | `packagesShouldMatchModuleBasePackage` |
-| 10 | 场景 starter `chaos-web-service-starter` 只聚合能力 starter 及无独立 starter 的横切模块（`chaos-tenant`、`chaos-audit`）；能力 starter 不得依赖场景 starter | `scenarioStartersShouldOnlyAggregateCapabilityStarters` |
+| 10 | 场景 starter `chaos-web-service-starter` 只聚合 6 个能力 starter（`chaos-web-starter`、`chaos-security-starter`、`chaos-tenant-starter`、`chaos-audit-starter`、`chaos-observability-starter`、`chaos-application-starter`）；能力 starter 不得依赖场景 starter | `scenarioStartersShouldOnlyAggregateCapabilityStarters` |
 
 规则在两层执行：
 
@@ -137,7 +138,7 @@ flowchart TB
 
 | 历史名称 | 实际位置 |
 | --- | --- |
-| chaos-cache | 缓存 key 契约在 `chaos-domain`（`com.chaos.redis.key`），两级缓存（Caffeine L1 + Redis L2）与 `CacheAsideTemplate` 在 `chaos-redis`（`com.chaos.redis.cache`） |
+| chaos-cache | 缓存 key 契约在 `chaos-redis`（`com.chaos.redis.key`），两级缓存（Caffeine L1 + Redis L2）与 `CacheAsideTemplate` 在 `chaos-redis`（`com.chaos.redis.cache`） |
 | chaos-lock | 契约在 `chaos-core` 的 `com.chaos.core.lock`，Redisson 实现在 `chaos-redis` |
 | chaos-idempotent | 契约在 `chaos-core` 的 `com.chaos.core.idempotent`，Redis 实现在 `chaos-redis`，`@Idempotent` 注解、key 生成与拦截器在 `chaos-web` |
 | chaos-feign | OpenFeign Trace 拦截器在 `chaos-trace`（`com.chaos.trace.feign`）；Result 解包、错误翻译与受限 HTTP 客户端在 `chaos-http-client`；统一由 `ChaosCloudAutoConfiguration` 注册（`chaos-cloud-starter`） |
@@ -164,8 +165,8 @@ flowchart TB
 | chaos-security/chaos-authorization | OAuth2 Authorization Server, pluggable grant type login and token customization. |
 | chaos-security/chaos-security-redis | Redis JWT blacklist (single implementation shared by auth server, resource servers and gateway), Redis ABAC policy source and Redis authorization-server stores. |
 | chaos-web | MVC only: `Result`, exception, validation, trace, OpenAPI, access log, Jackson, rate limit (`ANNOTATION_ONLY` default), idempotency (+ response replay), i18n, XSS. |
-| chaos-web-reactive | WebFlux business services: `ReactiveResultHandler` (`ApiResult` wrap), `ReactiveGlobalExceptionHandler`, `ReactiveTraceWebFilter` (Reactor Context), non-blocking Redis/InMemory rate limit & idempotency, security headers. |
-| chaos-http-client | Inter-service HTTP (`ServiceHttpClient`/`ServiceHttpClients`, `ResilientHttpRequestInterceptor`) and OpenFeign adapters (`ChaosFeignResultDecoder`, `ChaosFeignErrorDecoder`, `ChaosResilientFeignClient`, `ServiceTokenFeignInterceptor`) backed by `chaos-core` `ResilienceRegistry`. |
+| chaos-web-reactive | WebFlux business services: `ReactiveResultHandler` (`ApiResult` wrap), `ReactiveGlobalExceptionHandler`, `ReactiveTraceWebFilter` (Reactor Context + full-signal MDC bridge), `ReactiveAccessLogWebFilter`, `ReactiveBearerAuthenticationWebFilter` (JWT/Opaque + revocation), non-blocking Redisson/InMemory rate limit & idempotency, `@Sensitive`/`SafeLong` Jackson customization, SpringDoc OpenAPI wrapper, and governed `@LoadBalanced WebClient`. |
+| chaos-http-client | Inter-service HTTP (`ServiceHttpClient`/`ServiceHttpClients`, `ServiceRestClients`, `ResilientHttpRequestInterceptor`) and OpenFeign adapters (`ChaosFeignResultDecoder`, `ChaosFeignErrorDecoder`, `ChaosResilientFeignClient`, `ServiceTokenFeignInterceptor`) backed by `chaos-core` `ResilienceRegistry`. |
 | chaos-service | Application layer utilities: transaction (`TransactionExecutor`, `TransactionalSideEffects`), retry, domain events, async & virtual-thread context propagation (`TraceContextTaskDecorator`, `SecurityContextPropagation`), and distributed scheduled jobs (`com.chaos.service.job.DistributedJobRunner`). |
 | chaos-data/chaos-mybatis | MyBatis Plus pagination, audit fill (`Clock`), tenant plugin, data scope, optimistic lock, logic delete base entity, snowflake ID generator. |
 | chaos-data/chaos-redis | Redisson lock, bloom filter, delay queue, Redis idempotency, cluster rate limit, Lua script, prefixed cache keys, Caffeine+Redis `TwoLevelCacheManager` and `CacheAsideTemplate`. |
@@ -176,11 +177,11 @@ flowchart TB
 | chaos-autoconfigure | All auto-configurations (one package per feature), startup diagnostics (`ChaosBuiltInDiagnosticRules`), runtime health and production safety checks; ArchUnit bytecode checks live in tests; every feature library is optional. |
 | chaos-starters/chaos-cloud-* | OpenFeign + `chaos-http-client` (`chaos-cloud-starter`), reactive load-balanced clients without Feign (`chaos-cloud-reactive-starter`) and Nacos discovery/config conventions (`chaos-cloud-nacos-starter`). |
 | chaos-archetypes | Maven archetypes generating ready-to-run web-service (incl. layered Dockerfile), gateway and auth-server projects on `chaos-boot-parent`; verified end to end by `scripts/verify-generated-projects.sh`. Not in the BOM. |
-| chaos-test-support | Test fixtures for business projects: context extension, LoginUser/MockMvc helpers, in-memory RedisTemplate, Testcontainers property registration, `DddArchitectureAssertions`, production-safety runner helpers. Test scope only. |
+| chaos-test-support | Test fixtures for business projects: context extension, LoginUser/MockMvc helpers, in-memory RedisTemplate, Testcontainers property registration, `DddArchitectureAssertions`, `LayeredArchitectureAssertions`, production-safety runner helpers. Test scope only. |
 | chaos-architecture-tests | Repository-level POM/source architecture governance tests; not published. |
 | chaos-boot-parent | Recommended parent for business applications: inherits the BOM, Java 21, `-parameters`, surefire/failsafe and `repackage`; carries no framework governance plugins. |
-| chaos-codegen | Spring-free code generator: SQL DDL / JDBC input, DDD or layered output, per-artifact template override, generation manifest that refuses to overwrite hand-edited files. Tooling only. |
-| chaos-cli | Developer CLI (`scripts/chaos`): project templates with design-doc templates, code generation, Docker/K8s manifests, `doctor` convention checks. Depends only on `chaos-codegen`. |
+| chaos-codegen | Spring-free code generator: SQL DDL / JDBC input, DDD or layered output, `custom-imports` & preserve regions, annotation auto-detection, `TEST` unit test generation, generation manifest that refuses to overwrite hand-edited files. Tooling only. |
+| chaos-cli | Developer CLI (`scripts/chaos`): 11 project templates (`chaos create project|service|module`) with design-doc templates, code generation, Docker/K8s manifests, `doctor` convention checks. Depends only on `chaos-codegen`. |
 | chaos-benchmarks | Hot-path micro-benchmarks run as tests; not published. |
 | chaos-examples | Runnable reference services (gateway, auth server, order, mall, crm); not published. |
 | chaos-docs | This documentation; not published. |
@@ -193,11 +194,13 @@ flowchart TB
 
 | 能力 | Servlet | WebFlux | 说明 |
 | --- | --- | --- | --- |
-| 统一响应、异常、Trace、限流、幂等 | ✅ | ✅ | WebFlux 由 `chaos-web-reactive` 提供非阻塞实现 |
+| 统一响应、异常、Trace（含全信号 MDC）、访问耗时、限流、幂等 | ✅ | ✅ | WebFlux 由 `chaos-web-reactive` 提供非阻塞实现（含 Redisson 限流/幂等桥接与错误文案 i18n） |
+| `@Sensitive` 脱敏、`SafeLong` 序列化、OpenAPI `ApiResult` 包装 | ✅ | ✅ | `ChaosWebReactiveAutoConfiguration` 对齐 Jackson 与 SpringDoc WebFlux 模型包装 |
+| 租户准入过滤器与受治理出站客户端 | ✅ | ✅ | WebFlux 提供 `ReactiveTenantAccessWebFilter`（`chaos.tenant.reactive-filter.*`）与 `@LoadBalanced WebClient` |
 | 字典翻译 `@Dict`、`/api/dicts/items` | ✅ | ❌ | `DictJacksonModule` 在 `chaos-web` 中注册 |
 | SSE 推送 `PushService` | ✅ | ❌ | 基于 `SseEmitter`；WebFlux 可直接返回 `Flux<ServerSentEvent>` |
-| 开放接口签名 `ApiSignatureFilter` | ✅ | ❌ | Servlet Filter；网关场景在网关侧校验 |
-| JWT 资源服务器、`@Permission`、数据权限 | ✅ | 部分 | WebFlux 由 `ReactiveBearerAuthenticationWebFilter` 校验 JWT/Opaque 令牌与撤销黑名单（`ReactiveSecurityWebFilter` 负责查询参数 XSS 与安全响应头）；`@Permission` / `@DataScope` 切面读取线程绑定的登录用户，在 WebFlux 中不可靠，不要使用 |
+| 开放接口签名 `ApiSignatureFilter` | ✅ | ❌ | Servlet Filter；网关场景在网关侧校验或转发至 Servlet 服务 |
+| JWT/Opaque 资源服务器、`@Permission`、数据权限 | ✅ | 部分 | WebFlux 由 `ReactiveBearerAuthenticationWebFilter` 校验 JWT/Opaque 令牌与撤销黑名单（`ReactiveSecurityWebFilter` 负责查询参数 XSS 与安全响应头）；`@Permission` / `@DataScope` 切面读取线程绑定的登录用户，在 WebFlux 中不可靠，不要使用 |
 | 特性开关、业务单号、通知、文件任务 | ✅ | ✅ | 与 Web 栈无关 |
 | 操作日志 `@OperationLog`、数据变更、MyBatis 租户行 | ✅ | 需桥接 | 这些能力读取线程绑定的 `RequestContext`，见下文 |
 

@@ -90,6 +90,21 @@ class OutboxDispatchSchedulerTest {
         activeScheduler.cleanupSafely();
         verify(dispatcher, times(1)).purgeSentMessages(Duration.ofDays(7), 100);
         assertThat(unlocked).isTrue();
+
+        DistributedLock failingUnlock = (key, waitTime, leaseTime) -> Optional.of(new LockHandle() {
+            @Override
+            public void unlock() {
+                throw new IllegalStateException("lock lease already expired in Redis");
+            }
+
+            @Override
+            public boolean isHeldByCurrentThread() {
+                return false;
+            }
+        });
+        OutboxDispatchScheduler unlockErrorScheduler =
+                new OutboxDispatchScheduler(dispatcher, settings(), failingUnlock);
+        assertThatCode(unlockErrorScheduler::cleanupSafely).doesNotThrowAnyException();
     }
 
     private static OutboxDispatchScheduler.Settings settings() {

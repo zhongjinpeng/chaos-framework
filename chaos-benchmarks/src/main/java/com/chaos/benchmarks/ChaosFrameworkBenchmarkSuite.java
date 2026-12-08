@@ -5,20 +5,32 @@ import com.chaos.core.ratelimit.RateLimitContext;
 import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
 import com.chaos.core.resilience.ResiliencePolicy;
 import com.chaos.core.resilience.SlidingWindowCircuitBreaker;
+import com.chaos.mybatis.config.ChaosMybatisProperties;
 import com.chaos.mybatis.datascope.ChaosDataPermissionHandler;
 import com.chaos.mybatis.datascope.DataScopeCondition;
 import com.chaos.mybatis.id.SnowflakeIdGenerator;
-import com.chaos.mybatis.config.ChaosMybatisProperties;
 import com.chaos.mybatis.tenant.ChaosTenantLineHandler;
 import com.chaos.redis.cache.TwoLevelCache;
 import com.chaos.redis.serializer.SafeJacksonRedisSerializer;
+import com.chaos.security.api.access.AbacAuthorizationPolicy;
+import com.chaos.security.api.access.AccessSubject;
+import com.chaos.security.api.access.AttributeCondition;
+import com.chaos.security.api.access.AttributeReference;
+import com.chaos.security.api.access.AuthorizationAction;
+import com.chaos.security.api.access.AuthorizationManager;
+import com.chaos.security.api.access.AuthorizationManagerBuilder;
+import com.chaos.security.api.access.AuthorizationRequest;
+import com.chaos.security.api.access.AuthorizationResource;
 import com.chaos.security.api.datascope.DataScopeContext;
+import com.chaos.trace.TraceBaggage;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.sf.jsqlparser.schema.Table;
 import org.springframework.cache.concurrent.ConcurrentMapCache;
@@ -27,7 +39,8 @@ import org.springframework.cache.concurrent.ConcurrentMapCache;
  * Chaos 框架核心热路径基准压测套件。
  *
  * <p>覆盖雪花算法 ID 生成、滑动窗口断路器并发吞吐、内存滑动窗口限流器、两级缓存 L1 命中与单飞防击穿、
- * 安全 JSON 缓存序列化往返以及多租户/数据权限 SQL AST 生成六大核心路径。</p>
+ * 安全 JSON 缓存序列化往返、多租户/数据权限 SQL AST 生成、W3C {@link TraceBaggage} 解析序列化
+ * 以及 RBAC/ABAC {@link AuthorizationManager} 授权决策八大核心路径。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -62,7 +75,7 @@ public final class ChaosFrameworkBenchmarkSuite {
     /**
      * 执行全部核心组件基准测试并返回汇总指标列表。
      *
-     * @return 六大热路径基准指标列表
+     * @return 八大热路径基准指标列表
      */
     public static List<BenchmarkMetric> runAll() {
         List<BenchmarkMetric> metrics = new ArrayList<>();
@@ -155,6 +168,61 @@ public final class ChaosFrameworkBenchmarkSuite {
                     }
                 }));
 
+        // 7. W3C TraceBaggage.parse + headerValue 解析与规范化往返
+        String baggageHeader = "tenant=tenant-acme,region=cn-east-1;p=1,channel=mobile-app,gray=canary-v2";
+        metrics.add(MicroBenchmarkRunner.run(
+                "TraceBaggage.parse + headerValue (4T)",
+                4,
+                10_000,
+                40_000,
+                i -> {
+                    TraceBaggage baggage = TraceBaggage.parse(baggageHeader);
+                    blackhole = baggage.headerValue();
+                }));
+
+        // 8. RBAC + ABAC AuthorizationManager 复合策略决策
+        AuthorizationManager authorizationManager = AuthorizationManagerBuilder.create()
+                .policyGroupId("bench-access")
+                .adminRoles(Set.of("super-admin"))
+                .roleHierarchy(Map.of("order-manager", Set.of("order-operator")))
+                .wildcardPermissionEnabled(true)
+                .policies(List.of(
+                        AbacAuthorizationPolicy.deny(
+                                "deny-cross-tenant",
+                                Set.of(AuthorizationAction.ANY),
+                                List.of(AttributeCondition.notEq(
+                                        AttributeReference.resource("tenantId"),
+                                        AttributeReference.subject("tenantId")))),
+                        AbacAuthorizationPolicy.deny(
+                                "deny-large-order",
+                                Set.of(AuthorizationAction.of("order:create")),
+                                List.of(AttributeCondition.gt(
+                                        AttributeReference.resource("amount"), "100000")))))
+                .build();
+        AccessSubject operatorSubject = new AccessSubject(
+                "10001",
+                "operator01",
+                "tenant-a",
+                Set.of("order-manager"),
+                Set.of("order:*"),
+                Map.of("department", "trade"));
+        AuthorizationRequest allowRequest = AuthorizationRequest.of(
+                operatorSubject,
+                "order:create",
+                AuthorizationResource.of("order", "ORD-1", Map.of("tenantId", "tenant-a", "amount", 1999)),
+                Map.of("clientIp", "10.0.1.8"));
+        AuthorizationRequest denyRequest = AuthorizationRequest.of(
+                operatorSubject,
+                "order:create",
+                AuthorizationResource.of("order", "ORD-2", Map.of("tenantId", "tenant-a", "amount", 250000)),
+                Map.of("clientIp", "10.0.1.8"));
+        metrics.add(MicroBenchmarkRunner.run(
+                "AuthorizationManager RBAC+ABAC decide (4T)",
+                4,
+                10_000,
+                40_000,
+                i -> blackhole = authorizationManager.decide((i & 1) == 0 ? allowRequest : denyRequest)));
+
         return List.copyOf(metrics);
     }
 
@@ -173,6 +241,7 @@ public final class ChaosFrameworkBenchmarkSuite {
                 "TwoLevelCache.singleFlight cold-miss verification",
                 concurrentCallers,
                 0,
+                1,
                 1,
                 i -> blackhole = cache.get("cold-hot-key", () -> {
                     loaderInvocations.incrementAndGet();

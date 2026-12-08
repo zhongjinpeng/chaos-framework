@@ -3,6 +3,13 @@
 # 生产前置依赖：追加 chaos-redis-starter。
 #   多实例网关必须使用 Redis 集群限流和 token 黑名单；内存限流器在生产 profile 下会被生产安全检查阻断。
 # 与 templates/auth-server/application-prod.yml 配套使用引用 token（opaque）。
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 9090
+
 spring:
   data:
     redis:

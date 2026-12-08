@@ -79,10 +79,10 @@ jobs:
           echo "registry=ghcr.io/${owner}" >> "$GITHUB_OUTPUT"
 
       - name: Package example services
-        # 测试已在 CI 工作流中执行，这里只打包。
+        # 测试已在 CI 工作流中执行，这里只打包全部 5 个示例服务。
         run: >
           ./mvnw -B ${CHAOS_MAVEN_SETTINGS} -DskipTests package
-          -pl chaos-examples/example-auth-server,chaos-examples/example-order/order-server,chaos-examples/example-gateway -am
+          -pl chaos-examples/example-auth-server,chaos-examples/example-order/order-server,chaos-examples/example-mall/mall-server,chaos-examples/example-crm/crm-server,chaos-examples/example-gateway -am
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -103,6 +103,8 @@ jobs:
           done <<'SERVICES'
           chaos-examples/example-auth-server chaos-example-auth-server
           chaos-examples/example-order/order-server chaos-example-order-service
+          chaos-examples/example-mall/mall-server chaos-example-mall-service
+          chaos-examples/example-crm/crm-server chaos-example-crm-service
           chaos-examples/example-gateway chaos-example-gateway
           SERVICES
 

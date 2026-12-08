@@ -113,7 +113,11 @@ public class ChaosFeignResultDecoder implements Decoder {
             targetType = objectMapper.constructType(DefaultApiResult.class);
         }
         try (InputStream in = response.body().asInputStream()) {
-            return objectMapper.readValue(in, targetType);
+            byte[] bytes = readBounded(in, MAX_RESPONSE_BYTES);
+            if (bytes.length == 0) {
+                return null;
+            }
+            return objectMapper.readValue(bytes, targetType);
         }
     }
 

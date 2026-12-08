@@ -1,6 +1,7 @@
 package com.chaos.autoconfigure.process;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -34,6 +35,8 @@ public class ChaosProcessProperties {
     /**
      * 任务超时扫描配置。
      */
+    @Valid
+    @NotNull(message = "chaos.process.overdue must not be null")
     private Overdue overdue = new Overdue();
 
     /**
@@ -79,11 +82,13 @@ public class ChaosProcessProperties {
         /**
          * 扫描间隔，决定超时事件最晚延迟多久发出。
          */
+        @NotNull(message = "chaos.process.overdue.interval must not be null")
         private Duration interval = Duration.ofMinutes(1);
 
         /**
          * 每轮最多处理的任务数。
          */
+        @Min(value = 1, message = "chaos.process.overdue.batch-size must be positive")
         private int batchSize = 200;
 
         public boolean isEnabled() {
@@ -180,16 +185,19 @@ public class ChaosProcessProperties {
         /**
          * 实例多久未更新视为执行进程已崩溃并由恢复任务接管。必须大于单步最长耗时，否则仍在执行的实例会被误接管。
          */
+        @NotNull(message = "chaos.process.saga.stale-after must not be null")
         private Duration staleAfter = Duration.ofMinutes(5);
 
         /**
          * 补偿失败后恢复任务的最大重试次数，超过后需要人工处理。
          */
+        @Min(value = 1, message = "chaos.process.saga.max-attempts must be positive")
         private int maxAttempts = 5;
 
         /**
          * 每轮恢复最多处理的实例数。
          */
+        @Min(value = 1, message = "chaos.process.saga.batch-size must be positive")
         private int batchSize = 50;
 
         /**
@@ -200,11 +208,13 @@ public class ChaosProcessProperties {
         /**
          * 启动后首次恢复的延迟。
          */
+        @NotNull(message = "chaos.process.saga.recovery-initial-delay must not be null")
         private Duration recoveryInitialDelay = Duration.ofSeconds(30);
 
         /**
          * 两轮恢复的间隔。
          */
+        @NotNull(message = "chaos.process.saga.recovery-interval must not be null")
         private Duration recoveryInterval = Duration.ofSeconds(30);
 
         public SagaStore getStore() {

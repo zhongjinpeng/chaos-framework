@@ -10,11 +10,15 @@ import com.chaos.autoconfigure.gateway.ChaosGatewayAutoConfiguration;
 import com.chaos.autoconfigure.job.ChaosJobAutoConfiguration;
 import com.chaos.autoconfigure.process.ChaosProcessAutoConfiguration;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.web.filter.TraceFilter;
+import com.chaos.web.reactive.filter.ReactiveTraceWebFilter;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
@@ -171,7 +175,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
     }
 
     /**
-     * Servlet 应用中出现 chaos-gateway 时阻断启动，并说明应该移除哪个 starter。
+     * Servlet 应用中出现 chaos-gateway 或 chaos-web-reactive 时阻断启动，并说明应该移除哪个 starter。
      */
     @Test
     void servletApplicationWithGatewayLibraryShouldFailFast() {
@@ -183,17 +187,32 @@ class ChaosDiagnosticsAutoConfigurationTest {
                 .isInstanceOf(ChaosDiagnosticException.class)
                 .hasMessageStartingWith("问题：当前是 Servlet 应用，但类路径中存在只能运行在 WebFlux 上的 chaos-gateway")
                 .hasMessageContaining("chaos-gateway-starter"));
+        servletRunner.withClassLoader(new FilteredClassLoader(ChaosGatewayProperties.class))
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageStartingWith("问题：当前是 Servlet 应用，但类路径中存在只能运行在 WebFlux 上的 chaos-web-reactive"));
+        servletRunner.withClassLoader(new FilteredClassLoader(ChaosGatewayProperties.class, ReactiveTraceWebFilter.class))
+                .run(context -> assertThat(context).hasNotFailed());
         servletRunner.withPropertyValues("chaos.diagnostics.web-stack-check.enabled=false")
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
     /**
-     * 响应式与非 Web 应用不做运行栈阻断。
+     * 响应式应用混入 chaos-web 时阻断启动；纯净响应式与非 Web 应用正常启动。
      */
     @Test
-    void reactiveAndNonWebApplicationsShouldStart() {
-        new ReactiveWebApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(ChaosDiagnosticsAutoConfiguration.class))
+    void reactiveAndNonWebApplicationsShouldCheckWebStackProperly() {
+        ReactiveWebApplicationContextRunner reactiveRunner = new ReactiveWebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ChaosDiagnosticsAutoConfiguration.class));
+
+        reactiveRunner.run(context -> assertThat(context).hasFailed()
+                .getFailure()
+                .isInstanceOf(ChaosDiagnosticException.class)
+                .hasMessageStartingWith("问题：当前是响应式（WebFlux）应用，但类路径中存在只能运行在 Servlet 上的 chaos-web"));
+        reactiveRunner.withClassLoader(new FilteredClassLoader(TraceFilter.class))
+                .run(context -> assertThat(context).hasNotFailed().hasSingleBean(ChaosFeatureReporter.class));
+        reactiveRunner.withPropertyValues("chaos.diagnostics.web-stack-check.enabled=false")
                 .run(context -> assertThat(context).hasNotFailed().hasSingleBean(ChaosFeatureReporter.class));
         contextRunner.run(context -> assertThat(context).hasNotFailed());
     }

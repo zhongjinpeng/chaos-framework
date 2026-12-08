@@ -1,19 +1,49 @@
 package com.chaos.autoconfigure.web.reactive;
 
+import com.chaos.autoconfigure.support.ConditionalOnMode;
+import com.chaos.autoconfigure.support.EnumDictionaries;
+import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
+import com.chaos.autoconfigure.support.ServiceTokenSettings;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
+import com.chaos.autoconfigure.web.ChaosOpenApiOAuth2Properties;
+import com.chaos.autoconfigure.web.OpenApiOAuth2Customizers;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.core.dict.CompositeDictionaryProvider;
+import com.chaos.core.dict.DictionaryProvider;
+import com.chaos.core.dict.EnumDictionaryProvider;
+import com.chaos.core.idempotent.IdempotentRecordStore;
 import com.chaos.core.idempotent.IdempotentRepository;
+import com.chaos.core.idempotent.support.InMemoryIdempotentRecordStore;
+import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.net.ForwardedClientIpResolver;
+import com.chaos.core.push.InMemoryPushTicketStore;
+import com.chaos.core.push.LocalPushRelay;
+import com.chaos.core.push.PushRelay;
+import com.chaos.core.push.PushTicketStore;
 import com.chaos.core.ratelimit.RateLimiter;
 import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
 import com.chaos.core.resilience.ResilienceRegistry;
 import com.chaos.security.api.auth.LoginUser;
+import com.chaos.security.api.signature.ApiCredentialProvider;
+import com.chaos.security.api.signature.ApiSignatureVerifier;
+import com.chaos.security.api.signature.InMemoryNonceStore;
+import com.chaos.security.api.signature.NonceStore;
+import com.chaos.security.api.signature.StaticApiCredentialProvider;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
+import com.chaos.web.reactive.client.ReactiveClientCredentialsTokenProvider;
 import com.chaos.web.reactive.client.ReactiveResilienceExchangeFilterFunction;
+import com.chaos.web.reactive.client.ReactiveServiceTokenExchangeFilterFunction;
+import com.chaos.web.reactive.client.ReactiveServiceTokenProvider;
 import com.chaos.web.reactive.client.ReactiveTraceExchangeFilterFunction;
+import com.chaos.web.reactive.client.RelayedBearerToken;
 import com.chaos.web.reactive.config.ChaosWebReactiveProperties;
+import com.chaos.web.reactive.config.ReactiveApiSignatureProperties;
+import com.chaos.web.reactive.dict.DictJackson2JsonEncoder;
+import com.chaos.web.reactive.dict.ReactiveDictionaryController;
 import com.chaos.web.reactive.exception.ReactiveGlobalExceptionHandler;
 import com.chaos.web.reactive.filter.ReactiveAccessLogWebFilter;
 import com.chaos.web.reactive.filter.ReactiveTraceWebFilter;
@@ -22,17 +52,37 @@ import com.chaos.web.reactive.idempotent.InMemoryReactiveIdempotentRepository;
 import com.chaos.web.reactive.idempotent.ReactiveIdempotentRepository;
 import com.chaos.web.reactive.idempotent.ReactiveIdempotentWebFilter;
 import com.chaos.web.reactive.idempotent.RedisReactiveIdempotentRepository;
+import com.chaos.web.reactive.jackson.ReactiveJacksonCustomizer;
+import com.chaos.web.reactive.openapi.ReactiveResultOperationCustomizer;
+import com.chaos.web.reactive.openapi.ReactiveSchemaPropertyCustomizer;
+import com.chaos.web.reactive.push.ReactivePushController;
+import com.chaos.web.reactive.push.ReactivePushReplayHandler;
+import com.chaos.web.reactive.push.ReactivePushService;
+import com.chaos.web.reactive.push.ReactivePushTicketWebFilter;
+import com.chaos.web.reactive.push.ReactiveSseConnectionRegistry;
 import com.chaos.web.reactive.ratelimit.InMemoryReactiveRateLimiter;
 import com.chaos.web.reactive.ratelimit.RateLimiterReactiveAdapter;
 import com.chaos.web.reactive.ratelimit.ReactiveRateLimitWebFilter;
 import com.chaos.web.reactive.ratelimit.ReactiveRateLimiter;
 import com.chaos.web.reactive.ratelimit.RedisReactiveRateLimiter;
 import com.chaos.web.reactive.result.ReactiveResultHandler;
+import com.chaos.web.reactive.security.ReactiveApiSignatureWebFilter;
 import com.chaos.web.reactive.security.ReactiveBearerAuthenticationWebFilter;
 import com.chaos.web.reactive.security.ReactiveResourceServerSupport;
 import com.chaos.web.reactive.xss.ReactiveSecurityWebFilter;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.binder.MeterBinder;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
 import java.lang.annotation.Annotation;
+import java.time.Clock;
+import java.util.List;
 import java.util.Map;
+import org.springdoc.core.customizers.OpenApiCustomizer;
+import org.springdoc.core.customizers.OperationCustomizer;
+import org.springdoc.core.customizers.PropertyCustomizer;
+import org.springdoc.core.properties.SwaggerUiOAuthProperties;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -46,9 +96,12 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.reactive.function.client.WebClientCustomizer;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
+import org.springframework.context.MessageSource;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.ReactiveAdapterRegistry;
@@ -61,6 +114,7 @@ import org.springframework.security.oauth2.server.resource.introspection.NimbusR
 import org.springframework.security.oauth2.server.resource.introspection.ReactiveOpaqueTokenIntrospector;
 import org.springframework.web.reactive.DispatcherHandler;
 import org.springframework.web.reactive.accept.RequestedContentTypeResolver;
+import org.springframework.web.reactive.config.WebFluxConfigurer;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
@@ -69,9 +123,10 @@ import reactor.core.scheduler.Schedulers;
  * WebFlux 响应式业务栈自动装配。
  *
  * <p>仅在响应式 Web 应用且非 Spring Cloud Gateway 进程中启用（网关已有独立的安全、限流与降级过滤器链），
- * 为业务微服务提供统一 {@code ApiResult} 包装、全局异常处理、Trace/MDC/身份/灰度传播、访问日志、
- * 响应式 Bearer 资源服务器认证、分布式限流与幂等（同时兼容 Reactive Redis 与 {@code chaos-redis-starter} Redisson）、
- * 安全响应头及 {@code @LoadBalanced WebClient.Builder} 出站治理。</p>
+ * 为业务微服务提供统一 {@code ApiResult} 包装、全局异常处理（含国际化）、Trace/MDC/身份/灰度传播、访问日志、
+ * Jackson {@code @Sensitive}/{@code SafeLong}/{@code JavaTime} 定制、SpringDoc OpenAPI 集成、
+ * 响应式 Bearer 资源服务器认证（含启动期快速失败诊断）、分布式限流与幂等（同时兼容 Reactive Redis 与
+ * {@code chaos-redis-starter} Redisson）、安全响应头及 {@code @LoadBalanced WebClient.Builder} 出站治理。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -81,6 +136,7 @@ import reactor.core.scheduler.Schedulers;
                 "org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration",
                 "com.chaos.autoconfigure.redis.ChaosRedisAutoConfiguration",
                 "com.chaos.autoconfigure.security.redis.ChaosSecurityRedisAutoConfiguration",
+                "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration",
                 "org.springframework.boot.autoconfigure.web.reactive.WebFluxAutoConfiguration",
                 "org.springframework.boot.autoconfigure.web.reactive.function.client.WebClientAutoConfiguration"
         },
@@ -95,12 +151,144 @@ import reactor.core.scheduler.Schedulers;
 public class ChaosWebReactiveAutoConfiguration {
 
     /**
-     * 注册 WebFlux 统一全局异常处理器。
+     * 兼容 1.0.0 无参签名（供编程式调用与二进制兼容门禁复用）。
+     */
+    public ReactiveGlobalExceptionHandler reactiveGlobalExceptionHandler() {
+        return new ReactiveGlobalExceptionHandler();
+    }
+
+    /**
+     * 注册 WebFlux 统一全局异常处理器，惰性注入应用 {@link MessageSource} 以支持错误码与自定义 key 国际化。
      */
     @Bean
     @ConditionalOnMissingBean
-    public ReactiveGlobalExceptionHandler reactiveGlobalExceptionHandler() {
-        return new ReactiveGlobalExceptionHandler();
+    public ReactiveGlobalExceptionHandler reactiveGlobalExceptionHandler(
+            ObjectProvider<MessageSource> messageSourceProvider) {
+        return new ReactiveGlobalExceptionHandler(messageSourceProvider::getIfAvailable);
+    }
+
+    /**
+     * 存在 Jackson 时注册响应式 {@code @Sensitive} 脱敏、{@code SafeLong} 及 {@code JavaTimeModule} 序列化定制。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({
+            ObjectMapper.class,
+            Jackson2ObjectMapperBuilderCustomizer.class,
+            ReactiveJacksonCustomizer.class
+    })
+    static class ReactiveJacksonConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosReactiveJacksonCustomizer")
+        Jackson2ObjectMapperBuilderCustomizer chaosReactiveJacksonCustomizer(ChaosWebReactiveProperties properties) {
+            return new ReactiveJacksonCustomizer(properties.getJackson().isLongToString());
+        }
+    }
+
+    /**
+     * 字典翻译与字典查询接口。只替换服务端 JSON 编码器，{@code WebClient} 请求体不追加 Label 字段。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({ObjectMapper.class, DictJackson2JsonEncoder.class})
+    static class ReactiveDictConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        EnumDictionaryProvider reactiveEnumDictionaryProvider(ChaosWebReactiveProperties properties) {
+            return EnumDictionaries.create("chaos.web.reactive.dict.enums", properties.getDict().getEnums());
+        }
+
+        @Bean
+        @ConditionalOnBean(ObjectMapper.class)
+        @ConditionalOnProperty(prefix = "chaos.web.reactive.dict", name = "enabled", havingValue = "true",
+                matchIfMissing = true)
+        WebFluxConfigurer chaosReactiveDictWebFluxConfigurer(
+                ObjectMapper objectMapper, ObjectProvider<DictionaryProvider> dictionaryProviders) {
+            return new WebFluxConfigurer() {
+                @Override
+                public void configureHttpMessageCodecs(ServerCodecConfigurer configurer) {
+                    List<DictionaryProvider> providers = dictionaryProviders.orderedStream().toList();
+                    boolean mayBlock = !providers.stream().allMatch(EnumDictionaryProvider.class::isInstance);
+                    configurer.defaultCodecs().jackson2JsonEncoder(new DictJackson2JsonEncoder(
+                            objectMapper, new CompositeDictionaryProvider(providers), mayBlock));
+                }
+            };
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        @ConditionalOnProperty(prefix = "chaos.web.reactive.dict", name = "endpoint-enabled", havingValue = "true")
+        ReactiveDictionaryController reactiveDictionaryController(
+                ObjectProvider<DictionaryProvider> dictionaryProviders) {
+            return new ReactiveDictionaryController(
+                    new CompositeDictionaryProvider(dictionaryProviders.orderedStream().toList()));
+        }
+    }
+
+    /**
+     * 存在 SpringDoc 时注册响应式 {@code ApiResult} 响应解包/包装、{@code @Idempotent} 请求头及
+     * {@code @Sensitive}/{@code @Dict} 属性 Schema 定制器。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({
+            Operation.class,
+            OperationCustomizer.class,
+            PropertyCustomizer.class,
+            ReactiveResultOperationCustomizer.class,
+            ReactiveSchemaPropertyCustomizer.class
+    })
+    static class ReactiveOpenApiConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(ReactiveResultOperationCustomizer.class)
+        ReactiveResultOperationCustomizer chaosReactiveResultOperationCustomizer(
+                ChaosWebReactiveProperties properties) {
+            return new ReactiveResultOperationCustomizer(
+                    properties.isResponseWrapEnabled(),
+                    properties.getIdempotent().getHeaderName());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(ReactiveSchemaPropertyCustomizer.class)
+        PropertyCustomizer chaosReactiveSchemaPropertyCustomizer() {
+            return new ReactiveSchemaPropertyCustomizer();
+        }
+    }
+
+    /**
+     * 存在 SpringDoc 且显式开启 {@code chaos.openapi.oauth2.enabled=true} 时注册 OAuth2 {@code SecurityScheme}。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({OpenAPI.class, OpenApiCustomizer.class})
+    @ConditionalOnProperty(prefix = "chaos.openapi.oauth2", name = "enabled", havingValue = "true")
+    @EnableConfigurationProperties(ChaosOpenApiOAuth2Properties.class)
+    static class ReactiveOpenApiOAuth2Configuration {
+
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosOAuth2OpenApiCustomizer")
+        OpenApiCustomizer chaosOAuth2OpenApiCustomizer(ChaosOpenApiOAuth2Properties properties) {
+            return openApi -> OpenApiOAuth2Customizers.customizeOAuth2(openApi, properties);
+        }
+
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnClass(SwaggerUiOAuthProperties.class)
+        static class ReactiveSwaggerUiOAuthConfiguration {
+
+            @Bean
+            static BeanPostProcessor chaosReactiveSwaggerUiOAuthBeanPostProcessor(
+                    ObjectProvider<ChaosOpenApiOAuth2Properties> propertiesProvider) {
+                return new BeanPostProcessor() {
+                    @Override
+                    public Object postProcessAfterInitialization(Object bean, String beanName) {
+                        if (bean instanceof SwaggerUiOAuthProperties swaggerUiOAuthProperties) {
+                            OpenApiOAuth2Customizers.applySwaggerUiDefaults(
+                                    swaggerUiOAuthProperties, propertiesProvider.getObject());
+                        }
+                        return bean;
+                    }
+                };
+            }
+        }
     }
 
     /**
@@ -228,6 +416,7 @@ public class ChaosWebReactiveAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean(ReactiveRateLimiter.class)
+    @ConditionalOnProperty(prefix = "chaos.web.reactive.rate-limit", name = "enabled", havingValue = "true", matchIfMissing = true)
     @UnsafeForProduction(value = InMemoryReactiveRateLimiter.class,
             message = "chaos-web-reactive: 生产环境不能使用 InMemoryReactiveRateLimiter，请引入 chaos-redis-starter 或 spring-boot-starter-data-redis-reactive")
     public ReactiveRateLimiter inMemoryReactiveRateLimiter(ChaosWebReactiveProperties properties) {
@@ -243,8 +432,10 @@ public class ChaosWebReactiveAutoConfiguration {
     public ReactiveRateLimitWebFilter reactiveRateLimitWebFilter(
             ChaosWebReactiveProperties properties,
             ReactiveRateLimiter rateLimiter,
-            ObjectProvider<ChaosMetrics> metricsProvider) {
-        return new ReactiveRateLimitWebFilter(properties, rateLimiter, metricsProvider.getIfAvailable());
+            ObjectProvider<ChaosMetrics> metricsProvider,
+            ObjectProvider<MessageSource> messageSourceProvider) {
+        return new ReactiveRateLimitWebFilter(
+                properties, rateLimiter, metricsProvider.getIfAvailable(), messageSourceProvider.getIfAvailable());
     }
 
     /**
@@ -252,10 +443,24 @@ public class ChaosWebReactiveAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean(ReactiveIdempotentRepository.class)
+    @ConditionalOnProperty(prefix = "chaos.web.reactive.idempotent", name = "enabled", havingValue = "true", matchIfMissing = true)
     @UnsafeForProduction(value = InMemoryReactiveIdempotentRepository.class,
             message = "chaos-web-reactive: 生产环境不能使用 InMemoryReactiveIdempotentRepository，请引入 chaos-redis-starter 或 spring-boot-starter-data-redis-reactive")
     public ReactiveIdempotentRepository inMemoryReactiveIdempotentRepository(ChaosWebReactiveProperties properties) {
         return new InMemoryReactiveIdempotentRepository(properties.getIdempotent().getMaxLocalKeys());
+    }
+
+    /**
+     * 内存响应快照存储，仅用于开发；引入 chaos-redis-starter 后使用 Redis 实现。
+     */
+    @Bean
+    @ConditionalOnMissingBean(IdempotentRecordStore.class)
+    @ConditionalOnProperty(prefix = "chaos.web.reactive.idempotent.replay", name = "enabled", havingValue = "true")
+    @UnsafeForProduction(value = InMemoryIdempotentRecordStore.class,
+            message = "chaos-web-reactive: 生产环境不能使用 InMemoryIdempotentRecordStore，"
+                    + "重复请求打到其他实例会退化为 409；请引入 chaos-redis-starter")
+    public IdempotentRecordStore reactiveIdempotentRecordStore(ChaosWebReactiveProperties properties) {
+        return new InMemoryIdempotentRecordStore(properties.getIdempotent().getReplay().getMaxLocalRecords());
     }
 
     /**
@@ -267,8 +472,15 @@ public class ChaosWebReactiveAutoConfiguration {
     public ReactiveIdempotentWebFilter reactiveIdempotentWebFilter(
             ChaosWebReactiveProperties properties,
             ReactiveIdempotentRepository repository,
-            ObjectProvider<ChaosMetrics> metricsProvider) {
-        return new ReactiveIdempotentWebFilter(properties, repository, metricsProvider.getIfAvailable());
+            ObjectProvider<ChaosMetrics> metricsProvider,
+            ObjectProvider<MessageSource> messageSourceProvider,
+            ObjectProvider<IdempotentRecordStore> recordStoreProvider) {
+        return new ReactiveIdempotentWebFilter(
+                properties,
+                repository,
+                metricsProvider.getIfAvailable(),
+                messageSourceProvider.getIfAvailable(),
+                properties.getIdempotent().getReplay().isEnabled() ? recordStoreProvider.getIfAvailable() : null);
     }
 
     /**
@@ -284,17 +496,26 @@ public class ChaosWebReactiveAutoConfiguration {
     @ConditionalOnProperty(prefix = "chaos.web.reactive.security", name = "enabled", havingValue = "true")
     static class ReactiveResourceServerSecurityConfiguration {
 
-        @Bean
-        @ConditionalOnMissingBean(JwtRevocationService.class)
+        @Configuration(proxyBeanMethods = false)
         @ConditionalOnProperty(
-                prefix = "chaos.web.reactive.security.jwt",
-                name = "revocation-check-enabled",
-                havingValue = "true",
+                prefix = "chaos.web.reactive.security",
+                name = "token-type",
+                havingValue = "jwt",
                 matchIfMissing = true)
-        @UnsafeForProduction(value = NoopJwtRevocationService.class,
-                message = "chaos-web-reactive: 生产环境不能使用 NoopJwtRevocationService，请引入 chaos-redis-starter 与 chaos-security-redis 或关闭 JWT 撤销检查")
-        JwtRevocationService reactiveJwtRevocationService() {
-            return new NoopJwtRevocationService();
+        static class ReactiveJwtRevocationFallbackConfiguration {
+
+            @Bean
+            @ConditionalOnMissingBean(JwtRevocationService.class)
+            @ConditionalOnProperty(
+                    prefix = "chaos.web.reactive.security.jwt",
+                    name = "revocation-check-enabled",
+                    havingValue = "true",
+                    matchIfMissing = true)
+            @UnsafeForProduction(value = NoopJwtRevocationService.class,
+                    message = "chaos-web-reactive: 生产环境不能使用 NoopJwtRevocationService，请引入 chaos-redis-starter 与 chaos-security-redis 或关闭 JWT 撤销检查")
+            JwtRevocationService reactiveJwtRevocationService() {
+                return new NoopJwtRevocationService();
+            }
         }
 
         @Configuration(proxyBeanMethods = false)
@@ -315,7 +536,9 @@ public class ChaosWebReactiveAutoConfiguration {
 
             @Bean
             @ConditionalOnMissingBean(ReactiveOpaqueTokenIntrospector.class)
-            @ConditionalOnProperty(prefix = "chaos.web.reactive.security.opaque-token", name = "introspection-uri")
+            @ConditionalOnProperty(
+                    prefix = "chaos.web.reactive.security.opaque-token",
+                    name = {"introspection-uri", "client-id", "client-secret"})
             ReactiveOpaqueTokenIntrospector reactiveOpaqueTokenIntrospector(
                     ChaosWebReactiveProperties properties,
                     ObjectProvider<ChaosMetrics> metricsProvider) {
@@ -323,6 +546,23 @@ public class ChaosWebReactiveAutoConfiguration {
                         properties.getSecurity().getOpaqueToken(),
                         metricsProvider.getIfAvailable());
             }
+        }
+
+        /**
+         * 启动期快速校验响应式资源服务器鉴权配置完整性，避免缺失解码器或内省凭据时静默退化为全站运行时 401。
+         */
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosReactiveResourceServerSecurityVerifier")
+        SmartInitializingSingleton chaosReactiveResourceServerSecurityVerifier(
+                ChaosWebReactiveProperties properties,
+                Environment environment,
+                ObjectProvider<ReactiveJwtDecoder> jwtDecoderProvider,
+                ObjectProvider<ReactiveOpaqueTokenIntrospector> opaqueTokenIntrospectorProvider) {
+            return () -> verifySecurityConfiguration(
+                    properties,
+                    environment,
+                    jwtDecoderProvider.getIfAvailable(),
+                    opaqueTokenIntrospectorProvider.getIfAvailable());
         }
 
         @Bean
@@ -339,6 +579,214 @@ public class ChaosWebReactiveAutoConfiguration {
                     jwtRevocationServiceProvider.getIfAvailable(),
                     opaqueTokenIntrospectorProvider.getIfAvailable(),
                     metricsProvider.getIfAvailable());
+        }
+
+        private static void verifySecurityConfiguration(
+                ChaosWebReactiveProperties properties,
+                Environment environment,
+                ReactiveJwtDecoder jwtDecoder,
+                ReactiveOpaqueTokenIntrospector opaqueIntrospector) {
+            ChaosWebReactiveProperties.Security security = properties.getSecurity();
+            if (security.getTokenType() == ChaosWebReactiveProperties.TokenType.OPAQUE) {
+                ChaosWebReactiveProperties.OpaqueToken opaque = security.getOpaqueToken();
+                if ((isBlank(opaque.getIntrospectionUri())
+                        || isBlank(opaque.getClientId())
+                        || isBlank(opaque.getClientSecret()))
+                        && opaqueIntrospector == null) {
+                    throw new ChaosDiagnosticException(new ChaosDiagnostic(
+                            "响应式资源服务开启了 Opaque Token 鉴权，但缺少内省端点或客户端凭据",
+                            List.of(
+                                    "chaos.web.reactive.security.enabled=true 且 token-type=OPAQUE",
+                                    "chaos.web.reactive.security.opaque-token.introspection-uri、client-id 或 client-secret 未完整配置，且容器内无自定义 ReactiveOpaqueTokenIntrospector Bean"),
+                            List.of(
+                                    "完整配置 chaos.web.reactive.security.opaque-token.introspection-uri、client-id 与 client-secret",
+                                    "或注册自定义 ReactiveOpaqueTokenIntrospector Bean，或改用 token-type=JWT")));
+                }
+                return;
+            }
+
+            ChaosWebReactiveProperties.Jwt jwt = security.getJwt();
+            if (isBlank(jwt.getJwkSetUri()) && jwtDecoder == null) {
+                throw new ChaosDiagnosticException(new ChaosDiagnostic(
+                        "响应式资源服务开启了 JWT 鉴权，但没有可用的 JWT 解码器",
+                        List.of(
+                                "chaos.web.reactive.security.enabled=true 且 token-type=JWT",
+                                "未配置 chaos.web.reactive.security.jwt.jwk-set-uri，容器内也无自定义 ReactiveJwtDecoder Bean"),
+                        List.of(
+                                "配置 chaos.web.reactive.security.jwt.jwk-set-uri（授权服务器 /oauth2/jwks 地址），并在生产环境同时配置 issuer-uri 与 audiences",
+                                "或注册自定义 ReactiveJwtDecoder Bean，或改用 token-type=OPAQUE")));
+            }
+            if (ProductionSafety.isProductionEnvironment(environment)
+                    && (isBlank(jwt.getIssuerUri()) || hasNoValidAudience(jwt.getAudiences()))) {
+                ProductionSafety.report(environment, List.of(
+                        "chaos-web-reactive: 生产环境必须配置 chaos.web.reactive.security.jwt.issuer-uri 与 "
+                                + "chaos.web.reactive.security.jwt.audiences，否则同一 JWKS 为其他客户端或受众签发的 token 也能通过认证"));
+            }
+        }
+
+        private static boolean isBlank(String value) {
+            return value == null || value.isBlank();
+        }
+
+        private static boolean hasNoValidAudience(List<String> audiences) {
+            return audiences == null || audiences.stream().allMatch(ReactiveResourceServerSecurityConfiguration::isBlank);
+        }
+    }
+
+    /**
+     * 服务端推送（SSE），{@code chaos.web.reactive.push.enabled=true} 时生效。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(ObjectMapper.class)
+    @ConditionalOnProperty(prefix = "chaos.web.reactive.push", name = "enabled", havingValue = "true")
+    static class ReactivePushConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        @UnsafeForProduction(value = LocalPushRelay.class,
+                message = "chaos-web-reactive: 生产环境不能使用 LocalPushRelay，多实例时连接在其他实例上的用户收不到推送，请引入 chaos-redis-starter")
+        PushRelay reactiveLocalPushRelay() {
+            return new LocalPushRelay();
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        @UnsafeForProduction(value = InMemoryPushTicketStore.class,
+                message = "chaos-web-reactive: 生产环境不能使用 InMemoryPushTicketStore，多实例时连接票据无法跨实例兑换，请引入 chaos-redis-starter")
+        PushTicketStore reactiveInMemoryPushTicketStore() {
+            return new InMemoryPushTicketStore();
+        }
+
+        @Bean(destroyMethod = "close")
+        @ConditionalOnMissingBean
+        ReactiveSseConnectionRegistry reactiveSseConnectionRegistry(
+                PushRelay pushRelay, ChaosWebReactiveProperties properties) {
+            ChaosWebReactiveProperties.Push push = properties.getPush();
+            return new ReactiveSseConnectionRegistry(pushRelay, push.getConnectionTimeout(),
+                    push.getHeartbeatInterval(), push.getMaxConnectionsPerUser(), push.getMaxTotalConnections());
+        }
+
+        /**
+         * 在 Web 容器优雅停机等待之前结束全部长连接，避免停机被拖到超时。
+         */
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosReactiveSseGracefulShutdownLifecycle")
+        SmartLifecycle chaosReactiveSseGracefulShutdownLifecycle(ReactiveSseConnectionRegistry registry) {
+            return new SmartLifecycle() {
+
+                private volatile boolean running;
+
+                @Override
+                public void start() {
+                    this.running = true;
+                }
+
+                @Override
+                public void stop() {
+                    this.running = false;
+                    registry.close();
+                }
+
+                @Override
+                public boolean isRunning() {
+                    return this.running;
+                }
+
+                @Override
+                public int getPhase() {
+                    return SmartLifecycle.DEFAULT_PHASE;
+                }
+            };
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        ReactivePushService reactivePushService(PushRelay pushRelay, ObjectProvider<ObjectMapper> objectMapper) {
+            return new ReactivePushService(pushRelay, objectMapper.getIfAvailable(ObjectMapper::new));
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        ReactivePushController reactivePushController(
+                ReactiveSseConnectionRegistry registry,
+                PushTicketStore ticketStore,
+                ChaosWebReactiveProperties properties,
+                ObjectProvider<ReactivePushReplayHandler> replayHandler) {
+            return new ReactivePushController(
+                    registry, ticketStore, properties.getPush().getTicketTtl(), replayHandler.getIfAvailable());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        ReactivePushTicketWebFilter reactivePushTicketWebFilter(PushTicketStore ticketStore) {
+            return new ReactivePushTicketWebFilter(ticketStore);
+        }
+
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnClass(name = "io.micrometer.core.instrument.binder.MeterBinder")
+        static class ReactivePushMetricsConfiguration {
+
+            @Bean
+            @ConditionalOnMissingBean(name = "chaosPushConnectionsMeterBinder")
+            MeterBinder chaosPushConnectionsMeterBinder(ReactiveSseConnectionRegistry registry) {
+                return meters -> Gauge.builder(ChaosMeterNames.PUSH_CONNECTIONS, registry,
+                                ReactiveSseConnectionRegistry::connectionCount)
+                        .description("SSE connections held by this instance")
+                        .register(meters);
+            }
+        }
+    }
+
+    /**
+     * 开放 API 签名校验装配，{@code chaos.web.reactive.api-signature.enabled=true} 时生效。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = {
+            "com.chaos.security.api.signature.ApiSignatureVerifier",
+            "org.springframework.security.oauth2.jwt.ReactiveJwtDecoder"
+    })
+    @ConditionalOnProperty(prefix = "chaos.web.reactive.api-signature", name = "enabled", havingValue = "true")
+    @EnableConfigurationProperties(ReactiveApiSignatureProperties.class)
+    static class ReactiveApiSignatureConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        ApiCredentialProvider reactiveApiCredentialProvider(ReactiveApiSignatureProperties properties) {
+            return new StaticApiCredentialProvider(properties.toCredentials());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        @UnsafeForProduction(value = InMemoryNonceStore.class,
+                message = "chaos-web-reactive: 生产环境不能使用 InMemoryNonceStore，多实例时无法阻止跨实例重放，请引入 chaos-redis-starter")
+        NonceStore reactiveInMemoryNonceStore() {
+            return new InMemoryNonceStore();
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        ApiSignatureVerifier reactiveApiSignatureVerifier(
+                ApiCredentialProvider credentialProvider,
+                NonceStore nonceStore,
+                ReactiveApiSignatureProperties properties,
+                ObjectProvider<Clock> clock) {
+            return new ApiSignatureVerifier(
+                    credentialProvider, nonceStore, properties.getWindow(), clock.getIfAvailable(Clock::systemUTC));
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        ReactiveApiSignatureWebFilter reactiveApiSignatureWebFilter(
+                ApiSignatureVerifier verifier,
+                ReactiveApiSignatureProperties properties,
+                ObjectProvider<ChaosMetrics> metricsProvider,
+                ObjectProvider<MessageSource> messageSourceProvider) {
+            return new ReactiveApiSignatureWebFilter(
+                    verifier,
+                    properties.getPaths(),
+                    properties.getMaxBodyBytes(),
+                    metricsProvider.getIfAvailable(),
+                    messageSourceProvider.getIfAvailable());
         }
     }
 
@@ -370,7 +818,7 @@ public class ChaosWebReactiveAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean
         ReactiveTraceExchangeFilterFunction reactiveTraceExchangeFilterFunction() {
-            return new ReactiveTraceExchangeFilterFunction();
+            return new ReactiveTraceExchangeFilterFunction(true);
         }
 
         @Bean
@@ -381,15 +829,56 @@ public class ChaosWebReactiveAutoConfiguration {
             return new ReactiveResilienceExchangeFilterFunction(registry);
         }
 
+        /**
+         * 透传当前请求令牌。令牌由 {@code ReactiveBearerAuthenticationWebFilter} 认证后写入 Reactor Context，
+         * 未启用响应式认证时没有令牌可透传。
+         */
+        @Bean
+        @ConditionalOnMissingBean(ReactiveServiceTokenProvider.class)
+        @ConditionalOnMode(property = "chaos.web.reactive.client.service-token.mode", value = "relay")
+        ReactiveServiceTokenProvider reactiveRelayTokenProvider(ChaosWebReactiveProperties properties) {
+            if (!properties.getSecurity().isEnabled()) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "chaos.web.reactive.client.service-token.mode=relay，但没有可透传的令牌",
+                        "chaos.web.reactive.security.enabled 未开启，入站令牌不会经过认证并写入上下文",
+                        "开启 chaos.web.reactive.security.enabled，或改用 client-credentials 模式，或注册自定义 ReactiveServiceTokenProvider"));
+            }
+            return RelayedBearerToken.provider();
+        }
+
+        /**
+         * 以本服务身份申请令牌。
+         */
+        @Bean
+        @ConditionalOnMissingBean(ReactiveServiceTokenProvider.class)
+        @ConditionalOnMode(property = "chaos.web.reactive.client.service-token.mode", value = "client-credentials")
+        ReactiveServiceTokenProvider reactiveClientCredentialsTokenProvider(
+                ChaosWebReactiveProperties properties, ObjectProvider<Clock> clock) {
+            ChaosWebReactiveProperties.ServiceToken token = properties.getClient().getServiceToken();
+            ServiceTokenSettings.requireClientCredentials("chaos.web.reactive.client.service-token",
+                    token.getAuthServerUrl(), token.getClientId(), token.getClientSecret());
+            return new ReactiveClientCredentialsTokenProvider(
+                    WebClient.create(),
+                    ServiceTokenSettings.tokenEndpoint(token.getAuthServerUrl()),
+                    token.getClientId(),
+                    token.getClientSecret(),
+                    token.getScope(),
+                    clock.getIfAvailable(Clock::systemUTC));
+        }
+
+        /**
+         * 为全局非 {@code @LoadBalanced} {@link WebClient.Builder} 挂载链路与弹性过滤器（默认仅透传 W3C 链路头，
+         * 不向外网第三方域名透传内部 {@code X-Tenant-Id}/{@code X-User-Id}/{@code X-Gray-Tag}）。
+         */
         @Bean(name = "chaosReactiveWebClientCustomizer")
         @ConditionalOnMissingBean(name = "chaosReactiveWebClientCustomizer")
         WebClientCustomizer chaosReactiveWebClientCustomizer(
-                ReactiveTraceExchangeFilterFunction traceFilter,
                 ObjectProvider<ReactiveResilienceExchangeFilterFunction> resilienceFilterProvider) {
+            ReactiveTraceExchangeFilterFunction externalSafeTraceFilter = new ReactiveTraceExchangeFilterFunction(false);
             ReactiveResilienceExchangeFilterFunction resilienceFilter = resilienceFilterProvider.getIfAvailable();
             return builder -> builder.filters(filters -> {
                 if (filters.stream().noneMatch(ReactiveTraceExchangeFilterFunction.class::isInstance)) {
-                    filters.add(0, traceFilter);
+                    filters.add(0, externalSafeTraceFilter);
                 }
                 if (resilienceFilter != null
                         && filters.stream().noneMatch(ReactiveResilienceExchangeFilterFunction.class::isInstance)) {
@@ -410,8 +899,11 @@ public class ChaosWebReactiveAutoConfiguration {
             @Bean(name = "loadBalancedWebClientBuilder")
             @LoadBalanced
             @ConditionalOnMissingBean(name = "loadBalancedWebClientBuilder")
-            WebClient.Builder loadBalancedWebClientBuilder(ObjectProvider<WebClientCustomizer> customizers) {
+            WebClient.Builder loadBalancedWebClientBuilder(
+                    ReactiveTraceExchangeFilterFunction internalTraceFilter,
+                    ObjectProvider<WebClientCustomizer> customizers) {
                 WebClient.Builder builder = WebClient.builder();
+                builder.filter(internalTraceFilter);
                 customizers.orderedStream().forEach(customizer -> customizer.customize(builder));
                 return builder;
             }
@@ -420,12 +912,31 @@ public class ChaosWebReactiveAutoConfiguration {
             @ConditionalOnMissingBean(name = "chaosLoadBalancedWebClientPostProcessor")
             static BeanPostProcessor chaosLoadBalancedWebClientPostProcessor(
                     ConfigurableListableBeanFactory beanFactory,
+                    ObjectProvider<ReactiveTraceExchangeFilterFunction> internalTraceFilterProvider,
+                    ObjectProvider<ReactiveServiceTokenProvider> serviceTokenProvider,
                     @Qualifier("chaosReactiveWebClientCustomizer")
                     ObjectProvider<WebClientCustomizer> chaosCustomizerProvider) {
                 return new BeanPostProcessor() {
                     @Override
                     public Object postProcessAfterInitialization(Object bean, String beanName) {
                         if (bean instanceof WebClient.Builder builder && isLoadBalancedBean(beanFactory, beanName)) {
+                            ReactiveTraceExchangeFilterFunction internalTrace = internalTraceFilterProvider.getIfAvailable();
+                            if (internalTrace != null) {
+                                builder.filters(filters -> {
+                                    filters.removeIf(ReactiveTraceExchangeFilterFunction.class::isInstance);
+                                    filters.add(0, internalTrace);
+                                });
+                            }
+                            ReactiveServiceTokenProvider tokens = serviceTokenProvider.getIfAvailable();
+                            if (tokens != null) {
+                                builder.filters(filters -> {
+                                    if (filters.stream().noneMatch(
+                                            ReactiveServiceTokenExchangeFilterFunction.class::isInstance)) {
+                                        filters.add(Math.min(1, filters.size()),
+                                                new ReactiveServiceTokenExchangeFilterFunction(tokens));
+                                    }
+                                });
+                            }
                             WebClientCustomizer customizer = chaosCustomizerProvider.getIfAvailable();
                             if (customizer != null) {
                                 customizer.customize(builder);
@@ -450,8 +961,8 @@ public class ChaosWebReactiveAutoConfiguration {
      * 注册生产安全检查器，阻止仅限开发实现的内存响应式限流/幂等/撤销存储流入生产。
      */
     @Bean
-    @ConditionalOnMissingBean(name = "chaosWebReactiveProductionSafetyChecker")
-    public SmartInitializingSingleton chaosWebReactiveProductionSafetyChecker(
+    @ConditionalOnMissingBean(ProductionSafetyEnforcer.class)
+    public ProductionSafetyEnforcer chaosWebReactiveProductionSafetyChecker(
             Environment environment,
             ConfigurableListableBeanFactory beanFactory) {
         return new ProductionSafetyEnforcer(environment, beanFactory);

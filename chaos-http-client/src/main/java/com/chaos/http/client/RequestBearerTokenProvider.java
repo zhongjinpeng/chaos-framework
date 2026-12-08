@@ -89,7 +89,7 @@ public final class RequestBearerTokenProvider implements ServiceTokenProvider {
         if (request == null) {
             return null;
         }
-        return normalizeBearer(request.getHeader(HttpHeaders.AUTHORIZATION));
+        return extractStrictBearer(request.getHeader(HttpHeaders.AUTHORIZATION));
     }
 
     @Override
@@ -112,6 +112,21 @@ public final class RequestBearerTokenProvider implements ServiceTokenProvider {
             return null;
         }
         return extractBearerToken(servlet.getRequest());
+    }
+
+    /**
+     * 仅提取严格以 {@code Bearer } 开头的令牌，拒绝 {@code Basic ...} 等其他认证方案避免凭证泄露至下游。
+     */
+    private static String extractStrictBearer(String authorization) {
+        if (authorization == null || authorization.isBlank()) {
+            return null;
+        }
+        String trimmed = authorization.trim();
+        if (!trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return null;
+        }
+        String value = trimmed.substring(7).trim();
+        return value.isEmpty() ? null : value;
     }
 
     private static String normalizeBearer(String authorization) {

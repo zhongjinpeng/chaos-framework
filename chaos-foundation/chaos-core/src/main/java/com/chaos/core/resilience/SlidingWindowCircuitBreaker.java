@@ -33,6 +33,7 @@ public class SlidingWindowCircuitBreaker {
     private int failureCount;
 
     private CircuitState state = CircuitState.CLOSED;
+    private long stateEpoch;
     private long openUntilNanos;
     private long halfOpenDeadlineNanos;
     private int halfOpenAcquired;
@@ -70,15 +71,23 @@ public class SlidingWindowCircuitBreaker {
      * 尝试获取一次调用许可；当处于 {@code OPEN} 且冷却未结束，或 {@code HALF_OPEN} 探测配额用尽时返回 {@code false}。
      */
     public boolean tryAcquirePermission() {
+        return tryAcquirePermitEpoch() >= 0L;
+    }
+
+    /**
+     * 尝试获取带状态纪元号的调用许可；拒绝时返回 {@code -1}。
+     * 归还或记录结果时携带纪元号，避免旧周期在途请求延迟结束污染新进入的 {@code HALF_OPEN} 探测。
+     */
+    public long tryAcquirePermitEpoch() {
         CircuitState previous = null;
         CircuitState next = null;
-        boolean permitted = false;
+        long acquiredEpoch = -1L;
         lock.lock();
         try {
             long now = nanoTimeSource.getAsLong();
             if (state == CircuitState.OPEN) {
                 if (now - openUntilNanos < 0) {
-                    return false;
+                    return -1L;
                 }
                 previous = state;
                 transitionToHalfOpen(now);
@@ -89,13 +98,13 @@ public class SlidingWindowCircuitBreaker {
                     if (now - halfOpenDeadlineNanos >= 0 && halfOpenCompleted < halfOpenAcquired) {
                         transitionToHalfOpen(now);
                     } else {
-                        return false;
+                        return -1L;
                     }
                 }
                 halfOpenAcquired++;
-                permitted = true;
+                acquiredEpoch = stateEpoch;
             } else {
-                permitted = true;
+                acquiredEpoch = stateEpoch;
             }
         } finally {
             lock.unlock();
@@ -103,30 +112,53 @@ public class SlidingWindowCircuitBreaker {
         if (previous != null && next != null) {
             transitionListener.accept(previous, next);
         }
-        return permitted;
+        return acquiredEpoch;
     }
 
     /**
      * 记录一次成功调用。
      */
     public void onSuccess() {
-        recordOutcome(false);
+        recordOutcome(false, -1L);
+    }
+
+    /**
+     * 按许可纪元号记录一次成功调用（若处于 {@code HALF_OPEN} 且纪元不匹配则忽略陈旧请求）。
+     */
+    public void onSuccess(long permitEpoch) {
+        recordOutcome(false, permitEpoch);
     }
 
     /**
      * 记录一次失败调用（传输异常、超时或 5xx 响应）。
      */
     public void onFailure() {
-        recordOutcome(true);
+        recordOutcome(true, -1L);
+    }
+
+    /**
+     * 按许可纪元号记录一次失败调用（若处于 {@code HALF_OPEN} 且纪元不匹配则忽略陈旧请求）。
+     */
+    public void onFailure(long permitEpoch) {
+        recordOutcome(true, permitEpoch);
     }
 
     /**
      * 归还一次因调用方主动取消或中断而尚未产生业务结果的探测许可，防止 {@code HALF_OPEN} 配额泄漏死锁。
      */
     public void releasePermission() {
+        releasePermission(-1L);
+    }
+
+    /**
+     * 按许可纪元号归还探测许可。
+     */
+    public void releasePermission(long permitEpoch) {
         lock.lock();
         try {
-            if (state == CircuitState.HALF_OPEN && halfOpenAcquired > halfOpenCompleted) {
+            if (state == CircuitState.HALF_OPEN
+                    && (permitEpoch < 0L || permitEpoch == stateEpoch)
+                    && halfOpenAcquired > halfOpenCompleted) {
                 halfOpenAcquired--;
             }
         } finally {
@@ -160,7 +192,7 @@ public class SlidingWindowCircuitBreaker {
         return policy;
     }
 
-    private void recordOutcome(boolean failed) {
+    private void recordOutcome(boolean failed, long permitEpoch) {
         CircuitState previous = null;
         CircuitState next = null;
         lock.lock();
@@ -169,6 +201,9 @@ public class SlidingWindowCircuitBreaker {
                 return;
             }
             if (state == CircuitState.HALF_OPEN) {
+                if (permitEpoch >= 0L && permitEpoch != stateEpoch) {
+                    return;
+                }
                 halfOpenCompleted++;
                 if (failed) {
                     halfOpenFailures++;
@@ -218,12 +253,14 @@ public class SlidingWindowCircuitBreaker {
 
     private void transitionToOpen(long nowNanos) {
         state = CircuitState.OPEN;
+        stateEpoch++;
         openUntilNanos = nowNanos + policy.waitDurationInOpenState().toNanos();
         resetWindow();
     }
 
     private void transitionToHalfOpen(long nowNanos) {
         state = CircuitState.HALF_OPEN;
+        stateEpoch++;
         long leaseNanos = Math.max(policy.waitDurationInOpenState().toNanos(), MIN_HALF_OPEN_LEASE_NANOS);
         halfOpenDeadlineNanos = nowNanos + leaseNanos;
         halfOpenAcquired = 0;
@@ -233,6 +270,7 @@ public class SlidingWindowCircuitBreaker {
 
     private void transitionToClosed() {
         state = CircuitState.CLOSED;
+        stateEpoch++;
         resetWindow();
     }
 

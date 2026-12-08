@@ -208,12 +208,21 @@ class ChaosDataPermissionHandlerTest {
     }
 
     /**
-     * PostgreSQL 方言下纯整数条件应输出数值字面量（LongValue），字符串、前导零编码与 LIKE 保持字符串字面量。
+     * PostgreSQL 方言下默认保持单引号字面量以兼容 VARCHAR 与 BIGINT 列；
+     * 仅对显式加入 {@code numeric-columns} 的列在纯整数条件下输出数值字面量（LongValue）。
      */
     @Test
-    void shouldEmitNumericLiteralsOnPostgreSqlWithoutBreakingStringsOrLike() {
+    void shouldEmitNumericLiteralsOnPostgreSqlOnlyForConfiguredNumericColumns() {
         ChaosMybatisProperties properties = new ChaosMybatisProperties();
         properties.setDbType(DbType.POSTGRE_SQL);
+        ChaosDataPermissionHandler defaultHandler = new ChaosDataPermissionHandler(
+                scope -> Optional.of(DataScopeCondition.eq("created_by", "1001")),
+                properties);
+        DataScopeContext.set("self");
+        assertThat(defaultHandler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("biz_order.created_by = '1001'");
+
+        properties.getDataScope().setNumericColumns(List.of("owner_id", "dept_id", "seq_no", "org_code", "dept_code", "region_code"));
         ChaosDataPermissionHandler handler = new ChaosDataPermissionHandler(
                 scope -> switch (scope) {
                     case "eq_num" -> Optional.of(DataScopeCondition.eq("owner_id", "1001"));
@@ -258,6 +267,7 @@ class ChaosDataPermissionHandlerTest {
     void standardDataScopeProviderShouldResolveRolesAttributesAndCustomMappings() {
         ChaosMybatisProperties properties = new ChaosMybatisProperties();
         properties.setDbType(DbType.POSTGRE_SQL);
+        properties.getDataScope().setNumericColumns(List.of("org_id", "dept_id", "buyer_id"));
         StandardProvider config = properties.getDataScope().getStandardProvider();
         config.setRoleScopes(Map.of(
                 "staff", StandardScopeType.SELF,

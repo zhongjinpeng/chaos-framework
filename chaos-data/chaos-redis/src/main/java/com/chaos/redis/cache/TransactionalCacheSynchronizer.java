@@ -19,10 +19,21 @@ final class TransactionalCacheSynchronizer {
 
     private static final boolean AVAILABLE = detectSpringTx();
 
-    private static final ThreadLocal<Boolean> IN_SYNCHRONIZATION_CALLBACK =
-            ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<Boolean> IN_SYNCHRONIZATION_CALLBACK = new ThreadLocal<>();
 
     private TransactionalCacheSynchronizer() {
+    }
+
+    /**
+     * 判断当前线程是否处于活跃的 Spring 事务同步上下文且尚未进入回调栈。
+     *
+     * @return 处于活跃事务同步中返回 {@code true}
+     */
+    static boolean isActive() {
+        if (!AVAILABLE || Boolean.TRUE.equals(IN_SYNCHRONIZATION_CALLBACK.get())) {
+            return false;
+        }
+        return SpringTxRegistrar.isActive();
     }
 
     /**
@@ -54,6 +65,10 @@ final class TransactionalCacheSynchronizer {
     private static final class SpringTxRegistrar {
 
         private SpringTxRegistrar() {
+        }
+
+        private static boolean isActive() {
+            return TransactionSynchronizationManager.isSynchronizationActive();
         }
 
         private static boolean register(Runnable afterCommit, Runnable onRollback) {

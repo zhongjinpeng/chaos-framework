@@ -1,6 +1,7 @@
 package com.chaos.core.dict;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -42,5 +43,17 @@ public class CompositeDictionaryProvider implements DictionaryProvider {
             }
         }
         return Optional.empty();
+    }
+
+    @Override
+    public List<DictItem> items(String type, String tenantId, Locale locale) {
+        return providers.stream().map(provider -> provider.items(type, tenantId, locale))
+                .filter(items -> !items.isEmpty()).findFirst().orElse(List.of());
+    }
+
+    @Override
+    public Optional<String> label(String type, String code, String tenantId, Locale locale) {
+        return providers.stream().map(provider -> provider.label(type, code, tenantId, locale))
+                .flatMap(Optional::stream).findFirst();
     }
 }

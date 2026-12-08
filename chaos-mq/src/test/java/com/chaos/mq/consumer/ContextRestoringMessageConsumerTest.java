@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chaos.core.constant.ChaosHeaders;
+import com.chaos.core.context.ContextAccessor;
+import com.chaos.core.context.ContextPropagation;
 import com.chaos.core.context.RequestContext;
 import com.chaos.mq.MessageEnvelope;
 import com.chaos.trace.TraceContext;
@@ -12,15 +14,43 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 /**
  * 消费端上下文还原测试。
  */
 class ContextRestoringMessageConsumerTest {
 
+    private static final ThreadLocal<String> CUSTOM_THREAD_LOCAL = new ThreadLocal<>();
+
+    static {
+        ContextPropagation.register(new ConsumerTestAccessor());
+    }
+
+    private static final class ConsumerTestAccessor implements ContextAccessor<String> {
+        @Override
+        public String capture() {
+            return CUSTOM_THREAD_LOCAL.get();
+        }
+
+        @Override
+        public Scope restore(String snapshot) {
+            String prev = CUSTOM_THREAD_LOCAL.get();
+            CUSTOM_THREAD_LOCAL.set(snapshot);
+            return () -> CUSTOM_THREAD_LOCAL.set(prev);
+        }
+
+        @Override
+        public void clear() {
+            CUSTOM_THREAD_LOCAL.remove();
+        }
+    }
+
     @AfterEach
     void tearDown() {
+        CUSTOM_THREAD_LOCAL.remove();
         TraceContext.clear();
+        MDC.clear();
     }
 
     /**
@@ -61,5 +91,20 @@ class ContextRestoringMessageConsumerTest {
                 .isInstanceOf(IllegalStateException.class);
 
         assertThat(RequestContext.current()).isEmpty();
+    }
+
+    @Test
+    void shouldClearAllRegisteredContextsWhileRestoringPreviousTraceContext() {
+        MDC.put("listenerThreadId", "worker-1");
+        ContextRestoringMessageConsumer<String> consumer = new ContextRestoringMessageConsumer<>(message -> {
+            CUSTOM_THREAD_LOCAL.set("leaked-data-scope");
+        }, "order-service");
+
+        consumer.consume(new MessageEnvelope<>("msg-3", "order.created", "", "payload",
+                Map.of(ChaosHeaders.TENANT_ID, "tenant-c"), null));
+
+        assertThat(CUSTOM_THREAD_LOCAL.get()).isNull();
+        assertThat(RequestContext.current()).isEmpty();
+        assertThat(MDC.get("listenerThreadId")).isEqualTo("worker-1");
     }
 }

@@ -23,9 +23,11 @@ import com.chaos.authorization.kickout.NoopAuthorizationKickoutService;
 import com.chaos.authorization.sms.DefaultSmsCodeService;
 import com.chaos.authorization.sms.SmsCodeController;
 import com.chaos.authorization.sms.SmsSender;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
 import com.chaos.security.redis.authorization.RedisJwkSource;
+import com.chaos.security.redis.authorization.RedisOAuth2AuthorizationService;
 import com.chaos.security.redis.authorization.RedisRegisteredClientRepository;
 import com.chaos.test.redis.InMemoryRedisTemplates;
 import com.nimbusds.jose.jwk.source.JWKSource;
@@ -150,6 +152,8 @@ class ChaosAuthorizationAutoConfigurationTest {
                     assertThat(repository.findByClientId("redis-client")).isNotNull();
                     assertThat(repository.findById(RegisteredClientIds.stableId("redis-client")))
                             .isNotNull();
+                    assertThat(context.getBean(OAuth2AuthorizationService.class))
+                            .isInstanceOf(RedisOAuth2AuthorizationService.class);
                 });
     }
 
@@ -269,8 +273,47 @@ class ChaosAuthorizationAutoConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure())
-                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .hasRootCauseInstanceOf(ChaosDiagnosticException.class)
                             .hasMessageContaining("client.registrations");
+                });
+    }
+
+    /**
+     * 默认安全链匿名白名单不应暴露 /actuator/info 与 /actuator/prometheus，用户可通过 permit-all-paths 显式追加。
+     */
+    @Test
+    void shouldExcludeActuatorInfoAndPrometheusFromDefaultPermitPathsAndAllowCustomAdditions() {
+        ChaosAuthorizationProperties defaults = new ChaosAuthorizationProperties();
+        String[] defaultPaths = ChaosAuthorizationAutoConfiguration.resolveDefaultChainPermitPaths(defaults);
+
+        assertThat(defaultPaths)
+                .contains("/login", "/error", "/actuator/health/**")
+                .doesNotContain("/actuator/info", "/actuator/prometheus");
+
+        contextRunner
+                .withPropertyValues("chaos.authorization.permit-all-paths[0]=/actuator/prometheus",
+                        "chaos.authorization.permit-all-paths[1]=public/status")
+                .run(context -> {
+                    ChaosAuthorizationProperties bound = context.getBean(ChaosAuthorizationProperties.class);
+                    assertThat(ChaosAuthorizationAutoConfiguration.resolveDefaultChainPermitPaths(bound))
+                            .contains("/login", "/error", "/actuator/health/**",
+                                    "/actuator/prometheus", "/public/status")
+                            .doesNotContain("/actuator/info");
+                });
+    }
+
+    /**
+     * Redis 存储模式缺少 RedisTemplate 时必须抛出结构化 ChaosDiagnosticException。
+     */
+    @Test
+    void shouldThrowChaosDiagnosticExceptionWhenRedisStoreMissingRedisTemplate() {
+        contextRunner
+                .withPropertyValues("chaos.authorization.client.store-type=redis")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(ChaosDiagnosticException.class)
+                            .hasMessageContaining("Redis client store mode");
                 });
     }
 

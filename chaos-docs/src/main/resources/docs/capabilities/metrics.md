@@ -23,34 +23,43 @@
 
 ## 指标清单
 
-全部指标带 `framework=chaos` 公共标签（由 `chaos-application-starter` 的 `MeterRegistryCustomizer` 添加）。
+全部指标带 `framework=chaos` 公共标签（由 `chaos-application-starter` 的 `MeterRegistryCustomizer` 添加）。以下完整覆盖 `ChaosMeterNames` 中的全部 **29 项**标准指标常量（外加 `chaos-mybatis` 慢 SQL 指标）：
 
 | 指标 | 类型 | 标签 | 含义 |
 | --- | --- | --- | --- |
-| `chaos.ratelimit.rejected` | counter | `source`（web/gateway）、`dimension` | 被限流拒绝的请求数 |
+| `chaos.ratelimit.rejected` | counter | `source`（web/gateway）、`dimension`（ip/user/tenant/path/route） | 被限流拒绝的请求数 |
 | `chaos.ratelimit.errors` | counter | `source`、`outcome`（fail-open/fail-closed） | 限流器调用失败数（Redis 不可用等） |
-| `chaos.idempotent.rejected` | counter | — | 被幂等拒绝的重复请求（首次仍在执行中） |
-| `chaos.idempotent.replayed` | counter | — | 命中响应回放的重复请求 |
-| `chaos.idempotent.record.skipped` | counter | `reason`（too-large/async/error） | 响应快照未保存的次数 |
-| `chaos.tenant.denied` | counter | `source`、`reason`（租户状态） | 租户准入被拒次数 |
-| `chaos.security.access.denied` | counter | `source`（permission/data-scope） | 权限校验被拒次数 |
-| `chaos.security.auth.failed` | counter | `source`、`reason` | 认证失败次数 |
-| `chaos.security.token.revoked` | counter | `source` | token 撤销检查命中次数 |
-| `chaos.mq.outbox.dispatched` | counter | `outcome`（sent/retry/dead） | outbox 派发结果 |
-| `chaos.mq.outbox.pending` | gauge | — | outbox 待派发条数 |
-| `chaos.audit.events` | counter | `outcome`（queued/published/failed/dropped） | 审计事件投递情况 |
+| `chaos.idempotent.rejected` | counter | `source`（web/web-reactive） | 被幂等拒绝的重复请求（首次仍在执行中） |
+| `chaos.idempotent.replayed` | counter | `source`（web） | 命中响应回放的重复请求 |
+| `chaos.idempotent.record.skipped` | counter | `reason`（too-large/streaming/async/error） | 响应快照未保存的次数 |
+| `chaos.tenant.denied` | counter | `source`、`reason`（租户状态或 missing） | 租户准入被拒次数 |
+| `chaos.security.access.denied` | counter | `source`（permission/data-scope/require-access/gateway） | 权限校验被拒次数 |
+| `chaos.security.auth.failed` | counter | `source`（gateway/resource-server）、`reason` | 认证失败次数 |
+| `chaos.security.token.revoked` | counter | `source`（gateway/resource-server） | token 撤销检查命中次数（token 已被拉黑） |
 | `chaos.security.introspection.cache` | counter | `outcome`（hit/miss） | opaque token introspection 缓存访问 |
-| `chaos.lock.acquire` | counter | `outcome`（acquired/missed） | 分布式锁获取结果 |
+| `chaos.lock.acquire` | counter | `outcome`（acquired/contended/interrupted） | 分布式锁获取结果 |
 | `chaos.cache.gets` | counter | `cache`、`outcome`（l1_hit/l2_hit/miss） | 两级缓存读取，用于计算命中率 |
+| `chaos.mq.outbox.dispatched` | counter | `outcome`（sent/retry/dead） | outbox 消息派发结果 |
+| `chaos.mq.outbox.pending` | gauge | — | outbox 待派发消息条数 |
+| `chaos.mq.outbox.dead.letter` | gauge | — | outbox 死信消息存量条数 |
+| `chaos.audit.events` | counter | `outcome`（queued/published/failed/dropped） | 审计事件投递情况 |
+| `chaos.process.state.transitions` | counter | `outcome`（completed/invalid/guard-rejected/action-error） | 状态机转换结果 |
+| `chaos.process.instances.started` | counter | `outcome`（started/replayed/conflict） | 流程实例发起次数 |
+| `chaos.process.tasks.claimed` | counter | `outcome`（claimed/conflict/forbidden） | 流程任务领取次数 |
+| `chaos.process.tasks.completed` | counter | `outcome`（completed/replayed/conflict） | 流程任务完成次数 |
+| `chaos.process.saga.executions` | counter | `saga`、`outcome`（completed/compensated/compensation_failed/taken_over） | Saga 执行结果 |
+| `chaos.process.saga.recoveries` | counter | `saga`、`outcome`（compensated/compensation_failed/definition_missing） | Saga 崩溃恢复结果 |
+| `chaos.file.tasks` | counter | `type`、`outcome`（succeeded/failed/error/rejected） | 异步导入导出文件任务执行结果 |
+| `chaos.notifications` | counter | `channel`、`outcome`（sent/failed） | 通知渠道发送次数 |
+| `chaos.number.generated` | counter | `rule`、`outcome`（success/failure） | 业务单号生成次数 |
+| `chaos.push.connections` | gauge | — | 当前实例活跃 SSE 推送连接数 |
 | `chaos.resilience.calls` | counter | `source`（gateway/feign/http-client）、`outcome`（success/failure/circuit-open/bulkhead-full/timeout） | 熔断与舱壁调用决策 |
 | `chaos.resilience.state.transitions` | counter | `source`、`outcome`（目标状态，小写） | 断路器状态切换 |
-| `chaos.process.state.transitions` | counter | `outcome` | 状态机转换 |
-| `chaos.process.instances.started` / `tasks.claimed` / `tasks.completed` | counter | `outcome` | 流程实例与任务 |
-| `chaos.process.saga.executions` | counter | `saga`、`outcome`（completed/compensated/compensation_failed/taken_over） | Saga 执行结果 |
-| `chaos.process.saga.recoveries` | counter | `saga`、`outcome`（compensated/compensation_failed/definition_missing） | Saga 崩溃恢复 |
-| `chaos.mybatis.slow.sql` | counter | `command`（SELECT/INSERT/UPDATE/DELETE） | 慢 SQL 次数 |
+| `http.server.requests` | timer | `method`、`uri`、`status`、`outcome` | Spring Boot 内置 HTTP 服务端请求耗时与计数（统一收录于 `ChaosMeterNames`） |
+| `chaos.mybatis.slow.sql` | counter | `command`（SELECT/INSERT/UPDATE/DELETE） | `SlowSqlMybatisInterceptor` 记录的慢 SQL 次数 |
 
 Prometheus 中点号转为下划线，counter 追加 `_total`（如 `chaos_cache_gets_total`）。
+生产环境统一通过**独立内部管理端口**（`management.server.port: 9090`，不经外部 Ingress 暴露）向集群内 Prometheus `ServiceMonitor` 开放 `/actuator/prometheus`；主业务端口与授权中心默认仅开放 `/actuator/health/**`。
 现成的 Grafana 看板与告警规则在仓库 `deploy/observability/`，见 [chaos-trace：接入监控与链路系统](../modules/chaos-trace.md#接入监控与链路系统)。
 
 ### 标签基数

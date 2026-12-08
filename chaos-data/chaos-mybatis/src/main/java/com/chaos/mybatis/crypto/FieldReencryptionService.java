@@ -81,32 +81,34 @@ public class FieldReencryptionService {
         List<String> updateColumns = buildUpdateColumns(spec);
         String firstBatchSql = buildSelectSql(spec.tableName(), spec.idColumn(), selectColumns, false);
         String nextBatchSql = buildSelectSql(spec.tableName(), spec.idColumn(), selectColumns, true);
-        String updateSql = buildUpdateSql(spec.tableName(), spec.idColumn(), updateColumns);
+        String updateSql = buildUpdateSql(spec.tableName(), spec.idColumn(), updateColumns, spec.encryptedColumns());
 
         long scannedRows = 0L;
         long updatedRows = 0L;
         int batches = 0;
         Object cursor = null;
 
-        try (Connection connection = dataSource.getConnection()) {
+        try {
             while (true) {
-                List<RowSnapshot> batchRows = fetchBatch(
-                        connection,
-                        cursor == null ? firstBatchSql : nextBatchSql,
-                        cursor,
-                        spec.batchSize(),
-                        selectColumns);
-                if (batchRows.isEmpty()) {
-                    break;
-                }
-                batches++;
-                scannedRows += batchRows.size();
-                cursor = batchRows.getLast().id();
+                List<RowSnapshot> batchRows;
+                try (Connection connection = dataSource.getConnection()) {
+                    batchRows = fetchBatch(
+                            connection,
+                            cursor == null ? firstBatchSql : nextBatchSql,
+                            cursor,
+                            spec.batchSize(),
+                            selectColumns);
+                    if (batchRows.isEmpty()) {
+                        break;
+                    }
+                    batches++;
+                    scannedRows += batchRows.size();
+                    cursor = batchRows.getLast().id();
 
-                List<RowMutation> mutations = computeMutations(batchRows, spec, updateColumns);
-                if (!mutations.isEmpty()) {
-                    applyMutations(connection, updateSql, mutations);
-                    updatedRows += mutations.size();
+                    List<RowMutation> mutations = computeMutations(batchRows, spec, updateColumns);
+                    if (!mutations.isEmpty()) {
+                        updatedRows += applyMutations(connection, updateSql, mutations);
+                    }
                 }
                 if (batchRows.size() < spec.batchSize()) {
                     break;
@@ -162,7 +164,11 @@ public class FieldReencryptionService {
                 for (String col : updateColumns) {
                     orderedValues.add(newValues.get(col));
                 }
-                mutations.add(new RowMutation(row.id(), orderedValues));
+                List<String> expectedOldEncrypted = new ArrayList<>(spec.encryptedColumns().size());
+                for (String encCol : spec.encryptedColumns()) {
+                    expectedOldEncrypted.add(row.columns().get(encCol));
+                }
+                mutations.add(new RowMutation(row.id(), orderedValues, expectedOldEncrypted));
             }
         }
         return mutations;
@@ -195,21 +201,32 @@ public class FieldReencryptionService {
         return rows;
     }
 
-    private static void applyMutations(
+    private static long applyMutations(
             Connection connection,
             String updateSql,
             List<RowMutation> mutations) throws SQLException {
+        long applied = 0L;
         try (PreparedStatement ps = connection.prepareStatement(updateSql)) {
             for (RowMutation mutation : mutations) {
                 int idx = 1;
                 for (String colValue : mutation.orderedColumnValues()) {
                     ps.setString(idx++, colValue);
                 }
-                ps.setObject(idx, mutation.id());
+                ps.setObject(idx++, mutation.id());
+                for (String expected : mutation.expectedOldEncryptedValues()) {
+                    ps.setString(idx++, expected);
+                    ps.setString(idx++, expected);
+                }
                 ps.addBatch();
             }
-            ps.executeBatch();
+            int[] counts = ps.executeBatch();
+            for (int count : counts) {
+                if (count > 0 || count == PreparedStatement.SUCCESS_NO_INFO) {
+                    applied += count == PreparedStatement.SUCCESS_NO_INFO ? 1 : count;
+                }
+            }
         }
+        return applied;
     }
 
     private static List<String> buildSelectColumns(ReencryptionSpec spec) {
@@ -241,7 +258,11 @@ public class FieldReencryptionService {
         return sb.toString();
     }
 
-    private static String buildUpdateSql(String tableName, String idColumn, List<String> updateColumns) {
+    private static String buildUpdateSql(
+            String tableName,
+            String idColumn,
+            List<String> updateColumns,
+            List<String> encryptedColumns) {
         StringBuilder sb = new StringBuilder("UPDATE ").append(tableName).append(" SET ");
         for (int i = 0; i < updateColumns.size(); i++) {
             if (i > 0) {
@@ -250,6 +271,10 @@ public class FieldReencryptionService {
             sb.append(updateColumns.get(i)).append(" = ?");
         }
         sb.append(" WHERE ").append(idColumn).append(" = ?");
+        // 乐观 CAS 校验：若扫描与回写之间线上已并发修改密文，则跳过该行避免覆盖最新业务数据。
+        for (String encCol : encryptedColumns) {
+            sb.append(" AND (").append(encCol).append(" = ? OR (").append(encCol).append(" IS NULL AND ? IS NULL))");
+        }
         return sb.toString();
     }
 
@@ -351,6 +376,9 @@ public class FieldReencryptionService {
     private record RowSnapshot(Object id, Map<String, String> columns) {
     }
 
-    private record RowMutation(Object id, List<String> orderedColumnValues) {
+    private record RowMutation(
+            Object id,
+            List<String> orderedColumnValues,
+            List<String> expectedOldEncryptedValues) {
     }
 }

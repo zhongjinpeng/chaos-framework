@@ -64,4 +64,18 @@ class ExampleAuthServerTest {
         assertThat(jwks.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(jwks.getBody()).contains("example-auth-key");
     }
+
+    /**
+     * 刷新令牌时按租户与用户重新加载；用户不存在、已停用或租户不匹配时拒绝刷新。
+     */
+    @Test
+    void shouldReloadUserOnRefreshAndRejectUnknownUser() {
+        ChaosAuthorizationUserService userService = new ExampleAuthConfiguration().chaosAuthorizationUserService();
+        assertThat(userService.loadByUserId("tenant-b", "10002")).get()
+                .extracting(LoginUser::username).isEqualTo("operator");
+        assertThatThrownBy(() -> userService.loadByUserId("tenant-a", "10002"))
+                .isInstanceOf(BadCredentialsException.class);
+        assertThatThrownBy(() -> userService.loadByUserId("tenant-a", "missing"))
+                .isInstanceOf(BadCredentialsException.class);
+    }
 }

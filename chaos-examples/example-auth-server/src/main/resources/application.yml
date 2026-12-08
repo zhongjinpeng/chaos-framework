@@ -4,6 +4,7 @@ spring:
 
 server:
   port: 9000
+  shutdown: graceful
 
 management:
   endpoints:
@@ -19,6 +20,9 @@ management:
 # 以 prod/production profile 启动时，生产安全检查会因这些默认值直接阻止启动。
 chaos:
   authorization:
+    # 本地演示未拆分管理端口，放行指标端点；生产见 application-prod.yml
+    permit-all-paths:
+      - /actuator/prometheus
     issuer: http://localhost:9000
     access-token-ttl: 2h
     refresh-token-ttl: 30d

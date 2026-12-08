@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 
@@ -64,10 +65,10 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
                     session.deviceId()
             );
             redisTemplate.opsForSet().add(deviceKey, session.authorizationId());
-            redisTemplate.expire(deviceKey, ttl);
+            extendExpire(deviceKey, ttl);
         }
-        redisTemplate.expire(clientKey, ttl);
-        redisTemplate.expire(globalKey, ttl);
+        extendExpire(clientKey, ttl);
+        extendExpire(globalKey, ttl);
 
         String tenantId = session.tenantId();
         if (!tenantId.isEmpty()) {
@@ -77,9 +78,9 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
             redisTemplate.opsForSet().add(tKey, session.authorizationId());
             redisTemplate.opsForSet().add(tpGlobalKey, session.authorizationId());
             redisTemplate.opsForSet().add(tpClientKey, session.authorizationId());
-            redisTemplate.expire(tKey, ttl);
-            redisTemplate.expire(tpGlobalKey, ttl);
-            redisTemplate.expire(tpClientKey, ttl);
+            extendExpire(tKey, ttl);
+            extendExpire(tpGlobalKey, ttl);
+            extendExpire(tpClientKey, ttl);
             if (session.deviceId() != null && !session.deviceId().isBlank()) {
                 String tpDeviceKey = tenantPrincipalClientDeviceKey(
                         tenantId,
@@ -88,28 +89,51 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
                         session.deviceId()
                 );
                 redisTemplate.opsForSet().add(tpDeviceKey, session.authorizationId());
-                redisTemplate.expire(tpDeviceKey, ttl);
+                extendExpire(tpDeviceKey, ttl);
             }
         }
     }
 
+    private void extendExpire(String key, Duration ttl) {
+        long targetSeconds = Math.max(1L, ttl.toSeconds());
+        try {
+            Long currentSeconds = redisTemplate.getExpire(key, TimeUnit.SECONDS);
+            if (currentSeconds != null && currentSeconds >= targetSeconds) {
+                return;
+            }
+        } catch (RuntimeException ignored) {
+            // 测试替身未实现 getExpire 时退化为直接设置 TTL
+        }
+        redisTemplate.expire(key, ttl);
+    }
+
     @Override
     public Set<AuthorizationSession> findByTenant(String tenantId) {
-        if (tenantId == null || tenantId.isBlank()) {
+        return findByTenant(tenantId, Integer.MAX_VALUE);
+    }
+
+    @Override
+    public Set<AuthorizationSession> findByTenant(String tenantId, int maxResults) {
+        if (tenantId == null || tenantId.isBlank() || maxResults <= 0) {
             return Set.of();
         }
-        return readSessions(tenantKey(tenantId.trim()));
+        return readSessions(tenantKey(tenantId.trim()), maxResults);
     }
 
     @Override
     public Set<AuthorizationSession> findByTenantAndPrincipal(String tenantId, String principalName) {
-        if (principalName == null || principalName.isBlank()) {
+        return findByTenantAndPrincipal(tenantId, principalName, Integer.MAX_VALUE);
+    }
+
+    @Override
+    public Set<AuthorizationSession> findByTenantAndPrincipal(String tenantId, String principalName, int maxResults) {
+        if (principalName == null || principalName.isBlank() || maxResults <= 0) {
             return Set.of();
         }
         if (tenantId == null || tenantId.isBlank()) {
-            return findByPrincipal(principalName);
+            return findByPrincipal(principalName, maxResults);
         }
-        return readSessions(tenantPrincipalGlobalKey(tenantId.trim(), principalName));
+        return readSessions(tenantPrincipalGlobalKey(tenantId.trim(), principalName), maxResults);
     }
 
     @Override
@@ -166,7 +190,15 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
      */
     @Override
     public Set<AuthorizationSession> findByPrincipal(String principalName) {
-        return readSessions(principalGlobalKey(principalName));
+        return findByPrincipal(principalName, Integer.MAX_VALUE);
+    }
+
+    @Override
+    public Set<AuthorizationSession> findByPrincipal(String principalName, int maxResults) {
+        if (principalName == null || principalName.isBlank() || maxResults <= 0) {
+            return Set.of();
+        }
+        return readSessions(principalGlobalKey(principalName), maxResults);
     }
 
     /**
@@ -238,12 +270,22 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
     }
 
     private Set<AuthorizationSession> readSessions(String key) {
+        return readSessions(key, Integer.MAX_VALUE);
+    }
+
+    private Set<AuthorizationSession> readSessions(String key, int maxResults) {
+        if (maxResults <= 0) {
+            return Set.of();
+        }
         Set<Object> values = redisTemplate.opsForSet().members(key);
         if (values == null || values.isEmpty()) {
             return Set.of();
         }
         Set<AuthorizationSession> result = new LinkedHashSet<>();
         for (Object value : values) {
+            if (result.size() >= maxResults) {
+                break;
+            }
             if (value == null) {
                 continue;
             }

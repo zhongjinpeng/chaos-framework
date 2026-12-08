@@ -3,6 +3,9 @@ package com.chaos.autoconfigure.mybatis;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.mybatis.config.ChaosMybatisProperties;
+import com.chaos.mybatis.datasource.RoundRobinDataSource;
+import com.zaxxer.hikari.HikariDataSource;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -10,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -62,6 +66,41 @@ class ReadWriteDataSourceTest {
         DriverManagerDataSource reporting = new DriverManagerDataSource(database("reporting"), "sa", "");
 
         assertThat(postProcessor.postProcessAfterInitialization(reporting, "reportingDataSource")).isSameAs(reporting);
+    }
+
+    @Test
+    void multipleReplicasShouldHaveDistinctIndexedPoolNames() throws Exception {
+        ChaosMybatisProperties.Replica r0 = new ChaosMybatisProperties.Replica();
+        r0.setUrl(database("replica0"));
+        r0.setUsername("sa");
+        r0.setPassword("");
+        ChaosMybatisProperties.Replica r1 = new ChaosMybatisProperties.Replica();
+        r1.setUrl(database("replica1"));
+        r1.setUsername("sa");
+        r1.setPassword("");
+        ChaosMybatisProperties.ReadWrite readWrite = new ChaosMybatisProperties.ReadWrite();
+        readWrite.setEnabled(true);
+        readWrite.setReplicas(List.of(r0, r1));
+        ChaosMybatisAutoConfiguration.ReadWriteDataSourcePostProcessor postProcessor =
+                new ChaosMybatisAutoConfiguration.ReadWriteDataSourcePostProcessor(readWrite);
+
+        try {
+            LazyConnectionDataSourceProxy proxy = (LazyConnectionDataSourceProxy) postProcessor
+                    .postProcessAfterInitialization(new DriverManagerDataSource(database("primary_multi"), "sa", ""),
+                            "dataSource");
+            Field replicasField = ChaosMybatisAutoConfiguration.ReadWriteDataSourcePostProcessor.class
+                    .getDeclaredField("replicas");
+            replicasField.setAccessible(true);
+            List<DataSource> targets = ((RoundRobinDataSource) replicasField.get(postProcessor)).dataSources();
+
+            assertThat(proxy).isNotNull();
+            assertThat(targets).hasSize(2)
+                    .allMatch(HikariDataSource.class::isInstance)
+                    .extracting(ds -> ((HikariDataSource) ds).getPoolName())
+                    .containsExactly("chaos-replica-0", "chaos-replica-1");
+        } finally {
+            postProcessor.destroy();
+        }
     }
 
     private static String database(String name) {
