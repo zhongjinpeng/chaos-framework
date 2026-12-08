@@ -103,7 +103,8 @@ class GatewayRedisGovernanceIT {
 
         int passed = 0;
         int rejected429 = 0;
-        for (int i = 0; i < 8; i++) {
+        long startNanos = System.nanoTime();
+        for (int i = 0; i < 40; i++) {
             MockServerWebExchange exchange = MockServerWebExchange.from(
                     MockServerHttpRequest.get("/api/orders/list")
                             .remoteAddress(new InetSocketAddress("198.51.100.25", 50000 + i))
@@ -120,7 +121,9 @@ class GatewayRedisGovernanceIT {
             }
         }
 
-        assertThat(passed).isBetween(2, 4);
+        // 慢机器上请求会跨越多个 1 秒窗口，上限按实际经过的窗口数计算
+        int windows = (int) Duration.ofNanos(System.nanoTime() - startNanos).toSeconds() + 2;
+        assertThat(passed).isBetween(2, 2 * windows);
         assertThat(rejected429).isGreaterThan(0);
     }
 

@@ -16,10 +16,8 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -27,6 +25,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -111,20 +110,16 @@ class JdbcOutboxMySqlIT {
             List<ReliableMessage> claimedA = futureA.get(10, TimeUnit.SECONDS);
             List<ReliableMessage> claimedB = futureB.get(10, TimeUnit.SECONDS);
 
-            Set<String> idsA = new LinkedHashSet<>(claimedA.stream().map(m -> m.message().messageId()).toList());
-            Set<String> idsB = new LinkedHashSet<>(claimedB.stream().map(m -> m.message().messageId()).toList());
-            assertThat(idsA).doesNotContainAnyElementsOf(idsB);
-
-            Set<String> union = new LinkedHashSet<>(idsA);
-            union.addAll(idsB);
-            assertThat(union).hasSize(totalMessages);
+            // 一个节点抢走全部、另一个一条没抢到也是合法结果，只要求不重复、不遗漏
+            List<String> claimedIds = Stream.concat(claimedA.stream(), claimedB.stream())
+                    .map(message -> message.message().messageId()).toList();
+            assertThat(claimedIds).doesNotHaveDuplicates().hasSize(totalMessages);
 
             // 非 claim_owner 节点无权覆盖其他节点抢占的消息状态
-            if (!claimedA.isEmpty()) {
-                ReliableMessage sample = claimedA.getFirst();
-                assertThat(nodeB.completeClaim(sample.sent())).isFalse();
-                assertThat(nodeA.completeClaim(sample.sent())).isTrue();
-            }
+            boolean ownedByA = !claimedA.isEmpty();
+            ReliableMessage sample = ownedByA ? claimedA.getFirst() : claimedB.getFirst();
+            assertThat((ownedByA ? nodeB : nodeA).completeClaim(sample.sent())).isFalse();
+            assertThat((ownedByA ? nodeA : nodeB).completeClaim(sample.sent())).isTrue();
         } finally {
             pool.shutdownNow();
         }

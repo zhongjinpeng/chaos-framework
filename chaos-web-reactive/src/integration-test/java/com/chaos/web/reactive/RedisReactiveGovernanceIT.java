@@ -56,23 +56,32 @@ class RedisReactiveGovernanceIT {
         RedisReactiveRateLimiter rateLimiter =
                 new RedisReactiveRateLimiter(reactiveRedisTemplate, "it:web-reactive:rl:");
 
-        // 对齐秒级窗口起点，避免并发突发恰好横跨自然秒边界导致断言抖动
-        while (System.currentTimeMillis() % 1000L > 650L) {
-            Thread.sleep(50L);
+        // 首次调用要建立连接并加载脚本，慢机器上可能超过 1 秒，先预热
+        rateLimiter.tryAcquire("warm-up", 1).block(Duration.ofSeconds(30));
+
+        // 限流按自然秒计数：整批请求必须落在同一秒内断言才成立，跨秒时换一个 key 重试
+        String key = "";
+        List<Boolean> decisions = null;
+        boolean sameWindow = false;
+        for (int attempt = 0; attempt < 20 && !sameWindow; attempt++) {
+            String candidate = "user:1001:/api/orders:" + attempt;
+            long windowBefore = System.currentTimeMillis() / 1000L;
+            decisions = Flux.range(0, 10)
+                    .flatMap(index -> rateLimiter.tryAcquire(candidate, 3))
+                    .collectList()
+                    .block(Duration.ofSeconds(5));
+            sameWindow = windowBefore == System.currentTimeMillis() / 1000L;
+            key = candidate;
         }
 
-        List<Boolean> decisions = Flux.range(0, 10)
-                .flatMap(index -> rateLimiter.tryAcquire("user:1001:/api/orders", 3))
-                .collectList()
-                .block(Duration.ofSeconds(5));
-
+        assertThat(sameWindow).as("10 个请求始终无法在同一秒内完成").isTrue();
         assertThat(decisions).isNotNull().hasSize(10);
         assertThat(decisions.stream().filter(Boolean.TRUE::equals).count()).isEqualTo(3L);
         assertThat(decisions.stream().filter(Boolean.FALSE::equals).count()).isEqualTo(7L);
 
         // 等待进入下一秒窗口后应重新放行
         Thread.sleep(1_100L);
-        Boolean nextWindowAllowed = rateLimiter.tryAcquire("user:1001:/api/orders", 3)
+        Boolean nextWindowAllowed = rateLimiter.tryAcquire(key, 3)
                 .block(Duration.ofSeconds(5));
         assertThat(nextWindowAllowed).isTrue();
     }
