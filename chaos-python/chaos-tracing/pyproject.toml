@@ -60,3 +60,8 @@ warn_unused_ignores = true
 [[tool.mypy.overrides]]
 module = "grpc.*"
 ignore_missing_imports = true
+
+# 客户端拦截器必须继承 grpcio 的接口类，而 grpcio 没有类型信息，这些父类会被视为 Any。
+[[tool.mypy.overrides]]
+module = "chaos_tracing.grpc"
+disallow_subclassing_any = false

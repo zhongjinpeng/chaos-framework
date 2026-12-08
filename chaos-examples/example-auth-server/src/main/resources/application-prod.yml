@@ -17,6 +17,9 @@ chaos:
   production-safety:
     fail-fast: true
   authorization:
+    # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
+    permit-all-paths:
+      - /actuator/prometheus
     issuer: ${AUTH_ISSUER_URI}
     token:
       type: ${AUTH_TOKEN_TYPE:jwt}

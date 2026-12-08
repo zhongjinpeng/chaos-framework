@@ -8,6 +8,7 @@ import com.chaos.gateway.filter.GatewayRateLimitFilter;
 import com.chaos.gateway.filter.JwtAuthenticationGatewayFilter;
 import com.chaos.gateway.ratelimit.GatewayRateLimitKeyResolver;
 import com.chaos.gateway.ratelimit.RateLimiterGatewayAdapter;
+import com.chaos.redis.key.RedisKeyPrefix;
 import com.chaos.redis.ratelimit.RedissonRateLimiter;
 import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.redis.token.RedisJwtRevocationService;
@@ -97,7 +98,7 @@ class GatewayRedisGovernanceIT {
 
         GatewayRateLimitFilter rateLimitFilter = new GatewayRateLimitFilter(
                 properties,
-                new RateLimiterGatewayAdapter(new RedissonRateLimiter(redissonClient, "chaos:it:gw:rl:")),
+                new RateLimiterGatewayAdapter(new RedissonRateLimiter(redissonClient, RedisKeyPrefix.of("chaos:it:gw:rl:"))),
                 new GatewayRateLimitKeyResolver());
 
         int passed = 0;
@@ -143,7 +144,7 @@ class GatewayRedisGovernanceIT {
                 new JwtAuthenticationGatewayFilter(properties, decoder, revocationService);
         GatewayRateLimitFilter rateLimitFilter = new GatewayRateLimitFilter(
                 properties,
-                new RateLimiterGatewayAdapter(new RedissonRateLimiter(redissonClient, "chaos:it:gw:chain:")),
+                new RateLimiterGatewayAdapter(new RedissonRateLimiter(redissonClient, RedisKeyPrefix.of("chaos:it:gw:chain:"))),
                 new GatewayRateLimitKeyResolver());
 
         String jti = "gw-it-jti-1";

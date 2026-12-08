@@ -13,13 +13,12 @@ import java.util.Objects;
  * 站内实时推送渠道（{@code push}）：对接 {@link PushRelay}（单实例本地转发或多实例 Redis Pub/Sub）向在线连接推送消息。
  *
  * <p>{@link Notification#recipients()} 为接收用户 ID 列表；当接收方填 {@code "*"} 时表示向当前租户下全部在线用户广播。
- * 可通过 {@link Notification#attributes()} 指定：
+ * 可通过 {@link Notification#attributes()} 指定：</p>
  * <ul>
  *     <li>{@code tenantId}：目标租户（缺省取当前 {@link RequestContext#tenantId()}）；</li>
  *     <li>{@code event}：SSE 事件名（缺省为 {@code "notification"}）；</li>
  *     <li>{@code eventId} 或 {@code idempotencyKey}：SSE 事件 ID（供断线重连 {@code Last-Event-ID} 识别）。</li>
  * </ul>
- * </p>
  *
  * @author Michael
  * @since 1.0.0

@@ -54,6 +54,7 @@ management:
 
 - **外部业务端口（如 `8080` / `9000` / `8081`）**：安全过滤链默认仅放行 `/actuator/health/**`，不暴露 `/actuator/prometheus`、环境明细或任何 `chaos*` 运维端点；外部 Ingress 只指向网关业务端口 `8080`。
 - **内部管理端口（`9090`）**：承载 K8s `startupProbe` / `readinessProbe` / `livenessProbe`、Prometheus `/actuator/prometheus` 指标采集以及按需临时开启的 `chaos*` Actuator 运维端点，并由 `networkpolicy.yaml` 严格限制来源网段。
+- **指标抓取必须放行**：Spring Security 对 Servlet 应用的管理端口同样生效。业务服务在 `chaos.security.permit-all`、授权服务器在 `chaos.authorization.permit-all-paths` 中加入 `/actuator/prometheus`（生产模板已包含），否则 Prometheus 抓取返回 401 / 403。端口拆分后业务端口上没有该地址；**不拆分端口时不要放行**。访问范围由 `networkpolicy.yaml` 限制。
 
 ### 2.2 三态探针分离策略（防雪崩重启）
 - **`startupProbe`**（管理端口 `9090` `/actuator/health/liveness`，最长容忍 120s）：保护冷启动与数据库迁移阶段不被过早杀死。

@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -241,6 +242,7 @@ public class JdbcSequenceStore implements SequenceStore {
      * 分配一个号段，返回号段上限。
      */
     private long allocate(String key) {
+        RuntimeException failure = null;
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 Long max = transactionTemplate.execute(status -> {
@@ -256,11 +258,13 @@ public class JdbcSequenceStore implements SequenceStore {
                 if (max != null) {
                     return max;
                 }
-            } catch (DuplicateKeyException ex) {
-                // 并发首次分配：另一实例刚插入同一 key。重新开一个事务改走递增（PostgreSQL 中出错的事务不能继续使用）。
+            } catch (DuplicateKeyException | PessimisticLockingFailureException ex) {
+                // 并发首次分配：另一实例刚插入同一 key，或双方都持有 MySQL 间隙锁、本事务被选为死锁牺牲者。
+                // 重新开一个事务改走递增（PostgreSQL 中出错的事务不能继续使用）。
+                failure = ex;
             }
         }
-        throw new IllegalStateException("Failed to allocate sequence segment for " + key);
+        throw new IllegalStateException("Failed to allocate sequence segment for " + key, failure);
     }
 
     /**

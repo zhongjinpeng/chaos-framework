@@ -45,6 +45,8 @@
 
 ### 修复
 
+- 修复生产配置未放行 `/actuator/prometheus`，导致 Prometheus 抓取授权服务器与业务服务的管理端口返回 401 / 403；示例、archetype、CLI 与文档模板均已更新，已有项目请对照修改。
+- 修复 `JdbcSequenceStore` 在 MySQL 多实例并发下，新周期首次取号可能因死锁直接失败的问题；现在自动重试。
 - 修复 `@OperationLog` 标注在返回 `Mono`、`Flux`、`CompletableFuture` 的方法上时，方法返回即记录成功、实际失败不体现的问题；现在以异步结果为准。
 - 修复 Kafka 自动织入的幂等键使用应用级消费组，导致同一应用内不同 `groupId` 的监听器互相跳过消息。
 - 授权服务器在 `ChaosAuthorizationUserService` 未覆盖 `loadByUserId` 时启动告警；示例、archetype 与 CLI 模板补齐实现，刷新令牌时重载用户。

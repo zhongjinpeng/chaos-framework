@@ -759,6 +759,9 @@ public final class ProjectScaffolder {
                       production-safety:
                         fail-fast: true
                       authorization:
+                        # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
+                        permit-all-paths:
+                          - /actuator/prometheus
                         issuer: ${CHAOS_AUTH_ISSUER_URI}
                         token:
                           type: jwt
@@ -900,6 +903,8 @@ public final class ProjectScaffolder {
                           security:
                             permit-all:
                               - /actuator/health/**
+                              # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
+                              - /actuator/prometheus
                             token:
                               type: jwt
                             jwt:

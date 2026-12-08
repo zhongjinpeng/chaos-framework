@@ -82,7 +82,7 @@ class _ClientCallDetailsProxy:
         return getattr(self._delegate, name)
 
 
-class GrpcClientTraceInterceptor(  # type: ignore[misc]
+class GrpcClientTraceInterceptor(
     grpc.aio.UnaryUnaryClientInterceptor,
     grpc.aio.UnaryStreamClientInterceptor,
     grpc.aio.StreamUnaryClientInterceptor,
@@ -203,7 +203,7 @@ class GrpcClientTraceInterceptor(  # type: ignore[misc]
                 timing.record(stage, time.perf_counter_ns() - started_at_ns)
 
 
-class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):  # type: ignore[misc]
+class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):
     """Create an independent service Span for every inbound gRPC call."""
 
     def __init__(

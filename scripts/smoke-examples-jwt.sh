@@ -58,12 +58,13 @@ build_examples() {
   )
 }
 
-# 定位 spring-boot-maven-plugin repackage 后的可执行 jar（排除 *.original）。
+# 定位 spring-boot-maven-plugin repackage 后的可执行 jar（排除 *.original 与发布打包产生的 sources / javadoc）。
 example_jar() {
   local module="$1"
   local jar
   # target 下可能残留旧版本 jar（未 clean），按修改时间取最新构建的那个，避免启动过期代码。
-  jar="$(find "${ROOT_DIR}/${module}/target" -maxdepth 1 -type f -name '*.jar' ! -name '*.original' -exec ls -t {} + 2>/dev/null | head -n 1)"
+  jar="$(find "${ROOT_DIR}/${module}/target" -maxdepth 1 -type f -name '*.jar' ! -name '*.original' \
+    ! -name '*-sources.jar' ! -name '*-javadoc.jar' -exec ls -t {} + 2>/dev/null | head -n 1)"
   if [[ -z "${jar}" ]]; then
     echo "未找到 ${module} 的可执行 jar，请先执行构建" >&2
     exit 1

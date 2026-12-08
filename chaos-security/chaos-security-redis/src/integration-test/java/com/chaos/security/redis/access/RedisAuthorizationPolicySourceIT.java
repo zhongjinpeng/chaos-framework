@@ -1,7 +1,9 @@
 package com.chaos.security.redis.access;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.security.api.access.AccessEffect;
 import com.chaos.security.api.access.AccessSubject;
 import com.chaos.security.api.access.AttributeOperator;
@@ -102,10 +104,10 @@ class RedisAuthorizationPolicySourceIT {
     }
 
     /**
-     * Redis 里的内容被改坏时，继续使用上一份快照，不会因为一次错误编辑而放行所有请求。
+     * Redis 里的内容被改坏时，缓存到期后拒绝（fail-closed）而不是当作没有策略放行；内容修复后自动恢复。
      */
     @Test
-    void brokenPolicyContentShouldKeepPreviousSnapshot() {
+    void brokenPolicyContentShouldFailClosedUntilRepaired() {
         StringRedisTemplate template = new StringRedisTemplate(connectionFactory);
         template.afterPropertiesSet();
         RedisAuthorizationPolicySource source =
@@ -124,8 +126,12 @@ class RedisAuthorizationPolicySourceIT {
         assertThat(caching.policies()).hasSize(1);
 
         template.opsForValue().set("chaos:it:access:broken", "{ this is not json");
+        assertThat(caching.policies()).as("缓存未过期时仍用旧策略").hasSize(1);
         clock.addAndGet(31_000L);
 
-        assertThat(caching.policies()).as("坏内容不应让策略凭空消失").hasSize(1);
+        assertThatThrownBy(caching::policies).isInstanceOf(ChaosDiagnosticException.class);
+
+        source.save(List.of());
+        assertThat(caching.policies()).isEmpty();
     }
 }
