@@ -20,7 +20,7 @@ chaos-examples/
 
 跨服务与同服务跨模块协作的完整设计规范见 [跨服务远程调用与同服务跨模块协作开发指南](../guides/service-and-module-communication.md)。
 
-示例工程只依赖 starter，不直接依赖 autoconfigure。可通过根目录 [docker-compose.yml](../../../../../../chaos-examples/docker-compose.yml) 一键拉起 Redis 7.4、MySQL 8.4、Nacos 2.4.3 与 Kafka 3.9.0；`example-order-service` 内含 `ExampleOrderArchitectureTest`、`OrderApiContractTest` 与 `OrderComponentsAndControllerTest`。
+示例工程只依赖 starter，不直接依赖 autoconfigure。可通过根目录 [docker-compose.yml](../../../../../../chaos-examples/docker-compose.yml) 一键拉起 Redis 7.4、MySQL 8.4、Nacos 2.4.3 与 Kafka 3.9.2；`example-order-service` 内含 `ExampleOrderArchitectureTest`、`OrderApiContractTest` 与 `OrderComponentsAndControllerTest`。
 
 ## 启动顺序
 

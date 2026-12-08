@@ -42,7 +42,7 @@ class KafkaDeadLetterReplayIT {
     private static final String TOPIC = "order-created";
 
     @Container
-    private static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.9.0");
+    private static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.9.2");
 
     private final InMemoryIdempotentRepository idempotent = new InMemoryIdempotentRepository(1_000);
 

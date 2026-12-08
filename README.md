@@ -50,7 +50,7 @@ mvn archetype:generate -B \
   -DgroupId=com.acme -DartifactId=order-service -Dpackage=com.acme.order
 ```
 
-> 五大示例服务（`example-auth-server`、`example-gateway`、`example-order` DDD 订单、`example-mall` DDD 商城与 Saga 结算、`example-crm` 传统分层客户/流程审批/字段加密/字典/单号）联调可直接使用 [chaos-examples/docker-compose.yml](chaos-examples/docker-compose.yml) 启动 Redis 7.4、MySQL 8.4、Nacos 2.4.3 与 Kafka 3.9.0；Kubernetes 生产部署清单位于 [deploy/k8s/](deploy/k8s/)（统一拆分内部管理端口 `9090` 承载探针与 Prometheus 指标抓取）。完整步骤见 [chaos-examples](chaos-docs/src/main/resources/docs/modules/chaos-examples.md) 与 [5 分钟上手](chaos-docs/src/main/resources/docs/getting-started.md)。
+> 五大示例服务（`example-auth-server`、`example-gateway`、`example-order` DDD 订单、`example-mall` DDD 商城与 Saga 结算、`example-crm` 传统分层客户/流程审批/字段加密/字典/单号）联调可直接使用 [chaos-examples/docker-compose.yml](chaos-examples/docker-compose.yml) 启动 Redis 7.4、MySQL 8.4、Nacos 2.4.3 与 Kafka 3.9.2；Kubernetes 生产部署清单位于 [deploy/k8s/](deploy/k8s/)（统一拆分内部管理端口 `9090` 承载探针与 Prometheus 指标抓取）。完整步骤见 [chaos-examples](chaos-docs/src/main/resources/docs/modules/chaos-examples.md) 与 [5 分钟上手](chaos-docs/src/main/resources/docs/getting-started.md)。
 
 ## 企业级文档中心
 

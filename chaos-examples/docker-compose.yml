@@ -48,7 +48,7 @@ services:
       retries: 12
 
   kafka:
-    image: apache/kafka:3.9.0
+    image: apache/kafka:3.9.2
     container_name: chaos-kafka
     environment:
       KAFKA_NODE_ID: 1

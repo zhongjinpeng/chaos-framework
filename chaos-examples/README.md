@@ -13,7 +13,7 @@
 ## 快速启动与验证
 
 ```bash
-# 1. 启动本地联调基础设施（Redis 7.4、MySQL 8.4、Nacos 2.4.3、Kafka 3.9.0，可选）
+# 1. 启动本地联调基础设施（Redis 7.4、MySQL 8.4、Nacos 2.4.3、Kafka 3.9.2，可选）
 docker compose -f chaos-examples/docker-compose.yml up -d
 
 # 2. 编译全部示例工程（在仓库根目录执行）
