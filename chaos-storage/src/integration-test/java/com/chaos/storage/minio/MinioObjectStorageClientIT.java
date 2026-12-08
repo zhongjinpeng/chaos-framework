@@ -41,12 +41,14 @@ class MinioObjectStorageClientIT {
 
     private static final String SECRET_KEY = "minioadmin123";
 
+    /**
+     * 官方 {@code minio/minio} 镜像已不能公开拉取，改用相同 MinIO 版本的 Bitnami 归档镜像；它自带启动命令，不要再传 {@code server}。
+     */
     @Container
     private static final GenericContainer<?> MINIO = new GenericContainer<>(
-            DockerImageName.parse("minio/minio:RELEASE.2024-11-07T00-52-20Z"))
+            DockerImageName.parse("bitnamilegacy/minio:2024.11.7-debian-12-r2"))
             .withEnv("MINIO_ROOT_USER", ACCESS_KEY)
             .withEnv("MINIO_ROOT_PASSWORD", SECRET_KEY)
-            .withCommand("server /data")
             .withExposedPorts(9000)
             .waitingFor(Wait.forHttp("/minio/health/live").forPort(9000));
 
