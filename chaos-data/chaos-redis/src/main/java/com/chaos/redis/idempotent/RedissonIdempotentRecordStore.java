@@ -55,7 +55,7 @@ public class RedissonIdempotentRecordStore implements IdempotentRecordStore {
     /**
      * 查找响应快照。
      *
-     * <p>解码失败（旧版本写入的格式、人为改坏的值）返回空而不是抛异常，调用方会按"没有快照"走正常执行路径。</p>
+     * <p>解码失败（格式不匹配、人为改坏的值）返回空而不是抛异常，调用方会按"没有快照"走正常执行路径。</p>
      */
     @Override
     public Optional<IdempotentRecord> find(String key) {

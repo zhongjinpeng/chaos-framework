@@ -71,8 +71,8 @@ class PersistentSagaCoordinatorTest {
     void shouldCompensateCompletedAndInFlightStepsAfterCrash() {
         SagaDefinition<String> definition = definition("checkout", step("reserve"), step("pay"), step("ship"));
         // 模拟进程在执行 pay 时崩溃：数据库中只有 reserve 完成、状态 RUNNING。
-        repository.insert(new SagaInstance("saga-1", "checkout", SagaStatus.RUNNING, List.of("reserve"), List.of(),
-                "order-1", null, 0, 1L, START, START));
+        repository.insert(new SagaInstance("saga-1", "checkout", "", "", "",
+                SagaStatus.RUNNING, List.of("reserve"), List.of(), "order-1", null, 0, 1L, START, START));
 
         SagaCoordinator notYetStale = coordinator(Clock.fixed(START.plusSeconds(60), ZoneOffset.UTC), definition);
         assertThat(notYetStale.recover()).isZero();
@@ -145,8 +145,8 @@ class PersistentSagaCoordinatorTest {
             public void execute(String context) {
                 // 模拟单步耗时超过 staleAfter：执行期间恢复任务接管了实例。
                 SagaInstance running = repository.findRecoverable(START.plus(Duration.ofDays(1)), 5, 10).get(0);
-                repository.update(new SagaInstance(running.sagaId(), running.sagaName(), SagaStatus.COMPENSATING,
-                        List.of("reserve"), List.of(), running.context(), null, 0, running.version() + 1,
+                repository.update(new SagaInstance(running.sagaId(), running.sagaName(), running.tenantId(),
+                        running.userId(), running.traceId(), SagaStatus.COMPENSATING, List.of("reserve"), List.of(), running.context(), null, 0, running.version() + 1,
                         running.createdAt(), START), running.version());
             }
 

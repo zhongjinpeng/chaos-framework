@@ -112,7 +112,7 @@ class ProcessDefinitionTest {
 
         assertEquals(Set.of("reviewer"), review.candidateRoleCodes());
         assertThrows(IllegalArgumentException.class, () -> new ProcessNode("service", ProcessNodeType.SERVICE_TASK,
-                null, Set.of("user-1"), Set.of(), null, null, null, "calc"));
+                null, Set.of("user-1"), Set.of(), null, null, null, "calc", null));
         assertThrows(IllegalArgumentException.class, () -> ProcessNode.serviceTask("calc", " "));
     }
 

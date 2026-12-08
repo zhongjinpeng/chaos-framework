@@ -48,32 +48,6 @@ public record ProcessNode(
     }
 
     /**
-     * 兼容不携带超时处置策略的九参构造签名。
-     *
-     * @param key 节点标识
-     * @param type 节点类型
-     * @param name 展示名称
-     * @param candidateUserIds 候选用户
-     * @param candidateRoleCodes 候选角色
-     * @param claimLease 领取租约
-     * @param dueIn 办理时限
-     * @param multiInstance 会签配置
-     * @param serviceTask 服务任务名
-     */
-    public ProcessNode(
-            String key,
-            ProcessNodeType type,
-            String name,
-            Set<String> candidateUserIds,
-            Set<String> candidateRoleCodes,
-            Duration claimLease,
-            Duration dueIn,
-            MultiInstance multiInstance,
-            String serviceTask) {
-        this(key, type, name, candidateUserIds, candidateRoleCodes, claimLease, dueIn, multiInstance, serviceTask, null);
-    }
-
-    /**
      * 校验节点配置与类型匹配。
      */
     public ProcessNode {

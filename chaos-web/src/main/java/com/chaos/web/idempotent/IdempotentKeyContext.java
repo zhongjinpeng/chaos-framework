@@ -28,7 +28,7 @@ public record IdempotentKeyContext(
 ) {
 
     /**
-     * 兼容不携带载荷摘要的七参构造签名。
+     * 创建不携带载荷摘要的上下文。
      *
      * @param fixedKey 注解或调用方显式指定的固定 key
      * @param requestKey 调用方通过请求头等边界传入的 key

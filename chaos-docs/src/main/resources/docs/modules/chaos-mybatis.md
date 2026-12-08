@@ -117,7 +117,7 @@ TenantIdProvider tenantIdProvider() {
 DataScopeProvider dataScopeProvider() {
     return scope -> {
         if ("dept".equals(scope)) {
-            return Optional.of(new DataScopeCondition("dept_id", currentUserDeptIds()));
+            return Optional.of(DataScopeCondition.in("dept_id", currentUserDeptIds()));
         }
         if ("owner".equals(scope)) {
             return Optional.of(DataScopeCondition.eq("o", "owner_id", currentUserId()));
@@ -174,7 +174,7 @@ dept_id in ('100', '101')
 | 条件 | 示例 |
 | --- | --- |
 | EQ | `DataScopeCondition.eq("owner_id", "1001")` |
-| IN | `new DataScopeCondition("dept_id", List.of("100", "101"))` |
+| IN | `DataScopeCondition.in("dept_id", List.of("100", "101"))` |
 | LIKE | `DataScopeCondition.like("region_code", "3301%")` |
 | BETWEEN | `DataScopeCondition.between("created_month", "202601", "202612")` |
 | 表别名 | `DataScopeCondition.Rule.eq("o", "owner_id", "1001")` |

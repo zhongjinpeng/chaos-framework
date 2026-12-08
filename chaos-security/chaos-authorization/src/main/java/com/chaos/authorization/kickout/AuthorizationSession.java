@@ -53,7 +53,7 @@ public record AuthorizationSession(
     }
 
     /**
-     * 兼容不携带租户 ID 的旧版九参构造签名。
+     * 创建不携带租户 ID 的会话。
      *
      * @param authorizationId 授权 ID
      * @param principalName 用户主体标识

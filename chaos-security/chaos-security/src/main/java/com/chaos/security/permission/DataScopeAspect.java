@@ -44,7 +44,7 @@ public class DataScopeAspect implements MethodInterceptor {
     private final ChaosMetrics metrics;
 
     /**
-     * 创建默认无额外依赖的数据权限切面（兼容既有无参调用）。
+     * 创建默认无额外依赖的数据权限切面。
      */
     public DataScopeAspect() {
         this((Supplier<AccessSubjectFactory>) null, null, null);

@@ -113,7 +113,7 @@ public class ChaosTenantProperties {
     public static class ReactiveFilter {
 
         /**
-         * 是否在 WebFlux 响应式业务服务中启用租户状态校验过滤器，默认关闭以保持向后兼容。
+         * 是否在 WebFlux 响应式业务服务中启用租户状态校验过滤器，默认关闭。
          */
         private boolean enabled = false;
 

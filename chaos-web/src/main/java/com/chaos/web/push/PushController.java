@@ -52,15 +52,6 @@ public class PushController {
     private final PushReplayHandler replayHandler;
 
     /**
-     * 创建仅支持已认证上下文直连的连接入口（保留向后兼容构造器）。
-     *
-     * @param sseConnectionRegistry 连接登记表
-     */
-    public PushController(SseConnectionRegistry sseConnectionRegistry) {
-        this(sseConnectionRegistry, null, DEFAULT_TICKET_TTL, null);
-    }
-
-    /**
      * 创建支持短期一次性连接票据签发与兑换的连接入口。
      *
      * @param sseConnectionRegistry 连接登记表

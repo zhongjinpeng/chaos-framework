@@ -65,8 +65,8 @@ public final class DataScopeContext {
     /**
      * 替换当前（栈顶）数据权限请求，外层嵌套上下文保持不变。
      *
-     * <p>旧实现会清空整个栈，嵌套 {@code @DataScope} 调用 set 后，外层切面在 finally 中 pop 时
-     * 外层作用域已经丢失，后续查询会在没有数据权限的情况下执行。嵌套场景请优先使用 {@link #push}/{@link #pop}。</p>
+     * <p>只替换栈顶而不清空整个栈：否则嵌套 {@code @DataScope} 调用 set 后，外层作用域会丢失，
+     * 后续查询会在没有数据权限的情况下执行。嵌套场景请优先使用 {@link #push}/{@link #pop}。</p>
      */
     public static void set(DataScopeRequest request) {
         Deque<DataScopeRequest> stack = CURRENT.get();

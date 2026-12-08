@@ -13,7 +13,7 @@ import org.redisson.client.codec.StringCodec;
 /**
  * 基于 Redis Lua 的集群滑动窗口限流器。
  *
- * <p>旧实现的问题：{@code incrementAndGet} 与 {@code expireIfNotSet} 分两次调用不是原子的；窗口按各实例本地时钟切分，
+ * <p>不使用简单的固定窗口计数：{@code incrementAndGet} 与 {@code expireIfNotSet} 分两次调用不是原子的；窗口按各实例本地时钟切分，
  * 时钟偏差会导致窗口错位；固定窗口在边界处最多放行 2 倍流量。</p>
  *
  * <p>当前实现在一个 Lua 脚本中完成“读当前/上一窗口计数 → 按上一窗口剩余比例加权估算 → 未超限才自增并设置过期”，

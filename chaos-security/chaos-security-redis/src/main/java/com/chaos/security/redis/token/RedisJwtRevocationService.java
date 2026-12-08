@@ -11,7 +11,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  * <p>历史上存在两份实现：授权服务器使用 {@code RedisTemplate<Object, Object>}，资源服务器与网关使用 Redisson。
  * 两者 key 前缀相同，但 {@code RedisTemplate<Object, Object>} 默认使用 JDK 序列化 key，写入的实际 key 是
  * 带序列化头的二进制串，Redisson 按原始字符串查询永远查不到——授权服务器注销后资源服务器看不到撤销。
- * 这里统一使用 {@link StringRedisTemplate}：key 为 UTF-8 明文，与 Redisson、redis-cli 以及旧版 Redisson 写入的数据兼容；
+ * 这里统一使用 {@link StringRedisTemplate}：key 为 UTF-8 明文，与 Redisson、redis-cli 写入的数据互通；
  * 同时只依赖 Spring Data Redis，无论底层是 Lettuce 还是 Redisson 连接工厂都可以使用。</p>
  *
  * <p>黑名单需要在授权服务器、资源服务器和网关之间共享，因此 key 不加应用前缀。</p>
