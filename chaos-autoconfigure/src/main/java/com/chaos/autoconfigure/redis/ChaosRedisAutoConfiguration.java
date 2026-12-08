@@ -97,13 +97,6 @@ public class ChaosRedisAutoConfiguration {
     }
 
     /**
-     * 兼容 1.0.0 单参方法签名（供编程式直接调用与二进制兼容检查复用）。
-     */
-    public CacheKeyStrategy cacheKeyStrategy(RedisKeyPrefix redisKeyPrefix) {
-        return new PrefixedCacheKeyStrategy(new DefaultCacheKeyStrategy(), redisKeyPrefix);
-    }
-
-    /**
      * 统一普通 RedisTemplate 的 key/value 序列化策略。
      */
     @Bean(name = "chaosRedisTemplateSerializationPostProcessor")
@@ -111,13 +104,6 @@ public class ChaosRedisAutoConfiguration {
     @ConditionalOnMissingBean(name = "chaosRedisTemplateSerializationPostProcessor")
     public static BeanPostProcessor chaosRedisTemplateSerializationPostProcessor(Environment environment) {
         return RedisSerializationSupport.postProcessor(environment);
-    }
-
-    /**
-     * 兼容 1.0.0 无参方法签名（供编程式直接调用与二进制兼容检查复用）。
-     */
-    public static BeanPostProcessor chaosRedisTemplateSerializationPostProcessor() {
-        return RedisSerializationSupport.postProcessor();
     }
 
     /**
@@ -131,13 +117,6 @@ public class ChaosRedisAutoConfiguration {
             RedisKeyPrefix redisKeyPrefix,
             ObjectProvider<ChaosMetrics> metricsProvider) {
         return new RedissonDistributedLock(redissonClient, redisKeyPrefix, metricsProvider.getIfAvailable());
-    }
-
-    /**
-     * 兼容 1.0.0 双参方法签名（供编程式直接调用与二进制兼容检查复用）。
-     */
-    public DistributedLock distributedLock(RedissonClient redissonClient, RedisKeyPrefix redisKeyPrefix) {
-        return new RedissonDistributedLock(redissonClient, redisKeyPrefix);
     }
 
     /**

@@ -95,7 +95,6 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.config.annotation.web.configuration.OAuth2AuthorizationServerConfiguration;
 import org.springframework.security.oauth2.server.authorization.config.annotation.web.configurers.OAuth2AuthorizationServerConfigurer;
 import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
-import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 import org.springframework.security.oauth2.server.authorization.token.JwtGenerator;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2AccessTokenGenerator;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2RefreshTokenGenerator;
@@ -413,13 +412,6 @@ public class ChaosAuthorizationAutoConfiguration {
     }
 
     /**
-     * 兼容 1.0.0 无参方法签名。
-     */
-    public SmsCodeVerifier smsCodeVerifier() {
-        return new RejectingSmsCodeVerifier();
-    }
-
-    /**
      * 注册可选的短信验证码发送 HTTP 接口。
      */
     @Bean
@@ -537,15 +529,6 @@ public class ChaosAuthorizationAutoConfiguration {
             ObjectProvider<LoginFailureLimiter> loginFailureLimiterProvider) {
         return new SmsCodeGrantAuthenticationHandler(
                 userService, smsCodeVerifier, loginFailureLimiterProvider.getIfAvailable());
-    }
-
-    /**
-     * 兼容 1.0.0 双参方法签名（供二进制兼容门禁与编程式调用复用）。
-     */
-    public SmsCodeGrantAuthenticationHandler smsCodeGrantAuthenticationHandler(
-            ChaosAuthorizationUserService userService,
-            SmsCodeVerifier smsCodeVerifier) {
-        return new SmsCodeGrantAuthenticationHandler(userService, smsCodeVerifier);
     }
 
     /**

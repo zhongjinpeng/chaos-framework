@@ -176,10 +176,10 @@ class ChaosGatewayAutoConfigurationTest {
     }
 
     /**
-     * 旧的 Gateway token 配置在迁移期继续生效。
+     * 未设置 chaos.security.token.type 时使用网关自己的 token 配置。
      */
     @Test
-    void legacyGatewayOpaqueConfigurationShouldRemainSupported() {
+    void shouldSupportGatewaySpecificOpaqueConfiguration() {
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(ChaosGatewayAutoConfiguration.class))
                 .withPropertyValues(

@@ -422,13 +422,6 @@ public class ChaosWebAutoConfiguration {
     }
 
     /**
-     * 兼容 1.0.0 无参签名（供编程式构造与二进制兼容门禁复用）。
-     */
-    public IdempotentKeyGenerator idempotentKeyGenerator() {
-        return new DefaultIdempotentKeyGenerator();
-    }
-
-    /**
      * 注册默认幂等 key 生成器。
      */
     @Bean
