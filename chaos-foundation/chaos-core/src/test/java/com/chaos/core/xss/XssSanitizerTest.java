@@ -27,6 +27,14 @@ class XssSanitizerTest {
         assertTrue(XssSanitizer.containsMarkup("&#x6A;avascript:alert(1)"));
         assertTrue(XssSanitizer.containsMarkup("jav\u0000ascript:alert(1)"));
         assertFalse(XssSanitizer.containsMarkup("x<3 and 1 < 2"));
+        assertFalse(XssSanitizer.containsMarkup("a<b"));
+        assertFalse(XssSanitizer.containsMarkup("x</y"));
+        assertFalse(XssSanitizer.containsMarkup("price<100&qty>2"));
+        assertTrue(XssSanitizer.containsMarkup("<script>alert(1)</script>"));
+        assertTrue(XssSanitizer.containsMarkup("<IMG\tSRC=x>"));
+        assertTrue(XssSanitizer.containsMarkup("x</title><b>"));
+        assertTrue(XssSanitizer.containsMarkup("<!--x-->"));
+        assertTrue(XssSanitizer.containsMarkup("&lt;iframe src=//evil&gt;"));
         assertFalse(XssSanitizer.containsMarkup("O'Brien & co"));
         assertFalse(XssSanitizer.containsMarkup(null));
     }

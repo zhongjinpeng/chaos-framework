@@ -146,6 +146,30 @@ class ChaosBuiltInDiagnosticRulesTest {
     }
 
     /**
+     * 授权服务器在代理之后或生产模式下没有配置可信代理时告警；配置后不再告警，开发环境直连时不告警。
+     */
+    @Test
+    void authorizationTrustedProxiesRule() {
+        MockEnvironment empty = new MockEnvironment();
+        assertThat(ChaosBuiltInDiagnosticRules.trustedProxies(
+                new ChaosDiagnosticContext(empty, beanFactory, false, Set.of("authorization")))).isEmpty();
+        assertThat(ChaosBuiltInDiagnosticRules.trustedProxies(
+                new ChaosDiagnosticContext(empty, beanFactory, true, Set.of("authorization"))))
+                .singleElement()
+                .satisfies(finding -> {
+                    assertThat(finding.feature()).isEqualTo("authorization");
+                    assertThat(finding.severity()).isEqualTo(Severity.WARN);
+                });
+        MockEnvironment proxied = new MockEnvironment().withProperty("server.forward-headers-strategy", "framework");
+        assertThat(ChaosBuiltInDiagnosticRules.trustedProxies(
+                new ChaosDiagnosticContext(proxied, beanFactory, false, Set.of("authorization")))).hasSize(1);
+        MockEnvironment configured = new MockEnvironment()
+                .withProperty("chaos.authorization.trusted-proxies[0]", "10.0.0.0/8");
+        assertThat(ChaosBuiltInDiagnosticRules.trustedProxies(
+                new ChaosDiagnosticContext(configured, beanFactory, true, Set.of("authorization")))).isEmpty();
+    }
+
+    /**
      * 生产模式下放宽生产安全检查时告警。
      */
     @Test

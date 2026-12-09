@@ -152,7 +152,17 @@ public class DefaultSmsCodeService implements SmsCodeVerifier {
         }
         String code = generateNumericCode(codeLength);
         store.save(normalizedTenant, normalizedMobile, digest(normalizedTenant, normalizedMobile, code), ttl);
-        smsSender.send(normalizedTenant, mobile.trim(), code, ttl);
+        try {
+            smsSender.send(normalizedTenant, mobile.trim(), code, ttl);
+        } catch (RuntimeException ex) {
+            // 网关发送失败时用户没有收到验证码，释放冷却让用户可以立即重试；配额已扣减，仍能挡住借失败刷接口
+            try {
+                store.releaseSendCooldown(COOLDOWN_SCOPE, normalizedMobile);
+            } catch (RuntimeException releaseEx) {
+                ex.addSuppressed(releaseEx);
+            }
+            throw ex;
+        }
         return SendResult.SENT;
     }
 

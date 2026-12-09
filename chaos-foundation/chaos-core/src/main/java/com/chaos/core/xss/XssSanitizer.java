@@ -34,7 +34,13 @@ public final class XssSanitizer {
             "origin", "referer", "user-agent"
     );
 
-    private static final Pattern TAG_OPEN = Pattern.compile("<\\s*[a-z!/?]");
+    /**
+     * 浏览器会解析成标签的片段：{@code <标签名} 后紧跟空白、{@code /} 或 {@code >}，闭合标签 {@code </名>}，
+     * 以及 {@code <!}、{@code <?}。{@code a<b}、{@code x</y} 这类比较或搜索表达式不算标签，不会被拒绝；
+     * {@code <img src=x onerror=...>} 这类不完整写法仍会被事件属性规则拦下。
+     */
+    private static final Pattern TAG_OPEN =
+            Pattern.compile("<(?:[a-z][a-z0-9-]*(?=[\\s/>])|/[a-z][a-z0-9-]*\\s*>|[!?])");
 
     private static final Pattern EVENT_HANDLER = Pattern.compile("(?:^|[^a-z0-9_])on[a-z]+\\s*=");
 

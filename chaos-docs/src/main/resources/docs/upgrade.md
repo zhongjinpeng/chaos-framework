@@ -75,6 +75,19 @@ create index if not exists idx_chaos_mq_outbox_ordering on chaos_mq_outbox (orde
   想保持原来的行为，配置 `chaos.mq.outbox.claim-strategy=conditional-update`。
 - **服务委托**：启用服务委托时，任一调用方的 `path-prefixes` 为空会导致启动失败；要放行全部路径，显式配置 `["/"]`。
 - **ABAC `BETWEEN`**：原先写成 `["18:00","09:00"]` 这类下界大于上界的时间区间，现在表示跨午夜区间。
+  其他类型（数字、日期）下界大于上界的策略现在会被拒绝。Redis 策略解析失败时回退到上一次成功加载的策略或本地快照，
+  但两者都没有（例如新实例首次启动）时会拒绝所有受保护请求。升级前先用下面的命令找出这类策略并修正（key 按实际配置替换）：
+
+  ```bash
+  redis-cli --raw GET chaos:security:access:policies | jq -r '
+    .[] | . as $p | (.conditions // [])[]
+    | select(.operator == "BETWEEN" and (.values | length) == 2)
+    | select((.values[0] | test("^[0-9]{2}:[0-9]{2}")) | not)
+    | select(((.values[0] | tonumber? ) // .values[0]) > ((.values[1] | tonumber?) // .values[1]))
+    | "\($p.id): \(.left) BETWEEN \(.values)"'
+  ```
+
+  有输出就说明对应策略需要把上下界对调（或改写成两条策略）后再升级。
 - **定时任务最短持锁**：`chaos.job.lock.min-hold-time` 默认 `1s`，多实例下秒级或更密的任务可能跳过调度点，需要时调小或设为 `0`。
 - **MQ 消费端租户信任**：外部可投递的 topic 应通过 `chaos.mq.consumer.trusted-topics` 排除在外，否则会从消息头还原租户和用户。
 

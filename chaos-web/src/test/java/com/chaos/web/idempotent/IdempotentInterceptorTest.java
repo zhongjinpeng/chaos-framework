@@ -284,4 +284,29 @@ class IdempotentInterceptorTest {
         fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-legacy"))
                 .andExpect(status().isConflict());
     }
+
+    /**
+     * 开启载荷指纹时，没有覆盖原子占位方法的自定义仓储启动即 WARN；内置仓储不告警。
+     */
+    @Test
+    void shouldWarnWhenCustomRepositoryLacksAtomicFingerprintAcquire() {
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(IdempotentInterceptor.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ChaosWebProperties properties = new ChaosWebProperties();
+            properties.getIdempotent().setIncludePayloadDigest(true);
+            com.chaos.core.idempotent.IdempotentRepository custom = (key, ttl) -> true;
+            new IdempotentInterceptor(custom, new DefaultIdempotentKeyGenerator(), properties);
+            new IdempotentInterceptor(repository, new DefaultIdempotentKeyGenerator(), properties);
+
+            assertThat(appender.list).singleElement()
+                    .satisfies(event -> assertThat(event.getFormattedMessage()).contains("acquire(key, ttl, fingerprint)"));
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
 }

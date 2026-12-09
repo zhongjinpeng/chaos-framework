@@ -112,4 +112,30 @@ class DefaultSmsCodeServiceTest {
                 .isEqualTo(DefaultSmsCodeService.SendResult.RATE_LIMITED);
         assertThat(sentMobiles).containsExactly("13800138000");
     }
+
+    /**
+     * 短信网关发送失败时用户没收到验证码，冷却必须释放，否则要等冷却结束才能重发。
+     */
+    @Test
+    void shouldReleaseCooldownWhenSenderFails() {
+        java.util.concurrent.atomic.AtomicBoolean failNext = new java.util.concurrent.atomic.AtomicBoolean(true);
+        DefaultSmsCodeService flaky = new DefaultSmsCodeService(
+                new InMemorySmsCodeStore(100),
+                (tenant, mobile, code, ttl) -> {
+                    if (failNext.getAndSet(false)) {
+                        throw new IllegalStateException("sms gateway unavailable");
+                    }
+                    sentMobiles.add(mobile);
+                },
+                null,
+                6,
+                Duration.ofMinutes(5),
+                Duration.ofSeconds(60),
+                false);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> flaky.sendCode("t", "13800138000", null, null))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(flaky.sendCode("t", "13800138000", null, null)).isEqualTo(DefaultSmsCodeService.SendResult.SENT);
+        assertThat(sentMobiles).containsExactly("13800138000");
+    }
 }

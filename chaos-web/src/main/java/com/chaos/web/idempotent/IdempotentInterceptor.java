@@ -155,6 +155,28 @@ public class IdempotentInterceptor implements HandlerInterceptor {
         this.recordStore = recordStore;
         this.messageResolver = messageResolver != null ? messageResolver : ErrorMessageResolver.none();
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
+        warnIfFingerprintNotAtomic(repository, properties);
+    }
+
+    /**
+     * 开启载荷指纹但仓储没有覆盖带指纹的原子占位方法时提示：占位与指纹标记分两步写入，
+     * 并发重复请求落在两步之间会被误判为 422（应为 409）。
+     */
+    private static void warnIfFingerprintNotAtomic(IdempotentRepository repository, ChaosWebProperties properties) {
+        if (repository == null || properties == null || !properties.getIdempotent().isIncludePayloadDigest()) {
+            return;
+        }
+        try {
+            Class<?> declaring = repository.getClass()
+                    .getMethod("acquire", String.class, java.time.Duration.class, String.class)
+                    .getDeclaringClass();
+            if (declaring == IdempotentRepository.class) {
+                log.warn("幂等仓储 {} 没有覆盖 acquire(key, ttl, fingerprint)，载荷指纹按非原子方式校验："
+                        + "并发重复请求可能被误判为 422；请实现原子占位与指纹比较", repository.getClass().getName());
+            }
+        } catch (NoSuchMethodException ex) {
+            // 接口方法一定存在，不会走到这里
+        }
     }
 
     /**

@@ -308,6 +308,16 @@ public final class ChaosBuiltInDiagnosticRules {
                     "开启了 chaos.web.reactive.forwarding.trust-identity-headers，但没有配置可信代理，身份头不会被采纳",
                     "配置 chaos.web.reactive.forwarding.trusted-proxies 为网关所在网段；服务可被外部直接访问时不要开启信任身份头"));
         }
+        // 授权服务器的认证端点配额按客户端 IP 计数；生产上几乎总在网关/Ingress 之后，不配置可信代理时所有用户共用代理 IP 的配额，
+        // 一个人刷登录就能让所有人登录被限流
+        if (context.isEnabled("authorization")
+                && (behindProxy || context.productionMode())
+                && context.listProperty("chaos.authorization.trusted-proxies").isEmpty()) {
+            findings.add(new Finding(Severity.WARN, "authorization",
+                    "chaos.authorization.trusted-proxies 为空：在代理之后部署时，认证端点配额按代理 IP 计数，所有用户共用一份配额",
+                    "把网关、负载均衡或 Ingress 的网段加入 chaos.authorization.trusted-proxies，例如 10.0.0.0/8；"
+                            + "授权服务器直接对外暴露时可忽略"));
+        }
         return findings;
     }
 

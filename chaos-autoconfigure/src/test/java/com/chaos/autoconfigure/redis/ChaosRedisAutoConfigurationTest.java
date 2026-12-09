@@ -244,7 +244,8 @@ class ChaosRedisAutoConfigurationTest {
                         ThreadPoolExecutor executor = context.getBean(name, OrderedRedisMessageListenerContainer.class)
                                 .getDispatchExecutor();
                         assertThat(executor.getMaximumPoolSize()).isEqualTo(1);
-                        assertThat(executor.getQueue().remainingCapacity())
+                        // 容器启动时可能已有订阅任务在排队，按总容量判断
+                        assertThat(executor.getQueue().remainingCapacity() + executor.getQueue().size())
                                 .isEqualTo(OrderedRedisMessageListenerContainer.DEFAULT_QUEUE_CAPACITY);
                         executors.add(executor);
                     }
