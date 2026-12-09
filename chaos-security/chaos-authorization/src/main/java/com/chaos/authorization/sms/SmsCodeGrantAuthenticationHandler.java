@@ -40,7 +40,7 @@ public class SmsCodeGrantAuthenticationHandler implements ChaosGrantAuthenticati
     private final LoginFailureLimiter loginFailureLimiter;
 
     /**
-     * 创建不带登录失败锁定的手机号验证码登录处理器（保留兼容）。
+     * 创建不带登录失败锁定的手机号验证码登录处理器。
      */
     public SmsCodeGrantAuthenticationHandler(
             ChaosAuthorizationUserService userService,

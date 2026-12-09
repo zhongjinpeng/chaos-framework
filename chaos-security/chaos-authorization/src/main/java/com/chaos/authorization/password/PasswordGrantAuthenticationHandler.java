@@ -189,7 +189,7 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
 
     /**
      * 解析租户标识。优先读取 {@code tenant_id}/{@code tenantId};
-     * 为兼容旧客户端,回退读取 {@code tenant_code}/{@code tenantCode}。
+     * 未提交时读取 {@code tenant_code}/{@code tenantCode}。
      */
     private String optionalTenant(Map<String, Object> parameters) {
         String tenantId = optional(parameters, TENANT_ID);

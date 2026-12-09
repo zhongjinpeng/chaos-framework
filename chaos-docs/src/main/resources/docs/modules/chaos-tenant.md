@@ -38,7 +38,7 @@ chaos:
 
 ### Servlet 与 WebFlux 响应式租户门禁
 
-早期版本只有网关调用 `TenantAccessValidator`，绕过网关内网直连的服务不校验租户生命周期状态。框架同时提供两套入口门禁：
+只在网关校验时，绕过网关内网直连的服务不受约束，因此框架同时提供两套入口门禁：
 
 - **Servlet 栈（`TenantAccessServletFilter`，`com.chaos.tenant.servlet`）**：顺序 `-90`（位于 Spring Security `-100` 之后），读取已认证的 `RequestContext` 租户 ID，排除路径按应用内规范化路径匹配并直接拒绝含 `..` / `;` 等歧义路径；
 - **WebFlux 响应式栈（`ReactiveTenantAccessWebFilter`，`com.chaos.tenant.reactive`）**：由 `chaos.tenant.reactive-filter.enabled=true` 开启，在 `ReactiveBearerAuthenticationWebFilter` 之后从 Reactor `Context` 读取租户 ID 并校验状态；

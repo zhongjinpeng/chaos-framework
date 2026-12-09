@@ -108,7 +108,7 @@ chaos:
 
 ### 身份请求头
 
-`X-User-Id`、`X-Tenant-Id` 默认**不被信任**。旧版本 `TraceFilter` 会无条件读取这两个头写入 `RequestContext`，
+`X-User-Id`、`X-Tenant-Id` 默认**不被信任**。如果无条件读取这两个头写入 `RequestContext`，
 攻击者伪造请求头即可冒充任意用户、跨租户读写数据（MyBatis 租户插件读取 `RequestContext`），并污染审计。
 
 现在身份只来自：

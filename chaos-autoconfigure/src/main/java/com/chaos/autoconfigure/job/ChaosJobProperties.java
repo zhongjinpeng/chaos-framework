@@ -20,7 +20,7 @@ public class ChaosJobProperties {
     private boolean enabled = true;
 
     /**
-     * 是否开启 Spring {@code @EnableScheduling}。默认开启以兼容旧版本；应用自行管理调度（如 XXL-JOB）时可关闭。
+     * 是否开启 Spring {@code @EnableScheduling}。默认开启；应用自行管理调度（如 XXL-JOB）时可关闭。
      */
     private boolean schedulingEnabled = true;
 

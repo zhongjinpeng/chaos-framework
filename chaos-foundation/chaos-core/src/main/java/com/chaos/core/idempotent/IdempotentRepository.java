@@ -82,7 +82,7 @@ public interface IdempotentRepository {
      * <p>该方法不校验持有者，只适合确定自己仍持有占位的场景；业务失败释放请优先使用
      * {@link #release(String, String)}。</p>
      *
-     * <p>默认实现为空操作只是为了兼容旧实现；任何支持失败重试的仓储（例如 Redis 实现）
+     * <p>默认实现为空操作；任何支持失败重试的仓储（例如 Redis 实现）
      * 都必须覆盖该方法，否则 HTTP 请求失败或 MQ 消费失败后，在 TTL 内重试会被误判为重复请求。</p>
      *
      * @param key 幂等 key
@@ -108,7 +108,7 @@ public interface IdempotentRepository {
      * 仅当 key 仍由 {@code ownerToken} 持有时删除，用于业务失败后释放自己的占位。
      *
      * <p>占位已过期并被其他请求重新获取时不做任何操作，避免误删别人的占位。
-     * 默认实现退化为 {@link #remove(String)}（兼容未实现持有者语义的旧实现）。</p>
+     * 默认实现退化为 {@link #remove(String)}（适用于未实现持有者语义的仓储）。</p>
      *
      * @param key 幂等 key
      * @param ownerToken {@link #acquire(String, Duration)} 返回的令牌

@@ -52,37 +52,6 @@ public record SagaInstance(
     public static final int MAX_ERROR_LENGTH = 1024;
 
     /**
-     * 兼容不携带请求上下文标识的十一参构造签名。
-     *
-     * @param sagaId 实例 ID
-     * @param sagaName Saga 名称
-     * @param status 状态
-     * @param completedSteps 已完成步骤
-     * @param compensatedSteps 已补偿步骤
-     * @param context 编码后的上下文
-     * @param lastError 最近失败摘要
-     * @param attempts 补偿失败次数
-     * @param version 乐观锁版本号
-     * @param createdAt 创建时间
-     * @param updatedAt 更新时间
-     */
-    public SagaInstance(
-            String sagaId,
-            String sagaName,
-            SagaStatus status,
-            List<String> completedSteps,
-            List<String> compensatedSteps,
-            String context,
-            String lastError,
-            int attempts,
-            long version,
-            Instant createdAt,
-            Instant updatedAt) {
-        this(sagaId, sagaName, "", "", "", status, completedSteps, compensatedSteps,
-                context, lastError, attempts, version, createdAt, updatedAt);
-    }
-
-    /**
      * 校验必填字段并复制集合。
      */
     public SagaInstance {

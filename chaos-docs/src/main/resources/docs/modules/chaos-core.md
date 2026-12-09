@@ -49,7 +49,7 @@ ContextPropagation.clearAll();
 ## 幂等契约
 
 - `IdempotentKeyContext` 包含 `tenantId`、`userId` 维度；`DefaultIdempotentKeyGenerator` 生成 `idem:{method}:{path}:t={tenant}:u={user}:{key}`（可选追加请求查询参数与请求体 SHA-256 摘要），缺少 key 时返回空字符串，不再用 traceId 兜底。
-- **持有者令牌安全释放（`acquire` / `release`）**：`IdempotentRepository` 新增 `acquire(key, ttl)`（成功占锁返回 `Optional<String> ownerToken`）与 `release(key, ownerToken)`（带默认回退实现，旧实现无需修改）；`InMemoryIdempotentRepository` 与 `RedissonIdempotentRepository` 按持有者令牌执行原子“比较后删除”，彻底避免 HTTP 请求或 MQ 消费失败释放占位时误删其他并发请求已重新获取的占位。
+- **持有者令牌安全释放（`acquire` / `release`）**：`IdempotentRepository` 提供 `acquire(key, ttl)`（成功占锁返回 `Optional<String> ownerToken`）与 `release(key, ownerToken)`（带默认回退实现）；`InMemoryIdempotentRepository` 与 `RedissonIdempotentRepository` 按持有者令牌执行原子“比较后删除”，彻底避免 HTTP 请求或 MQ 消费失败释放占位时误删其他并发请求已重新获取的占位。
 - `InMemoryIdempotentRepository` 容量满时淘汰最早写入的 key，过期清理摊销执行，不再每次全量扫描。
 - `IdempotentRecordStore` / `IdempotentRecord` 保存首次响应快照（含状态码、多值响应头与响应体），供重复请求回放（见 [幂等能力文档](../capabilities/idempotency.md)）。与 `IdempotentRepository` 分工：仓储回答“key 是否被占用”，快照存储回答“第一次的结果是什么”，拆开是为了让只需拒绝重复的调用方（如 MQ 消费幂等）不必承担存储响应体的成本。
 - `IdempotentRecordCodec` 定义唯一的快照线格式（带版本号的单行文本，无序列化框架依赖），所有 `IdempotentRecordStore` 实现共用；解不出来时返回 `null`，调用方按“没有快照”处理。

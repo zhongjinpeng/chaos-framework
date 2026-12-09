@@ -95,7 +95,6 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.config.annotation.web.configuration.OAuth2AuthorizationServerConfiguration;
 import org.springframework.security.oauth2.server.authorization.config.annotation.web.configurers.OAuth2AuthorizationServerConfigurer;
 import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
-import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 import org.springframework.security.oauth2.server.authorization.token.JwtGenerator;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2AccessTokenGenerator;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2RefreshTokenGenerator;
@@ -413,13 +412,6 @@ public class ChaosAuthorizationAutoConfiguration {
     }
 
     /**
-     * 兼容 1.0.0 无参方法签名。
-     */
-    public SmsCodeVerifier smsCodeVerifier() {
-        return new RejectingSmsCodeVerifier();
-    }
-
-    /**
      * 注册可选的短信验证码发送 HTTP 接口。
      */
     @Bean
@@ -540,15 +532,6 @@ public class ChaosAuthorizationAutoConfiguration {
     }
 
     /**
-     * 兼容 1.0.0 双参方法签名（供二进制兼容门禁与编程式调用复用）。
-     */
-    public SmsCodeGrantAuthenticationHandler smsCodeGrantAuthenticationHandler(
-            ChaosAuthorizationUserService userService,
-            SmsCodeVerifier smsCodeVerifier) {
-        return new SmsCodeGrantAuthenticationHandler(userService, smsCodeVerifier);
-    }
-
-    /**
      * 注册内存 OAuth2 客户端仓储，客户端完全由 registrations 配置驱动。
      */
     @Bean
@@ -649,7 +632,7 @@ public class ChaosAuthorizationAutoConfiguration {
      * <p>与资源服务器、网关共用 chaos-security-redis 中唯一的 {@code RedisJwtRevocationService}：
      * 引入 chaos-redis-starter 时由 {@code ChaosSecurityRedisAutoConfiguration} 先行注册；授权服务器只引入
      * Spring Data Redis 时在这里用 {@code StringRedisTemplate} 注册同一实现。必须使用字符串序列化的模板，
-     * 旧实现使用 {@code RedisTemplate<Object, Object>}（JDK 序列化 key），写入的黑名单对资源服务器不可见。</p>
+     * {@code RedisTemplate<Object, Object>}（JDK 序列化 key）写入的黑名单对资源服务器不可见。</p>
      */
     @Bean
     @ConditionalOnMissingBean

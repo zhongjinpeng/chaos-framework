@@ -581,52 +581,6 @@ public class ChaosSecurityAutoConfiguration {
     }
 
     /**
-     * 兼容 1.0.0 方法签名（供编程式构造与二进制兼容门禁复用）。
-     */
-    public RequireAccessAspect requireAccessAspect(
-            AuthorizationManager authorizationManager,
-            AccessSubjectFactory accessSubjectFactory,
-            AccessExpressionEvaluator accessExpressionEvaluator,
-            CompositeAuthorizationContextContributor authorizationContextContributor,
-            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
-            ObjectProvider<ChaosMetrics> metricsProvider) {
-        return new RequireAccessAspect(
-                authorizationManager,
-                accessSubjectFactory,
-                accessExpressionEvaluator,
-                authorizationContextContributor,
-                auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
-                metricsProvider.getIfAvailable());
-    }
-
-    /**
-     * 兼容 1.0.0 方法签名（供编程式构造与二进制兼容门禁复用）。
-     */
-    public PermissionAspect permissionAspect(
-            PermissionCheckService permissionCheckService,
-            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
-            ObjectProvider<ChaosMetrics> metricsProvider) {
-        return new PermissionAspect(
-                permissionCheckService,
-                auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
-                metricsProvider.getIfAvailable());
-    }
-
-    /**
-     * 兼容 1.0.0 方法签名（供编程式构造与二进制兼容门禁复用）。
-     */
-    public DataScopeAspect dataScopeAspect() {
-        return new DataScopeAspect();
-    }
-
-    /**
-     * 兼容 1.0.0 方法签名（供编程式构造与二进制兼容门禁复用）。
-     */
-    public static Advisor chaosDataScopeAdvisor() {
-        return new SecurityAnnotationAdvisor(DataScope.class, DataScopeAspect::new, SECURITY_ADVISOR_ORDER + 10);
-    }
-
-    /**
      * 注册 {@code @DataScope} 数据权限上下文 Advisor。
      *
      * <p>顺序在权限 Advisor 之内：先通过权限校验，再通过 {@link AccessSubjectFactory} 解析部门等扩展主体属性并设置数据权限上下文。</p>

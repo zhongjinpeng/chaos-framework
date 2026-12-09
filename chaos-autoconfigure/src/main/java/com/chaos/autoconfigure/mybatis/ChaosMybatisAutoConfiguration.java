@@ -315,25 +315,6 @@ public class ChaosMybatisAutoConfiguration {
         return new SnowflakeIdGenerator();
     }
 
-    /**
-     * 兼容 1.0.0 单参方法签名（供二进制兼容与编程式直接调用复用，不重复注册 Spring Bean）。
-     *
-     * @param properties MyBatis 配置属性
-     * @return 雪花主键生成器
-     */
-    public SnowflakeIdGenerator identifierGenerator(ChaosMybatisProperties properties) {
-        ChaosMybatisProperties.IdGenerator idGenerator = properties.getIdGenerator();
-        Long workerId = idGenerator.getWorkerId();
-        Long datacenterId = idGenerator.getDatacenterId();
-        if (workerId == null && datacenterId == null) {
-            return new SnowflakeIdGenerator();
-        }
-        if (workerId == null || datacenterId == null) {
-            throw partialIdGeneratorDiagnostic();
-        }
-        return new SnowflakeIdGenerator(workerId, datacenterId);
-    }
-
     private static ChaosDiagnosticException partialIdGeneratorDiagnostic() {
         return new ChaosDiagnosticException(ChaosDiagnostic.of(
                 "雪花 ID 生成器的 worker-id 与 datacenter-id 必须成对配置",

@@ -569,7 +569,7 @@ public class ChaosWebProperties {
         private int maxLocalKeys = 10_000;
 
         /**
-         * 是否将请求查询参数与请求体摘要纳入幂等键计算，默认关闭以保持向后兼容。
+         * 是否将请求查询参数与请求体摘要纳入幂等键计算，默认关闭。
          */
         private boolean includePayloadDigest = false;
 

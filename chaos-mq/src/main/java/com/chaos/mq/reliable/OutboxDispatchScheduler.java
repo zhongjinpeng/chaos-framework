@@ -15,7 +15,7 @@ import org.slf4j.LoggerFactory;
  * outbox 定时派发与清理调度器。
  *
  * <p>使用独立的单线程调度器，而不是依赖 {@code @EnableScheduling}：引入 MQ starter 的应用未必开启了 Spring 调度，
- * 旧版本就是因为没人调用 {@link ReliableMessageDispatcher#dispatchDueMessages(int)}，消息永远停在 PENDING。</p>
+ * 没人调用 {@link ReliableMessageDispatcher#dispatchDueMessages(int)} 时消息会永远停在 PENDING。</p>
  *
  * <p>多实例部署时每个实例都会运行调度器，依赖仓储的原子 claim 保证同一消息只被一个实例发送。
  * 一轮派发满批时立即进入下一轮，避免积压时仍按固定间隔慢慢消化。</p>

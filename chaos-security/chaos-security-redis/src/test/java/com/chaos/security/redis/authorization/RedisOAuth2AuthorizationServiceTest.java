@@ -74,9 +74,9 @@ class RedisOAuth2AuthorizationServiceTest {
         OAuth2Authorization tenantAuth = authorization("auth-t1", "acc-t1", "ref-t1", "tenant-a", "dev-1");
         service.save(tenantAuth);
 
-        // 兼容历史明文 token key 读取
-        redisTemplate.opsForValue().set("chaos:authorization:token:access_token:legacy-plain", "auth-t1");
-        assertThat(service.findByToken("legacy-plain", OAuth2TokenType.ACCESS_TOKEN)).isNotNull();
+        // 只认 token 摘要索引，明文 key 不能反查授权
+        redisTemplate.opsForValue().set("chaos:authorization:token:access_token:plain", "auth-t1");
+        assertThat(service.findByToken("plain", OAuth2TokenType.ACCESS_TOKEN)).isNull();
 
         assertThat(service.findIdsByTenant("tenant-a")).containsExactly("auth-t1");
         assertThat(service.findIdsByTenant(" ")).isEmpty();

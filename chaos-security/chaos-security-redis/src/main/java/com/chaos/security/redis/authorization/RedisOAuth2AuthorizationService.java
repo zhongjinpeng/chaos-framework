@@ -287,11 +287,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
     }
 
     private String resolveTokenAuthorizationId(String tokenType, String rawToken) {
-        String hashed = tokenAuthorizationId(tokenKey(tokenType, rawToken));
-        if (hashed != null) {
-            return hashed;
-        }
-        return tokenAuthorizationId(legacyPlainTokenKey(tokenType, rawToken));
+        return tokenAuthorizationId(tokenKey(tokenType, rawToken));
     }
 
     private String tokenAuthorizationId(String key) {
@@ -322,7 +318,6 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         String state = authorization.getAttribute(OAuth2ParameterNames.STATE);
         if (state != null && !state.isBlank()) {
             redisTemplate.delete(tokenKey(OAuth2ParameterNames.STATE, state));
-            redisTemplate.delete(legacyPlainTokenKey(OAuth2ParameterNames.STATE, state));
         }
     }
 
@@ -343,9 +338,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         if (token == null || token.getToken() == null || token.getToken().getTokenValue() == null) {
             return;
         }
-        String raw = token.getToken().getTokenValue();
-        redisTemplate.delete(tokenKey(tokenType, raw));
-        redisTemplate.delete(legacyPlainTokenKey(tokenType, raw));
+        redisTemplate.delete(tokenKey(tokenType, token.getToken().getTokenValue()));
     }
 
     private void indexPrincipal(OAuth2Authorization authorization, Duration ttl) {
@@ -465,10 +458,6 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
 
     private String tokenKey(String tokenType, String tokenValue) {
         return tokenKey(prefix, tokenType, tokenValue);
-    }
-
-    private String legacyPlainTokenKey(String tokenType, String tokenValue) {
-        return prefix + ":token:" + tokenType + ":" + tokenValue;
     }
 
     static String sha256Hex(String value) {

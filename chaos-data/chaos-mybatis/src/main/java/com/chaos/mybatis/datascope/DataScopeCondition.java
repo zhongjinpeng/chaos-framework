@@ -7,8 +7,8 @@ import java.util.Objects;
 /**
  * 数据权限条件。
  *
- * <p>一个条件可以包含多个字段规则，规则之间默认使用 AND 连接。保留 {@code column + values}
- * 构造器是为了兼容旧版本单字段 IN 场景；显式全量授权通过 {@link #all()} 表达，以区分于无权限时的空条件拒绝兜底。</p>
+ * <p>一个条件可以包含多个字段规则，规则之间默认使用 AND 连接。
+ * 显式全量授权通过 {@link #all()} 表达，以区分于无权限时的空条件拒绝兜底。</p>
  *
  * @param rules 数据权限字段规则
  * @author Michael
@@ -17,13 +17,6 @@ import java.util.Objects;
 public record DataScopeCondition(List<Rule> rules) {
 
     private static final DataScopeCondition ALL_CONDITION = new DataScopeCondition(List.of(Rule.all()));
-
-    /**
-     * 兼容旧版本单字段 IN 条件。
-     */
-    public DataScopeCondition(String column, List<String> values) {
-        this(List.of(Rule.in(column, values)));
-    }
 
     /**
      * 规范化数据权限规则集合。

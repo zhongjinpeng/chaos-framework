@@ -37,7 +37,7 @@ chaos:
 
 `chaos-application-starter` 会自动注册 `TraceContextTaskDecorator`，用于在线程池和 `@Async` 任务中传播 trace、租户、用户和 MDC 上下文。
 
-- 默认实现按**类型**让位：容器中已有任意 `TaskDecorator` 时不再注册。旧版本按 Bean 名判断，用户再定义一个装饰器会出现两个，
+- 默认实现按**类型**让位：容器中已有任意 `TaskDecorator` 时不再注册。若按 Bean 名判断，用户再定义一个装饰器会出现两个，
   Boot 通过 `getIfUnique()` 获取时两个都不生效，上下文静默丢失。
 - 需要组合多个装饰器时自行声明：
 
@@ -91,7 +91,7 @@ OrderSnapshot snapshot = jsonUtils.fromJson(json, OrderSnapshot.class);
 
 ### 指标
 
-通用标签只保留 `framework=chaos`。旧版本给所有指标追加 `meter.namespace=http.server.requests`，属于错误标签，已移除。
+通用标签只有 `framework=chaos`。
 
 ### 分布式定时任务（`com.chaos.service.job`）
 

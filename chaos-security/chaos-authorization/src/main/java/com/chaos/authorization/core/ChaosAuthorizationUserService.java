@@ -27,7 +27,7 @@ public interface ChaosAuthorizationUserService {
      * 认证带租户标识的用户名密码登录请求。
      *
      * <p>租户标识由客户端通过 {@code tenant_id}(优先)或 {@code tenant_code} 参数提交,
-     * 具体语义由实现方解释(租户 ID 或租户编码)。默认兼容旧实现,未覆盖该方法时忽略租户标识。</p>
+     * 具体语义由实现方解释(租户 ID 或租户编码)。未覆盖该方法时忽略租户标识。</p>
      *
      * @param tenant 用户提交的租户标识(租户 ID 或租户编码)
      * @param username 用户提交的用户名
@@ -49,7 +49,7 @@ public interface ChaosAuthorizationUserService {
     /**
      * 在短信验证码通过校验后按租户标识与手机号加载用户。
      *
-     * <p>默认兼容不区分租户的旧实现，直接委托 {@link #loadByMobile(String)}。</p>
+     * <p>默认不区分租户，直接委托 {@link #loadByMobile(String)}。</p>
      *
      * @param tenant 用户提交的租户标识（{@code tenant_id} 或 {@code tenant_code}），未传时为空字符串
      * @param mobile 用户提交的手机号

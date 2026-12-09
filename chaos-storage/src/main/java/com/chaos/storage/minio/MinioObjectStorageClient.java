@@ -26,7 +26,7 @@ public class MinioObjectStorageClient implements ObjectStorageClient {
 
     /**
      * 未知大小时的分块大小（10 MiB）。MinIO 要求 size 未知时必须指定 5 MiB ~ 5 GiB 的 partSize，
-     * 旧实现固定传 -1，size 为 -1 时直接抛异常。
+     * 否则直接抛异常。
      */
     static final long UNKNOWN_SIZE_PART_SIZE = 10L * 1024 * 1024;
 

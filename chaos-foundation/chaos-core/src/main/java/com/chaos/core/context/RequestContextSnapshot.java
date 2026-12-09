@@ -28,7 +28,7 @@ public record RequestContextSnapshot(
 ) {
 
     /**
-     * 兼容不携带灰度标签的五参构造签名。
+     * 创建不携带灰度标签的上下文快照。
      *
      * @param traceId 链路追踪 ID
      * @param spanId 当前调用跨度 ID

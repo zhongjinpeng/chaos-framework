@@ -57,8 +57,8 @@ class JdbcSagaRecoveryMySqlIT {
             }
         };
         SagaDefinition<String> definition = new SagaDefinition<>("checkout", List.of(reserve), c -> c, d -> d);
-        repository.insert(new SagaInstance("saga-mysql-1", "checkout", SagaStatus.RUNNING, List.of(), List.of(),
-                "order-1", null, 0, 1L, START, START));
+        repository.insert(new SagaInstance("saga-mysql-1", "checkout", "", "", "",
+                SagaStatus.RUNNING, List.of(), List.of(), "order-1", null, 0, 1L, START, START));
         Clock later = Clock.fixed(START.plus(Duration.ofMinutes(10)), ZoneOffset.UTC);
         SagaCoordinator nodeA = new SagaCoordinator(null, repository, List.of(definition), later, Duration.ofMinutes(5), 3, 10);
         SagaCoordinator nodeB = new SagaCoordinator(null, repository, List.of(definition), later, Duration.ofMinutes(5), 3, 10);

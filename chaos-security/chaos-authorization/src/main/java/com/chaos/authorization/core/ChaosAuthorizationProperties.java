@@ -952,7 +952,7 @@ public class ChaosAuthorizationProperties {
         private String redisKeyPrefix = "chaos:authorization:client";
 
         /**
-         * 多客户端注册配置；非空时替代旧版的单客户端 id/secret/scopes 配置。
+         * 多客户端注册配置；非空时替代单客户端 id/secret/scopes 配置。
          */
         @Valid
         @NotNull(message = "chaos.authorization.client.registrations must not be null")

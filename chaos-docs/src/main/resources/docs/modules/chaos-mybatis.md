@@ -117,7 +117,7 @@ TenantIdProvider tenantIdProvider() {
 DataScopeProvider dataScopeProvider() {
     return scope -> {
         if ("dept".equals(scope)) {
-            return Optional.of(new DataScopeCondition("dept_id", currentUserDeptIds()));
+            return Optional.of(DataScopeCondition.in("dept_id", currentUserDeptIds()));
         }
         if ("owner".equals(scope)) {
             return Optional.of(DataScopeCondition.eq("o", "owner_id", currentUserId()));
@@ -174,7 +174,7 @@ dept_id in ('100', '101')
 | 条件 | 示例 |
 | --- | --- |
 | EQ | `DataScopeCondition.eq("owner_id", "1001")` |
-| IN | `new DataScopeCondition("dept_id", List.of("100", "101"))` |
+| IN | `DataScopeCondition.in("dept_id", List.of("100", "101"))` |
 | LIKE | `DataScopeCondition.like("region_code", "3301%")` |
 | BETWEEN | `DataScopeCondition.between("created_month", "202601", "202612")` |
 | 表别名 | `DataScopeCondition.Rule.eq("o", "owner_id", "1001")` |
@@ -255,7 +255,7 @@ chaos:
 `ChaosMetaObjectHandler` 不再依赖 chaos-security：
 
 - `createdAt`、`updatedAt` 始终填充；
-- 逻辑删除字段（`@TableLogic`）为 null 时填充全局 `logic-not-delete-value`（`@TableLogic` 字段没有 fill 属性，`strictInsertFill` 对它无效，旧版本插入后为 NULL，`deleted = 0` 查询查不到新数据）；
+- 逻辑删除字段（`@TableLogic`）为 null 时填充全局 `logic-not-delete-value`（`@TableLogic` 字段没有 fill 属性，`strictInsertFill` 对它无效，不处理会插入 NULL，`deleted = 0` 查询查不到新数据）；
 - `createdBy`、`updatedBy` 来自 `AuditorProvider`：容器中存在 chaos-security-api 的 `LoginUserProvider` Bean（chaos-security-starter 自动注册）时读登录用户（`LoginUserAuditorProvider`，未登录时回退），否则读 `RequestContext`（`RequestContextAuditorProvider`）。chaos-mybatis 只依赖 chaos-security-api，不再依赖 chaos-security。可注册自定义 `AuditorProvider` Bean。
 
 ### 分页上限

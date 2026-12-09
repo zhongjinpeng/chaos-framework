@@ -151,13 +151,6 @@ import reactor.core.scheduler.Schedulers;
 public class ChaosWebReactiveAutoConfiguration {
 
     /**
-     * 兼容 1.0.0 无参签名（供编程式调用与二进制兼容门禁复用）。
-     */
-    public ReactiveGlobalExceptionHandler reactiveGlobalExceptionHandler() {
-        return new ReactiveGlobalExceptionHandler();
-    }
-
-    /**
      * 注册 WebFlux 统一全局异常处理器，惰性注入应用 {@link MessageSource} 以支持错误码与自定义 key 国际化。
      */
     @Bean
@@ -325,16 +318,6 @@ public class ChaosWebReactiveAutoConfiguration {
                 new ForwardedClientIpResolver(forwarding.getTrustedProxies()),
                 forwarding.isTrustIdentityHeaders(),
                 forwarding.isTrustGrayHeader());
-    }
-
-    /**
-     * 兼容 1.0.0 单参方法签名（默认不采信外部转发身份请求头）。
-     *
-     * @param applicationName 应用名称
-     * @return 响应式追踪过滤器
-     */
-    public ReactiveTraceWebFilter reactiveTraceWebFilter(String applicationName) {
-        return new ReactiveTraceWebFilter(applicationName);
     }
 
     /**

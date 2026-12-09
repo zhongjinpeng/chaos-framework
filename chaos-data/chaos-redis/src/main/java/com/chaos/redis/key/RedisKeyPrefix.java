@@ -6,8 +6,8 @@ package com.chaos.redis.key;
  * <p>多个服务共用同一个 Redis 时，没有前缀的幂等 key、锁 key、限流 key 会互相冲突，例如 A 服务消费过的消息
  * 会让 B 服务直接跳过。前缀由 {@code chaos.redis.key-prefix} 配置，推荐设为 {@code ${spring.application.name}}。</p>
  *
- * <p>默认前缀为空，与旧版本 key 保持一致：修改前缀相当于切换到一批新 key，滚动发布期间新旧实例的锁不会互斥，
- * 延迟队列和布隆过滤器的存量数据也不会自动迁移，因此需要显式开启。</p>
+ * <p>默认前缀为空。修改前缀相当于切换到一批新 key，滚动发布期间新旧实例的锁不会互斥，
+ * 延迟队列和布隆过滤器的存量数据也不会自动迁移，因此应在上线前确定。</p>
  *
  * @author Michael
  * @since 1.0.0

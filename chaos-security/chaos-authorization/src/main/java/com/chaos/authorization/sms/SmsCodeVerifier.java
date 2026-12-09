@@ -21,7 +21,7 @@ public interface SmsCodeVerifier {
     /**
      * 按租户标识与手机号校验一次性短信验证码。
      *
-     * <p>默认兼容不区分租户的旧实现，直接委托 {@link #verify(String, String)}。</p>
+     * <p>默认不区分租户，直接委托 {@link #verify(String, String)}。</p>
      *
      * @param tenant 提交到 token 端点的租户标识，未传时为空字符串
      * @param mobile 提交到 token 端点的手机号

@@ -76,7 +76,7 @@ public record ColumnModel(
     }
 
     /**
-     * 兼容 8 参数构造器，自动从 {@code comment} 提取列级元数据标签。
+     * 创建列模型，自动从 {@code comment} 提取列级元数据标签。
      *
      * @param columnName 原始数据库列名
      * @param fieldName Java 字段名

@@ -567,7 +567,7 @@ public class ChaosGatewayAutoConfiguration {
         }
 
         @ConditionalOnProperty(prefix = "chaos.gateway.token", name = "type", havingValue = "opaque")
-        static class LegacyGatewayOpaqueToken {
+        static class GatewayOpaqueToken {
         }
     }
 
@@ -640,67 +640,6 @@ public class ChaosGatewayAutoConfiguration {
                 resilience.toPolicyOverrides(),
                 metricsProvider.getIfAvailable());
         return new GatewayResilienceFilter(registry);
-    }
-
-    /**
-     * 兼容 1.0.0 四参方法签名。
-     */
-    public AccessControlGatewayFilter accessControlGatewayFilter(
-            ChaosGatewayProperties properties,
-            AuthorizationManager authorizationManager,
-            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
-            ObjectProvider<ChaosMetrics> metricsProvider) {
-        return new AccessControlGatewayFilter(
-                properties,
-                authorizationManager,
-                auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
-                metricsProvider.getIfAvailable()
-        );
-    }
-
-    /**
-     * 兼容 1.0.0 四参方法签名。
-     */
-    public OpaqueTokenAuthenticationGatewayFilter opaqueTokenAuthenticationGatewayFilter(
-            ChaosGatewayProperties properties,
-            ChaosResourceServerProperties resourceServerProperties,
-            ObjectProvider<ReactiveOpaqueTokenIntrospector> opaqueTokenIntrospectorProvider,
-            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider) {
-        return new OpaqueTokenAuthenticationGatewayFilter(
-                properties,
-                opaqueTokenIntrospectorProvider.getIfAvailable(),
-                auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
-                usesOpaque(properties, resourceServerProperties)
-        );
-    }
-
-    /**
-     * 兼容 1.0.0 双参方法签名。
-     */
-    public ReactiveOpaqueTokenIntrospector reactiveOpaqueTokenIntrospector(
-            ChaosGatewayProperties properties,
-            ChaosResourceServerProperties resourceServerProperties) {
-        return reactiveOpaqueTokenIntrospector(properties, resourceServerProperties, new ObjectProvider<>() {
-            @Override
-            public ChaosMetrics getObject(Object... args) {
-                return null;
-            }
-
-            @Override
-            public ChaosMetrics getIfAvailable() {
-                return null;
-            }
-
-            @Override
-            public ChaosMetrics getIfUnique() {
-                return null;
-            }
-
-            @Override
-            public ChaosMetrics getObject() {
-                return null;
-            }
-        });
     }
 
     /**

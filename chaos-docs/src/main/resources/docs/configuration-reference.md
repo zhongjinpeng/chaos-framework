@@ -71,7 +71,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.authorization.captcha.width` | `Integer` | `128` | 验证码图片宽度（像素），最小 96。 |  | `chaos-authorization` |
 | `chaos.authorization.client.id` | `String` | `chaos-client` | 默认内存客户端 ID。 |  | `chaos-authorization` |
 | `chaos.authorization.client.redis-key-prefix` | `String` | `chaos:authorization:client` | Redis 客户端仓储的键前缀，仅 store-type=redis 时使用。 |  | `chaos-authorization` |
-| `chaos.authorization.client.registrations` | `Map<String,ClientRegistration>` |  | 多客户端注册配置；非空时替代旧版的单客户端 id/secret/scopes 配置。 |  | `chaos-authorization` |
+| `chaos.authorization.client.registrations` | `Map<String,ClientRegistration>` |  | 多客户端注册配置；非空时替代单客户端 id/secret/scopes 配置。 |  | `chaos-authorization` |
 | `chaos.authorization.client.scopes` | `String[]` | `read, write` | 默认内存客户端 scopes。 |  | `chaos-authorization` |
 | `chaos.authorization.client.secret` | `String` | `{noop}chaos-secret` | 默认内存客户端密钥。 |  | `chaos-authorization` |
 | `chaos.authorization.client.store-type` | `ClientStoreType` | `memory` | 客户端仓储模式。 | `memory`, `jdbc`, `redis` | `chaos-authorization` |
@@ -259,7 +259,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.job.enabled` | `Boolean` | `true` | 是否启用定时任务自动装配。 |  | `chaos-autoconfigure` |
 | `chaos.job.lock.key-prefix` | `String` | `chaos:job:` | 任务锁 key 前缀，最终 key 为 `key-prefix + jobName`（Redis 实现还会叠加 chaos.redis.key-prefix）。 |  | `chaos-autoconfigure` |
 | `chaos.job.lock.lease-time` | `Duration` |  | 锁租约。为空时使用 Redisson watchdog 自动续期，任务执行多久锁就持有多久； 显式设置时必须大于任务最长执行时间，否则锁到期后其他实例可能并发执行。 |  | `chaos-autoconfigure` |
-| `chaos.job.scheduling-enabled` | `Boolean` | `true` | 是否开启 Spring `@EnableScheduling`。默认开启以兼容旧版本；应用自行管理调度（如 XXL-JOB）时可关闭。 |  | `chaos-autoconfigure` |
+| `chaos.job.scheduling-enabled` | `Boolean` | `true` | 是否开启 Spring `@EnableScheduling`。默认开启；应用自行管理调度（如 XXL-JOB）时可关闭。 |  | `chaos-autoconfigure` |
 
 ## chaos.logging
 
@@ -420,7 +420,7 @@ python3 scripts/generate-configuration-reference.py
 | 配置项 | 类型 | 默认值 | 说明 | 可选值 | 所属 artifact |
 | --- | --- | --- | --- | --- | --- |
 | `chaos.redis.global-cache-names` | `Set<String>` |  | 跨租户全局共享的缓存命名空间白名单（例如公共字典、行政区划等不区分租户的缓存名）。 |  | `chaos-autoconfigure` |
-| `chaos.redis.key-prefix` | `String` | `""` | 幂等、分布式锁、限流、缓存 key、布隆过滤器和延迟队列的统一 key 前缀。 多个服务共用同一个 Redis 时强烈建议设置为应用名（例如 `${spring.application.name`}）， 否则同名 key 会互相冲突。默认空字符串，与旧版本 key 保持兼容；修改前缀后旧 key 不再生效， 请在发布窗口内评估锁互斥和延迟队列存量数据。JWT 黑名单需要跨服务共享，不受该前缀影响。 |  | `chaos-autoconfigure` |
+| `chaos.redis.key-prefix` | `String` | `""` | 幂等、分布式锁、限流、缓存 key、布隆过滤器和延迟队列的统一 key 前缀。 多个服务共用同一个 Redis 时强烈建议设置为应用名（例如 `${spring.application.name`}）， 否则同名 key 会互相冲突。默认空字符串；修改前缀后旧 key 不再生效， 请在发布窗口内评估锁互斥和延迟队列存量数据。JWT 黑名单需要跨服务共享，不受该前缀影响。 |  | `chaos-autoconfigure` |
 | `chaos.redis.serializer.allowed-packages` | `Set<String>` |  | 业务方额外允许 `SafeJacksonRedisSerializer` 多态反序列化的包前缀或全限定类名白名单 （默认已放行 JDK 安全值类型与 `com.chaos.`，业务自定义包如 `com.acme.mall.` 应在此配置）。 |  | `chaos-autoconfigure` |
 | `chaos.redis.tenant-isolation-enabled` | `Boolean` | `true` | 是否开启缓存 key 与两级缓存的多租户作用域隔离（默认开启）。 |  | `chaos-autoconfigure` |
 | `chaos.redis.two-level-cache.broadcast-invalidation` | `Boolean` | `true` | 是否通过 Redis Pub/Sub 向同应用其他实例广播 L1 本地缓存失效通知。 |  | `chaos-autoconfigure` |
@@ -524,7 +524,7 @@ python3 scripts/generate-configuration-reference.py
 | --- | --- | --- | --- | --- | --- |
 | `chaos.tenant.enabled` | `Boolean` | `true` | 是否启用租户治理自动装配。 |  | `chaos-autoconfigure` |
 | `chaos.tenant.fail-closed` | `Boolean` | `true` | 租户状态未知、缺失或不可访问时是否拒绝请求。 |  | `chaos-autoconfigure` |
-| `chaos.tenant.reactive-filter.enabled` | `Boolean` | `false` | 是否在 WebFlux 响应式业务服务中启用租户状态校验过滤器，默认关闭以保持向后兼容。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.reactive-filter.enabled` | `Boolean` | `false` | 是否在 WebFlux 响应式业务服务中启用租户状态校验过滤器，默认关闭。 |  | `chaos-autoconfigure` |
 | `chaos.tenant.reactive-filter.exclude-paths` | `List<String>` |  | 不校验租户的路径（Ant 风格），例如 `/actuator/**`、`/error`。 |  | `chaos-autoconfigure` |
 | `chaos.tenant.servlet-filter.enabled` | `Boolean` | `false` | 是否在 Servlet 服务中启用租户状态校验过滤器。 默认关闭以保持兼容；启用前需要接入真实的 TenantStatusProvider，并确认租户 ID 来自认证结果。 |  | `chaos-autoconfigure` |
 | `chaos.tenant.servlet-filter.exclude-paths` | `List<String>` |  | 不校验租户的路径（Ant 风格），例如 `/actuator/**`、登录接口。 |  | `chaos-autoconfigure` |
@@ -546,7 +546,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.web.forwarding.trusted-proxies` | `List<String>` |  | 可信代理 IP 或 CIDR 列表，例如网关、Ingress 所在网段 `10.0.0.0/8`。 只有请求直连对端命中该列表时，才会解析 `X-Forwarded-For` 获取客户端 IP。 显式配置 `0.0.0.0/0` 表示信任所有来源，仅适用于网络层已隔离的内网服务。 | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.1/32` | `chaos-web` |
 | `chaos.web.i18n.default-locale` | `String` | `""` | 固定使用的语言标签，例如 `zh-CN`、`en`。 留空时按请求语言解析（Spring MVC 默认读取 `Accept-Language`，客户端未声明时取服务端默认语言）。 只对内部系统、或产品明确只提供单一语言时才需要固定。 | ``, `zh-CN`, `en` | `chaos-web` |
 | `chaos.web.i18n.enabled` | `Boolean` | `true` | 是否启用错误文案国际化。 关闭后框架直接使用错误码默认消息和内置英文提示，不做任何 `MessageSource` 查找。 |  | `chaos-web` |
-| `chaos.web.idempotent.include-payload-digest` | `Boolean` | `false` | 是否将请求查询参数与请求体摘要纳入幂等键计算，默认关闭以保持向后兼容。 |  | `chaos-web` |
+| `chaos.web.idempotent.include-payload-digest` | `Boolean` | `false` | 是否将请求查询参数与请求体摘要纳入幂等键计算，默认关闭。 |  | `chaos-web` |
 | `chaos.web.idempotent.max-local-keys` | `Integer` | `10000` | 默认内存幂等仓储最多保留的 key 数。 |  | `chaos-web` |
 | `chaos.web.idempotent.replay.enabled` | `Boolean` | `false` | 是否回放首次响应。 默认关闭，保持"重复请求返回 409"的既有行为。开启后 `@Idempotent` 接口的重复请求 会直接返回首次执行的状态码与响应体，并带上 `Idempotency-Replayed: true` 响应头。 开启需要付出两项成本：写请求的响应体会被缓存一份用于采集，以及每个幂等请求多一次快照查询。 |  | `chaos-web` |
 | `chaos.web.idempotent.replay.max-body-size` | `DataSize` | `64KB` | 单次响应体最大缓存大小，超过则不保存快照，该 key 的重复请求退回 409。 |  | `chaos-web` |

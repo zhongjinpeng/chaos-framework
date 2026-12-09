@@ -46,20 +46,6 @@ public record ChaosFeatureReport(
     }
 
     /**
-     * 创建不带运行详情的报告，兼容既有调用方。
-     */
-    public ChaosFeatureReport(
-            String application,
-            List<String> activeProfiles,
-            boolean productionMode,
-            boolean failFast,
-            Map<String, String> identifiers,
-            List<Feature> features,
-            List<Finding> findings) {
-        this(application, activeProfiles, productionMode, failFast, identifiers, features, findings, RuntimeDetails.empty());
-    }
-
-    /**
      * 返回已启用的功能。
      */
     public List<Feature> enabledFeatures() {

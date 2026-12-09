@@ -87,7 +87,7 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
     private final OAuth2RefreshTokenAuthenticationProvider delegate;
 
     /**
-     * 创建增强 refresh_token Provider（保留旧五参构造签名兼容）。
+     * 创建使用本地重放墓碑、不重载用户状态且不联动 JWT 黑名单的 refresh_token Provider，适用于单实例与测试。
      */
     public ChaosRefreshTokenAuthenticationProvider(
             OAuth2AuthorizationService authorizationService,

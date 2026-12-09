@@ -30,11 +30,4 @@ public record RefreshTokenTombstone(
         principalName = principalName == null ? "" : principalName.trim();
         clientId = clientId == null ? "" : clientId.trim();
     }
-
-    /**
-     * 兼容不带租户 ID 的三参构造器。
-     */
-    public RefreshTokenTombstone(String authorizationId, String principalName, String clientId) {
-        this(authorizationId, "", principalName, clientId);
-    }
 }

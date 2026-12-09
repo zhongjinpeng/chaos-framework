@@ -45,7 +45,7 @@ public class ChaosResourceServerProperties {
     }
 
     /**
-     * Token 校验模式。type 为空表示 Gateway 兼容读取旧的 chaos.gateway.token.type。
+     * Token 校验模式，资源服务器与网关共用；为空时网关使用自己的 chaos.gateway.token.type。
      */
     public static class Token {
 

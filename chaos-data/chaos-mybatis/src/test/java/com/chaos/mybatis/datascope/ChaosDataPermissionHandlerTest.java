@@ -87,7 +87,7 @@ class ChaosDataPermissionHandlerTest {
     void shouldBuildInExpression() {
         ChaosMybatisProperties properties = new ChaosMybatisProperties();
         ChaosDataPermissionHandler handler = new ChaosDataPermissionHandler(
-                scope -> Optional.of(new DataScopeCondition("dept_id", List.of("100", "101"))),
+                scope -> Optional.of(DataScopeCondition.in("dept_id", List.of("100", "101"))),
                 properties
         );
         DataScopeContext.set("dept");

@@ -18,7 +18,7 @@ import java.util.Objects;
 public record PushMessage(String id, String tenantId, String userId, String event, String data) {
 
     /**
-     * 兼容不指定事件 ID 的四参构造签名。
+     * 创建不指定事件 ID 的推送消息。
      *
      * @param tenantId 租户标识
      * @param userId 用户标识，可为 {@code null}
