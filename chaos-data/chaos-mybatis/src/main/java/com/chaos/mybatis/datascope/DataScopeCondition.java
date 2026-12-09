@@ -50,6 +50,9 @@ public record DataScopeCondition(List<Rule> rules) {
 
     /**
      * 创建单字段 LIKE 条件。
+     *
+     * <p>仅值开头/结尾的 {@code %} 是通配符（如 {@code "3301%"}），其余字符（包括中间的 {@code %} 和所有 {@code _}）
+     * 都按字面匹配，生成 SQL 时会附带 {@code ESCAPE '!'}。</p>
      */
     public static DataScopeCondition like(String column, String value) {
         return new DataScopeCondition(List.of(Rule.like(column, value)));
@@ -209,7 +212,7 @@ public record DataScopeCondition(List<Rule> rules) {
          */
         IN,
         /**
-         * LIKE 模糊匹配。
+         * LIKE 模糊匹配：仅值开头/结尾的 {@code %} 为通配符，其余字符按字面匹配。
          */
         LIKE,
         /**

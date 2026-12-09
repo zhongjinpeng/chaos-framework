@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerIntercept
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.mybatis.config.ChaosMybatisProperties;
+import com.chaos.mybatis.datasource.DataSourceContextHolder;
 import com.chaos.tenant.TenantContext;
 import com.chaos.tenant.TenantDescriptor;
 import com.chaos.tenant.TenantIsolationMode;
@@ -27,6 +28,7 @@ class ChaosTenantLineHandlerTest {
     void tearDown() {
         TenantContext.clear();
         RequestContext.clear();
+        DataSourceContextHolder.clear();
     }
 
     /**
@@ -61,6 +63,30 @@ class ChaosTenantLineHandlerTest {
         assertThat(handler.ignoreTable("biz_order")).isFalse();
         assertThat(rewrite(handler, "select * from biz_order"))
                 .isEqualTo("SELECT * FROM biz_order WHERE tenant_id = 'tenant_shared'");
+    }
+
+    /**
+     * DATABASE 模式下显式 {@code @DataSourceRoute} 覆盖租户路由时，SQL 落在共享数据源上，必须保留 tenant_id 条件。
+     */
+    @Test
+    void shouldKeepTenantConditionWhenExplicitRouteOverridesTenantRoute() throws Exception {
+        ChaosTenantLineHandler handler = new ChaosTenantLineHandler(new RequestContextTenantIdProvider(), new ChaosMybatisProperties());
+        RequestContext.setTenantId("tenant_db");
+        TenantContext.set(new TenantDescriptor(
+                "tenant_db", TenantStatus.ACTIVE, TenantPlan.empty(), TenantIsolationMode.DATABASE));
+
+        try (DataSourceContextHolder.RouteScope ignored = DataSourceContextHolder.push("reporting")) {
+            assertThat(handler.ignoreTable("biz_order")).isFalse();
+            assertThat(rewrite(handler, "select * from biz_order"))
+                    .isEqualTo("SELECT * FROM biz_order WHERE tenant_id = 'tenant_db'");
+        }
+        try (DataSourceContextHolder.RouteScope ignored = DataSourceContextHolder.push("tenant:tenant_other")) {
+            assertThat(handler.ignoreTable("biz_order")).isFalse();
+        }
+        try (DataSourceContextHolder.RouteScope ignored = DataSourceContextHolder.push("tenant:tenant_db")) {
+            assertThat(handler.ignoreTable("biz_order")).isTrue();
+        }
+        assertThat(handler.ignoreTable("biz_order")).isTrue();
     }
 
     /**

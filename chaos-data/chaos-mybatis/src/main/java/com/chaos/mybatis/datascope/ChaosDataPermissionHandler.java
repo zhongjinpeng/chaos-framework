@@ -45,6 +45,12 @@ public class ChaosDataPermissionHandler implements MultiDataPermissionHandler {
 
     private static final Pattern CANONICAL_INTEGER_PATTERN = Pattern.compile("^-?(?:0|[1-9]\\d{0,18})$");
 
+    /**
+     * LIKE 转义符。选用 {@code !} 而不是反斜杠：反斜杠在 MySQL 字符串字面量中本身需要转义、在 PostgreSQL 中又受
+     * {@code standard_conforming_strings} 影响，{@code ESCAPE '!'} 在 MySQL、PostgreSQL、H2、Oracle、SQL Server 中语义一致。
+     */
+    static final char LIKE_ESCAPE = '!';
+
     private final DataScopeProvider dataScopeProvider;
 
     private final ChaosMybatisProperties properties;
@@ -131,7 +137,8 @@ public class ChaosDataPermissionHandler implements MultiDataPermissionHandler {
             case LIKE -> {
                 LikeExpression expression = new LikeExpression();
                 expression.setLeftExpression(column);
-                expression.setRightExpression(stringLiteral(rule.values().getFirst()));
+                expression.setRightExpression(stringLiteral(likePattern(rule.values().getFirst())));
+                expression.setEscape(stringLiteral(String.valueOf(LIKE_ESCAPE)));
                 yield expression;
             }
             case BETWEEN -> {
@@ -197,6 +204,42 @@ public class ChaosDataPermissionHandler implements MultiDataPermissionHandler {
             return new LongValue(Long.parseLong(value));
         }
         return stringLiteral(value);
+    }
+
+    /**
+     * 将 LIKE 规则值转换为带转义的匹配模式。
+     *
+     * <p>规则值约定：只有值<strong>开头和结尾</strong>连续的 {@code %} 被视为调用方声明的通配符
+     * （如 {@code "3301%"} 前缀匹配、{@code "%/dept_a/%"} 包含匹配）；其余部分一律按字面匹配，
+     * 其中的 {@code _}、{@code %} 以及转义符 {@code !} 都会加上 {@link #LIKE_ESCAPE} 前缀，
+     * 避免部门路径、组织编码中的 {@code _} 被当成单字符通配符而扩大授权范围。不支持 {@code _} 单字符通配。</p>
+     *
+     * <p>没有任何字面部分的值（如 {@code "%"}）会匹配全部数据，属于配置错误，直接拒绝；需要全量放行时应返回
+     * {@link DataScopeCondition#all()}。</p>
+     */
+    static String likePattern(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && value.charAt(start) == '%') {
+            start++;
+        }
+        while (end > start && value.charAt(end - 1) == '%') {
+            end--;
+        }
+        if (start == end) {
+            throw new IllegalArgumentException("数据权限 LIKE 条件必须包含字面部分: " + value);
+        }
+        StringBuilder builder = new StringBuilder(value.length() + 8);
+        builder.append(value, 0, start);
+        for (int i = start; i < end; i++) {
+            char ch = value.charAt(i);
+            if (ch == '%' || ch == '_' || ch == LIKE_ESCAPE) {
+                builder.append(LIKE_ESCAPE);
+            }
+            builder.append(ch);
+        }
+        builder.append(value, end, value.length());
+        return builder.toString();
     }
 
     /**

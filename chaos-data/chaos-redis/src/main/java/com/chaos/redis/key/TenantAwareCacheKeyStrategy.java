@@ -14,6 +14,10 @@ import java.util.function.Supplier;
  * 自动构建 {@code <appPrefix>:t:<tenantId>:<namespace>:<key>}；无租户上下文或命中全局共享白名单时，
  * 构建 {@code <appPrefix>:global:<namespace>:<key>}，从根源阻断多租户共享 Redis 时的跨租户串数据风险。</p>
  *
+ * <p>租户 ID 允许包含 {@code :}，直接拼接会产生歧义（租户 {@code a:b} 的 key {@code c} 与租户 {@code a} 的 key
+ * {@code b:c} 都会得到 {@code t:a:b:c}），因此租户段经 {@link #escapeTenantId(String)} 转义：{@code %} → {@code %25}、
+ * {@code :} → {@code %3A}。不含这两个字符的租户 ID 保持原样，已有缓存 key 不受影响。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
@@ -84,11 +88,24 @@ public class TenantAwareCacheKeyStrategy implements CacheKeyStrategy {
         String tenantId = rawTenantId == null ? "" : rawTenantId.trim();
         String scopedKey;
         if (!tenantId.isEmpty() && !isGlobalNamespace(normalizedNamespace)) {
-            scopedKey = "t:" + tenantId + ":" + baseKey;
+            scopedKey = "t:" + escapeTenantId(tenantId) + ":" + baseKey;
         } else {
             scopedKey = "global:" + baseKey;
         }
         return prefix.apply(scopedKey);
+    }
+
+    /**
+     * 转义租户 ID 中的 {@code %} 与 {@code :}，使 {@code t:<tenantId>:} 作用域段与后续业务 key 之间的边界无歧义。
+     *
+     * @param tenantId 租户 ID
+     * @return 不含 {@code :} 的转义结果；不含 {@code %}、{@code :} 时原样返回
+     */
+    public static String escapeTenantId(String tenantId) {
+        if (tenantId == null || (tenantId.indexOf('%') < 0 && tenantId.indexOf(':') < 0)) {
+            return tenantId;
+        }
+        return tenantId.replace("%", "%25").replace(":", "%3A");
     }
 
     private static Set<String> normalizeNamespaces(Collection<String> namespaces) {

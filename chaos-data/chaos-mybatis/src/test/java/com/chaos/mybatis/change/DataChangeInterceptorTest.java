@@ -28,7 +28,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.ibatis.executor.BatchExecutor;
 import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.session.ExecutorType;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -46,6 +48,8 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 class DataChangeInterceptorTest {
 
     private SqlSession session;
+
+    private SqlSessionFactory factory;
 
     private ProductMapper productMapper;
 
@@ -78,7 +82,7 @@ class DataChangeInterceptorTest {
                 new BlindIndexMybatisInterceptor(encryptor),
                 new DataChangeInterceptor()
         });
-        SqlSessionFactory factory = factoryBean.getObject();
+        factory = factoryBean.getObject();
         factory.getConfiguration().addMapper(ProductMapper.class);
         factory.getConfiguration().addMapper(CustomerAccountMapper.class);
         session = factory.openSession(true);
@@ -120,6 +124,39 @@ class DataChangeInterceptorTest {
         });
         assertThat(changes.get(2).fields()).extracting(DataChange.FieldChange::field).contains("name", "price")
                 .doesNotContain("version", "deleted");
+    }
+
+    /**
+     * BATCH 执行器的 update 返回负数哨兵值 BATCH_UPDATE_RETURN_VALUE，不能被当作“未影响行”而丢弃 UPDATE 变更记录。
+     */
+    @Test
+    void shouldRecordUpdateAndDeleteWithBatchExecutor() {
+        ProductEntity product = new ProductEntity();
+        product.setName("鼠标");
+        product.setPrice(new BigDecimal("50.00"));
+        product.setVersion(0);
+        productMapper.insert(product);
+
+        List<DataChange> changes;
+        try (SqlSession batchSession = factory.openSession(ExecutorType.BATCH, false);
+                DataChangeRecorder.Scope scope = DataChangeRecorder.open()) {
+            ProductMapper batchMapper = batchSession.getMapper(ProductMapper.class);
+            ProductEntity update = batchMapper.selectById(product.getId());
+            update.setPrice(new BigDecimal("45.00"));
+            assertThat(batchMapper.updateById(update)).isEqualTo(BatchExecutor.BATCH_UPDATE_RETURN_VALUE);
+            batchMapper.deleteById(product.getId());
+            batchSession.flushStatements();
+            batchSession.commit();
+            changes = scope.changes();
+        }
+
+        assertThat(changes).extracting(DataChange::type)
+                .containsExactly(DataChange.Type.UPDATE, DataChange.Type.DELETE);
+        assertThat(changes.get(0).fields()).singleElement().satisfies(field -> {
+            assertThat(field.field()).isEqualTo("price");
+            assertThat(field.before()).isEqualTo("50.00");
+            assertThat(field.after()).isEqualTo("45.00");
+        });
     }
 
     @Test

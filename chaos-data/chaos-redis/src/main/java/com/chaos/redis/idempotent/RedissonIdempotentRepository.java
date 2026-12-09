@@ -1,5 +1,6 @@
 package com.chaos.redis.idempotent;
 
+import com.chaos.core.idempotent.IdempotentAcquisition;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.redis.key.RedisKeyPrefix;
 import java.time.Duration;
@@ -20,6 +21,10 @@ import org.redisson.api.RedissonClient;
  * 用 Lua 脚本"比较令牌后删除"，保证业务超时后失败的请求不会误删其他请求重新获取的占位。
  * 令牌按 {@link StringCodec} 存储，与 Redisson 全局编解码器无关。</p>
  *
+ * <p>载荷指纹：{@link #acquire(String, Duration, String)} 把指纹拼在占位值里（{@code <令牌>|fp=<指纹>}），
+ * 用单 key Lua 脚本完成"不存在则占位，否则比较指纹"，与 Redis Cluster 兼容；返回的持有者令牌即完整占位值，
+ * 因此 {@link #release(String, String)} 的比较删除无需改动。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
@@ -30,6 +35,24 @@ public class RedissonIdempotentRepository implements IdempotentRepository {
      */
     static final String COMPARE_AND_DELETE_SCRIPT =
             "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0";
+
+    /**
+     * 占位值中令牌与载荷指纹的分隔段。
+     */
+    static final String FINGERPRINT_SEPARATOR = "|fp=";
+
+    /**
+     * 带指纹占位脚本：KEYS[1] 为占位键，ARGV[1] 为占位值，ARGV[2] 为 TTL 毫秒，ARGV[3] 为分隔段，ARGV[4] 为指纹。
+     * 占位成功返回 1；已被占用且指纹相同或占用者未记录指纹返回 0；指纹不同返回 -1。
+     */
+    static final String ACQUIRE_WITH_FINGERPRINT_SCRIPT =
+            "if redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then return 1 end "
+                    + "local v = redis.call('get', KEYS[1]) "
+                    + "if not v then return 0 end "
+                    + "local i = string.find(v, ARGV[3], 1, true) "
+                    + "if not i then return 0 end "
+                    + "if string.sub(v, i + string.len(ARGV[3])) == ARGV[4] then return 0 end "
+                    + "return -1";
 
     private final RedissonClient redissonClient;
 
@@ -95,6 +118,33 @@ public class RedissonIdempotentRepository implements IdempotentRepository {
         }
         String token = UUID.randomUUID().toString();
         return stringBucket(key).setIfAbsent(token, ttl) ? Optional.of(token) : Optional.empty();
+    }
+
+    /**
+     * 原子占位并比较载荷指纹，单 key 脚本保证占位与指纹不可分割。
+     */
+    @Override
+    public IdempotentAcquisition acquire(String key, Duration ttl, String fingerprint) {
+        if (ttl == null || ttl.isNegative() || ttl.isZero()) {
+            throw new IllegalArgumentException("idempotent ttl must be positive");
+        }
+        Objects.requireNonNull(fingerprint, "fingerprint must not be null");
+        String value = UUID.randomUUID() + FINGERPRINT_SEPARATOR + fingerprint;
+        Long result = redissonClient.getScript(StringCodec.INSTANCE).eval(
+                RScript.Mode.READ_WRITE,
+                ACQUIRE_WITH_FINGERPRINT_SCRIPT,
+                RScript.ReturnType.INTEGER,
+                List.<Object>of(keyPrefix.apply(key)),
+                value,
+                String.valueOf(Math.max(ttl.toMillis(), 1L)),
+                FINGERPRINT_SEPARATOR,
+                fingerprint);
+        if (result != null && result == 1L) {
+            return IdempotentAcquisition.acquired(value);
+        }
+        return result != null && result < 0
+                ? IdempotentAcquisition.payloadMismatch()
+                : IdempotentAcquisition.duplicate();
     }
 
     /**

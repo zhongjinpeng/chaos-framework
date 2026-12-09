@@ -1,15 +1,18 @@
 package com.chaos.autoconfigure.mybatis;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chaos.mybatis.config.ChaosMybatisProperties;
 import com.chaos.mybatis.datasource.RoundRobinDataSource;
 import com.zaxxer.hikari.HikariDataSource;
 import java.lang.reflect.Field;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -56,6 +59,51 @@ class ReadWriteDataSourceTest {
         } finally {
             postProcessor.destroy();
         }
+    }
+
+    /**
+     * 副本不可用时只读事务默认回退主库，而不是让请求失败；关闭回退后抛出获取连接异常。
+     */
+    @Test
+    void readOnlyTransactionsShouldFallBackToPrimaryWhenReplicaIsDown() throws Exception {
+        String primaryUrl = database("primary_fallback");
+        ChaosMybatisProperties.Replica replica = new ChaosMybatisProperties.Replica();
+        replica.setUrl("jdbc:h2:mem:missing_" + UUID.randomUUID() + ";IFEXISTS=TRUE");
+        replica.setUsername("sa");
+        replica.setPassword("");
+        replica.setConnectionTimeout(Duration.ofMillis(250));
+        ChaosMybatisProperties.ReadWrite readWrite = new ChaosMybatisProperties.ReadWrite();
+        readWrite.setEnabled(true);
+        readWrite.setReplicas(List.of(replica));
+
+        ChaosMybatisAutoConfiguration.ReadWriteDataSourcePostProcessor fallback =
+                new ChaosMybatisAutoConfiguration.ReadWriteDataSourcePostProcessor(readWrite);
+        try {
+            DataSource dataSource = (DataSource) fallback.postProcessAfterInitialization(
+                    new DriverManagerDataSource(primaryUrl, "sa", ""), "dataSource");
+            assertThat(readOnlyQuery(dataSource)).isEqualTo("primary_fallback");
+            assertThat(readOnlyQuery(dataSource)).isEqualTo("primary_fallback");
+        } finally {
+            fallback.destroy();
+        }
+
+        readWrite.setFallbackToPrimary(false);
+        ChaosMybatisAutoConfiguration.ReadWriteDataSourcePostProcessor strict =
+                new ChaosMybatisAutoConfiguration.ReadWriteDataSourcePostProcessor(readWrite);
+        try {
+            DataSource dataSource = (DataSource) strict.postProcessAfterInitialization(
+                    new DriverManagerDataSource(primaryUrl, "sa", ""), "dataSource");
+            assertThatThrownBy(() -> readOnlyQuery(dataSource)).isInstanceOf(DataAccessException.class);
+        } finally {
+            strict.destroy();
+        }
+    }
+
+    private static String readOnlyQuery(DataSource dataSource) {
+        TransactionTemplate readOnly = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        readOnly.setReadOnly(true);
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+        return readOnly.execute(status -> jdbcTemplate.queryForObject("select name from marker", String.class));
     }
 
     @Test

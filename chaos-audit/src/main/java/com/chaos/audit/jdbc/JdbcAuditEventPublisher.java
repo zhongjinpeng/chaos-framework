@@ -8,6 +8,8 @@ import com.chaos.audit.AuditOutcome;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.DefaultAuditAttributeSanitizer;
+import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Timestamp;
 import com.chaos.core.id.IdGenerator;
 import java.util.ArrayList;
@@ -17,6 +19,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.transaction.support.TransactionOperations;
 
@@ -31,6 +34,8 @@ import org.springframework.transaction.support.TransactionOperations;
  *     <li><b>独立事务</b>：传入 {@code REQUIRES_NEW} 的 {@link TransactionOperations} 时，FAILURE/DENIED 审计写入不再加入调用方事务；SUCCESS 仍加入已有业务事务，避免回滚后留下成功记录。
  *     原实现同步加入业务事务，业务回滚时 FAILURE/DENIED 审计一起丢失；在 PostgreSQL 上审计 SQL 失败后
  *     外层事务进入 aborted 状态，即使异常被吞掉，后续业务 SQL 也全部失败。</li>
+ *     <li><b>保存点隔离</b>：非 fail-fast 模式下加入调用方事务写入时使用保存点，审计写入失败只回滚到保存点，
+ *     不会让 PostgreSQL 业务事务进入 aborted 状态。</li>
  *     <li><b>字段截断</b>：写入前按表结构长度截断，避免 MySQL 严格模式下超长 URI/reason 导致写入失败而丢审计。</li>
  * </ul>
  *
@@ -158,7 +163,7 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
             if (transactionOperations == null || (event.outcome() == AuditOutcome.SUCCESS
                     && TransactionSynchronizationManager.isActualTransactionActive()
                     && !TransactionSynchronizationManager.isCurrentTransactionReadOnly())) {
-                insert(event);
+                insertInCallerTransaction(event);
             } else {
                 transactionOperations.executeWithoutResult(status -> insert(event));
             }
@@ -174,6 +179,44 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
      */
     public String tableName() {
         return tableName;
+    }
+
+    /**
+     * 在调用方事务（如有）内写入审计。
+     *
+     * <p>非 fail-fast 模式下审计失败会被吞掉，但 PostgreSQL 等数据库会在语句失败后把整个事务标记为 aborted，
+     * 业务提交随之以无关错误失败并掩盖根因。因此在实际事务中先建立保存点，写入失败时只回滚到保存点，
+     * 业务事务保持可用。fail-fast 模式保持原语义：异常向上传播，由业务事务整体回滚。</p>
+     */
+    private void insertInCallerTransaction(AuditEvent event) {
+        if (failFast || !TransactionSynchronizationManager.isActualTransactionActive()) {
+            insert(event);
+            return;
+        }
+        jdbcOperations.execute((ConnectionCallback<Void>) connection -> {
+            if (connection.getAutoCommit()) {
+                // 连接未参与事务（例如事务管理器未绑定该数据源），语句失败不会污染业务事务，直接写入。
+                insert(event);
+                return null;
+            }
+            Savepoint savepoint = connection.setSavepoint();
+            try {
+                insert(event);
+            } catch (RuntimeException ex) {
+                try {
+                    connection.rollback(savepoint);
+                } catch (SQLException rollbackEx) {
+                    ex.addSuppressed(rollbackEx);
+                }
+                throw ex;
+            }
+            try {
+                connection.releaseSavepoint(savepoint);
+            } catch (SQLException ignored) {
+                // 部分驱动（如 Oracle）不支持显式释放保存点，保存点会随事务结束自动释放。
+            }
+            return null;
+        });
     }
 
     private void insert(AuditEvent event) {

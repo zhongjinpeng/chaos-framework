@@ -81,4 +81,32 @@ class DefaultAuditAttributeSanitizerTest {
                 .contains("\"empty\":null")
                 .doesNotContain("topSecret");
     }
+
+    /**
+     * 超深嵌套的 JSON（例如登录失败时攻击者把用户名写成 {@code [[[[...]]]]}）不能撑爆调用栈，整段按敏感值掩码。
+     */
+    @Test
+    void shouldMaskDeeplyNestedJsonWithoutStackOverflow() {
+        String deep = "[".repeat(50_000) + "]".repeat(50_000);
+        String moderatelyDeep = "[".repeat(JsonValueSanitizer.MAX_DEPTH + 1) + "{\"password\":\"p\"}"
+                + "]".repeat(JsonValueSanitizer.MAX_DEPTH + 1);
+
+        Map<String, String> sanitized = sanitizer.sanitize(Map.of("username", deep, "payload", moderatelyDeep));
+
+        assertThat(sanitized.get("username")).isEqualTo(DefaultAuditAttributeSanitizer.DEFAULT_MASK_VALUE);
+        assertThat(sanitized.get("payload")).isEqualTo(DefaultAuditAttributeSanitizer.DEFAULT_MASK_VALUE);
+    }
+
+    /**
+     * 嵌套深度在上限内的 JSON 照常解析脱敏。
+     */
+    @Test
+    void shouldStillSanitizeJsonWithinDepthLimit() {
+        String nested = "[".repeat(JsonValueSanitizer.MAX_DEPTH - 1) + "{\"password\":\"p\"}"
+                + "]".repeat(JsonValueSanitizer.MAX_DEPTH - 1);
+
+        String result = sanitizer.sanitize(Map.of("payload", nested)).get("payload");
+
+        assertThat(result).contains("\"password\":\"******\"").doesNotContain("\"p\"");
+    }
 }

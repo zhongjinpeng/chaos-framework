@@ -17,7 +17,6 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
-import org.apache.poi.openxml4j.opc.OPCPackage;
 import org.apache.poi.ss.usermodel.BuiltinFormats;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.DateUtil;
@@ -36,6 +35,18 @@ import org.apache.poi.xssf.usermodel.XSSFCellStyle;
  * @since 1.0.0
  */
 public final class PoiSheetReader {
+
+    /**
+     * 数字单元格允许的最大有效位数和最大 {@code |scale|}。
+     *
+     * <p>Excel 自身只有 15 位有效数字、指数范围约 ±308；超出该量级的原始值只可能来自构造文件。
+     * 像 {@code 1e1000000000} 这样的值解析成本很低，但后续 {@code toBigInteger()} / {@code toPlainString()}
+     * 会占用数秒 CPU 甚至内存溢出，因此在解析阶段就转为 {@code #NUM!} 错误单元格，由行级错误机制报告。</p>
+     */
+    static final int MAX_NUMBER_DIGITS = 1000;
+
+    /** 与 {@code SpreadsheetVersion.EXCEL2007} 一致的最大行号。 */
+    private static final int MAX_ROW_NUMBER = 1_048_576;
 
     private PoiSheetReader() {
     }
@@ -69,8 +80,8 @@ public final class PoiSheetReader {
         if (maxColumns < 1) {
             throw new IllegalArgumentException("maxColumns must be greater than 0");
         }
-        try (OPCPackage packageFile = OPCPackage.open(path.toFile())) {
-            XSSFReader reader = new XSSFReader(packageFile);
+        try (ReadOnlyPackage packageFile = ReadOnlyPackage.open(path)) {
+            XSSFReader reader = new XSSFReader(packageFile.get());
             reader.setUseReadOnlySharedStringsTable(true);
             SharedStrings sharedStrings = reader.getSharedStringsTable();
             StylesTable styles = reader.getStylesTable();
@@ -122,7 +133,16 @@ public final class PoiSheetReader {
                     switch (localName) {
                         case "row" -> {
                             String rowRef = attribute(reader, "r");
-                            currentRow = rowRef == null ? nextRow : parsePositiveInt(rowRef) - 1;
+                            // 缺失 r 时按上一行 +1；显式行号必须为正且严格递增，否则数据行可能被当作表头并重映射列。
+                            int rowIndex = rowRef == null ? nextRow : parseRowNumber(rowRef) - 1;
+                            if (rowIndex < nextRow) {
+                                throw new ExcelProcessingException(
+                                        "Excel row numbers must be strictly increasing: " + rowRef);
+                            }
+                            if (rowIndex >= MAX_ROW_NUMBER) {
+                                throw new ExcelProcessingException("Invalid Excel row number: " + (rowIndex + 1));
+                            }
+                            currentRow = rowIndex;
                             nextRow = currentRow + 1;
                             nextColumn = 0;
                             cells = new LinkedHashMap<>();
@@ -219,12 +239,17 @@ public final class PoiSheetReader {
         return null;
     }
 
-    private static int parsePositiveInt(String value) {
+    private static int parseRowNumber(String value) {
+        int rowNumber;
         try {
-            return Integer.parseInt(value);
+            rowNumber = Integer.parseInt(value.trim());
         } catch (NumberFormatException exception) {
             throw new ExcelProcessingException("Invalid Excel row number: " + value, exception);
         }
+        if (rowNumber < 1 || rowNumber > MAX_ROW_NUMBER) {
+            throw new ExcelProcessingException("Invalid Excel row number: " + value);
+        }
+        return rowNumber;
     }
 
     private static int parseStyle(String value) {
@@ -318,8 +343,15 @@ public final class PoiSheetReader {
             if (raw.isBlank()) {
                 return formula ? CellValue.formula() : CellValue.blank();
             }
+            String trimmed = raw.trim();
+            if (trimmed.length() > MAX_NUMBER_DIGITS + 32) {
+                return numberOutOfRange(raw);
+            }
             try {
-                BigDecimal number = new BigDecimal(raw.trim());
+                BigDecimal number = new BigDecimal(trimmed);
+                if (number.precision() > MAX_NUMBER_DIGITS || Math.abs((long) number.scale()) > MAX_NUMBER_DIGITS) {
+                    return numberOutOfRange(raw);
+                }
                 XSSFCellStyle style = styleAt(styles, styleIndex);
                 String format = style == null ? null : style.getDataFormatString();
                 short formatIndex = style == null ? 0 : style.getDataFormat();
@@ -335,6 +367,11 @@ public final class PoiSheetReader {
             } catch (NumberFormatException exception) {
                 return CellValue.text(raw);
             }
+        }
+
+        /** 超出支持范围的数字按 Excel 的 {@code #NUM!} 错误值处理，转换时报告为该单元格的格式错误。 */
+        private static CellValue numberOutOfRange(String raw) {
+            return CellValue.error(raw, "#NUM!");
         }
 
         private static XSSFCellStyle styleAt(StylesTable styles, int index) {

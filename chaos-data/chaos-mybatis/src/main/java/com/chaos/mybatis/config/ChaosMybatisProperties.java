@@ -131,12 +131,39 @@ public class ChaosMybatisProperties {
         @NotNull(message = "chaos.mybatis.read-write.replicas must not be null")
         private List<Replica> replicas = new ArrayList<>();
 
+        /**
+         * 所有副本都不可用（获取连接失败或处于退避期）时，只读事务是否改用主库连接；关闭后直接抛出获取连接的异常。
+         */
+        private boolean fallbackToPrimary = true;
+
+        /**
+         * 副本获取连接失败后被跳过的时长，期满后由下一次只读请求顺带重新探测。
+         */
+        @NotNull(message = "chaos.mybatis.read-write.unhealthy-backoff must not be null")
+        private Duration unhealthyBackoff = Duration.ofSeconds(30);
+
         public boolean isEnabled() {
             return enabled;
         }
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+
+        public boolean isFallbackToPrimary() {
+            return fallbackToPrimary;
+        }
+
+        public void setFallbackToPrimary(boolean fallbackToPrimary) {
+            this.fallbackToPrimary = fallbackToPrimary;
+        }
+
+        public Duration getUnhealthyBackoff() {
+            return unhealthyBackoff;
+        }
+
+        public void setUnhealthyBackoff(Duration unhealthyBackoff) {
+            this.unhealthyBackoff = unhealthyBackoff;
         }
 
         public List<Replica> getReplicas() {
@@ -174,6 +201,12 @@ public class ChaosMybatisProperties {
         @Min(value = 1, message = "chaos.mybatis.read-write.replicas.maximum-pool-size must be positive")
         private int maximumPoolSize = 10;
 
+        /**
+         * 从连接池获取连接的超时时间；未配置时沿用 HikariCP 默认值（30 秒）。副本故障时首个请求和退避期满后的探测
+         * 请求会等待该时长，建议配置为数秒。
+         */
+        private Duration connectionTimeout;
+
         public String getUrl() {
             return url;
         }
@@ -204,6 +237,14 @@ public class ChaosMybatisProperties {
 
         public void setMaximumPoolSize(int maximumPoolSize) {
             this.maximumPoolSize = maximumPoolSize;
+        }
+
+        public Duration getConnectionTimeout() {
+            return connectionTimeout;
+        }
+
+        public void setConnectionTimeout(Duration connectionTimeout) {
+            this.connectionTimeout = connectionTimeout;
         }
     }
 

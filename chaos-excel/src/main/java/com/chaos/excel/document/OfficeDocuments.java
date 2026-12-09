@@ -3,9 +3,13 @@ package com.chaos.excel.document;
 import com.chaos.core.io.ZipArchives;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;
+import org.apache.poi.openxml4j.exceptions.InvalidFormatException;
 import org.apache.poi.openxml4j.opc.OPCPackage;
+import org.apache.poi.openxml4j.opc.PackageAccess;
 import org.apache.poi.openxml4j.opc.PackagePart;
 import org.apache.poi.poifs.filesystem.DirectoryEntry;
 import org.apache.poi.poifs.filesystem.DirectoryNode;
@@ -100,33 +104,55 @@ public final class OfficeDocuments {
                     invalid(Reason.MISMATCH, "文件内容与后缀不匹配或已加密");
                 }
 
-                ZipArchives.inspect(content, limits);
-                try (OPCPackage pkg = OPCPackage.open(new ByteArrayInputStream(content))) {
-                    String expected = format == Format.XLSX
-                            ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
-                            : "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
-                    boolean found = false;
-
-                    for (PackagePart part : pkg.getParts()) {
-                        String type = part.getContentType().toLowerCase(Locale.ROOT);
-                        if (type.contains("macroenabled") || type.contains("vbaproject")) {
-                            invalid(Reason.MACROS, "不支持包含宏的文档");
-                        }
-
-                        if (part.getContentType().equals(expected)) {
-                            found = true;
-                        }
-                    }
-
-                    if (!found) {
-                        invalid(Reason.MISMATCH, "文件内容与 Excel / Word 后缀不匹配");
-                    }
-                }
+                validateOpenXml(content, format, limits);
             }
         } catch (Rejected ex) {
             throw ex;
         } catch (Exception ex) {
             throw new Rejected(Reason.INVALID, "文档已损坏、加密或格式不受支持", ex);
+        }
+    }
+
+    /**
+     * 安全扫描与 POI 解析必须看到同一份条目视图。
+     *
+     * <p>{@link ZipArchives#inspect(Path, ZipArchives.Limits)} 按中央目录统计条目、解压体积和压缩比；
+     * {@code OPCPackage.open(InputStream)} 却按本地文件头顺序读取，构造出只存在于本地头的条目即可绕过上限和宏检测。
+     * 因此先落到受控临时文件，再以 {@link PackageAccess#READ} 打开（同样基于中央目录），
+     * 关闭时调用 {@link OPCPackage#revert()} 避免回写文件。</p>
+     */
+    private static void validateOpenXml(byte[] content, Format format, ZipArchives.Limits limits)
+            throws IOException, InvalidFormatException {
+        Path staged = Files.createTempFile("chaos-office-", ".zip");
+        try {
+            Files.write(staged, content);
+            ZipArchives.inspect(staged, limits);
+            OPCPackage pkg = OPCPackage.open(staged.toFile(), PackageAccess.READ);
+            try {
+                String expected = format == Format.XLSX
+                        ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+                        : "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+                boolean found = false;
+
+                for (PackagePart part : pkg.getParts()) {
+                    String type = part.getContentType().toLowerCase(Locale.ROOT);
+                    if (type.contains("macroenabled") || type.contains("vbaproject")) {
+                        invalid(Reason.MACROS, "不支持包含宏的文档");
+                    }
+
+                    if (part.getContentType().equals(expected)) {
+                        found = true;
+                    }
+                }
+
+                if (!found) {
+                    invalid(Reason.MISMATCH, "文件内容与 Excel / Word 后缀不匹配");
+                }
+            } finally {
+                pkg.revert();
+            }
+        } finally {
+            Files.deleteIfExists(staged);
         }
     }
 

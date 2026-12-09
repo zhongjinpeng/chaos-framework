@@ -10,7 +10,10 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
@@ -22,6 +25,9 @@ import org.slf4j.LoggerFactory;
  * <p>{@code leaseTime} 为 {@code null}、0 或负数时不设置固定租约，启用 Redisson watchdog 自动续期，
  * 适合执行时间不可预估的任务。显式传入租约时 watchdog 关闭，任务超过租约后锁会被自动释放，
  * 此时释放锁会输出告警，提醒调用方临界区已经失去互斥。</p>
+ *
+ * <p>锁句柄记录加锁线程 ID。{@link LockHandle#unlock()} 可以在其他线程调用（例如异步回调里释放），
+ * 此时按加锁线程 ID 释放锁；否则 watchdog 模式下锁会被无限续期，造成永久泄漏。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -78,7 +84,7 @@ public class RedissonDistributedLock implements DistributedLock {
             metrics.increment(ChaosMeterNames.LOCK_ACQUIRE,
                     ChaosMeterNames.TAG_OUTCOME, acquired ? "acquired" : "contended");
             if (acquired) {
-                return Optional.of(new RedissonLockHandle(lock, lockKey));
+                return Optional.of(new RedissonLockHandle(lock, lockKey, Thread.currentThread().threadId()));
             }
             return Optional.empty();
         } catch (InterruptedException ex) {
@@ -112,22 +118,29 @@ public class RedissonDistributedLock implements DistributedLock {
 
         private final String lockKey;
 
-        private boolean released;
+        private final long ownerThreadId;
 
-        private RedissonLockHandle(RLock lock, String lockKey) {
+        private final AtomicBoolean released = new AtomicBoolean();
+
+        private RedissonLockHandle(RLock lock, String lockKey, long ownerThreadId) {
             this.lock = lock;
             this.lockKey = lockKey;
+            this.ownerThreadId = ownerThreadId;
         }
 
         /**
          * 释放锁；重复调用静默忽略，锁已因租约过期被释放时只告警，不抛出异常。
+         * 在非加锁线程调用时按加锁线程 ID 释放，同时停止该锁的 watchdog 续期。
          */
         @Override
         public void unlock() {
-            if (released) {
+            if (!released.compareAndSet(false, true)) {
                 return;
             }
-            released = true;
+            if (Thread.currentThread().threadId() != ownerThreadId) {
+                unlockOnBehalfOfOwner();
+                return;
+            }
             if (!lock.isHeldByCurrentThread()) {
                 log.warn("Distributed lock is no longer held by current thread (lease expired or already released), key={}",
                         lockKey);
@@ -138,6 +151,25 @@ public class RedissonDistributedLock implements DistributedLock {
             } catch (IllegalMonitorStateException ex) {
                 // isHeld 与 unlock 之间租约恰好到期。
                 log.warn("Distributed lock expired during unlock, key={}", lockKey);
+            }
+        }
+
+        private void unlockOnBehalfOfOwner() {
+            if (!lock.isHeldByThread(ownerThreadId)) {
+                log.warn("Distributed lock is no longer held by its owner thread (lease expired or already released), "
+                        + "key={}", lockKey);
+                return;
+            }
+            try {
+                lock.unlockAsync(ownerThreadId).toCompletableFuture().join();
+            } catch (CompletionException | CancellationException ex) {
+                Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                if (cause instanceof IllegalMonitorStateException) {
+                    log.warn("Distributed lock expired during cross-thread unlock, key={}", lockKey);
+                    return;
+                }
+                throw new IllegalStateException("Failed to release distributed lock " + lockKey
+                        + " on behalf of owner thread " + ownerThreadId, cause);
             }
         }
 

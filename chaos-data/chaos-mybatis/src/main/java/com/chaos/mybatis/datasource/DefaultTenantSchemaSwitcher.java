@@ -6,6 +6,8 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Locale;
@@ -19,6 +21,12 @@ import java.util.regex.Pattern;
  *
  * <p>所有进入 SQL 或 JDBC 元数据调用的 Schema 名称均强制通过 {@code ^[A-Za-z_][A-Za-z0-9_]{0,62}$}
  * 标识符白名单校验，并在连接关闭归还连接池前自动切回原默认 Schema。</p>
+ *
+ * <p>PostgreSQL 未配置默认 Schema 时通过 {@code SHOW search_path} 捕获完整的原始搜索路径（如
+ * {@code "$user", public, ext}），归还前用 {@code set_config('search_path', ?, false)} 原样恢复。</p>
+ *
+ * <p>若归还前恢复原 Schema 失败，连接会先被 {@link Connection#abort(java.util.concurrent.Executor)} 物理中止再交还连接池，
+ * 避免绑定其他租户 Schema 的连接被后续请求复用；驱动不支持 abort 时异常会作为 suppressed 一并抛出。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -78,24 +86,67 @@ public class DefaultTenantSchemaSwitcher implements TenantSchemaSwitcher {
         String mapped = schemaNameMapper.apply(tenantOrSchema);
         String targetSchema = validateSchemaIdentifier(mapped);
         Dialect dialect = detectDialect(connection);
-        String restoreTarget = capturePreviousSchema(connection, dialect);
+        RestoreTarget restoreTarget = capturePreviousSchema(connection, dialect);
         applySchema(connection, dialect, targetSchema);
         return wrapRestoringConnection(connection, dialect, restoreTarget);
     }
 
-    private String capturePreviousSchema(Connection connection, Dialect dialect) throws SQLException {
+    private RestoreTarget capturePreviousSchema(Connection connection, Dialect dialect) throws SQLException {
         if (!defaultSchema.isEmpty()) {
-            return defaultSchema;
+            return RestoreTarget.schema(defaultSchema);
+        }
+        if (dialect == Dialect.POSTGRESQL) {
+            String searchPath = showSearchPath(connection);
+            if (searchPath != null) {
+                return new RestoreTarget(null, searchPath);
+            }
         }
         String current = dialect == Dialect.MYSQL ? connection.getCatalog() : connection.getSchema();
         if (current != null && !current.isBlank() && SAFE_SCHEMA_IDENTIFIER.matcher(current.trim()).matches()) {
-            return current.trim();
+            return RestoreTarget.schema(current.trim());
         }
-        return switch (dialect) {
+        return RestoreTarget.schema(switch (dialect) {
             case POSTGRESQL -> "public";
             case H2 -> "PUBLIC";
             case MYSQL, GENERIC -> "";
-        };
+        });
+    }
+
+    /**
+     * 读取 PostgreSQL 当前完整 search_path；读取不到时返回 {@code null}，回退到 {@link Connection#getSchema()}。
+     */
+    private static String showSearchPath(Connection connection) throws SQLException {
+        Statement stmt = connection.createStatement();
+        if (stmt == null) {
+            return null;
+        }
+        try (stmt) {
+            ResultSet rs = stmt.executeQuery("SHOW search_path");
+            if (rs == null) {
+                return null;
+            }
+            try (rs) {
+                if (!rs.next()) {
+                    return null;
+                }
+                String value = rs.getString(1);
+                return value == null ? null : value.trim();
+            }
+        }
+    }
+
+    /**
+     * 原样恢复 PostgreSQL search_path；以绑定参数传值，不拼接 SQL。
+     */
+    private static void restoreSearchPath(Connection connection, String searchPath) throws SQLException {
+        PreparedStatement ps = connection.prepareStatement("SELECT set_config('search_path', ?, false)");
+        if (ps == null) {
+            throw new SQLException("Unable to prepare search_path restore statement");
+        }
+        try (ps) {
+            ps.setString(1, searchPath);
+            ps.execute();
+        }
     }
 
     private static void applySchema(Connection connection, Dialect dialect, String schema) throws SQLException {
@@ -108,18 +159,24 @@ public class DefaultTenantSchemaSwitcher implements TenantSchemaSwitcher {
         }
     }
 
-    private static void restoreSchemaSafely(Connection delegate, Dialect dialect, String restoreSchema)
+    private static void restorePostgres(Connection delegate, RestoreTarget target) throws SQLException {
+        if (target.searchPath() != null) {
+            restoreSearchPath(delegate, target.searchPath());
+        } else if (target.schema() != null && !target.schema().isEmpty()) {
+            applySchema(delegate, Dialect.POSTGRESQL, target.schema());
+        } else {
+            executeOrSetSchema(delegate, "RESET search_path", "public");
+        }
+    }
+
+    private static void restoreSchemaSafely(Connection delegate, Dialect dialect, RestoreTarget target)
             throws SQLException {
         if (delegate.isClosed()) {
             return;
         }
         if (dialect == Dialect.POSTGRESQL) {
             try {
-                if (restoreSchema != null && !restoreSchema.isEmpty()) {
-                    applySchema(delegate, dialect, restoreSchema);
-                } else {
-                    executeOrSetSchema(delegate, "RESET search_path", "public");
-                }
+                restorePostgres(delegate, target);
             } catch (SQLException ex) {
                 // PostgreSQL 中止事务下执行 SET search_path 会失败；先回滚再 RESET search_path，避免脏 schema 归还连接池。
                 if (!delegate.getAutoCommit()) {
@@ -129,19 +186,26 @@ public class DefaultTenantSchemaSwitcher implements TenantSchemaSwitcher {
                         ex.addSuppressed(rollbackEx);
                         throw ex;
                     }
-                    if (restoreSchema != null && !restoreSchema.isEmpty()) {
-                        applySchema(delegate, dialect, restoreSchema);
-                    } else {
-                        executeOrSetSchema(delegate, "RESET search_path", "public");
-                    }
+                    restorePostgres(delegate, target);
                     return;
                 }
                 throw ex;
             }
             return;
         }
-        if (restoreSchema != null && !restoreSchema.isEmpty()) {
-            applySchema(delegate, dialect, restoreSchema);
+        if (target.schema() != null && !target.schema().isEmpty()) {
+            applySchema(delegate, dialect, target.schema());
+        }
+    }
+
+    /**
+     * 恢复失败时物理中止连接，防止仍绑定租户 Schema 的连接被连接池复用。
+     */
+    private static void abortQuietly(Connection delegate, SQLException primaryError) {
+        try {
+            delegate.abort(Runnable::run);
+        } catch (SQLException | RuntimeException abortEx) {
+            primaryError.addSuppressed(abortEx);
         }
     }
 
@@ -194,7 +258,7 @@ public class DefaultTenantSchemaSwitcher implements TenantSchemaSwitcher {
         return Dialect.GENERIC;
     }
 
-    private static Connection wrapRestoringConnection(Connection delegate, Dialect dialect, String restoreSchema) {
+    private static Connection wrapRestoringConnection(Connection delegate, Dialect dialect, RestoreTarget restoreTarget) {
         AtomicBoolean closed = new AtomicBoolean(false);
         InvocationHandler handler = (Object proxy, Method method, Object[] args) -> {
             String methodName = method.getName();
@@ -220,9 +284,11 @@ public class DefaultTenantSchemaSwitcher implements TenantSchemaSwitcher {
                 if (closed.compareAndSet(false, true)) {
                     SQLException primaryError = null;
                     try {
-                        restoreSchemaSafely(delegate, dialect, restoreSchema);
+                        restoreSchemaSafely(delegate, dialect, restoreTarget);
                     } catch (SQLException ex) {
                         primaryError = ex;
+                        // 连接仍处于其他租户 Schema：先物理中止，再 close 释放连接池占位，不能以脏状态复用。
+                        abortQuietly(delegate, ex);
                     } finally {
                         try {
                             delegate.close();
@@ -250,6 +316,16 @@ public class DefaultTenantSchemaSwitcher implements TenantSchemaSwitcher {
                 Connection.class.getClassLoader(),
                 new Class<?>[]{Connection.class},
                 handler);
+    }
+
+    /**
+     * 归还前恢复目标：PostgreSQL 完整 search_path 原文，或单个 Schema 名。
+     */
+    private record RestoreTarget(String schema, String searchPath) {
+
+        static RestoreTarget schema(String schema) {
+            return new RestoreTarget(schema, null);
+        }
     }
 
     private enum Dialect {

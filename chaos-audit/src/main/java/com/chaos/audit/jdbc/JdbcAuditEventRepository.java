@@ -6,6 +6,8 @@ import com.chaos.audit.AuditOutcome;
 import com.chaos.audit.StoredAuditEvent;
 import com.chaos.core.annotation.Beta;
 import com.chaos.core.context.RequestContext;
+import com.chaos.core.exception.BizException;
+import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.result.PageResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -58,22 +60,25 @@ public class JdbcAuditEventRepository {
      * 分页查询，按发生时间倒序。
      *
      * <p>当 {@code query.tenantId()} 为空且当前线程 {@link RequestContext#tenantId()} 非空时，
-     * 自动收口到当前租户，防止多租户环境下业务查询遗漏租户条件造成越权读取；跨租户管理后台查询请调用
-     * {@link #findAcrossTenants(AuditEventQuery)}。</p>
+     * 自动收口到当前租户，防止多租户环境下业务查询遗漏租户条件造成越权读取；当前租户非空而
+     * {@code query.tenantId()} 指定了其他租户时直接拒绝（{@link CommonErrorCode#FORBIDDEN}）。
+     * 跨租户管理后台查询请调用 {@link #findAcrossTenants(AuditEventQuery)}。</p>
      *
      * @param query 条件
      * @return 事件分页结果
+     * @throws BizException 查询条件指定的租户与当前租户不一致
      */
     public PageResult<StoredAuditEvent> find(AuditEventQuery query) {
         Objects.requireNonNull(query, "query must not be null");
-        String effectiveTenantId = query.tenantId();
-        if (effectiveTenantId == null || effectiveTenantId.isBlank()) {
-            String contextTenantId = RequestContext.tenantId();
-            if (!contextTenantId.isBlank()) {
-                effectiveTenantId = contextTenantId;
-            }
+        String requestedTenantId = query.tenantId();
+        String contextTenantId = RequestContext.tenantId();
+        if (contextTenantId.isBlank()) {
+            return doFind(query, requestedTenantId);
         }
-        return doFind(query, effectiveTenantId);
+        if (requestedTenantId != null && !requestedTenantId.isBlank() && !requestedTenantId.equals(contextTenantId)) {
+            throw new BizException(CommonErrorCode.FORBIDDEN, "Audit query tenant does not match the current tenant");
+        }
+        return doFind(query, contextTenantId);
     }
 
     /**

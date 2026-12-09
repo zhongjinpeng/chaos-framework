@@ -124,6 +124,26 @@ class AsyncAuditEventPublisherTest {
     }
 
     /**
+     * 单条事件抛出 Error（例如超深 JSON 导致的 StackOverflowError）同样不能让工作线程退出。
+     */
+    @Test
+    void shouldKeepRunningAfterDelegateError() {
+        List<AuditEvent> published = new CopyOnWriteArrayList<>();
+        AuditEventPublisher failing = auditEvent -> {
+            if ("boom".equals(auditEvent.reason())) {
+                throw new StackOverflowError("deep");
+            }
+            published.add(auditEvent);
+        };
+        try (AsyncAuditEventPublisher publisher = new AsyncAuditEventPublisher(failing, 100, null)) {
+            publisher.publish(event("boom"));
+            publisher.publish(event("ok"));
+
+            await().atMost(Duration.ofSeconds(2)).until(() -> published.size() == 1);
+        }
+    }
+
+    /**
      * 关闭时把队列里剩余的事件补写完，避免优雅停机丢掉最后一批审计。
      */
     @Test

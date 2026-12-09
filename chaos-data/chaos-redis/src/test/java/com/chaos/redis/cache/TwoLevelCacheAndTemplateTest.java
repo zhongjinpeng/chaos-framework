@@ -430,6 +430,160 @@ class TwoLevelCacheAndTemplateTest {
         failingConsumerBridge.onMessage(new DefaultMessage("topic-x".getBytes(StandardCharsets.UTF_8), bytes), null);
     }
 
+    /**
+     * 含 ':' 的租户 ID 不得与其他租户的 key 拼出同一作用域 key。
+     */
+    @Test
+    void tenantIdContainingColonShouldNotCollideWithOtherTenantKeys() {
+        ConcurrentMapCache l2 = new ConcurrentMapCache("orders");
+        TwoLevelCache cache = new TwoLevelCache("orders", l2, 100, Duration.ofMinutes(5), Duration.ofSeconds(30),
+                true, true, true, "node-a", TwoLevelCacheInvalidator::noop, null);
+
+        RequestContext.setTenantId("a:b");
+        cache.put("c", "tenant-a:b-value");
+        RequestContext.setTenantId("a");
+        assertThat(cache.get("b:c")).isNull();
+        cache.put("b:c", "tenant-a-value");
+        RequestContext.setTenantId("a:b");
+        assertThat(cache.get("c", String.class)).isEqualTo("tenant-a:b-value");
+        assertThat(l2.getNativeCache()).containsOnlyKeys("t:a%3Ab:c", "t:a:b:c");
+
+        // 不含 '%'、':' 的租户 ID 保持原有 key 格式
+        RequestContext.setTenantId("tenant-x");
+        cache.put("k", "v");
+        assertThat(l2.getNativeCache()).containsKey("t:tenant-x:k");
+    }
+
+    /**
+     * 回源加载期间 key 被并发写入方淘汰时，不得把加载到的旧值回填进 L2/L1。
+     */
+    @Test
+    void concurrentEvictDuringLoadShouldPreventStalePopulate() {
+        for (boolean singleFlight : new boolean[] {true, false}) {
+            ConcurrentMapCache l2 = new ConcurrentMapCache("orders");
+            TwoLevelCache cache = new TwoLevelCache("orders", l2, 100, Duration.ofMinutes(5), true, singleFlight,
+                    "node-a", TwoLevelCacheInvalidator::noop, null);
+
+            String loaded = cache.get("order-1", () -> {
+                // 模拟加载读到旧值后，写入方更新数据库并淘汰缓存
+                cache.evict("order-1");
+                return "stale";
+            });
+
+            assertThat(loaded).isEqualTo("stale");
+            assertThat(l2.get("order-1")).isNull();
+            assertThat(cache.get("order-1")).isNull();
+            assertThat(cache.get("order-1", () -> "fresh")).isEqualTo("fresh");
+            assertThat(cache.get("order-1", String.class)).isEqualTo("fresh");
+        }
+    }
+
+    /**
+     * 远端失效广播晚于本地回源开始时同样放弃回填；读取 L2 后被并发淘汰时不回填 L1。
+     */
+    @Test
+    void remoteInvalidationDuringLoadShouldPreventStaleL1Populate() {
+        ConcurrentMapCache l2 = new ConcurrentMapCache("orders");
+        TwoLevelCache cache = new TwoLevelCache("orders", l2, 100, Duration.ofMinutes(5), true, true,
+                "node-a", TwoLevelCacheInvalidator::noop, null);
+
+        cache.get("k", () -> {
+            cache.evictLocal("k");
+            return "stale";
+        });
+        assertThat(l2.get("k")).isNull();
+
+        record CustomKey(String code) {
+        }
+        CustomKey custom = new CustomKey("x");
+        cache.get(custom, () -> {
+            cache.evictLocal(new TwoLevelCacheInvalidationMessage.OpaqueKey(String.valueOf(custom)));
+            return "stale";
+        });
+        assertThat(l2.get(custom)).isNull();
+
+        cache.get("all", () -> {
+            cache.clearLocal();
+            return "stale";
+        });
+        assertThat(l2.get("all")).isNull();
+    }
+
+    /**
+     * 自定义对象 key 的远端淘汰通过索引精确命中，L1 中同文本的多个 key 都会被淘汰，其他 key 不受影响。
+     */
+    @Test
+    void opaqueKeyEvictionShouldUseIndexAndSurviveReplacement() {
+        ConcurrentMapCache l2 = new ConcurrentMapCache("orders");
+        TwoLevelCache cache = new TwoLevelCache("orders", l2, 1000, Duration.ofMinutes(5), true, false,
+                "node-a", TwoLevelCacheInvalidator::noop, null);
+        record CustomKey(String code) {
+        }
+        for (int i = 0; i < 200; i++) {
+            cache.put(new CustomKey("k" + i), "v" + i);
+        }
+        cache.put(new CustomKey("k7"), "v7-replaced");
+        cache.evict(new CustomKey("k8"));
+
+        cache.evictLocal(new TwoLevelCacheInvalidationMessage.OpaqueKey(String.valueOf(new CustomKey("k7"))));
+        l2.evict(new CustomKey("k7"));
+
+        @SuppressWarnings("unchecked")
+        com.github.benmanes.caffeine.cache.Cache<Object, Object> l1 =
+                (com.github.benmanes.caffeine.cache.Cache<Object, Object>) cache.getNativeCache();
+        assertThat(l1.getIfPresent(new CustomKey("k7"))).isNull();
+        assertThat(l1.getIfPresent(new CustomKey("k6"))).isEqualTo("v6");
+        assertThat(cache.get(new CustomKey("k7"))).isNull();
+    }
+
+    /**
+     * 广播发布失败与（重新）订阅成功时执行本地 L1 自愈清空。
+     */
+    @Test
+    void bridgeShouldResyncLocalL1OnPublishFailureAndResubscribe() {
+        ConcurrentMapCacheManager sharedL2 = new ConcurrentMapCacheManager("orders");
+        TwoLevelCacheManager manager = new TwoLevelCacheManager(
+                sharedL2, 100, Duration.ofMinutes(5), true, true, "node-a", TwoLevelCacheInvalidator.noop(), null);
+        Cache orders = manager.getCache("orders");
+        AtomicInteger failOnSend = new AtomicInteger();
+        StringRedisTemplate redisTemplate = new StringRedisTemplate() {
+            @Override
+            public Long convertAndSend(String channel, Object message) {
+                if (failOnSend.get() > 0) {
+                    throw new IllegalStateException("redis down");
+                }
+                return 1L;
+            }
+        };
+        RedisTwoLevelCacheInvalidationBridge bridge = new RedisTwoLevelCacheInvalidationBridge(
+                redisTemplate, "cache-topic", manager::handleInvalidation, manager::clearLocalCaches);
+        manager.setInvalidator(bridge);
+        @SuppressWarnings("unchecked")
+        com.github.benmanes.caffeine.cache.Cache<Object, Object> l1 =
+                (com.github.benmanes.caffeine.cache.Cache<Object, Object>) orders.getNativeCache();
+
+        orders.put("k1", "v1");
+        orders.put("k2", "v2");
+        assertThat(l1.getIfPresent("k2")).isEqualTo("v2");
+
+        // 其他实例修改了 L2，但失效广播因订阅断开而丢失；重新订阅时清空 L1
+        sharedL2.getCache("orders").put("k2", "v2-remote");
+        bridge.onChannelSubscribed("other-topic".getBytes(StandardCharsets.UTF_8), 1);
+        assertThat(orders.get("k2", String.class)).isEqualTo("v2");
+        bridge.onChannelSubscribed("cache-topic".getBytes(StandardCharsets.UTF_8), 1);
+        assertThat(l1.getIfPresent("k2")).isNull();
+        assertThat(orders.get("k2", String.class)).isEqualTo("v2-remote");
+
+        // 发布失败时同样清空本地 L1
+        assertThat(l1.getIfPresent("k1")).isNull();
+        assertThat(orders.get("k1", String.class)).isEqualTo("v1");
+        failOnSend.set(1);
+        orders.put("k3", "v3");
+        assertThat(l1.getIfPresent("k1")).isNull();
+        assertThat(l1.getIfPresent("k3")).isNull();
+        assertThat(orders.get("k3", String.class)).isEqualTo("v3");
+    }
+
     @Test
     void shouldRecordL1HitL2HitAndMiss() {
         List<String> outcomes = new ArrayList<>();

@@ -36,6 +36,9 @@ public final class ConverterRegistry {
             DateTimeFormatter.ISO_LOCAL_DATE,
             DateTimeFormatter.ofPattern("yyyy/MM/dd"));
 
+    /** 文本转数字允许的最大有效位数和最大 {@code |scale|}，与 XLSX 读取器对数字单元格的限制一致。 */
+    private static final int MAX_NUMBER_DIGITS = 1000;
+
     private ConverterRegistry() {
     }
 
@@ -152,8 +155,16 @@ public final class ConverterRegistry {
             throw formatError(cell, column, "数字不能为空");
         }
         String normalized = value.trim().replace(",", "").replace(" ", "");
+        if (normalized.length() > MAX_NUMBER_DIGITS + 32) {
+            throw formatError(cell, column, "数字超出支持范围");
+        }
         try {
-            return new BigDecimal(normalized);
+            BigDecimal parsed = new BigDecimal(normalized);
+            if (parsed.precision() > MAX_NUMBER_DIGITS || Math.abs((long) parsed.scale()) > MAX_NUMBER_DIGITS) {
+                // 文本单元格同样可能写入 1e1000000000 之类的值，toBigInteger()/toPlainString() 会耗尽 CPU 或内存。
+                throw formatError(cell, column, "数字超出支持范围");
+            }
+            return parsed;
         } catch (NumberFormatException exception) {
             throw formatError(cell, column, "不是有效数字：" + value);
         }

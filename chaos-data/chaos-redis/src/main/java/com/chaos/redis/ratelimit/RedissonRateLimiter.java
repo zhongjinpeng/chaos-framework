@@ -19,14 +19,15 @@ import org.redisson.client.codec.StringCodec;
  * <p>当前实现在一个 Lua 脚本中完成“读当前/上一窗口计数 → 按上一窗口剩余比例加权估算 → 未超限才自增并设置过期”，
  * 时间取自 Redis 服务端 {@code TIME}。窗口 key 使用 hash tag，保证 Redis Cluster 下同一限流 key 落在同一 slot。</p>
  *
+ * <p>统计窗口取 {@link RateLimitContext#window()}（默认 1 秒）；非默认窗口的计数 key 追加窗口毫秒数，
+ * 同一业务 key 以不同窗口调用时互不干扰，默认窗口的 key 与旧版本保持一致。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
 public class RedissonRateLimiter implements RateLimiter {
 
     private static final String KEY_PREFIX = "chaos:rate-limit:";
-
-    private static final long WINDOW_MILLIS = 1000L;
 
     static final String SLIDING_WINDOW_SCRIPT = """
             if redis.replicate_commands then pcall(redis.replicate_commands) end
@@ -86,12 +87,14 @@ public class RedissonRateLimiter implements RateLimiter {
         }
         // 清理键内的花括号，避免空 hash tag 或截断 hash tag 导致 Redis Cluster 下发生 CROSSSLOT 错误。
         String safeHashTag = rawKey.trim().replace('{', '_').replace('}', '_');
-        String baseKey = keyPrefix.apply(KEY_PREFIX + "{" + safeHashTag + "}");
+        long windowMillis = Math.max(1L, context.window().toMillis());
+        String baseKey = keyPrefix.apply(KEY_PREFIX + "{" + safeHashTag + "}")
+                + (context.isDefaultWindow() ? "" : ":w" + windowMillis);
         RScript script = redissonClient.getScript(StringCodec.INSTANCE);
         Long allowed = evalCached(
                 script,
                 List.of(baseKey),
-                String.valueOf(WINDOW_MILLIS),
+                String.valueOf(windowMillis),
                 String.valueOf(context.permitsPerSecond()));
         return allowed != null && allowed == 1L;
     }

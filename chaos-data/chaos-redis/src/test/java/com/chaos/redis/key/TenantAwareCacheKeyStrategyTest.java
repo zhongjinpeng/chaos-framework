@@ -51,4 +51,23 @@ class TenantAwareCacheKeyStrategyTest {
         RequestContext.setTenantId("t1");
         assertThat(defaultStrategy.build("", "k1")).isEqualTo("t:t1:k1");
     }
+
+    /**
+     * 租户 ID 含 ':' 时不得与其他租户拼出同一 key。
+     */
+    @Test
+    void shouldEscapeColonInTenantIdToAvoidCrossTenantCollision() {
+        TenantAwareCacheKeyStrategy strategy = new TenantAwareCacheKeyStrategy();
+
+        RequestContext.setTenantId("a:b");
+        String first = strategy.build("orders", "c");
+        RequestContext.setTenantId("a");
+        String second = strategy.build("orders", "b:c");
+
+        assertThat(first).isEqualTo("t:a%3Ab:orders:c");
+        assertThat(second).isEqualTo("t:a:orders:b:c");
+        assertThat(first).isNotEqualTo(second);
+        assertThat(TenantAwareCacheKeyStrategy.escapeTenantId("x%3Ay")).isEqualTo("x%253Ay");
+        assertThat(TenantAwareCacheKeyStrategy.escapeTenantId("tenant-a")).isEqualTo("tenant-a");
+    }
 }
