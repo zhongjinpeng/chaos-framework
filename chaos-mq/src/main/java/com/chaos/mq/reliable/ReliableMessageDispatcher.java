@@ -147,6 +147,11 @@ public class ReliableMessageDispatcher {
             deadLetter(message, message.lastError().isBlank() ? "max retry times exceeded" : message.lastError());
             return;
         }
+        if (message.message().payload() instanceof UnreadablePayload unreadable) {
+            // 载荷无法还原：不发送，按一次失败退避重试，让能读取它的实例接手；超过上限后走死信处理器。
+            handleFailure(message, new IllegalStateException(unreadable.error()));
+            return;
+        }
         try {
             messagePublisher.publish(message.message());
         } catch (RuntimeException ex) {

@@ -54,6 +54,26 @@ class ContextRestoringMessageConsumerTest {
     }
 
     /**
+     * 未受信 topic 的租户 / 用户消息头不应还原，工厂包装时同样生效。
+     */
+    @Test
+    void shouldNotRestoreTenantFromUntrustedTopic() {
+        List<String> observed = new ArrayList<>();
+        ReliableMessageConsumerFactory factory = new ReliableMessageConsumerFactory(null, false, "g", "app",
+                null, null, ContextHeaderTrustPolicy.of(true, List.of("trusted.topic")));
+        MessageConsumer<String> consumer = factory.withConsumerGroup("other").wrap(
+                message -> observed.add(message.topic() + ":" + RequestContext.tenantId()));
+        Map<String, String> headers = Map.of(ChaosHeaders.TENANT_ID, "tenant-x", ChaosHeaders.USER_ID, "u-1");
+
+        consumer.consume(new MessageEnvelope<>("m-1", "external.topic", null, "body", headers, null));
+        consumer.consume(new MessageEnvelope<>("m-2", "trusted.topic", null, "body", headers, null));
+
+        assertThat(observed).containsExactly("external.topic:", "trusted.topic:tenant-x");
+        assertThat(ContextHeaderTrustPolicy.trustAll().trusts("anything")).isTrue();
+        assertThat(ContextHeaderTrustPolicy.of(true, List.of()).trusts("anything")).isTrue();
+    }
+
+    /**
      * 消费期间应能读到消息头中的 trace 和租户，结束后清理。
      */
     @Test

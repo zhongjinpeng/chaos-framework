@@ -8,6 +8,7 @@ import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.mq.MessageEnvelope;
 import com.chaos.mq.MessageHeaders;
+import com.chaos.mq.consumer.ContextHeaderTrustPolicy;
 import com.chaos.mq.consumer.IdempotentMessageConsumer;
 import com.chaos.mq.consumer.MessageRetryLaterException;
 import com.chaos.trace.TraceContext;
@@ -31,6 +32,9 @@ import org.springframework.kafka.support.KafkaUtils;
  * <p>挂载到 {@code ConcurrentKafkaListenerContainerFactory} 后，普通 {@code @KafkaListener} 方法无需手工调用
  * {@code ReliableMessageConsumerFactory.wrap} 即可获得上下文还原与幂等保护；若业务代码同时显式使用了
  * {@link IdempotentMessageConsumer}，两者通过线程级重入登记协同工作，不会发生重复加锁冲突。</p>
+ *
+ * <p>信任边界：消息头中的租户 / 用户会写入请求上下文并驱动 MyBatis 租户改写，只对
+ * {@link ContextHeaderTrustPolicy} 允许的 topic 还原（默认信任全部 topic，兼容旧行为）。</p>
  *
  * @param <K> 消息 key 类型
  * @param <V> 消息体类型
@@ -57,8 +61,10 @@ public class ChaosKafkaRecordInterceptor<K, V> implements RecordInterceptor<K, V
 
     private final Duration processingTtl;
 
+    private final ContextHeaderTrustPolicy trustPolicy;
+
     /**
-     * 创建 Kafka 消费拦截器。
+     * 创建信任全部 topic 上下文消息头的 Kafka 消费拦截器。
      *
      * @param idempotentRepository 幂等存储，关闭幂等时可为 {@code null}
      * @param idempotentRequired 是否强制要求幂等存储
@@ -74,6 +80,30 @@ public class ChaosKafkaRecordInterceptor<K, V> implements RecordInterceptor<K, V
             String appName,
             Duration idempotentTtl,
             Duration processingTtl) {
+        this(idempotentRepository, idempotentRequired, consumerGroup, appName, idempotentTtl, processingTtl,
+                ContextHeaderTrustPolicy.trustAll());
+    }
+
+    /**
+     * 创建 Kafka 消费拦截器。
+     *
+     * @param idempotentRepository 幂等存储，关闭幂等时可为 {@code null}
+     * @param idempotentRequired 是否强制要求幂等存储
+     * @param consumerGroup 消费组标识
+     * @param appName 当前应用名称
+     * @param idempotentTtl 完成标记保留时长
+     * @param processingTtl 处理中标记保留时长
+     * @param trustPolicy 租户 / 用户消息头信任策略，为 {@code null} 时信任全部 topic
+     */
+    public ChaosKafkaRecordInterceptor(
+            IdempotentRepository idempotentRepository,
+            boolean idempotentRequired,
+            String consumerGroup,
+            String appName,
+            Duration idempotentTtl,
+            Duration processingTtl,
+            ContextHeaderTrustPolicy trustPolicy) {
+        this.trustPolicy = trustPolicy == null ? ContextHeaderTrustPolicy.trustAll() : trustPolicy;
         this.idempotentRepository = idempotentRepository;
         this.idempotentRequired = idempotentRequired;
         this.consumerGroup = consumerGroup == null ? "" : consumerGroup.trim();
@@ -92,13 +122,15 @@ public class ChaosKafkaRecordInterceptor<K, V> implements RecordInterceptor<K, V
         TraceContextSnapshot previous = TraceContext.capture();
         MessageEnvelope<V> envelope = KafkaMessageConsumerAdapter.toEnvelope((ConsumerRecord<String, V>) record);
         Map<String, String> headers = envelope.headers();
+        // 租户 / 用户会驱动 MyBatis 租户改写，只信任策略允许的 topic；trace 与灰度标签始终还原。
+        boolean trusted = trustPolicy.trusts(envelope.topic());
         TraceContext.startServer(
                 headers.get(ChaosHeaders.TRACE_ID),
                 headers.get(ChaosHeaders.TRACEPARENT),
                 headers.get(ChaosHeaders.TRACESTATE),
                 headers.get(ChaosHeaders.BAGGAGE),
-                headers.get(ChaosHeaders.TENANT_ID),
-                headers.get(ChaosHeaders.USER_ID),
+                trusted ? headers.get(ChaosHeaders.TENANT_ID) : null,
+                trusted ? headers.get(ChaosHeaders.USER_ID) : null,
                 appName);
         String grayTag = headers.get(ChaosHeaders.GRAY_TAG);
         if (grayTag != null && !grayTag.isBlank()) {

@@ -11,6 +11,7 @@ import com.chaos.core.context.RequestContext;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.idempotent.support.InMemoryIdempotentRepository;
 import com.chaos.mq.MessageHeaders;
+import com.chaos.mq.consumer.ContextHeaderTrustPolicy;
 import com.chaos.mq.consumer.MessageRetryLaterException;
 import com.chaos.mq.consumer.ReliableMessageConsumerFactory;
 import com.chaos.trace.TraceContext;
@@ -162,6 +163,45 @@ class ChaosKafkaRecordInterceptorTest {
         ConcurrentKafkaListenerContainerFactory factory = new ConcurrentKafkaListenerContainerFactory();
         Object processed = postProcessor.postProcessAfterInitialization(factory, "kafkaListenerContainerFactory");
         assertThat(processed).isSameAs(factory);
+    }
+
+    /**
+     * 未受信 topic 的租户 / 用户消息头不能进入请求上下文（会驱动 MyBatis 租户改写）；trace 仍然还原。
+     */
+    @Test
+    void shouldIgnoreTenantAndUserHeadersFromUntrustedTopics() {
+        ChaosKafkaRecordInterceptor<String, String> untrusted = new ChaosKafkaRecordInterceptor<>(
+                null, false, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1),
+                ContextHeaderTrustPolicy.of(true, List.of("internal.*")));
+        ConsumerRecord<String, String> record = record("msg-untrusted");
+        try {
+            assertThat(untrusted.intercept(record, kafkaConsumer)).isNotNull();
+            assertThat(TraceContext.traceId()).isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736");
+            assertThat(RequestContext.tenantId()).isEmpty();
+            assertThat(RequestContext.userId()).isEmpty();
+        } finally {
+            untrusted.afterRecord(record, kafkaConsumer);
+        }
+
+        ChaosKafkaRecordInterceptor<String, String> trusted = new ChaosKafkaRecordInterceptor<>(
+                null, false, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1),
+                ContextHeaderTrustPolicy.of(true, List.of("order.*")));
+        try {
+            assertThat(trusted.intercept(record, kafkaConsumer)).isNotNull();
+            assertThat(RequestContext.tenantId()).isEqualTo("tenant-k");
+        } finally {
+            trusted.afterRecord(record, kafkaConsumer);
+        }
+
+        ChaosKafkaRecordInterceptor<String, String> disabled = new ChaosKafkaRecordInterceptor<>(
+                null, false, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1),
+                ContextHeaderTrustPolicy.of(false, List.of("order.*")));
+        try {
+            assertThat(disabled.intercept(record, kafkaConsumer)).isNotNull();
+            assertThat(RequestContext.tenantId()).isEmpty();
+        } finally {
+            disabled.afterRecord(record, kafkaConsumer);
+        }
     }
 
     private static ConsumerRecord<String, String> record(String messageId) {

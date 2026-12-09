@@ -145,12 +145,14 @@ CREATE TABLE IF NOT EXISTS chaos_mq_outbox (
     claimed_at DATETIME(3) NULL,
     claim_owner VARCHAR(128) NULL,
     last_error VARCHAR(1024) NULL,
+    ordering_key VARCHAR(255) NULL,
     created_at DATETIME(3) NOT NULL,
     updated_at DATETIME(3) NOT NULL,
     UNIQUE KEY uk_chaos_mq_outbox_message_id (message_id),
     KEY idx_chaos_mq_outbox_due (status, next_retry_at, created_at),
     KEY idx_chaos_mq_outbox_claimed (status, claimed_at),
-    KEY idx_chaos_mq_outbox_updated (status, updated_at)
+    KEY idx_chaos_mq_outbox_updated (status, updated_at),
+    KEY idx_chaos_mq_outbox_ordering (ordering_key, status, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS chaos_audit_event (
@@ -235,12 +237,14 @@ CREATE TABLE IF NOT EXISTS chaos_mq_outbox (
     claimed_at DATETIME(3) NULL,
     claim_owner VARCHAR(128) NULL,
     last_error VARCHAR(1024) NULL,
+    ordering_key VARCHAR(255) NULL,
     created_at DATETIME(3) NOT NULL,
     updated_at DATETIME(3) NOT NULL,
     UNIQUE KEY uk_chaos_mq_outbox_message_id (message_id),
     KEY idx_chaos_mq_outbox_due (status, next_retry_at, created_at),
     KEY idx_chaos_mq_outbox_claimed (status, claimed_at),
-    KEY idx_chaos_mq_outbox_updated (status, updated_at)
+    KEY idx_chaos_mq_outbox_updated (status, updated_at),
+    KEY idx_chaos_mq_outbox_ordering (ordering_key, status, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS chaos_audit_event (
@@ -485,12 +489,14 @@ CREATE TABLE IF NOT EXISTS chaos_mq_outbox (
     claimed_at DATETIME(3) NULL,
     claim_owner VARCHAR(128) NULL,
     last_error VARCHAR(1024) NULL,
+    ordering_key VARCHAR(255) NULL,
     created_at DATETIME(3) NOT NULL,
     updated_at DATETIME(3) NOT NULL,
     UNIQUE KEY uk_chaos_mq_outbox_message_id (message_id),
     KEY idx_chaos_mq_outbox_due (status, next_retry_at, created_at),
     KEY idx_chaos_mq_outbox_claimed (status, claimed_at),
-    KEY idx_chaos_mq_outbox_updated (status, updated_at)
+    KEY idx_chaos_mq_outbox_updated (status, updated_at),
+    KEY idx_chaos_mq_outbox_ordering (ordering_key, status, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS chaos_audit_event (

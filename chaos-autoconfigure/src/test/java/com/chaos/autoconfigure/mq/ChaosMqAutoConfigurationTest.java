@@ -34,10 +34,15 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
+import javax.sql.DataSource;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
@@ -45,6 +50,10 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.listener.CommonErrorHandler;
 import org.springframework.kafka.transaction.KafkaAwareTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 
 /**
  * MQ 自动装配测试。
@@ -287,5 +296,117 @@ class ChaosMqAutoConfigurationTest {
         kafka.run(context -> assertThat(context).doesNotHaveBean(KafkaDeadLetterEndpoint.class));
         kafka.withPropertyValues("chaos.mq.consumer.kafka-error-handler.replay-endpoint-enabled=true")
                 .run(context -> assertThat(context).hasSingleBean(KafkaDeadLetterEndpoint.class));
+    }
+    /**
+     * 抢占事务管理器只选择管理 JdbcTemplate 数据源的那个（展开 TransactionAwareDataSourceProxy），
+     * 不会误选 Kafka 等其他事务管理器；找不到时不退回唯一的事务管理器，不使用 SKIP LOCKED。
+     */
+    @Test
+    void shouldPickTransactionManagerOfOutboxDataSource() {
+        DataSource outboxDataSource = mock(DataSource.class);
+        DataSourceTransactionManager matching = new DataSourceTransactionManager(outboxDataSource);
+        DataSourceTransactionManager other = new DataSourceTransactionManager(mock(DataSource.class));
+        KafkaAwareTransactionManager<?, ?> kafka = mock(KafkaAwareTransactionManager.class);
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("kafkaTransactionManager", kafka);
+        beans.addBean("otherTransactionManager", other);
+        beans.addBean("transactionManager", matching);
+        ObjectProvider<PlatformTransactionManager> managers = beans.getBeanProvider(PlatformTransactionManager.class);
+
+        assertThat(ChaosMqAutoConfiguration.JdbcOutboxConfiguration.claimTransactionManager(
+                new JdbcTemplate(outboxDataSource), managers)).isSameAs(matching);
+        assertThat(ChaosMqAutoConfiguration.JdbcOutboxConfiguration.claimTransactionManager(
+                new JdbcTemplate(mock(DataSource.class)), managers)).isNull();
+
+        StaticListableBeanFactory single = new StaticListableBeanFactory();
+        single.addBean("transactionManager", other);
+        assertThat(ChaosMqAutoConfiguration.JdbcOutboxConfiguration.claimTransactionManager(
+                mock(JdbcTemplate.class), single.getBeanProvider(PlatformTransactionManager.class))).isNull();
+
+        // 唯一的事务管理器是 KafkaTransactionManager：不能用于 SELECT FOR UPDATE
+        StaticListableBeanFactory kafkaOnly = new StaticListableBeanFactory();
+        kafkaOnly.addBean("kafkaTransactionManager", kafka);
+        assertThat(ChaosMqAutoConfiguration.JdbcOutboxConfiguration.claimTransactionManager(
+                new JdbcTemplate(outboxDataSource), kafkaOnly.getBeanProvider(PlatformTransactionManager.class)))
+                .isNull();
+
+        // JdbcTemplate 使用 TransactionAwareDataSourceProxy 包装同一数据源
+        StaticListableBeanFactory proxied = new StaticListableBeanFactory();
+        proxied.addBean("kafkaTransactionManager", kafka);
+        proxied.addBean("transactionManager", matching);
+        assertThat(ChaosMqAutoConfiguration.JdbcOutboxConfiguration.claimTransactionManager(
+                new JdbcTemplate(new TransactionAwareDataSourceProxy(outboxDataSource)),
+                proxied.getBeanProvider(PlatformTransactionManager.class))).isSameAs(matching);
+
+        // 暴露 getDataSource() 的事务管理器（JPA / Hibernate）同样可用
+        JpaLikeTransactionManager jpaLike = new JpaLikeTransactionManager(outboxDataSource);
+        StaticListableBeanFactory jpa = new StaticListableBeanFactory();
+        jpa.addBean("transactionManager", jpaLike);
+        assertThat(ChaosMqAutoConfiguration.JdbcOutboxConfiguration.claimTransactionManager(
+                new JdbcTemplate(outboxDataSource), jpa.getBeanProvider(PlatformTransactionManager.class)))
+                .isSameAs(jpaLike);
+    }
+
+    /**
+     * 模拟 JpaTransactionManager：资源工厂不是 DataSource，但通过 getDataSource() 暴露其管理的数据源。
+     */
+    static final class JpaLikeTransactionManager extends AbstractPlatformTransactionManager {
+
+        private final DataSource dataSource;
+
+        JpaLikeTransactionManager(DataSource dataSource) {
+            this.dataSource = dataSource;
+        }
+
+        public DataSource getDataSource() {
+            return dataSource;
+        }
+
+        @Override
+        protected Object doGetTransaction() {
+            return new Object();
+        }
+
+        @Override
+        protected void doBegin(Object transaction, TransactionDefinition definition) {
+        }
+
+        @Override
+        protected void doCommit(DefaultTransactionStatus status) {
+        }
+
+        @Override
+        protected void doRollback(DefaultTransactionStatus status) {
+        }
+    }
+
+    /**
+     * 强制 skip-locked 但没有事务管理器时启动失败并给出诊断；conditional-update 不需要事务管理器。
+     */
+    @Test
+    void skipLockedClaimStrategyShouldRequireTransactionManager() {
+        contextRunner
+                .withBean(JdbcOperations.class, () -> mock(JdbcTemplate.class))
+                .withPropertyValues("chaos.mq.outbox.claim-strategy=skip-locked")
+                .run(context -> assertThat(context).getFailure()
+                        .hasRootCauseInstanceOf(ChaosDiagnosticException.class));
+        contextRunner
+                .withBean(JdbcOperations.class, () -> mock(JdbcTemplate.class))
+                .withPropertyValues("chaos.mq.outbox.claim-strategy=conditional-update",
+                        "chaos.mq.outbox.strict-ordering=false")
+                .run(context -> assertThat(context).hasSingleBean(OutboxMessageRepository.class));
+        // 事务管理器不管理 outbox 数据源（如 KafkaTransactionManager）：skip-locked 同样启动失败
+        contextRunner
+                .withBean(JdbcOperations.class, () -> mock(JdbcTemplate.class))
+                .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
+                .withPropertyValues("chaos.mq.outbox.claim-strategy=skip-locked")
+                .run(context -> assertThat(context).getFailure()
+                        .hasRootCauseInstanceOf(ChaosDiagnosticException.class));
+        // auto 下不匹配时回退条件 UPDATE，仍可启动
+        contextRunner
+                .withBean(JdbcOperations.class, () -> mock(JdbcTemplate.class))
+                .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
+                .withPropertyValues("chaos.mq.outbox.strict-ordering=false")
+                .run(context -> assertThat(context).hasSingleBean(OutboxMessageRepository.class));
     }
 }
