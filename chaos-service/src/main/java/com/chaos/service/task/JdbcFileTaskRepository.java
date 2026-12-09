@@ -63,6 +63,17 @@ public class JdbcFileTaskRepository implements FileTaskRepository {
         }
     }
 
+    @Override
+    public boolean saveIfStatus(FileTask task, FileTaskStatus expected) {
+        Objects.requireNonNull(task, "task must not be null");
+        Objects.requireNonNull(expected, "expected must not be null");
+        return jdbcOperations.update("update " + tableName + " set status = ?, progress = ?, file_name = ?, "
+                        + "object_key = ?, message = ?, instance_id = coalesce(?, instance_id), updated_at = ? "
+                        + "where task_id = ? and status = ?",
+                task.status().name(), task.progress(), task.fileName(), task.objectKey(), task.message(),
+                task.instanceId(), Timestamp.from(task.updatedAt()), task.taskId(), expected.name()) > 0;
+    }
+
     private int updateExisting(FileTask task) {
         return jdbcOperations.update("update " + tableName + " set status = ?, progress = ?, file_name = ?, "
                         + "object_key = ?, message = ?, instance_id = coalesce(?, instance_id), updated_at = ? "

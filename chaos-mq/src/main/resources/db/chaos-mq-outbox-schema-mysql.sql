@@ -14,10 +14,13 @@ create table if not exists chaos_mq_outbox (
     claimed_at datetime(3) null,
     claim_owner varchar(128) null,
     last_error varchar(1024) null,
+    ordering_key varchar(255) null,
     created_at datetime(3) not null,
     updated_at datetime(3) not null,
     unique key uk_chaos_mq_outbox_message_id (message_id),
     key idx_chaos_mq_outbox_due (status, next_retry_at, created_at),
     key idx_chaos_mq_outbox_claimed (status, claimed_at),
-    key idx_chaos_mq_outbox_updated (status, updated_at)
+    key idx_chaos_mq_outbox_updated (status, updated_at),
+    -- 同键严格顺序（可选列）：去掉 ordering_key 列即关闭严格顺序。
+    key idx_chaos_mq_outbox_ordering (ordering_key, status, id)
 ) engine = InnoDB default charset = utf8mb4;

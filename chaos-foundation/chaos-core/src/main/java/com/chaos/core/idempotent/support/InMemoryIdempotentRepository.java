@@ -1,5 +1,6 @@
 package com.chaos.core.idempotent.support;
 
+import com.chaos.core.idempotent.IdempotentAcquisition;
 import com.chaos.core.idempotent.IdempotentRepository;
 import java.time.Duration;
 import java.util.Iterator;
@@ -21,6 +22,8 @@ import java.util.UUID;
  * <p>性能策略：过期清理按插入顺序从队头摊销执行，单次操作不再全量扫描 map。</p>
  *
  * <p>持有者语义：每次占位生成随机令牌，{@link #release(String, String)} 只删除仍由该令牌持有的占位。</p>
+ *
+ * <p>载荷指纹：{@link #acquire(String, Duration, String)} 把指纹记录在占位上，占位与指纹比较在同一把锁内完成。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -76,7 +79,7 @@ public class InMemoryIdempotentRepository implements IdempotentRepository {
         long now = System.currentTimeMillis();
         keys.remove(key);
         ensureCapacity(now);
-        keys.put(key, new Holder(now + ttl.toMillis(), UUID.randomUUID().toString()));
+        keys.put(key, new Holder(now + ttl.toMillis(), UUID.randomUUID().toString(), null));
     }
 
     @Override
@@ -101,6 +104,20 @@ public class InMemoryIdempotentRepository implements IdempotentRepository {
      */
     @Override
     public synchronized Optional<String> acquire(String key, Duration ttl) {
+        IdempotentAcquisition acquisition = acquireHolder(key, ttl, null);
+        return acquisition.isAcquired() ? Optional.of(acquisition.ownerToken()) : Optional.empty();
+    }
+
+    /**
+     * 在同一把对象锁内完成占位与指纹比较。
+     */
+    @Override
+    public synchronized IdempotentAcquisition acquire(String key, Duration ttl, String fingerprint) {
+        Objects.requireNonNull(fingerprint, "fingerprint must not be null");
+        return acquireHolder(key, ttl, fingerprint);
+    }
+
+    private IdempotentAcquisition acquireHolder(String key, Duration ttl, String fingerprint) {
         Objects.requireNonNull(key, "key must not be null");
         Objects.requireNonNull(ttl, "ttl must not be null");
         if (ttl.isNegative() || ttl.isZero()) {
@@ -110,14 +127,18 @@ public class InMemoryIdempotentRepository implements IdempotentRepository {
         Holder existing = keys.get(key);
         if (existing != null) {
             if (existing.expireAt() >= now) {
-                return Optional.empty();
+                if (fingerprint != null && existing.fingerprint() != null
+                        && !existing.fingerprint().equals(fingerprint)) {
+                    return IdempotentAcquisition.payloadMismatch();
+                }
+                return IdempotentAcquisition.duplicate();
             }
             keys.remove(key);
         }
         ensureCapacity(now);
         String token = UUID.randomUUID().toString();
-        keys.put(key, new Holder(now + ttl.toMillis(), token));
-        return Optional.of(token);
+        keys.put(key, new Holder(now + ttl.toMillis(), token, fingerprint));
+        return IdempotentAcquisition.acquired(token);
     }
 
     private void ensureCapacity(long now) {
@@ -185,7 +206,8 @@ public class InMemoryIdempotentRepository implements IdempotentRepository {
      *
      * @param expireAt 过期时间，epoch 毫秒
      * @param token 持有者令牌
+     * @param fingerprint 载荷指纹，未记录时为 {@code null}
      */
-    private record Holder(long expireAt, String token) {
+    private record Holder(long expireAt, String token, String fingerprint) {
     }
 }

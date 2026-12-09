@@ -33,6 +33,12 @@ public class ChaosProcessProperties {
     private String tablePrefix = "chaos_process_";
 
     /**
+     * 严格限制办理人写入的流程变量：为 {@code true} 时，没有声明 {@code ProcessNode#withWritableVariables} 的用户任务
+     * 节点不允许在办理时写入任何流程变量。默认 {@code false}（未声明时不限制，兼容旧定义）。
+     */
+    private boolean strictVariableWrites = false;
+
+    /**
      * 任务超时扫描配置。
      */
     @Valid
@@ -52,6 +58,14 @@ public class ChaosProcessProperties {
     @Valid
     @NotNull(message = "chaos.process.ops-endpoint must not be null")
     private OpsEndpoint opsEndpoint = new OpsEndpoint();
+
+    public boolean isStrictVariableWrites() {
+        return strictVariableWrites;
+    }
+
+    public void setStrictVariableWrites(boolean strictVariableWrites) {
+        this.strictVariableWrites = strictVariableWrites;
+    }
 
     public String getTablePrefix() {
         return tablePrefix;

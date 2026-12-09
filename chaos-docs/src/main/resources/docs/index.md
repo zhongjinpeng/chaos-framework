@@ -78,6 +78,7 @@ CLI 模板通过 `scripts/chaos create project <name> --template <模板>` 使�
 - [架构与模块边界](architecture.md)：模块树、依赖方向规则、模块职责与粒度决策。
 - [测试与 CI](testing-and-ci.md)：测试分层、CI 流水线、集成测试、生成工程验证与示例冒烟。
 - [发布治理](release-governance.md)：版本、BOM、API 兼容检查与发布清单。
+- [升级指南](upgrade.md)：表结构变更、自定义 SPI 需要覆盖的新方法和升级前要确认的配置。
 - [优化路线](optimization-roadmap.md)：未闭环事项与已知设计边界。
 - 决策记录（`decisions/`）：[chaos-excel 采用 POI 单引擎](decisions/chaos-excel-poi-engine.md)。
 - 提案（`proposals/`，未落地）：[chaos-iam 统一权限中心](proposals/chaos-iam.md)。

@@ -100,7 +100,34 @@ key 形如 `{prefix}chaos:rate-limit:{业务key}:{窗口序号}`，业务 key �
 
 ### DelayQueueTemplate
 
-基于 `RDelayedQueue`，Redisson 3.4x 起已标记 deprecated（官方替代 `RReliableQueue` 需要 Redisson PRO）。只适合可靠性要求不高的场景；需要可靠投递请使用 MQ 延迟消息或 outbox + 定时任务。
+基于 Redis 有序集合 + Lua 脚本实现，不再依赖 Redisson `RDelayedQueue` 的客户端转移任务：到期判断使用 Redis 服务端 `TIME`，
+任何实例（包括从未调用 `offer` 的纯消费实例）都能直接取到到期元素。每个队列使用同一 hash tag 下的四个 key：
+`{prefix}chaos:delay:{队列名}:due` / `:processing` / `:payloads` / `:attempts`，Redis Cluster 下脚本可原子执行。
+
+| API | 语义 |
+|-----|------|
+| `offer(queue, value, delay)` | 投递；同一个值重复投递是多条独立消息 |
+| `take(queue)` | 兼容旧 API：阻塞取出即删除（至多一次），处理中崩溃会丢失该元素 |
+| `take(queue, visibilityTimeout)` / `poll(queue, visibilityTimeout)` | 至少一次：取出的 `DelayedMessage` 进入处理中，`visibilityTimeout` 内未确认则由任意实例重新投递，`deliveryCount` 递增 |
+| `ack(message)` | 确认并删除；返回 `false` 表示消息已超时被重投（或已确认），本次确认无效 |
+| `retry(message, delay)` | 放回队列，`delay` 后重新投递 |
+
+```java
+DelayedMessage<OrderTimeout> message = delayQueue.take("order-timeout", Duration.ofMinutes(1));
+try {
+    handle(message.value());          // 需要幂等：可能重复投递
+    delayQueue.ack(message);
+} catch (RuntimeException ex) {
+    delayQueue.retry(message, Duration.ofSeconds(30));
+}
+```
+
+阻塞 `take` 通过轮询实现：队列为空时每 200ms（构造参数 `pollInterval`）检查一次，下一个元素未到期时休眠到到期时间（不超过轮询间隔）。
+可见性超时应大于单条消息的最长处理时间，否则消息会在处理过程中被重投。
+
+升级兼容：旧版本数据位于 `{prefix}{队列名}` 列表与 Redisson `redisson_delay_queue_timeout:{...}` 等内部 key。新版本读取队列时如发现旧数据，
+会临时启用 `RDelayedQueue` 转移旧的未到期元素并优先消费旧就绪列表（取出即删除，`DelayedMessage.legacy()` 为 `true`），
+旧数据清空后停止；没有旧数据时每 60 秒复查一次，覆盖滚动升级期间旧实例继续投递的情况。滚动升级期间旧实例无法消费新格式的消息。
 
 ## 序列化
 

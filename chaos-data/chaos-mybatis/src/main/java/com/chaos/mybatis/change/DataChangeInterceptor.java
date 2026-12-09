@@ -27,6 +27,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.apache.ibatis.executor.BatchExecutor;
 import org.apache.ibatis.executor.Executor;
 import org.apache.ibatis.mapping.MappedStatement;
 import org.apache.ibatis.plugin.Interceptor;
@@ -48,6 +49,11 @@ import org.apache.ibatis.session.RowBounds;
  *     完整记录 {@code oldValue -> null} 变更；</li>
  *     <li>技术性盲索引字段（{@link BlindIndex}）、乐观锁版本、逻辑删除标记与审计字段默认忽略。</li>
  * </ul>
+ *
+ * <p>限制：按条件写入的 {@code update(entity, wrapper)}、{@code delete(wrapper)}、{@code deleteByMap} 及自定义 SQL
+ * 不会被捕获（无法在不额外查询的前提下确定受影响行），需要审计的场景请改用按主键的方法或手动调用
+ * {@link DataChangeRecorder#record}。BATCH 执行器下 update 在 flush 前无法得知真实影响行数，变更记录按“已执行”尽力记录，
+ * 若批量 flush 时实际未命中行（如乐观锁冲突）仍可能留下记录。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -375,8 +381,15 @@ public class DataChangeInterceptor implements Interceptor {
         return key == null ? null : String.valueOf(key);
     }
 
+    /**
+     * 判断写操作是否影响了数据行。BATCH 执行器在 flush 前返回负数哨兵值
+     * {@link BatchExecutor#BATCH_UPDATE_RETURN_VALUE}，真实影响行数未知，按“已影响”尽力记录。
+     */
     private static boolean affected(Object result) {
-        return !(result instanceof Integer count) || count > 0;
+        if (!(result instanceof Integer count)) {
+            return true;
+        }
+        return count > 0 || count == BatchExecutor.BATCH_UPDATE_RETURN_VALUE;
     }
 
     private static String text(Object value) {

@@ -54,6 +54,24 @@ class AuthorizationPolicyJsonCodecTest {
     }
 
     /**
+     * BETWEEN 依赖比较值顺序区分上下界，解码后必须保持 JSON 数组顺序。
+     */
+    @Test
+    void shouldKeepBetweenBoundsOrder() {
+        for (List<String> bounds : List.of(List.of("22:00", "06:00"), List.of("06:00", "22:00"),
+                List.of("23:00:00", "01:30:00"), List.of("01:30:00", "23:00:00"))) {
+            String json = """
+                    {"id": "night", "effect": "DENY", "actions": ["order:read"],
+                     "conditions": [{"left": "environment.time", "operator": "BETWEEN", "values": ["%s", "%s"]}]}
+                    """.formatted(bounds.get(0), bounds.get(1));
+
+            List<PolicyDefinition> definitions = codec.decode(json, "测试");
+
+            assertThat(definitions.getFirst().conditions().getFirst().values()).containsExactlyElementsOf(bounds);
+        }
+    }
+
+    /**
      * 单个 JSON 对象也应能解析。
      */
     @Test

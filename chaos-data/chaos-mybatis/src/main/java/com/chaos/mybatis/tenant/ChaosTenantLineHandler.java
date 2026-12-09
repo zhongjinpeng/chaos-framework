@@ -5,10 +5,13 @@ import com.baomidou.mybatisplus.extension.plugins.handler.TenantLineHandler;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.mybatis.config.ChaosMybatisProperties;
+import com.chaos.mybatis.datasource.DataSourceContextHolder;
+import com.chaos.mybatis.datasource.TenantRouteResolver;
 import com.chaos.mybatis.sql.SqlLiterals;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import net.sf.jsqlparser.expression.Expression;
 
@@ -21,8 +24,10 @@ import net.sf.jsqlparser.expression.Expression;
  *     <li>通过 {@link SqlLiterals} 按方言转义，即使放宽白名单也不会产生注入。</li>
  * </ol>
  *
- * <p>当当前租户处于物理库（{@code DATABASE}）或独立 Schema（{@code SCHEMA}）隔离模式时，{@link #ignoreTable(String)}
- * 自动返回 {@code true}，避免在无 {@code tenant_id} 列的独立库/Schema 表上重复拼接行级过滤条件。</p>
+ * <p>当当前租户处于物理库（{@code DATABASE}）或独立 Schema（{@code SCHEMA}）隔离模式、且本次 SQL 确实走租户路由时，
+ * {@link #ignoreTable(String)} 自动返回 {@code true}，避免在无 {@code tenant_id} 列的独立库/Schema 表上重复拼接行级过滤条件。
+ * 若线程上存在显式数据源路由（{@code @DataSourceRoute} / {@link DataSourceContextHolder}）且不等于当前租户路由键，
+ * 动态数据源会优先走该显式路由（通常是共享库，如报表库），此时仍保留 {@code tenant_id} 条件，防止跨租户读写。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -97,12 +102,12 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
 
     /**
      * 判断指定表是否跳过多租户 {@code tenant_id} SQL 改写：
-     * 物理隔离模式（{@code DATABASE}/{@code SCHEMA}）、缺失租户且策略为 {@code IGNORE}、
+     * 物理隔离模式（{@code DATABASE}/{@code SCHEMA}）且未被显式数据源路由覆盖、缺失租户且策略为 {@code IGNORE}、
      * 或规范化表名命中忽略列表/前缀时均返回 {@code true}。
      */
     @Override
     public boolean ignoreTable(String tableName) {
-        if (TenantIsolationSupport.isPhysicalIsolationActive()) {
+        if (TenantIsolationSupport.isPhysicalIsolationActive() && !explicitRouteOverridesTenantRoute()) {
             return true;
         }
         ChaosMybatisProperties.Tenant tenant = properties.getTenant();
@@ -119,6 +124,18 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
                 || tenant.getIgnoreTablePrefixes().stream()
                         .anyMatch(p -> p != null && !p.isBlank()
                                 && normalized.startsWith(p.trim().toLowerCase(Locale.ROOT)));
+    }
+
+    /**
+     * 显式路由优先于租户路由（见 {@code ChaosDynamicRoutingDataSource}）：栈顶显式路由键存在且不是当前租户自身的路由键时，
+     * 连接并未落在租户独立库/Schema 上，不能跳过行级租户条件。
+     */
+    private static boolean explicitRouteOverridesTenantRoute() {
+        Optional<String> explicit = DataSourceContextHolder.peek();
+        if (explicit.isEmpty()) {
+            return false;
+        }
+        return !explicit.equals(TenantRouteResolver.defaultResolver().resolveRouteKey());
     }
 
     static String normalizeTableName(String rawName) {

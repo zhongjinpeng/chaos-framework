@@ -24,6 +24,17 @@ final class JsonValueSanitizer {
     private static final Set<String> DESCRIPTOR_VALUE_KEYS = Set.of(
             "before", "after", "oldvalue", "newvalue", "value");
 
+    /**
+     * 单层 JSON 允许的最大嵌套深度。超过时整段按敏感值掩码，避免恶意输入撑爆调用栈，
+     * 也避免把没有检查完的内容原样写入审计。
+     */
+    static final int MAX_DEPTH = 64;
+
+    /**
+     * 字符串值里再嵌套 JSON 字符串时，最多递归解析的层数。
+     */
+    private static final int MAX_EMBEDDED_LEVELS = 4;
+
     private JsonValueSanitizer() {
     }
 
@@ -32,6 +43,15 @@ final class JsonValueSanitizer {
             Predicate<String> sensitiveKeyPredicate,
             Predicate<String> sensitiveValuePredicate,
             String maskValue) {
+        return sanitizeIfJson(text, sensitiveKeyPredicate, sensitiveValuePredicate, maskValue, 0);
+    }
+
+    private static String sanitizeIfJson(
+            String text,
+            Predicate<String> sensitiveKeyPredicate,
+            Predicate<String> sensitiveValuePredicate,
+            String maskValue,
+            int embeddedLevel) {
         if (text == null) {
             return "";
         }
@@ -44,6 +64,9 @@ final class JsonValueSanitizer {
         if (!((first == '{' && last == '}') || (first == '[' && last == ']'))) {
             return text;
         }
+        if (embeddedLevel > MAX_EMBEDDED_LEVELS) {
+            return maskValue;
+        }
         try {
             Parser parser = new Parser(trimmed);
             Object parsed = parser.parseValue();
@@ -51,10 +74,13 @@ final class JsonValueSanitizer {
             if (!parser.eof()) {
                 return text;
             }
-            Object sanitized = sanitizeNode(parsed, sensitiveKeyPredicate, sensitiveValuePredicate, maskValue);
+            Object sanitized = sanitizeNode(
+                    parsed, sensitiveKeyPredicate, sensitiveValuePredicate, maskValue, embeddedLevel);
             StringBuilder out = new StringBuilder(trimmed.length());
             writeJson(sanitized, out);
             return out.toString();
+        } catch (TooDeepException ex) {
+            return maskValue;
         } catch (IllegalArgumentException ex) {
             return text;
         }
@@ -65,7 +91,8 @@ final class JsonValueSanitizer {
             Object node,
             Predicate<String> sensitiveKeyPredicate,
             Predicate<String> sensitiveValuePredicate,
-            String maskValue) {
+            String maskValue,
+            int embeddedLevel) {
         if (node instanceof Map<?, ?> rawMap) {
             Map<String, Object> map = (Map<String, Object>) rawMap;
             boolean descriptorSensitive = isDescriptorForSensitiveField(map, sensitiveKeyPredicate);
@@ -79,7 +106,8 @@ final class JsonValueSanitizer {
                         || (descriptorSensitive && isDescriptorValueKey(key))) {
                     result.put(key, maskValue);
                 } else {
-                    result.put(key, sanitizeNode(val, sensitiveKeyPredicate, sensitiveValuePredicate, maskValue));
+                    result.put(key, sanitizeNode(
+                            val, sensitiveKeyPredicate, sensitiveValuePredicate, maskValue, embeddedLevel));
                 }
             }
             return result;
@@ -87,7 +115,7 @@ final class JsonValueSanitizer {
         if (node instanceof List<?> list) {
             List<Object> result = new ArrayList<>(list.size());
             for (Object item : list) {
-                result.add(sanitizeNode(item, sensitiveKeyPredicate, sensitiveValuePredicate, maskValue));
+                result.add(sanitizeNode(item, sensitiveKeyPredicate, sensitiveValuePredicate, maskValue, embeddedLevel));
             }
             return result;
         }
@@ -95,7 +123,7 @@ final class JsonValueSanitizer {
             if (sensitiveValuePredicate.test(str)) {
                 return maskValue;
             }
-            return sanitizeIfJson(str, sensitiveKeyPredicate, sensitiveValuePredicate, maskValue);
+            return sanitizeIfJson(str, sensitiveKeyPredicate, sensitiveValuePredicate, maskValue, embeddedLevel + 1);
         }
         return node;
     }
@@ -195,11 +223,22 @@ final class JsonValueSanitizer {
     private record RawLiteral(String text) {
     }
 
+    private static final class TooDeepException extends IllegalArgumentException {
+
+        private static final long serialVersionUID = 1L;
+
+        TooDeepException() {
+            super("JSON nesting exceeds " + MAX_DEPTH, null);
+        }
+    }
+
     private static final class Parser {
 
         private final String input;
 
         private int pos;
+
+        private int depth;
 
         Parser(String input) {
             this.input = input;
@@ -242,12 +281,20 @@ final class JsonValueSanitizer {
             };
         }
 
+        private void enter() {
+            if (++depth > MAX_DEPTH) {
+                throw new TooDeepException();
+            }
+        }
+
         private Map<String, Object> parseObject() {
             expect('{');
+            enter();
             Map<String, Object> map = new LinkedHashMap<>();
             skipWhitespace();
             if (peek('}')) {
                 pos++;
+                depth--;
                 return map;
             }
             while (true) {
@@ -262,6 +309,7 @@ final class JsonValueSanitizer {
                     pos++;
                 } else if (peek('}')) {
                     pos++;
+                    depth--;
                     return map;
                 } else {
                     throw new IllegalArgumentException("Expected ',' or '}'");
@@ -271,10 +319,12 @@ final class JsonValueSanitizer {
 
         private List<Object> parseArray() {
             expect('[');
+            enter();
             List<Object> list = new ArrayList<>();
             skipWhitespace();
             if (peek(']')) {
                 pos++;
+                depth--;
                 return list;
             }
             while (true) {
@@ -284,6 +334,7 @@ final class JsonValueSanitizer {
                     pos++;
                 } else if (peek(']')) {
                     pos++;
+                    depth--;
                     return list;
                 } else {
                     throw new IllegalArgumentException("Expected ',' or ']'");

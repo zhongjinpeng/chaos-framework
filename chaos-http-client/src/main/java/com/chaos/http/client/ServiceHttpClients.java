@@ -1,6 +1,9 @@
 package com.chaos.http.client;
 
 import com.chaos.core.resilience.ResilienceRegistry;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -10,7 +13,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.web.client.DefaultResponseErrorHandler;
 import org.springframework.web.client.RestTemplate;
 
 /**
@@ -18,8 +23,16 @@ import org.springframework.web.client.RestTemplate;
  *
  * <p>认证头由调用方按请求设置，客户端本身不持有凭据；提供 {@link ResilienceRegistry} 时
  * 自动为新建客户端挂载断路器、并发舱壁与超时预算拦截器。实现 {@link AutoCloseable}，
- * 采用 LRU 逐条淘汰最久未使用的超时组合（避免一次清空全部在用客户端），并在淘汰与容器销毁调用
- * {@link #close()} 时释放底层 {@code SelectorManager} 平台线程。</p>
+ * 缓存按 LRU 逐条淘汰最久未使用的超时组合。</p>
+ *
+ * <p>使用默认错误处理器时替换为有界版本：4xx/5xx 响应体最多读取 {@value #MAX_ERROR_BODY_BYTES} 字节后再构造
+ * {@code HttpStatusCodeException}，避免下游返回超大错误体时整体读入内存。</p>
+ *
+ * <p>生命周期归属：本工厂是全部底层 JDK {@link HttpClient} 的唯一所有者，调用方（如
+ * {@link ClientCredentialsTokenProvider}、{@link ServiceRestClients}）可长期持有返回的 {@link RestTemplate}。
+ * 因此淘汰只把客户端移出缓存、<b>不会</b>关闭它：仍被调用方引用的客户端继续可用，不再被引用的客户端
+ * 由 JDK 在垃圾回收后自动停止其 {@code SelectorManager} 线程；容器销毁调用 {@link #close()} 时统一关闭
+ * 缓存中及已淘汰但仍存活的全部客户端。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -28,11 +41,18 @@ public final class ServiceHttpClients implements AutoCloseable {
 
     static final int MAX_CLIENTS = 32;
 
+    static final int MAX_ERROR_BODY_BYTES = 64 * 1024;
+
     private final RestTemplateBuilder builder;
 
     private final ResilienceRegistry resilienceRegistry;
 
     private final Map<String, ManagedClient> clients = new LinkedHashMap<>(MAX_CLIENTS, 0.75f, true);
+
+    /**
+     * 已淘汰但可能仍被调用方持有的客户端；弱引用不阻止回收，仅用于容器销毁时统一关闭。
+     */
+    private final List<WeakReference<HttpClient>> retired = new ArrayList<>();
 
     /**
      * 注入 Spring Boot 的客户端构建器。
@@ -66,34 +86,34 @@ public final class ServiceHttpClients implements AutoCloseable {
             throw new IllegalArgumentException("HTTP 超时必须为正数");
         }
         String key = connectTimeoutMillis + "x" + readTimeoutMillis;
-        List<HttpClient> evicted = List.of();
-        ManagedClient active;
         synchronized (this) {
-            active = clients.get(key);
+            ManagedClient active = clients.get(key);
             if (active == null) {
                 if (clients.size() >= MAX_CLIENTS) {
-                    evicted = evictEldest();
+                    evictEldest();
                 }
                 active = create(connectTimeoutMillis, readTimeoutMillis);
                 clients.put(key, active);
             }
+            return active.restTemplate();
         }
-        closeHttpClients(evicted);
-        return active.restTemplate();
     }
 
-    private List<HttpClient> evictEldest() {
+    private void evictEldest() {
         Iterator<Map.Entry<String, ManagedClient>> iterator = clients.entrySet().iterator();
         if (!iterator.hasNext()) {
-            return List.of();
+            return;
         }
         Map.Entry<String, ManagedClient> eldest = iterator.next();
         iterator.remove();
-        return List.of(eldest.getValue().httpClient());
+        // 调用方可能仍持有该客户端，不能在此关闭；只记录弱引用以便销毁时统一释放
+        retired.removeIf(reference -> reference.get() == null);
+        retired.add(new WeakReference<>(eldest.getValue().httpClient()));
     }
 
     /**
-     * 关闭全部已缓存的 JDK 21 {@link HttpClient} 实例，释放 {@code SelectorManager} 平台线程与空闲连接池。
+     * 关闭全部已缓存及已淘汰但仍存活的 JDK 21 {@link HttpClient} 实例，释放 {@code SelectorManager}
+     * 平台线程与空闲连接池；之后由本工厂创建的客户端均不可再使用。
      */
     @Override
     public void close() {
@@ -105,14 +125,18 @@ public final class ServiceHttpClients implements AutoCloseable {
     }
 
     private List<HttpClient> drainHttpClients() {
-        if (clients.isEmpty()) {
-            return List.of();
-        }
-        List<HttpClient> collected = new ArrayList<>(clients.size());
+        List<HttpClient> collected = new ArrayList<>(clients.size() + retired.size());
         for (ManagedClient entry : clients.values()) {
             collected.add(entry.httpClient());
         }
+        for (WeakReference<HttpClient> reference : retired) {
+            HttpClient httpClient = reference.get();
+            if (httpClient != null) {
+                collected.add(httpClient);
+            }
+        }
         clients.clear();
+        retired.clear();
         return collected;
     }
 
@@ -137,7 +161,26 @@ public final class ServiceHttpClients implements AutoCloseable {
         if (resilienceRegistry != null) {
             configured = configured.additionalInterceptors(new ResilientHttpRequestInterceptor(resilienceRegistry));
         }
-        return new ManagedClient(configured.build(), jdkHttpClient);
+        RestTemplate restTemplate = configured.build();
+        if (restTemplate.getErrorHandler().getClass() == DefaultResponseErrorHandler.class) {
+            restTemplate.setErrorHandler(new BoundedResponseErrorHandler());
+        }
+        return new ManagedClient(restTemplate, jdkHttpClient);
+    }
+
+    /**
+     * 只读取有限字节错误响应体的默认错误处理器；超出部分丢弃，状态码与异常类型保持不变。
+     */
+    static final class BoundedResponseErrorHandler extends DefaultResponseErrorHandler {
+
+        @Override
+        protected byte[] getResponseBody(ClientHttpResponse response) {
+            try (InputStream body = response.getBody()) {
+                return body == null ? new byte[0] : body.readNBytes(MAX_ERROR_BODY_BYTES);
+            } catch (IOException ex) {
+                return new byte[0];
+            }
+        }
     }
 
     private record ManagedClient(RestTemplate restTemplate, HttpClient httpClient) {

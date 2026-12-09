@@ -49,7 +49,9 @@ import reactor.util.context.Context;
  *     <li><b>JWT 模式</b>：通过 {@link ReactiveJwtDecoder} 完成签名与时间窗口/受众校验，并通过
  *     {@link JwtRevocationService} 检查令牌黑名单撤销状态；</li>
  *     <li><b>Opaque 模式</b>：通过 {@link ReactiveOpaqueTokenIntrospector} 执行内省校验（内省端点异常返回 503，
- *     无效令牌返回 401）。</li>
+ *     无效令牌返回 401），内省（含本地缓存命中）成功后同样按 {@code jti}（缺失时取 token 摘要）检查
+ *     {@link JwtRevocationService} 黑名单，命中时返回 401 并从 {@link ReactiveCachingOpaqueTokenIntrospector}
+ *     本地缓存中剔除。</li>
  * </ul>
  *
  * <p>认证通过后构造 {@link LoginUser}，更新 {@link ServerWebExchange} 属性及 Reactor {@code Context} 中的
@@ -91,7 +93,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
      *
      * @param properties 响应式 Web 配置属性
      * @param jwtDecoder 响应式 JWT 解码器（JWT 模式必填）
-     * @param jwtRevocationService JWT 撤销黑名单服务，可为 {@code null}
+     * @param jwtRevocationService token 撤销黑名单服务（JWT 与 Opaque 模式共用），可为 {@code null}
      * @param opaqueTokenIntrospector 响应式 Opaque 令牌内省器（OPAQUE 模式必填）
      * @param metrics 治理指标端口，可为 {@code null}
      */
@@ -213,24 +215,59 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
             return Mono.just(jwt);
         }
         String tokenId = JwtTokenIds.resolve(jwt.getId(), jwt.getTokenValue());
+        return revocationCheck(tokenId, jwtConfig, null).thenReturn(jwt);
+    }
+
+    /**
+     * Opaque token 撤销检查：按内省属性 {@code jti}（缺失时取 token 摘要）查询黑名单，命中时剔除本地内省缓存。
+     *
+     * <p>与 JWT 模式共用 {@code chaos.web.reactive.security.jwt.revocation-check-enabled} /
+     * {@code revocation-fail-open} 开关，标识规则与授权服务器写入黑名单、servlet 资源服务器和网关保持一致。</p>
+     */
+    private Mono<OAuth2AuthenticatedPrincipal> checkOpaqueRevocation(
+            String rawToken,
+            OAuth2AuthenticatedPrincipal principal) {
+        ChaosWebReactiveProperties.Jwt jwtConfig = properties.getSecurity().getJwt();
+        if (!jwtConfig.isRevocationCheckEnabled() || jwtRevocationService == null) {
+            return Mono.just(principal);
+        }
+        String tokenId = JwtTokenIds.resolveFromClaims(principal.getAttributes(), rawToken);
+        Runnable evictCache = opaqueTokenIntrospector instanceof ReactiveCachingOpaqueTokenIntrospector caching
+                ? () -> caching.evict(rawToken)
+                : null;
+        return revocationCheck(tokenId, jwtConfig, evictCache).thenReturn(principal);
+    }
+
+    /**
+     * 查询撤销黑名单：命中时以 {@link RevokedTokenSignal} 结束，黑名单不可用且 fail-closed 时以
+     * {@link RevocationUnavailableSignal} 结束，否则正常完成。
+     */
+    private Mono<Void> revocationCheck(
+            String tokenId,
+            ChaosWebReactiveProperties.Jwt jwtConfig,
+            Runnable onRevoked) {
         return Mono.fromCallable(() -> jwtRevocationService.isRevoked(tokenId))
                 .subscribeOn(revocationScheduler)
                 .onErrorResume(ex -> {
                     if (jwtConfig.isRevocationFailOpen()) {
-                        log.warn("Reactive JWT revocation check failed, fail-open enabled: {}", ex.toString());
+                        log.warn("Reactive token revocation check failed, fail-open enabled: {}", ex.toString());
                         return Mono.just(false);
                     }
-                    log.error("Reactive JWT revocation check failed, rejecting request (fail-closed)", ex);
+                    log.error("Reactive token revocation check failed, rejecting request (fail-closed)", ex);
                     return Mono.error(RevocationUnavailableSignal.INSTANCE);
                 })
                 .flatMap(revoked -> {
                     if (Boolean.TRUE.equals(revoked)) {
+                        if (onRevoked != null) {
+                            onRevoked.run();
+                        }
                         metrics.increment(ChaosMeterNames.SECURITY_TOKEN_REVOKED,
                                 ChaosMeterNames.TAG_SOURCE, "resource-server");
                         return Mono.error(RevokedTokenSignal.INSTANCE);
                     }
-                    return Mono.just(jwt);
-                });
+                    return Mono.empty();
+                })
+                .then();
     }
 
     private Mono<Void> authenticateOpaqueToken(
@@ -252,6 +289,16 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
                                     exchange, HttpStatus.SERVICE_UNAVAILABLE, CommonErrorCode.SERVICE_UNAVAILABLE)
                             .then(Mono.empty());
                 })
+                .flatMap(principal -> checkOpaqueRevocation(rawToken, principal))
+                .onErrorResume(RevokedTokenSignal.class, sig -> {
+                    exchange.getResponse().getHeaders().set(HttpHeaders.WWW_AUTHENTICATE,
+                            "Bearer error=\"invalid_token\", error_description=\"token revoked\"");
+                    return unauthorized(exchange, "revoked-token").then(Mono.empty());
+                })
+                .onErrorResume(RevocationUnavailableSignal.class, sig ->
+                        ReactiveErrorResponseWriter.write(
+                                        exchange, HttpStatus.SERVICE_UNAVAILABLE, CommonErrorCode.SERVICE_UNAVAILABLE)
+                                .then(Mono.empty()))
                 .flatMap(principal -> {
                     LoginUser loginUser = toLoginUserFromOpaque(principal);
                     if (loginUser.userId() == null || loginUser.userId().isBlank()) {

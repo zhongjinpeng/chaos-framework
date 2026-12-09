@@ -112,11 +112,53 @@ class ChaosFeignAdaptersTest {
         assertThat(template.headers().get("Authorization")).containsExactly("Bearer svc-jwt");
     }
 
+    @Test
+    void shouldInvalidateSentServiceTokenWhenDownstreamRejectsWith401() {
+        List<String> invalidated = new java.util.ArrayList<>();
+        ServiceTokenProvider provider = new ServiceTokenProvider() {
+            @Override
+            public String token() {
+                return "fresh";
+            }
+
+            @Override
+            public void invalidate() {
+                invalidated.add("*");
+            }
+
+            @Override
+            public void invalidate(String staleToken) {
+                invalidated.add(staleToken);
+            }
+        };
+        ChaosFeignErrorDecoder decoder = new ChaosFeignErrorDecoder(objectMapper,
+                (code, message) -> new BizException(new RemoteServiceErrorCode(code, message), message),
+                new feign.codec.ErrorDecoder.Default(), provider);
+        Request request = Request.create(Request.HttpMethod.GET, "/orders",
+                Map.of("authorization", List.of("Bearer stale-jwt")), null, StandardCharsets.UTF_8, null);
+
+        Exception unauthorized = decoder.decode("OrderApi#get", jsonResponse(401,
+                "{\"code\":\"COMMON_UNAUTHORIZED\",\"message\":\"token expired\"}", request));
+        decoder.decode("OrderApi#get", jsonResponse(403, "{\"code\":\"COMMON_FORBIDDEN\"}", request));
+        decoder.decode("OrderApi#get", jsonResponse(401, "", jsonResponse(401, "").request()));
+
+        assertThat(invalidated).containsExactly("stale-jwt");
+        // 下游认证失败对调用方表现为 502，原始错误码保留供日志排查
+        RemoteServiceErrorCode code = (RemoteServiceErrorCode) ((BizException) unauthorized).errorCode();
+        assertThat(code.code()).isEqualTo("COMMON_BAD_GATEWAY");
+        assertThat(code.remoteCode()).isEqualTo("COMMON_UNAUTHORIZED");
+    }
+
     private static Response jsonResponse(int status, String body) {
+        return jsonResponse(status, body,
+                Request.create(Request.HttpMethod.GET, "/orders", Map.of(), null, StandardCharsets.UTF_8, null));
+    }
+
+    private static Response jsonResponse(int status, String body, Request request) {
         return Response.builder()
                 .status(status)
                 .reason("OK")
-                .request(Request.create(Request.HttpMethod.GET, "/orders", Map.of(), null, StandardCharsets.UTF_8, null))
+                .request(request)
                 .headers(Map.<String, Collection<String>>of("Content-Type", List.of("application/json")))
                 .body(body, StandardCharsets.UTF_8)
                 .build();

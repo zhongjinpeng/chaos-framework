@@ -10,7 +10,8 @@ import java.util.Map;
 /**
  * 基于滑动窗口计数的内存限流器。
  *
- * <p>每个 key 维护最近 1 秒内请求时间戳的环形队列，新请求到达时先清除过期时间戳，再判断是否超过许可数。</p>
+ * <p>每个 key 维护最近一个统计窗口（默认 1 秒，见 {@link RateLimitContext#window()}）内请求时间戳的环形队列，
+ * 新请求到达时先清除过期时间戳，再判断是否超过许可数。同一 key 以不同窗口调用时按窗口分别计数。</p>
  *
  * <p>容量策略：key 数达到上限时淘汰<b>最久未访问</b>的 key（LRU），而不是拒绝所有新 key。
  * 原实现在容量耗尽后对所有新 key 返回 false，攻击者只要伪造足够多的不同 IP 就能让正常用户全部 429。
@@ -25,7 +26,6 @@ public class InMemoryRateLimiter implements RateLimiter {
 
     private static final System.Logger log = System.getLogger(InMemoryRateLimiter.class.getName());
     private static final int DEFAULT_MAX_KEYS = 10_000;
-    private static final long WINDOW_NANOS = Duration.ofSeconds(1).toNanos();
     private static final long EVICTION_LOG_INTERVAL_NANOS = Duration.ofMinutes(1).toNanos();
 
     /**
@@ -50,15 +50,18 @@ public class InMemoryRateLimiter implements RateLimiter {
     public synchronized boolean tryAcquire(RateLimitContext context) {
         long now = System.nanoTime();
         int permits = Math.max(context.permitsPerSecond(), 0);
-        SlidingWindow window = windows.get(context.key());
+        String key = context.isDefaultWindow()
+                ? context.key()
+                : context.key() + "@" + context.window().toMillis() + "ms";
+        SlidingWindow window = windows.get(key);
         if (window == null) {
             if (windows.size() >= maxKeys) {
                 evictLeastRecentlyUsed(now);
             }
             window = new SlidingWindow();
-            windows.put(context.key(), window);
+            windows.put(key, window);
         }
-        return window.tryAcquire(now, permits);
+        return window.tryAcquire(now, permits, context.window().toNanos());
     }
 
     /**
@@ -90,8 +93,8 @@ public class InMemoryRateLimiter implements RateLimiter {
         private int head;
         private int size;
 
-        private boolean tryAcquire(long nowNanos, int permitsPerSecond) {
-            long windowStart = nowNanos - WINDOW_NANOS;
+        private boolean tryAcquire(long nowNanos, int permitsPerSecond, long windowNanos) {
+            long windowStart = nowNanos - windowNanos;
             while (size > 0 && timestamps[head] <= windowStart) {
                 head = (head + 1) % timestamps.length;
                 size--;

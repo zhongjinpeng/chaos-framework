@@ -89,14 +89,14 @@ public final class ImportErrorReport {
         int columnCount = 2 + headers.size() + 3;
         Row header = sheet.createRow(0);
         int column = 0;
-        writeHeader(header, column++, "行号", styles.header);
-        writeHeader(header, column++, "工作表", styles.header);
+        writeHeader(header, column++, "行号", styles);
+        writeHeader(header, column++, "工作表", styles);
         for (String name : headers) {
-            writeHeader(header, column++, name, styles.header);
+            writeHeader(header, column++, name, styles);
         }
-        writeHeader(header, column++, "错误字段", styles.header);
-        writeHeader(header, column++, "错误原因", styles.header);
-        writeHeader(header, column, "错误码", styles.header);
+        writeHeader(header, column++, "错误字段", styles);
+        writeHeader(header, column++, "错误原因", styles);
+        writeHeader(header, column, "错误码", styles);
         int rowIndex = 1;
         for (ImportRowError error : errors) {
             Row row = sheet.createRow(rowIndex++);
@@ -104,16 +104,11 @@ public final class ImportErrorReport {
             row.createCell(cell++).setCellValue(error.rowNumber());
             row.createCell(cell++).setCellValue(sourceSheet);
             for (int index = 0; index < headers.size(); index++) {
-                Cell value = row.createCell(cell++);
-                value.setCellValue(sanitizeFormulaText(error.rawCells().getOrDefault(index, "")));
-                value.setCellStyle(styles.body);
+                writeText(row.createCell(cell++), error.rawCells().getOrDefault(index, ""),
+                        styles.body, styles.bodyQuotePrefixed);
             }
-            Cell field = row.createCell(cell++);
-            field.setCellValue(sanitizeFormulaText(error.columnName() == null ? "" : error.columnName()));
-            field.setCellStyle(styles.body);
-            Cell reason = row.createCell(cell++);
-            reason.setCellValue(sanitizeFormulaText(error.message()));
-            reason.setCellStyle(styles.error);
+            writeText(row.createCell(cell++), error.columnName(), styles.body, styles.bodyQuotePrefixed);
+            writeText(row.createCell(cell++), error.message(), styles.error, styles.errorQuotePrefixed);
             Cell code = row.createCell(cell);
             code.setCellValue(error.code());
             code.setCellStyle(styles.body);
@@ -134,30 +129,39 @@ public final class ImportErrorReport {
         header.setHeightInPoints(30);
     }
 
-    private static void writeHeader(Row row, int column, String value, CellStyle style) {
-        Cell cell = row.createCell(column);
-        cell.setCellValue(sanitizeFormulaText(value));
-        cell.setCellStyle(style);
+    private static void writeHeader(Row row, int column, String value, Styles styles) {
+        writeText(row.createCell(column), value, styles.header, styles.headerQuotePrefixed);
     }
 
     /**
-     * 对可能以公式控制符（{@code = + - @ \t \r}）开头的未受信任文本追加单引号转义前缀，阻断电子表格公式注入（Formula Injection / CSV DDE）。
+     * 写入未受信任文本：值原样保存；以公式控制符开头时改用引号前缀样式，阻断电子表格公式注入（Formula Injection / DDE）。
      */
-    static String sanitizeFormulaText(String value) {
+    private static void writeText(Cell cell, String value, CellStyle plain, CellStyle quotePrefixed) {
+        String text = value == null ? "" : value;
+        cell.setCellValue(text);
+        cell.setCellStyle(isFormulaLike(text) ? quotePrefixed : plain);
+    }
+
+    /**
+     * 判断文本是否以公式控制符（{@code = + - @ \t \r}）开头。
+     *
+     * <p>不再在值前追加单引号：单引号会成为单元格数据的一部分，用户修正后重新导入时数据被篡改。</p>
+     */
+    static boolean isFormulaLike(String value) {
         if (value == null || value.isEmpty()) {
-            return "";
+            return false;
         }
         char first = value.charAt(0);
-        if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
-            return "'" + value;
-        }
-        return value;
+        return first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r';
     }
 
     private static final class Styles {
         private final CellStyle header;
         private final CellStyle body;
         private final CellStyle error;
+        private final CellStyle headerQuotePrefixed;
+        private final CellStyle bodyQuotePrefixed;
+        private final CellStyle errorQuotePrefixed;
 
         private Styles(XSSFWorkbook workbook) {
             this.header = headerStyle(workbook);
@@ -167,6 +171,16 @@ public final class ImportErrorReport {
             Font font = workbook.createFont();
             font.setColor(IndexedColors.RED.getIndex());
             this.error.setFont(font);
+            this.headerQuotePrefixed = quotePrefixed(workbook, header);
+            this.bodyQuotePrefixed = quotePrefixed(workbook, body);
+            this.errorQuotePrefixed = quotePrefixed(workbook, error);
+        }
+
+        private static CellStyle quotePrefixed(XSSFWorkbook workbook, CellStyle base) {
+            CellStyle style = workbook.createCellStyle();
+            style.cloneStyleFrom(base);
+            style.setQuotePrefixed(true);
+            return style;
         }
 
         private static CellStyle headerStyle(XSSFWorkbook workbook) {

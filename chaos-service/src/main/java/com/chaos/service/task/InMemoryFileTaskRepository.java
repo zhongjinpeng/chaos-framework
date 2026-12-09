@@ -26,6 +26,19 @@ public class InMemoryFileTaskRepository implements FileTaskRepository {
     }
 
     @Override
+    public boolean saveIfStatus(FileTask task, FileTaskStatus expected) {
+        boolean[] updated = new boolean[1];
+        tasks.computeIfPresent(task.taskId(), (id, current) -> {
+            if (current.status() != expected) {
+                return current;
+            }
+            updated[0] = true;
+            return task;
+        });
+        return updated[0];
+    }
+
+    @Override
     public Optional<FileTask> findById(String taskId) {
         return Optional.ofNullable(tasks.get(taskId));
     }

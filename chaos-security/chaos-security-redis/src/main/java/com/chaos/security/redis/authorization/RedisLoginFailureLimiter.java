@@ -23,6 +23,22 @@ public class RedisLoginFailureLimiter implements LoginFailureLimiter {
             Long.class
     );
 
+    private static final DefaultRedisScript<Long> ACQUIRE_SCRIPT = new DefaultRedisScript<>(
+            "local count = tonumber(redis.call('GET', KEYS[1]) or '0') or 0; "
+                    + "if count >= tonumber(ARGV[2]) then return 0 end; "
+                    + "redis.call('INCR', KEYS[1]); "
+                    + "redis.call('PEXPIRE', KEYS[1], ARGV[1]); "
+                    + "return 1",
+            Long.class
+    );
+
+    private static final DefaultRedisScript<Long> RELEASE_SCRIPT = new DefaultRedisScript<>(
+            "local count = tonumber(redis.call('GET', KEYS[1]) or '0') or 0; "
+                    + "if count <= 1 then redis.call('DEL', KEYS[1]); return 0 end; "
+                    + "return redis.call('DECR', KEYS[1])",
+            Long.class
+    );
+
     private final StringRedisTemplate redisTemplate;
 
     private final String keyPrefix;
@@ -61,6 +77,21 @@ public class RedisLoginFailureLimiter implements LoginFailureLimiter {
     @Override
     public void recordFailure(String key) {
         redisTemplate.execute(INCREMENT_SCRIPT, List.of(redisKey(key)), String.valueOf(lockDuration.toMillis()));
+    }
+
+    /**
+     * 判断与计数在同一段 Lua 中完成，多实例并发请求也无法同时越过阈值。
+     */
+    @Override
+    public boolean tryAcquireAttempt(String key) {
+        Long acquired = redisTemplate.execute(ACQUIRE_SCRIPT, List.of(redisKey(key)),
+                String.valueOf(lockDuration.toMillis()), String.valueOf(maxFailures));
+        return acquired != null && acquired == 1L;
+    }
+
+    @Override
+    public void releaseAttempt(String key) {
+        redisTemplate.execute(RELEASE_SCRIPT, List.of(redisKey(key)));
     }
 
     @Override

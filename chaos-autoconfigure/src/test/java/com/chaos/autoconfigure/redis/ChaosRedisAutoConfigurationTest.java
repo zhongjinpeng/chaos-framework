@@ -14,11 +14,15 @@ import com.chaos.redis.idempotent.RedissonIdempotentRepository;
 import com.chaos.redis.key.CacheKeyStrategy;
 import com.chaos.redis.key.RedisKeyPrefix;
 import com.chaos.redis.key.TenantAwareCacheKeyStrategy;
+import com.chaos.redis.listener.OrderedRedisMessageListenerContainer;
 import com.chaos.redis.push.RedisPushTicketStore;
 import com.chaos.redis.ratelimit.RedissonRateLimiter;
 import com.chaos.redis.serializer.SafeJacksonRedisSerializer;
 import com.chaos.test.redis.InMemoryRedisTemplates;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -40,7 +44,6 @@ import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 
 /**
@@ -196,7 +199,7 @@ class ChaosRedisAutoConfigurationTest {
                             .isEqualTo(Duration.ofSeconds(20));
                     assertThat(context).hasBean("chaosTwoLevelCacheInvalidationListenerContainer");
                     assertThat(context.getBean("chaosTwoLevelCacheInvalidationListenerContainer"))
-                            .isInstanceOf(RedisMessageListenerContainer.class);
+                            .isInstanceOf(OrderedRedisMessageListenerContainer.class);
                 });
 
         // 空值占位 TTL 应独立于正常值 L2 TTL
@@ -209,6 +212,45 @@ class ChaosRedisAutoConfigurationTest {
         assertThat(ChaosRedisAutoConfiguration.TwoLevelCacheConfiguration.resolveEntryTtl(
                 "value", Duration.ofMinutes(30), Duration.ofSeconds(30), 0.0))
                 .isEqualTo(Duration.ofMinutes(30));
+    }
+
+    /**
+     * Pub/Sub 监听容器必须使用单线程有界执行器（按序投递、不随消息量新建线程），并随上下文关闭。
+     */
+    @Test
+    void listenerContainersShouldUseOrderedBoundedExecutorShutDownWithContext() {
+        RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);
+        RedisConnection connection = mock(RedisConnection.class);
+        org.mockito.Mockito.when(connectionFactory.getConnection()).thenReturn(connection);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            org.springframework.data.redis.connection.MessageListener listener = invocation.getArgument(0);
+            byte[] channel = invocation.getArgument(1);
+            if (listener instanceof org.springframework.data.redis.connection.SubscriptionListener subListener) {
+                subListener.onChannelSubscribed(channel, 1L);
+            }
+            return null;
+        }).when(connection).subscribe(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        List<ThreadPoolExecutor> executors = new ArrayList<>();
+        contextRunner
+                .withBean(RedisConnectionFactory.class, () -> connectionFactory)
+                .withPropertyValues(
+                        "chaos.redis.two-level-cache.enabled=true",
+                        "chaos.web.push.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    for (String name : List.of(
+                            "chaosPushListenerContainer", "chaosTwoLevelCacheInvalidationListenerContainer")) {
+                        assertThat(context.getBean(name)).isInstanceOf(OrderedRedisMessageListenerContainer.class);
+                        ThreadPoolExecutor executor = context.getBean(name, OrderedRedisMessageListenerContainer.class)
+                                .getDispatchExecutor();
+                        assertThat(executor.getMaximumPoolSize()).isEqualTo(1);
+                        // 容器启动时可能已有订阅任务在排队，按总容量判断
+                        assertThat(executor.getQueue().remainingCapacity() + executor.getQueue().size())
+                                .isEqualTo(OrderedRedisMessageListenerContainer.DEFAULT_QUEUE_CAPACITY);
+                        executors.add(executor);
+                    }
+                });
+        assertThat(executors).hasSize(2).allMatch(ThreadPoolExecutor::isShutdown);
     }
 
     /**

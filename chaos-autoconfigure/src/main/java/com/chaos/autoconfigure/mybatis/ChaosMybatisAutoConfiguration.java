@@ -51,6 +51,7 @@ import com.chaos.security.api.auth.LoginUserProvider;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +76,8 @@ import org.springframework.boot.context.properties.source.MapConfigurationProper
 import org.springframework.boot.jdbc.DataSourceBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy;
 import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
@@ -187,8 +190,12 @@ public class ChaosMybatisAutoConfiguration {
 
     /**
      * 注册数据变更记录拦截器：只在 {@code @OperationLog} 方法内、对 {@code @TrackChanges} 实体生效，其他时候直接放行。
+     *
+     * <p>必须排在 {@link MybatisPlusInterceptor} 之后注册：MyBatis 后注册的插件包在外层，它查询修改前的旧值时
+     * 调用的是内层执行器，排在后面才能让这条查询也经过租户条件和数据权限，不会把其他租户的行记进操作日志。</p>
      */
     @Bean
+    @Order(Ordered.LOWEST_PRECEDENCE)
     @ConditionalOnMissingBean
     public DataChangeInterceptor dataChangeInterceptor() {
         return new DataChangeInterceptor();
@@ -433,6 +440,7 @@ public class ChaosMybatisAutoConfiguration {
      * <p>顺序遵循 MyBatis Plus 推荐：多租户 → 数据权限 → 分页 → 乐观锁。</p>
      */
     @Bean
+    @Order(Ordered.LOWEST_PRECEDENCE - 100)
     @ConditionalOnMissingBean
     public MybatisPlusInterceptor mybatisPlusInterceptor(
             TenantIdProvider tenantIdProvider,
@@ -638,7 +646,10 @@ public class ChaosMybatisAutoConfiguration {
             for (int index = 0; index < configuredReplicas.size(); index++) {
                 replicaDataSources.add(createReplica(configuredReplicas.get(index), index));
             }
-            replicas = new RoundRobinDataSource(replicaDataSources);
+            replicas = new RoundRobinDataSource(replicaDataSources,
+                    readWrite.isFallbackToPrimary() ? primary : null,
+                    readWrite.getUnhealthyBackoff(),
+                    Clock.systemUTC());
             LazyConnectionDataSourceProxy proxy = new LazyConnectionDataSourceProxy(primary);
             proxy.setReadOnlyDataSource(replicas);
             return proxy;
@@ -663,10 +674,14 @@ public class ChaosMybatisAutoConfiguration {
                     .username(replica.getUsername())
                     .password(replica.getPassword())
                     .build();
-            new Binder(new MapConfigurationPropertySource(Map.of(
+            Map<String, String> poolSettings = new HashMap<>(Map.of(
                     "maximum-pool-size", String.valueOf(replica.getMaximumPoolSize()),
                     "read-only", "true",
-                    "pool-name", "chaos-replica-" + index)))
+                    "pool-name", "chaos-replica-" + index));
+            if (replica.getConnectionTimeout() != null) {
+                poolSettings.put("connection-timeout", String.valueOf(replica.getConnectionTimeout().toMillis()));
+            }
+            new Binder(new MapConfigurationPropertySource(poolSettings))
                     .bind("", Bindable.ofInstance(dataSource));
             return dataSource;
         }

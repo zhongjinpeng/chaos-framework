@@ -379,7 +379,41 @@ JWT 自包含 token 在资源服务器本地验签，只删除授权记录不会
 - 登录成功清零计数；
 - 存在 `StringRedisTemplate` 时使用 `RedisLoginFailureLimiter`（Lua 原子自增 + 过期），集群共享计数；否则使用单实例内存实现；
 - 注册自定义 `LoginFailureLimiter` Bean 可接入风控平台；设置 `login-lock.enabled=false` 可关闭；
-- 按客户端 IP 的暴力破解防护应由网关 `chaos.gateway.rate-limit` 负责（登录接口虽然在鉴权白名单中，但仍参与限流）。
+- 按客户端 IP 的暴力破解防护见下一节"认证端点配额"；网关 `chaos.gateway.rate-limit` 仍可在更外层叠加限流。
+
+## 认证端点配额
+
+授权服务器对公开认证端点内置按客户端 IP、手机号与全局维度的配额（`chaos.authorization.rate-limit.*`，默认启用）：
+
+| 端点 | 维度与默认值 | 超限响应 |
+| --- | --- | --- |
+| 短信发码 `POST /api/v1/auth/sms/send` | 每 IP 10 次/分钟、每手机号 10 次/小时、全局 1000 条/分钟 | `429`，`{"sent":false,"error":"rate_limited"}`，`Retry-After: 60` |
+| token 端点 `grant_type=password` / `sms_code` | 每 IP 60 次/分钟；全局默认关闭 | `429`，OAuth2 错误体 `{"error":"rate_limited",...}`，`Retry-After` 为 IP 窗口秒数 |
+| 图形验证码 `GET /api/v1/auth/captcha` | 每 IP 30 次/分钟；全局默认关闭 | `429`，无响应体 |
+
+```yaml
+chaos:
+  authorization:
+    trusted-proxies: [10.0.0.0/8]       # 部署在负载均衡/网关后必须配置，否则所有请求的 IP 都是代理地址
+    rate-limit:
+      enabled: true
+      fail-open: true                   # 限流后端（Redis）故障时放行并告警
+      sms-send:
+        per-ip: { limit: 10, window: 1m }
+        per-mobile: { limit: 10, window: 1h }
+        global: { limit: 1000, window: 1m }
+      login:
+        grant-types: [password, sms_code]
+        per-ip: { limit: 60, window: 1m }
+        global: { limit: 0 }            # 0 表示关闭该维度
+      captcha:
+        per-ip: { limit: 30, window: 1m }
+```
+
+- 客户端 IP 与登录审计使用同一套可信代理解析（`chaos.authorization.trusted-proxies`，未配置时沿用 `chaos.web.forwarding.trusted-proxies`），不信任客户端自报的 `X-Forwarded-For`；**部署在代理后却未配置可信代理时，按 IP 的配额会退化为全站共享配额**。
+- 手机号与全局配额在图形验证码和重发冷却通过之后才占用，未通过人机校验的请求无法耗尽他人号码或全站配额；全局登录配额本身可被攻击者耗尽，默认关闭。
+- 计数后端：容器中已有非内存 `RateLimiter` Bean（如 `chaos-redis-starter` 的 Redisson 集群限流）时直接复用；否则存在 `StringRedisTemplate` 时使用 `RedisAuthorizationRateLimiter`（Lua 滑动窗口，key 前缀 `rate-limit.redis-key-prefix`）；都没有时退化为单实例内存计数，生产模式下授权服务器生产安全检查会告警。
+- 任一维度 `limit <= 0` 即关闭该维度，`rate-limit.enabled=false` 整体关闭；注册自定义 `AuthorizationRateLimiter` Bean 可完全接管。
 
 ## JWK 密钥轮换（本地 PEM 双公钥过渡与 `RedisJwkSource` 集群热轮换）
 
@@ -402,6 +436,13 @@ chaos:
 
 - 首次启动若 Redis 中尚无密钥，由首个抢占初始化锁的节点自动生成持久化 RSA 密钥对写入 Redis，其余节点直接复用，彻底避免多副本密钥不一致或滚动重启全员掉线；
 - 在线轮换时向 Redis JWKSet 追加新签名密钥并将旧密钥降级为仅验签公钥，各节点在 `cache-ttl` 内自动热刷新，无需重启容器。
+- **生产环境务必配置加密密钥** `chaos.authorization.jwk.redis-encryption-key`（`openssl rand -base64 32`，所有节点相同，建议通过环境变量
+  `CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY` 注入）：JWKSet 含签名私钥，配置后以 AES-256-GCM 密文（`chaos-jwk-enc:v1:` 前缀）写入 Redis，
+  未配置时保持明文存储（兼容旧版本），启动诊断给出 WARN；能读取 Redis 的人即可伪造任意 token。
+- **已有明文 JWKSet 默认不迁移**：配置密钥后新实例能读明文和密文，但写回时保持 Redis 里原有的格式（密钥轮换也一样），
+  只有从零新建的 JWKSet 直接加密。因为旧实例读不了密文，自动迁移会让滚动升级期间的旧实例签发 token 失败。迁移分两步：
+  1. 所有实例升级，并配置相同的 `chaos.authorization.jwk.redis-encryption-key`；此时 Redis 中仍是明文。
+  2. 全部实例完成升级后，设置 `chaos.authorization.jwk.redis-encryption-migrate=true` 并滚动重启；下一次加载或轮换时以 CAS 改写为密文。
 
 ### 方式二：本地 PEM 文件 + `previous-public-keys` 滚动轮换
 
@@ -413,6 +454,11 @@ chaos:
 签发时只会选择带私钥的当前密钥，旧公钥不会参与签名。
 
 ## 活跃会话查询与强制下线运维端点（`chaosAuthSessions`）
+
+登录审计与会话索引中的 `ip` 由服务端推导，客户端表单参数 `ip` / `user_agent` 不会生效：直连对端命中
+`chaos.authorization.trusted-proxies`（未配置时沿用 `chaos.web.forwarding.trusted-proxies`）时才从 `X-Forwarded-For` / `X-Real-IP`
+解析客户端 IP，否则取直连地址。部署在网关、Ingress 之后时请配置代理网段，例如 `trusted-proxies: [10.0.0.0/8]`。
+互踢在新 token 签发并保存成功之后执行，签发失败不会影响用户原有会话。
 
 授权会话索引包含 `tenantId`、`principalName`、`registeredClientId`、`deviceId`、`ip`、`userAgent`、`grantType` 与 `accessTokenId` 摘要。除编程式注入 `AuthorizationSessionOperations` 执行按单条授权、用户或整租户踢人外，还可在内部管理端口按需启用 Actuator 端点：
 

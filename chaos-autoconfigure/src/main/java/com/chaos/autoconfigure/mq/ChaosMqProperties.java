@@ -6,6 +6,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -102,6 +104,18 @@ public class ChaosMqProperties {
         private boolean rocketmqAutoWrap = true;
 
         /**
+         * 是否把消息头中的租户、用户还原到消费线程的请求上下文（驱动 MyBatis 租户改写与数据权限）。
+         * 默认 true 以兼容旧行为；消息头可被任何能向 topic 投递消息的一方伪造，存在外部可投递 topic 时应配合
+         * trusted-topics 收窄，或关闭后由业务自行设置租户。trace 与灰度标签不受影响。
+         */
+        private boolean trustContextHeaders = true;
+
+        /**
+         * 允许还原租户、用户消息头的 topic 白名单，以 * 结尾的条目按前缀匹配（如 order.*）。为空表示全部 topic 受信。
+         */
+        private List<String> trustedTopics = new ArrayList<>();
+
+        /**
          * Kafka 消费端重试与死信队列（DLT）错误处理器配置。
          */
         @Valid
@@ -154,6 +168,22 @@ public class ChaosMqProperties {
 
         public void setRocketmqAutoWrap(boolean rocketmqAutoWrap) {
             this.rocketmqAutoWrap = rocketmqAutoWrap;
+        }
+
+        public boolean isTrustContextHeaders() {
+            return trustContextHeaders;
+        }
+
+        public void setTrustContextHeaders(boolean trustContextHeaders) {
+            this.trustContextHeaders = trustContextHeaders;
+        }
+
+        public List<String> getTrustedTopics() {
+            return trustedTopics;
+        }
+
+        public void setTrustedTopics(List<String> trustedTopics) {
+            this.trustedTopics = trustedTopics == null ? new ArrayList<>() : trustedTopics;
         }
 
         public KafkaErrorHandler getKafkaErrorHandler() {
@@ -295,6 +325,23 @@ public class ChaosMqProperties {
         private Duration claimTimeout = Duration.ofMinutes(5);
 
         /**
+         * 抢占到期消息的方式：auto 在存在管理 outbox 数据源的事务管理器且数据库为 PostgreSQL 9.5+ 时使用
+         * FOR UPDATE SKIP LOCKED，否则使用条件 UPDATE；skip-locked 强制使用（没有匹配的事务管理器时启动失败）；
+         * conditional-update 始终使用条件 UPDATE。MySQL/MariaDB 不会被 auto 选中：抢占查询同时匹配待发送与超时的
+         * SENDING 消息并按 next_retry_at、created_at 排序，无法按索引顺序读取，InnoDB 会锁住所有匹配行（REPEATABLE READ
+         * 下含间隙锁）直到事务提交，阻塞其他实例、结果回写和业务插入；在 MySQL 上显式配置 skip-locked 前请评估锁范围。
+         */
+        @NotNull(message = "chaos.mq.outbox.claim-strategy must not be null")
+        private ClaimStrategy claimStrategy = ClaimStrategy.AUTO;
+
+        /**
+         * outbox 表存在 ordering_key 列时，是否按顺序键（消息头 chaos-ordering-key）严格顺序派发：
+         * 同键存在更早的未结束消息（PENDING/RETRYING/SENDING）时，后面的消息不会被派发；进入死信的消息不再阻塞。
+         * 表中没有该列时此开关无效果。
+         */
+        private boolean strictOrdering = true;
+
+        /**
          * 派发器配置。
          */
         @Valid
@@ -344,6 +391,22 @@ public class ChaosMqProperties {
 
         public void setClaimTimeout(Duration claimTimeout) {
             this.claimTimeout = claimTimeout;
+        }
+
+        public ClaimStrategy getClaimStrategy() {
+            return claimStrategy;
+        }
+
+        public void setClaimStrategy(ClaimStrategy claimStrategy) {
+            this.claimStrategy = claimStrategy;
+        }
+
+        public boolean isStrictOrdering() {
+            return strictOrdering;
+        }
+
+        public void setStrictOrdering(boolean strictOrdering) {
+            this.strictOrdering = strictOrdering;
         }
 
         public Dispatcher getDispatcher() {
@@ -638,6 +701,18 @@ public class ChaosMqProperties {
         public void setBatchSize(int batchSize) {
             this.batchSize = batchSize;
         }
+    }
+
+    /**
+     * Outbox 抢占到期消息的方式。
+     */
+    public enum ClaimStrategy {
+        /** PostgreSQL 且存在管理 outbox 数据源的事务管理器时使用 SKIP LOCKED，否则条件 UPDATE。 */
+        AUTO,
+        /** 短事务内 SELECT ... FOR UPDATE SKIP LOCKED 后更新。 */
+        SKIP_LOCKED,
+        /** 无锁查询候选后按状态条件 UPDATE。 */
+        CONDITIONAL_UPDATE
     }
 
     /**

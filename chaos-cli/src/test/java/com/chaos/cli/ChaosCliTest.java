@@ -376,4 +376,77 @@ class ChaosCliTest {
                 .contains("prometheus.io/port: \"9090\"")
                 .contains("port: management");
     }
+
+    @Test
+    void createShouldRejectNamesAndPackagesThatEscapeOutputOrBreakSource() throws Exception {
+        Path output = Files.createDirectories(tempDir.resolve("out"));
+        List<String[]> invalid = List.of(
+                new String[]{"create", "project", "../escape", "--output", output.toString()},
+                new String[]{"create", "service", "a/b", "--output", output.toString()},
+                new String[]{"create", "module", "Upper", "--output", output.toString()},
+                new String[]{"create", "project", "demo", "--package", "com.acme/../x", "--output", output.toString()},
+                new String[]{"create", "project", "demo", "--package", "com.class", "--output", output.toString()},
+                new String[]{"create", "project", "demo", "--group-id", "com.acme\n<x>", "--output", output.toString()},
+                new String[]{"create", "project", "9demo", "--output", output.toString()});
+        for (String[] args : invalid) {
+            StringWriter err = new StringWriter();
+            assertThat(ChaosCli.execute(args, new PrintWriter(new StringWriter()), new PrintWriter(err)))
+                    .as(String.join(" ", args)).isEqualTo(1);
+            assertThat(err.toString()).as(String.join(" ", args)).contains("执行失败");
+        }
+        assertThat(tempDir.resolve("escape")).doesNotExist();
+        try (var entries = Files.list(output)) {
+            assertThat(entries).isEmpty();
+        }
+    }
+
+    @Test
+    void generateManifestsShouldRejectYamlInjectionAndPathTraversal() throws Exception {
+        Path output = tempDir.resolve("manifests");
+        List<String[]> invalid = List.of(
+                new String[]{"generate", "k8s", "--name", "../../evil", "--output", output.toString()},
+                new String[]{"generate", "k8s", "--name", "app\n  hostNetwork: true", "--output", output.toString()},
+                new String[]{"generate", "k8s", "--name", "app", "--namespace", "kube-system\nx: y",
+                        "--output", output.toString()},
+                new String[]{"generate", "k8s", "--name", "app", "--image", "nginx:1\n          privileged: true",
+                        "--output", output.toString()},
+                new String[]{"generate", "k8s", "--name", "app", "--image", "\"nginx\"", "--output", output.toString()},
+                new String[]{"generate", "docker", "--name", "app\nRUN rm -rf /", "--output", output.toString()});
+        for (String[] args : invalid) {
+            StringWriter err = new StringWriter();
+            assertThat(ChaosCli.execute(args, new PrintWriter(new StringWriter()), new PrintWriter(err)))
+                    .as(String.join(" ", args)).isEqualTo(1);
+            assertThat(err.toString()).contains("不合法");
+        }
+        assertThat(output).doesNotExist();
+
+        StringWriter out = new StringWriter();
+        assertThat(ChaosCli.execute(new String[]{
+                "generate", "k8s", "--name", "order-service", "--namespace", "shop",
+                "--image", "registry.example.com:5000/shop/order-service:1.2.3", "--output", output.toString()
+        }, new PrintWriter(out), new PrintWriter(new StringWriter()))).isZero();
+        assertThat(Files.readString(output.resolve("k8s/order-service-deployment.yaml"), StandardCharsets.UTF_8))
+                .contains("image: registry.example.com:5000/shop/order-service:1.2.3")
+                .contains("namespace: shop");
+    }
+
+    @Test
+    void generateShouldValidatePackageAndDefaultAuthorToSystemUser() throws Exception {
+        Path ddl = tempDir.resolve("schema.sql");
+        Files.writeString(ddl, "CREATE TABLE t_invoice (id BIGINT PRIMARY KEY COMMENT '主键') COMMENT='发票';",
+                StandardCharsets.UTF_8);
+        Path outDir = tempDir.resolve("gen");
+        StringWriter err = new StringWriter();
+        assertThat(ChaosCli.execute(new String[]{
+                "generate", "entity", "--sql", ddl.toString(), "--package", "com.acme/../evil", "--output", outDir.toString()
+        }, new PrintWriter(new StringWriter()), new PrintWriter(err))).isEqualTo(1);
+        assertThat(err.toString()).contains("--package");
+        assertThat(outDir).doesNotExist();
+
+        assertThat(ChaosCli.execute(new String[]{
+                "generate", "entity", "--sql", ddl.toString(), "--package", "com.acme.invoice", "--output", outDir.toString()
+        }, new PrintWriter(new StringWriter()), new PrintWriter(new StringWriter()))).isZero();
+        assertThat(Files.readString(outDir.resolve("src/main/java/com/acme/invoice/domain/Invoice.java"),
+                StandardCharsets.UTF_8)).doesNotContain("@author Michael");
+    }
 }

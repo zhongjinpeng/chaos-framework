@@ -20,16 +20,23 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthentication;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * JWT 撤销检查过滤器。
+ * access token 撤销检查过滤器（JWT 与 opaque token）。
+ *
+ * <p>JWT 按 {@code jti}（缺失时取 token 摘要）查询 {@link JwtRevocationService} 黑名单；opaque token 按
+ * introspection 结果中的 {@code jti}（缺失时取 token 摘要）查询同一黑名单——授权服务器退出登录、互踢、
+ * 撤销端点会把 access token 写入该黑名单，因此本地 introspection 缓存（默认 30 秒）命中期间被撤销的 token
+ * 也能立即拒绝。命中黑名单的 opaque token 同时从本地 introspection 缓存中剔除。</p>
  *
  * <p>被撤销的 token 返回 401、上报 {@link ChaosMeterNames#SECURITY_TOKEN_REVOKED} 指标并发布审计事件，
  * 同时输出与 {@code Result} 结构一致的 JSON 错误体；撤销服务自身异常时按
@@ -51,6 +58,8 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
 
     private final ChaosMetrics metrics;
 
+    private final Consumer<String> revokedOpaqueTokenEvictor;
+
     /**
      * 创建 JWT 撤销检查过滤器。
      */
@@ -71,6 +80,25 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
             ChaosSecurityProperties properties,
             AuditEventPublisher auditEventPublisher,
             ChaosMetrics metrics) {
+        this(revocationService, properties, auditEventPublisher, metrics, null);
+    }
+
+    /**
+     * 创建同时检查 opaque token 并在命中黑名单时剔除本地 introspection 缓存的撤销检查过滤器。
+     *
+     * @param revocationService token 撤销服务
+     * @param properties 安全模块配置属性
+     * @param auditEventPublisher 审计事件发布器，可为 {@code null}
+     * @param metrics 治理指标上报器，可为 {@code null}
+     * @param revokedOpaqueTokenEvictor opaque token 命中黑名单时接收原始 token 并剔除本地缓存，可为 {@code null}
+     */
+    public JwtRevocationFilter(
+            JwtRevocationService revocationService,
+            ChaosSecurityProperties properties,
+            AuditEventPublisher auditEventPublisher,
+            ChaosMetrics metrics,
+            Consumer<String> revokedOpaqueTokenEvictor) {
+        this.revokedOpaqueTokenEvictor = revokedOpaqueTokenEvictor;
         this.revocationService = revocationService;
         this.properties = properties;
         this.auditEventPublisher = auditEventPublisher;
@@ -89,28 +117,29 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
             return;
         }
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication instanceof JwtAuthenticationToken token) {
-            Jwt jwt = token.getToken();
+        RevocationTarget target = revocationTarget(SecurityContextHolder.getContext().getAuthentication());
+        if (target != null) {
             boolean revoked;
             try {
-                revoked = revocationService.isRevoked(
-                        JwtTokenIds.resolve(jwt.getId(), jwt.getTokenValue()));
+                revoked = revocationService.isRevoked(target.tokenId());
             } catch (RuntimeException ex) {
                 if (properties.getJwt().isRevocationFailOpen()) {
-                    LOGGER.warn("JWT revocation check failed, fail-open enabled: {}", ex.toString());
+                    LOGGER.warn("Token revocation check failed, fail-open enabled: {}", ex.toString());
                     filterChain.doFilter(request, response);
                     return;
                 }
-                LOGGER.error("JWT revocation check failed, rejecting request (fail-closed)", ex);
+                LOGGER.error("Token revocation check failed, rejecting request (fail-closed)", ex);
                 writeError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, CommonErrorCode.SERVICE_UNAVAILABLE);
                 return;
             }
             if (revoked) {
+                if (target.opaque() && revokedOpaqueTokenEvictor != null) {
+                    revokedOpaqueTokenEvictor.accept(target.tokenValue());
+                }
                 metrics.increment(
                         ChaosMeterNames.SECURITY_TOKEN_REVOKED,
                         ChaosMeterNames.TAG_SOURCE, "resource-server");
-                publishRevokedAudit(request, jwt);
+                publishRevokedAudit(request, target.claims());
                 response.setHeader("WWW-Authenticate", "Bearer error=\"invalid_token\", error_description=\"token revoked\"");
                 writeError(response, HttpServletResponse.SC_UNAUTHORIZED, CommonErrorCode.UNAUTHORIZED);
                 return;
@@ -119,22 +148,45 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
-    private void publishRevokedAudit(HttpServletRequest request, Jwt jwt) {
+    private static RevocationTarget revocationTarget(Authentication authentication) {
+        if (authentication instanceof JwtAuthenticationToken token) {
+            Jwt jwt = token.getToken();
+            return new RevocationTarget(
+                    JwtTokenIds.resolve(jwt.getId(), jwt.getTokenValue()), jwt.getTokenValue(), jwt.getClaims(), false);
+        }
+        if (authentication instanceof BearerTokenAuthentication bearer
+                && bearer.getToken() != null
+                && bearer.getToken().getTokenValue() != null
+                && !bearer.getToken().getTokenValue().isBlank()) {
+            Map<String, Object> attributes = bearer.getTokenAttributes() == null ? Map.of() : bearer.getTokenAttributes();
+            String tokenValue = bearer.getToken().getTokenValue();
+            return new RevocationTarget(
+                    JwtTokenIds.resolveFromClaims(attributes, tokenValue), tokenValue, attributes, true);
+        }
+        return null;
+    }
+
+    private void publishRevokedAudit(HttpServletRequest request, Map<String, Object> claims) {
         if (auditEventPublisher == null) {
             return;
         }
         String principalId = firstNonBlank(
-                jwt.getClaimAsString(ChaosJwtClaims.USER_ID),
-                jwt.getClaimAsString(ChaosJwtClaims.CLIENT_ID),
-                jwt.getSubject());
-        String tenantId = jwt.getClaimAsString(ChaosJwtClaims.TENANT_ID);
+                claim(claims, ChaosJwtClaims.USER_ID),
+                claim(claims, ChaosJwtClaims.CLIENT_ID),
+                claim(claims, "sub"));
+        String tenantId = claim(claims, ChaosJwtClaims.TENANT_ID);
         auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_TOKEN_REVOKE, AuditOutcome.DENIED)
-                .principalId(principalId == null ? "" : principalId)
-                .tenantId(tenantId == null ? "" : tenantId)
+                .principalId(principalId)
+                .tenantId(tenantId)
                 .uri(request.getRequestURI() == null ? "" : request.getRequestURI())
-                .reason("jwt token has been revoked")
+                .reason("access token has been revoked")
                 .attributes(Map.of("source", "resource-server"))
                 .build());
+    }
+
+    private static String claim(Map<String, Object> claims, String name) {
+        Object value = claims == null ? null : claims.get(name);
+        return value == null ? "" : value.toString();
     }
 
     private static String firstNonBlank(String... values) {
@@ -153,5 +205,11 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
         response.setContentType("application/json");
         response.getWriter().write("{\"code\":\"%s\",\"message\":\"%s\",\"data\":null,\"timestamp\":%d}"
                 .formatted(errorCode.code(), errorCode.message(), Instant.now().toEpochMilli()));
+    }
+
+    /**
+     * 一次撤销检查的目标令牌。
+     */
+    private record RevocationTarget(String tokenId, String tokenValue, Map<String, Object> claims, boolean opaque) {
     }
 }

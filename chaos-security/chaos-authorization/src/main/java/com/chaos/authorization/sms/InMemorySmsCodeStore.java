@@ -76,6 +76,11 @@ public class InMemorySmsCodeStore implements SmsCodeStore {
     }
 
     @Override
+    public void releaseSendCooldown(String tenant, String mobile) {
+        cooldowns.remove(scopeKey(tenant, mobile));
+    }
+
+    @Override
     public void save(String tenant, String mobile, String codeDigest, Duration ttl) {
         if (mobile == null || mobile.isBlank() || codeDigest == null || codeDigest.isBlank()) {
             return;

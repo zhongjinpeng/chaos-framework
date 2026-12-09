@@ -8,6 +8,8 @@ import com.chaos.trace.log.MdcSupport;
 import com.chaos.trace.RequestTiming;
 import com.chaos.trace.RequestTimingContext;
 import com.chaos.trace.TraceContext;
+import jakarta.servlet.AsyncEvent;
+import jakarta.servlet.AsyncListener;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -54,28 +56,49 @@ public class AccessLogFilter extends OncePerRequestFilter {
 
     /**
      * 计算请求耗时并输出访问日志。
+     *
+     * <p>异步请求（{@code Callable}、{@code DeferredResult}、SSE 等）在首次分派返回时尚未完成，此时的状态码和耗时都不准确；
+     * 这种情况下改为注册 {@link AsyncListener}，在异步处理真正完成时按最终状态码与完整耗时输出一条日志。</p>
      */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
         RequestTiming timing = RequestTiming.start();
-        boolean[] failed = {false};
+        boolean failed = false;
         try (RequestTimingContext.Scope ignored = RequestTimingContext.open(timing)) {
             filterChain.doFilter(request, response);
         } catch (ServletException | IOException | RuntimeException | Error exception) {
-            failed[0] = true;
+            failed = true;
             throw exception;
         } finally {
-            RequestTiming.Snapshot snapshot = timing.snapshot();
-            long costMs = Math.round(snapshot.totalMillis());
-            Map<String, String> previousMdc = MdcSupport.copy();
-            try {
-                MDC.put(MdcKeys.COST, Long.toString(costMs));
-                putIdentityMdc(request);
-                logTiming(request, response, snapshot, failed[0]);
-            } finally {
-                MdcSupport.restore(previousMdc);
+            String traceId = TraceContext.traceId();
+            if (!failed && request.isAsyncStarted()) {
+                request.getAsyncContext().addListener(new CompletionLogger(timing, traceId), request, response);
+            } else {
+                log(request, response, timing, traceId, failed, false);
             }
+        }
+    }
+
+    private void log(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            RequestTiming timing,
+            String traceId,
+            boolean failed,
+            boolean streaming) {
+        RequestTiming.Snapshot snapshot = timing.snapshot();
+        long costMs = Math.round(snapshot.totalMillis());
+        Map<String, String> previousMdc = MdcSupport.copy();
+        try {
+            MDC.put(MdcKeys.COST, Long.toString(costMs));
+            if (traceId != null && !traceId.isBlank()) {
+                MDC.put(MdcKeys.TRACE_ID, traceId);
+            }
+            putIdentityMdc(request);
+            logTiming(request, response, snapshot, traceId, failed, streaming);
+        } finally {
+            MdcSupport.restore(previousMdc);
         }
     }
 
@@ -89,9 +112,12 @@ public class AccessLogFilter extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             RequestTiming.Snapshot snapshot,
-            boolean executionFailed) {
+            String traceId,
+            boolean executionFailed,
+            boolean streaming) {
         boolean failed = executionFailed || response.getStatus() >= 400;
-        boolean slow = snapshot.totalNanos() >= SLOW_REQUEST_NANOS;
+        // SSE 等流式响应的耗时就是连接存活时长，按慢请求告警没有意义
+        boolean slow = !streaming && snapshot.totalNanos() >= SLOW_REQUEST_NANOS;
         String message = "event=request_timing env={} service={} protocol=http method={} path={} status={} "
                 + "trace_id={} request_id={} total_ms={} stages={} counts={} slow={} slowest_stage={}";
         Object[] arguments = {
@@ -100,7 +126,7 @@ public class AccessLogFilter extends OncePerRequestFilter {
                 request.getMethod(),
                 request.getRequestURI(),
                 response.getStatus(),
-                TraceContext.traceId(),
+                traceId,
                 sanitizeRequestId(request.getHeader(ChaosHeaders.REQUEST_ID)),
                 snapshot.totalMillis(),
                 snapshot.stageMillis(),
@@ -131,6 +157,55 @@ public class AccessLogFilter extends OncePerRequestFilter {
     private static void putIfNotBlank(String key, Object value) {
         if (value != null && !value.toString().isBlank()) {
             MDC.put(key, value.toString());
+        }
+    }
+
+    private static boolean isStreaming(HttpServletResponse response) {
+        String contentType = response.getContentType();
+        return contentType != null && contentType.toLowerCase(java.util.Locale.ROOT).startsWith("text/event-stream");
+    }
+
+    /**
+     * 异步请求完成时输出访问日志；超时与错误只做标记，统一在必定到达的 {@code onComplete} 中输出一次。
+     */
+    private final class CompletionLogger implements AsyncListener {
+
+        private final RequestTiming timing;
+
+        private final String traceId;
+
+        private volatile boolean errored;
+
+        private volatile boolean timedOut;
+
+        private CompletionLogger(RequestTiming timing, String traceId) {
+            this.timing = timing;
+            this.traceId = traceId;
+        }
+
+        @Override
+        public void onComplete(AsyncEvent event) {
+            HttpServletResponse response = (HttpServletResponse) event.getSuppliedResponse();
+            boolean streaming = isStreaming(response);
+            // SSE 连接到期超时是客户端重连的正常流程，不算失败
+            boolean failed = errored || (timedOut && !streaming);
+            log((HttpServletRequest) event.getSuppliedRequest(), response, timing, traceId, failed, streaming);
+        }
+
+        @Override
+        public void onTimeout(AsyncEvent event) {
+            timedOut = true;
+        }
+
+        @Override
+        public void onError(AsyncEvent event) {
+            errored = true;
+        }
+
+        @Override
+        public void onStartAsync(AsyncEvent event) {
+            // 异步再次开始（如重新 startAsync）时 Servlet 容器要求重新注册监听器
+            event.getAsyncContext().addListener(this, event.getSuppliedRequest(), event.getSuppliedResponse());
         }
     }
 }

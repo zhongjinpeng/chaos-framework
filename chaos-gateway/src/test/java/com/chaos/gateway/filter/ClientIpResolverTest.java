@@ -65,6 +65,19 @@ class ClientIpResolverTest {
         assertThat(ClientIpResolver.resolve(exchange)).isEqualTo("198.51.100.20");
     }
 
+    /**
+     * 回归：代理追加独立的 X-Forwarded-For 行而不是拼接到原值时，曾只读第一行（客户端伪造值）。
+     */
+    @Test
+    void shouldJoinAllForwardedForHeaderLines() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
+                .remoteAddress(new InetSocketAddress("10.0.0.2", 40000))
+                .header("X-Forwarded-For", "6.6.6.6")
+                .header("X-Forwarded-For", "198.51.100.20"));
+
+        assertThat(ClientIpResolver.resolve(exchange, List.of("10.0.0.0/8"))).isEqualTo("198.51.100.20");
+    }
+
     private MockServerWebExchange exchange(String remote, String forwardedFor) {
         return MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
                 .remoteAddress(new InetSocketAddress(remote, 40000))

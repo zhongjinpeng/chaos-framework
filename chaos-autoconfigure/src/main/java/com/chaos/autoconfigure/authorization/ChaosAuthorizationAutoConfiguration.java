@@ -28,6 +28,8 @@ import com.chaos.authorization.logout.ChaosLogoutController;
 import com.chaos.authorization.password.InMemoryLoginFailureLimiter;
 import com.chaos.authorization.password.LoginFailureLimiter;
 import com.chaos.authorization.password.PasswordGrantAuthenticationHandler;
+import com.chaos.authorization.ratelimit.AuthorizationRateLimiter;
+import com.chaos.authorization.ratelimit.RateLimitAwareTokenErrorResponseHandler;
 import com.chaos.authorization.sms.DefaultSmsCodeService;
 import com.chaos.authorization.sms.InMemorySmsCodeStore;
 import com.chaos.authorization.sms.RejectingSmsCodeVerifier;
@@ -45,6 +47,9 @@ import com.chaos.autoconfigure.redis.RedisSerializationSupport;
 import com.chaos.autoconfigure.security.ChaosSecurityAutoConfiguration;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.core.net.ForwardedClientIpResolver;
+import com.chaos.core.ratelimit.RateLimiter;
+import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
 import com.nimbusds.jose.jwk.JWK;
@@ -80,6 +85,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -171,7 +178,8 @@ public class ChaosAuthorizationAutoConfiguration {
             AuthorizationSessionRegistry sessionRegistry,
             JwtRevocationService jwtRevocationService,
             ChaosAuthorizationProperties properties,
-            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider) throws Exception {
+            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
+            Environment environment) throws Exception {
         AuditEventPublisher auditEventPublisher =
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new);
         BeanFactory effectiveBeanFactory = resolveBeanFactory(http);
@@ -181,20 +189,27 @@ public class ChaosAuthorizationAutoConfiguration {
         RefreshTokenTombstoneStore tombstoneStore = effectiveBeanFactory == null
                 ? null
                 : effectiveBeanFactory.getBeanProvider(RefreshTokenTombstoneStore.class).getIfAvailable();
+        AuthorizationRateLimiter authorizationRateLimiter = effectiveBeanFactory == null
+                ? null
+                : effectiveBeanFactory.getBeanProvider(AuthorizationRateLimiter.class).getIfAvailable();
         OAuth2AuthorizationServerConfigurer authorizationServerConfigurer =
                 OAuth2AuthorizationServerConfigurer.authorizationServer();
         http.securityMatcher(authorizationServerConfigurer.getEndpointsMatcher())
                 .with(authorizationServerConfigurer, authorizationServer -> authorizationServer
                         .tokenEndpoint(tokenEndpoint -> tokenEndpoint
-                                .accessTokenRequestConverter(new ChaosGrantAuthenticationConverter(handlers))
+                                .accessTokenRequestConverter(new ChaosGrantAuthenticationConverter(
+                                        handlers, loginClientIpResolver(properties, environment)))
                                 .authenticationProvider(new ChaosGrantAuthenticationProvider(
                                         handlers,
                                         authorizationService,
                                         tokenGenerator,
                                         kickoutService,
                                         sessionRegistry,
-                                        auditEventPublisher
+                                        auditEventPublisher,
+                                        authorizationRateLimiter
                                 ))
+                                .errorResponseHandler(new RateLimitAwareTokenErrorResponseHandler(
+                                        loginRetryAfterSeconds(properties)))
                                 .authenticationProvider(new ChaosRefreshTokenAuthenticationProvider(
                                         authorizationService,
                                         tokenGenerator,
@@ -280,6 +295,57 @@ public class ChaosAuthorizationAutoConfiguration {
         return trimmed.startsWith("/") ? trimmed : "/" + trimmed;
     }
 
+    /**
+     * 登录 IP 解析器：优先使用 {@code chaos.authorization.trusted-proxies}，未配置时沿用
+     * {@code chaos.web.forwarding.trusted-proxies}，都没有时不信任任何代理。
+     */
+    static ForwardedClientIpResolver loginClientIpResolver(
+            ChaosAuthorizationProperties properties,
+            Environment environment) {
+        List<String> trustedProxies = properties.getTrustedProxies();
+        if (trustedProxies.isEmpty() && environment != null) {
+            trustedProxies = Binder.get(environment)
+                    .bind("chaos.web.forwarding.trusted-proxies", Bindable.listOf(String.class))
+                    .orElse(List.of());
+        }
+        return new ForwardedClientIpResolver(trustedProxies);
+    }
+
+    /**
+     * 登录配额超限时 429 响应的 {@code Retry-After}：取按 IP 登录配额的统计窗口（秒）。
+     */
+    static long loginRetryAfterSeconds(ChaosAuthorizationProperties properties) {
+        ChaosAuthorizationProperties.Quota perIp = properties.getRateLimit().getLogin().getPerIp();
+        return perIp.getWindow() == null ? 60L : Math.max(1L, perIp.getWindow().toSeconds());
+    }
+
+    /**
+     * 注册认证端点配额守卫（短信发码、password / sms_code 登录、图形验证码创建）。
+     *
+     * <p>限流后端选择顺序：容器中唯一的非内存 {@link RateLimiter} Bean（例如 chaos-redis-starter 注册的 Redisson 集群限流）
+     * → 存在 StringRedisTemplate 时基于它的 Redis 滑动窗口限流 → 单实例内存限流（生产模式下由
+     * {@link AuthorizationProductionSafetyChecker} 告警）。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "chaos.authorization.rate-limit", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public AuthorizationRateLimiter authorizationRateLimiter(
+            ChaosAuthorizationProperties properties,
+            ObjectProvider<RateLimiter> rateLimiterProvider,
+            BeanFactory beanFactory) {
+        ChaosAuthorizationProperties.RateLimit rateLimit = properties.getRateLimit();
+        RateLimiter rateLimiter = rateLimiterProvider.getIfUnique();
+        if ((rateLimiter == null || rateLimiter instanceof InMemoryRateLimiter)
+                && REDIS_PRESENT && AuthorizationRedisStores.hasStringRedisTemplate(beanFactory)) {
+            rateLimiter = AuthorizationRedisStores.rateLimiter(beanFactory, rateLimit);
+        }
+        if (rateLimiter == null) {
+            LOGGER.info("未检测到 RateLimiter Bean 或 StringRedisTemplate，认证端点配额使用本地内存计数，多实例部署时各实例独立计数");
+            rateLimiter = new InMemoryRateLimiter(rateLimit.getMaxLocalKeys());
+        }
+        return new AuthorizationRateLimiter(rateLimiter, rateLimit);
+    }
+
     private BeanFactory resolveBeanFactory(HttpSecurity http) {
         if (http != null) {
             ApplicationContext context = http.getSharedObject(ApplicationContext.class);
@@ -358,7 +424,8 @@ public class ChaosAuthorizationAutoConfiguration {
             ObjectProvider<AuthorizationSessionRegistry> sessionRegistryProvider,
             ObjectProvider<AuthorizationKickoutService> kickoutServiceProvider,
             ObjectProvider<JwtRevocationService> jwtRevocationServiceProvider,
-            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider) {
+            ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
+            ObjectProvider<AuthorizationRateLimiter> authorizationRateLimiterProvider) {
         return new AuthorizationProductionSafetyChecker(
                 properties,
                 environment,
@@ -368,7 +435,8 @@ public class ChaosAuthorizationAutoConfiguration {
                 sessionRegistryProvider.getIfAvailable(),
                 kickoutServiceProvider.getIfAvailable(),
                 jwtRevocationServiceProvider.getIfAvailable(),
-                auditEventPublisherProvider.getIfAvailable()
+                auditEventPublisherProvider.getIfAvailable(),
+                authorizationRateLimiterProvider.getIfAvailable()
         );
     }
 
@@ -394,7 +462,8 @@ public class ChaosAuthorizationAutoConfiguration {
             ChaosAuthorizationProperties properties,
             SmsCodeStore smsCodeStore,
             ObjectProvider<SmsSender> smsSenderProvider,
-            ObjectProvider<CaptchaService> captchaServiceProvider) {
+            ObjectProvider<CaptchaService> captchaServiceProvider,
+            ObjectProvider<AuthorizationRateLimiter> authorizationRateLimiterProvider) {
         ChaosAuthorizationProperties.Sms sms = properties.getSms();
         SmsSender smsSender = smsSenderProvider.getIfAvailable();
         if (sms.isEnabled() || sms.isSendEndpointEnabled() || smsSender != null) {
@@ -405,7 +474,8 @@ public class ChaosAuthorizationAutoConfiguration {
                     sms.getCodeLength(),
                     sms.getTtl(),
                     sms.getSendCooldown(),
-                    sms.isRequireCaptcha()
+                    sms.isRequireCaptcha(),
+                    authorizationRateLimiterProvider.getIfAvailable()
             );
         }
         return new RejectingSmsCodeVerifier();
@@ -422,9 +492,12 @@ public class ChaosAuthorizationAutoConfiguration {
             SmsCodeStore smsCodeStore,
             ChaosAuthorizationProperties properties,
             ObjectProvider<SmsSender> smsSenderProvider,
-            ObjectProvider<CaptchaService> captchaServiceProvider) {
+            ObjectProvider<CaptchaService> captchaServiceProvider,
+            ObjectProvider<AuthorizationRateLimiter> authorizationRateLimiterProvider,
+            Environment environment) {
+        ForwardedClientIpResolver clientIpResolver = loginClientIpResolver(properties, environment);
         if (smsCodeVerifier instanceof DefaultSmsCodeService service) {
-            return new SmsCodeController(service);
+            return new SmsCodeController(service, clientIpResolver);
         }
         ChaosAuthorizationProperties.Sms sms = properties.getSms();
         return new SmsCodeController(new DefaultSmsCodeService(
@@ -434,8 +507,9 @@ public class ChaosAuthorizationAutoConfiguration {
                 sms.getCodeLength(),
                 sms.getTtl(),
                 sms.getSendCooldown(),
-                sms.isRequireCaptcha()
-        ));
+                sms.isRequireCaptcha(),
+                authorizationRateLimiterProvider.getIfAvailable()
+        ), clientIpResolver);
     }
 
     /**
@@ -514,8 +588,15 @@ public class ChaosAuthorizationAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "chaos.authorization.captcha", name = "enabled", havingValue = "true")
-    public CaptchaController captchaController(CaptchaService captchaService) {
-        return new CaptchaController(captchaService);
+    public CaptchaController captchaController(
+            CaptchaService captchaService,
+            ChaosAuthorizationProperties properties,
+            ObjectProvider<AuthorizationRateLimiter> authorizationRateLimiterProvider,
+            Environment environment) {
+        return new CaptchaController(
+                captchaService,
+                authorizationRateLimiterProvider.getIfAvailable(),
+                loginClientIpResolver(properties, environment));
     }
 
     /**

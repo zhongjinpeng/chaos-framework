@@ -159,6 +159,14 @@ public class AsyncAuditEventPublisher implements AuditEventPublisher, AutoClosea
         } catch (RuntimeException ex) {
             metrics.increment(ChaosMeterNames.AUDIT_EVENTS, ChaosMeterNames.TAG_OUTCOME, "failed");
             log.warn("Failed to publish audit event, action={}, exceptionType={}", event.action(), ex.getClass().getName());
+        } catch (Error ex) {
+            // StackOverflowError、LinkageError 等同样只影响这一条事件；放过它会让唯一的工作线程退出，
+            // 之后的审计全部堆积丢弃。OutOfMemoryError 照常抛出，交给 JVM 处理。
+            if (ex instanceof OutOfMemoryError) {
+                throw ex;
+            }
+            metrics.increment(ChaosMeterNames.AUDIT_EVENTS, ChaosMeterNames.TAG_OUTCOME, "failed");
+            log.error("Failed to publish audit event, action={}, errorType={}", event.action(), ex.getClass().getName());
         }
     }
 

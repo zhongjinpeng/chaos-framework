@@ -367,12 +367,19 @@ public class ChaosSecurityAutoConfiguration {
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     public JwtRevocationFilter jwtRevocationFilter(
             JwtRevocationService revocationService,
-            ChaosSecurityProperties properties) {
+            ChaosSecurityProperties properties,
+            ObjectProvider<OpaqueTokenIntrospector> opaqueTokenIntrospectorProvider) {
         return new JwtRevocationFilter(
                 revocationService,
                 properties,
                 resolveAuditEventPublisher(),
-                resolveMetrics());
+                resolveMetrics(),
+                token -> {
+                    // 被撤销的 opaque token 立即剔除本地 introspection 缓存，其他实例由各自的黑名单检查兜底
+                    if (opaqueTokenIntrospectorProvider.getIfAvailable() instanceof CachingOpaqueTokenIntrospector caching) {
+                        caching.evict(token);
+                    }
+                });
     }
 
     /**

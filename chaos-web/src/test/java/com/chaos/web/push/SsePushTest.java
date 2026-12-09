@@ -18,9 +18,15 @@ import com.chaos.core.push.PushTicketStore;
 import com.chaos.web.exception.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.chaos.core.metrics.ChaosMeterNames;
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Lock;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
@@ -156,6 +162,78 @@ class SsePushTest {
 
         assertThat(registry.disconnectTenant("tenant-a")).isEqualTo(2);
         assertThat(registry.connectionCount()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldReleaseConnectionSlotWhenReplayHandlerThrows() throws Exception {
+        PushReplayHandler failing = (tenantId, userId, lastEventId) -> {
+            throw new IllegalStateException("replay store down");
+        };
+        MockMvc failingMvc = MockMvcBuilders
+                .standaloneSetup(new PushController(registry, ticketStore, Duration.ofSeconds(30), failing))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+        RequestContext.setTenantId("tenant-a");
+        RequestContext.setUserId("alice");
+        try {
+            for (int i = 0; i < 6; i++) {
+                failingMvc.perform(get("/api/push/connect").header("Last-Event-ID", "evt-1"))
+                        .andExpect(status().is5xxServerError());
+            }
+        } finally {
+            RequestContext.clear();
+        }
+        // 全局上限为 4：若补发失败泄漏槽位，第 5 次起会变成 429 且计数不归零
+        assertThat(registry.connectionCount()).isZero();
+    }
+
+    @Test
+    void shouldDeliverMessagesToEachConnectionInPublishOrder() throws Exception {
+        MvcResult alice = connect("tenant-a", "alice");
+        int total = 200;
+        for (int i = 0; i < total; i++) {
+            pushService.pushToUserWithId("m-" + i, "tenant-a", "alice", "seq", Map.of("i", i));
+        }
+        registry.close();
+
+        String stream = body(alice);
+        int previous = -1;
+        for (int i = 0; i < total; i++) {
+            int index = stream.indexOf("id:m-" + i + "\n");
+            assertThat(index).as("message m-%d present", i).isGreaterThan(previous);
+            previous = index;
+        }
+    }
+
+    @Test
+    void shouldBoundPerConnectionQueueAndCountDroppedMessages() throws Exception {
+        AtomicInteger dropped = new AtomicInteger();
+        SseConnectionRegistry metered = new SseConnectionRegistry(pushRelay, Duration.ofMinutes(1),
+                Duration.ofMinutes(1), 2, 4, (name, tags) -> {
+                    if (ChaosMeterNames.PUSH_DROPPED.equals(name)) {
+                        dropped.incrementAndGet();
+                    }
+                });
+        try {
+            SseEmitter emitter = metered.connect("tenant-a", "slow");
+            Field writeLockField = ResponseBodyEmitter.class.getDeclaredField("writeLock");
+            writeLockField.setAccessible(true);
+            Lock writeLock = (Lock) writeLockField.get(emitter);
+            int total = SseConnectionRegistry.PER_CONNECTION_QUEUE_CAPACITY + 50;
+            // 模拟慢客户端：投递线程卡在写出，后续消息只能在单连接有界队列中排队
+            writeLock.lock();
+            try {
+                for (int i = 0; i < total; i++) {
+                    metered.deliver(new PushMessage("s-" + i, "tenant-a", "slow", "seq", "{}"));
+                }
+            } finally {
+                writeLock.unlock();
+            }
+            assertThat(dropped.get()).isBetween(total - SseConnectionRegistry.PER_CONNECTION_QUEUE_CAPACITY - 1,
+                    total - SseConnectionRegistry.PER_CONNECTION_QUEUE_CAPACITY);
+        } finally {
+            metered.close();
+        }
     }
 
     private MvcResult connect(String tenantId, String userId) throws Exception {

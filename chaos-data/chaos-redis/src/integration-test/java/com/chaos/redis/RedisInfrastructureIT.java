@@ -2,9 +2,14 @@ package com.chaos.redis;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.chaos.core.id.SnowflakeNodeLease;
 import com.chaos.core.idempotent.IdempotentRecord;
+import com.chaos.redis.delay.DelayQueueTemplate;
+import com.chaos.redis.delay.DelayedMessage;
+import com.chaos.redis.id.RedissonSnowflakeNodeAllocator;
 import com.chaos.redis.idempotent.RedissonIdempotentRecordStore;
 import com.chaos.redis.idempotent.RedissonIdempotentRepository;
+import com.chaos.redis.key.RedisKeyPrefix;
 import com.chaos.redis.lock.RedissonDistributedLock;
 import com.chaos.core.ratelimit.RateLimitContext;
 import com.chaos.redis.lua.LuaScriptExecutor;
@@ -19,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.redisson.Redisson;
 import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
+import org.redisson.client.codec.StringCodec;
 import org.redisson.config.Config;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -58,6 +64,40 @@ class RedisInfrastructureIT {
     }
 
     /**
+     * 延迟队列：只消费的实例也能取到到期元素；未确认的消息在可见性超时后重投，确认后不再投递。
+     */
+    @Test
+    void delayQueueShouldRedeliverUnackedMessagesToAnyConsumer() throws InterruptedException {
+        DelayQueueTemplate producer = new DelayQueueTemplate(redissonClient, RedisKeyPrefix.of("it"));
+        DelayQueueTemplate consumer = new DelayQueueTemplate(redissonClient, RedisKeyPrefix.of("it"));
+        try {
+            producer.offer("delay-orders", "order-1", Duration.ofMillis(200));
+            assertThat(consumer.<String>poll("delay-orders", Duration.ofSeconds(1))).isEmpty();
+
+            DelayedMessage<String> first = consumer.take("delay-orders", Duration.ofMillis(300));
+            assertThat(first.value()).isEqualTo("order-1");
+            assertThat(first.deliveryCount()).isEqualTo(1);
+            assertThat(consumer.<String>poll("delay-orders", Duration.ofMillis(300))).isEmpty();
+
+            DelayedMessage<String> redelivered = producer.take("delay-orders", Duration.ofSeconds(30));
+            assertThat(redelivered.value()).isEqualTo("order-1");
+            assertThat(redelivered.deliveryCount()).isEqualTo(2);
+            assertThat(consumer.ack(first)).isFalse();
+            assertThat(producer.ack(redelivered)).isTrue();
+            assertThat(consumer.<String>poll("delay-orders", Duration.ZERO)).isEmpty();
+
+            producer.offer("delay-orders", "order-2", Duration.ZERO);
+            producer.offer("delay-orders", "order-2", Duration.ZERO);
+            assertThat((String) consumer.take("delay-orders")).isEqualTo("order-2");
+            assertThat((String) consumer.take("delay-orders")).isEqualTo("order-2");
+            assertThat(consumer.<String>poll("delay-orders", Duration.ZERO)).isEmpty();
+        } finally {
+            producer.destroy();
+            consumer.destroy();
+        }
+    }
+
+    /**
      * Redisson 分布式锁应能在真实 Redis 上加锁和释放。
      */
     @Test
@@ -75,6 +115,44 @@ class RedisInfrastructureIT {
     }
 
     /**
+     * 在其他线程释放 watchdog 模式的锁时应按加锁线程释放，而不是泄漏。
+     */
+    @Test
+    void shouldReleaseWatchdogLockFromAnotherThread() throws InterruptedException {
+        RedissonDistributedLock lock = new RedissonDistributedLock(redissonClient);
+        var handle = lock.tryLock("it:lock:cross-thread", Duration.ZERO, null).orElseThrow();
+
+        Thread other = Thread.ofPlatform().start(handle::unlock);
+        other.join();
+
+        assertThat(redissonClient.getLock("it:lock:cross-thread").isLocked()).isFalse();
+    }
+
+    /**
+     * 雪花节点租约在真实 Redis 上写入并在关闭时收敛时间戳高水位。
+     */
+    @Test
+    void shouldMaintainSnowflakeSlotHighWaterMark() {
+        RedissonSnowflakeNodeAllocator allocator = new RedissonSnowflakeNodeAllocator(
+                redissonClient, null, "it-snowflake", Duration.ofSeconds(30));
+        long before = System.currentTimeMillis();
+        SnowflakeNodeLease lease = allocator.allocate();
+        int slot = (int) (lease.datacenterId() * 32 + lease.workerId());
+        String slotKey = "chaos:snowflake-node:it-snowflake:" + slot;
+        String highWaterKey = "{" + slotKey + "}:hwm";
+        long acquiredMark = Long.parseLong(
+                redissonClient.<String>getBucket(highWaterKey, StringCodec.INSTANCE).get());
+        assertThat(acquiredMark).isGreaterThanOrEqualTo(before + 30_000);
+
+        lease.close();
+
+        assertThat(redissonClient.getBucket(slotKey, StringCodec.INSTANCE).isExists()).isFalse();
+        long closedMark = Long.parseLong(
+                redissonClient.<String>getBucket(highWaterKey, StringCodec.INSTANCE).get());
+        assertThat(closedMark).isLessThan(acquiredMark).isGreaterThan(System.currentTimeMillis() - 5_000);
+    }
+
+    /**
      * 幂等存储应保证同一个 key 在 TTL 内只写入一次。
      */
     @Test
@@ -83,6 +161,25 @@ class RedisInfrastructureIT {
 
         assertThat(repository.saveIfAbsent("it:idempotent:order-1", Duration.ofMinutes(1))).isTrue();
         assertThat(repository.saveIfAbsent("it:idempotent:order-1", Duration.ofMinutes(1))).isFalse();
+    }
+
+    /**
+     * 带指纹占位应在同一脚本内完成占位与指纹比较，令牌可用于比较删除。
+     */
+    @Test
+    void shouldAcquireWithFingerprintAtomically() {
+        RedissonIdempotentRepository repository = new RedissonIdempotentRepository(redissonClient);
+        String key = "it:idempotent:fp-1";
+
+        com.chaos.core.idempotent.IdempotentAcquisition first = repository.acquire(key, Duration.ofMinutes(1), "aa");
+        assertThat(first.isAcquired()).isTrue();
+        assertThat(repository.acquire(key, Duration.ofMinutes(1), "aa").outcome())
+                .isEqualTo(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.DUPLICATE);
+        assertThat(repository.acquire(key, Duration.ofMinutes(1), "bb").outcome())
+                .isEqualTo(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.PAYLOAD_MISMATCH);
+
+        repository.release(key, first.ownerToken());
+        assertThat(repository.exists(key)).isFalse();
     }
 
     /**

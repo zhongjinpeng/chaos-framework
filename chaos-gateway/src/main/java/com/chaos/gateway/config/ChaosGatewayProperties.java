@@ -375,6 +375,13 @@ public class ChaosGatewayProperties {
         @NotBlank(message = "chaos.gateway.access.policy-redis-key must not be blank")
         private String policyRedisKey = "chaos:security:access:policies";
 
+        /**
+         * 远端策略的本地快照文件路径（如 /var/lib/app/access-policies.json），默认不配置。
+         * 配置后每次从 Redis 成功加载且内容变化时原子写入该文件；实例重启后若 Redis key 缺失，
+         * 从快照恢复最后一次成功加载的策略，避免 DENY 规则因 key 被淘汰或误删而在重启后失效。
+         */
+        private String policySnapshotPath;
+
         public boolean isEnabled() {
             return enabled;
         }
@@ -447,6 +454,14 @@ public class ChaosGatewayProperties {
 
         public void setPolicyCacheTtl(Duration policyCacheTtl) {
             this.policyCacheTtl = policyCacheTtl == null ? Duration.ofSeconds(30) : policyCacheTtl;
+        }
+
+        public String getPolicySnapshotPath() {
+            return policySnapshotPath;
+        }
+
+        public void setPolicySnapshotPath(String policySnapshotPath) {
+            this.policySnapshotPath = policySnapshotPath;
         }
 
         public String getPolicyRedisKey() {

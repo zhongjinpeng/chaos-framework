@@ -60,7 +60,8 @@ public class ChaosJobAutoConfiguration {
                 distributedLock.getIfUnique(),
                 properties.getLock().getKeyPrefix(),
                 properties.getLock().getLeaseTime(),
-                appName);
+                appName,
+                properties.getLock().getMinHoldTime());
     }
 
     /**

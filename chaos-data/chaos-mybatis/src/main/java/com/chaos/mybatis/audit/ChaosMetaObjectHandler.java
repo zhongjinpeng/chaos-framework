@@ -55,6 +55,9 @@ public class ChaosMetaObjectHandler implements MetaObjectHandler {
 
     /**
      * 新增数据时填充创建人、创建时间、更新人、更新时间和逻辑删除标记。
+     *
+     * <p>能取到当前操作人时，{@code createdBy} / {@code updatedBy} 总是覆盖为当前操作人，不采用实体上已有的值：
+     * 实体常由客户端 DTO 拷贝而来，否则审计人可以被请求伪造。时间字段只在为空时填充，便于数据迁移保留原始时间。</p>
      */
     @Override
     public void insertFill(MetaObject metaObject) {
@@ -62,8 +65,10 @@ public class ChaosMetaObjectHandler implements MetaObjectHandler {
         String auditor = auditor();
         strictInsertFill(metaObject, "createdAt", LocalDateTime.class, now);
         strictInsertFill(metaObject, "updatedAt", LocalDateTime.class, now);
-        strictInsertFill(metaObject, "createdBy", String.class, auditor);
-        strictInsertFill(metaObject, "updatedBy", String.class, auditor);
+        if (auditor != null) {
+            forceFill(metaObject, "createdBy", auditor, true);
+            forceFill(metaObject, "updatedBy", auditor, true);
+        }
         fillInitialVersion(metaObject);
         fillLogicNotDeleted(metaObject);
     }
@@ -96,11 +101,34 @@ public class ChaosMetaObjectHandler implements MetaObjectHandler {
 
     /**
      * 更新数据时填充更新人和更新时间。
+     *
+     * <p>总是覆盖实体上已有的值：常见的"先查出、修改、再 {@code updateById}"写法里，实体带着查询出来的旧值，
+     * 只在字段为空时填充会让更新时间和更新人一直停在第一次写入。取不到当前操作人时保留原来的 {@code updatedBy}。</p>
      */
     @Override
     public void updateFill(MetaObject metaObject) {
-        strictUpdateFill(metaObject, "updatedAt", LocalDateTime.class, LocalDateTime.now(clock));
-        strictUpdateFill(metaObject, "updatedBy", String.class, auditor());
+        forceFill(metaObject, "updatedAt", LocalDateTime.now(clock), false);
+        String auditor = auditor();
+        if (auditor != null) {
+            forceFill(metaObject, "updatedBy", auditor, false);
+        }
+    }
+
+    /**
+     * 覆盖写入声明了对应 {@code fill} 策略的字段；字段不存在、未声明填充或类型不匹配时不做任何事。
+     */
+    private void forceFill(MetaObject metaObject, String property, Object value, boolean insert) {
+        TableInfo tableInfo = findTableInfo(metaObject);
+        if (tableInfo == null || !metaObject.hasSetter(property)) {
+            return;
+        }
+        boolean declared = tableInfo.getFieldList().stream()
+                .anyMatch(field -> field.getProperty().equals(property)
+                        && (insert ? field.isWithInsertFill() : field.isWithUpdateFill())
+                        && field.getPropertyType().isInstance(value));
+        if (declared) {
+            metaObject.setValue(property, value);
+        }
     }
 
     /**

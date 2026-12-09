@@ -105,6 +105,30 @@ public interface IdempotentRepository {
     }
 
     /**
+     * 原子占位并把载荷指纹记录在占位上；占位已被持有时，在同一次原子操作中比较占用者的指纹。
+     *
+     * <p>用于开启载荷指纹校验的 HTTP 幂等：同一个 key 并发到达的重复请求，要么看到"占位 + 指纹"同时存在，
+     * 要么看到都不存在，不会因为"已占位、指纹尚未写入"的中间状态被误判为载荷不一致（422）。</p>
+     *
+     * <p>返回的持有者令牌可直接用于 {@link #release(String, String)}。默认实现委托
+     * {@link #acquire(String, Duration)}，占用时返回 {@link IdempotentAcquisition#unverified()}，
+     * 由调用方回退到非原子的指纹校验；集中式仓储应覆盖该方法以获得原子语义。
+     * 占用者没有记录指纹（例如由 {@link #acquire(String, Duration)} 占位）时应返回
+     * {@link IdempotentAcquisition#duplicate()}。</p>
+     *
+     * @param key 幂等 key，不能为空
+     * @param ttl 占位有效期，必须为正
+     * @param fingerprint 载荷指纹（如 SHA-256 十六进制），不能为空
+     * @return 占位结果
+     * @since 1.0.0
+     */
+    default IdempotentAcquisition acquire(String key, Duration ttl, String fingerprint) {
+        return acquire(key, ttl)
+                .map(IdempotentAcquisition::acquired)
+                .orElseGet(IdempotentAcquisition::unverified);
+    }
+
+    /**
      * 仅当 key 仍由 {@code ownerToken} 持有时删除，用于业务失败后释放自己的占位。
      *
      * <p>占位已过期并被其他请求重新获取时不做任何操作，避免误删别人的占位。

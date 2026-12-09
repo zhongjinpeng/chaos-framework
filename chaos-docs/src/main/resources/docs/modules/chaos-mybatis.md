@@ -182,10 +182,14 @@ dept_id in ('100', '101')
 
 框架通过 JSQLParser AST 构建条件，不拼接原始 SQL；字段名和表别名只允许字母、数字和下划线。
 
+**LIKE 规则**：只有值首尾连续的 `%` 是通配符，由调用方自己写（`"3301%"` 是前缀匹配，`"3301"` 不会自动补 `%`）。中间部分的 `%`、`_` 按字面匹配，生成的条件统一带 `ESCAPE '!'`。例如部门路径 `"001_002%"` 只匹配以 `001_002` 开头的值，不会把 `_` 当成任意单个字符而扩大范围。全是 `%`、没有字面部分的值会被拒绝。
+
 **字面量转义**：JSQLParser 的 `StringValue` 不会转义单引号，直接 `new StringValue(value)` 时 `x' OR '1'='1` 可以改写 SQL。框架统一通过 `SqlLiterals` 生成租户 ID 和数据权限值字面量：
 
 - 所有数据库：`'` → `''`；
-- MySQL 同类数据库（`DbType.mysqlSameType()`）：额外 `\` → `\\`，防止 `\'` 闭合字符串；
+- MySQL 同类数据库（`DbType.mysqlSameType()`，含 ClickHouse）：额外 `\` → `\\`，防止 `\'` 闭合字符串；
+- 反斜杠按普通字符处理的数据库（Oracle、SQL Server、DB2、H2、HSQL、SQLite、Derby、Firebird）：保留反斜杠；
+- 其他数据库（PostgreSQL、Kingbase、openGauss、DM 等）：值里含反斜杠时直接拒绝。PostgreSQL 的反斜杠语义取决于会话的 `standard_conforming_strings`，生成 SQL 时无法确定；
 - 拒绝控制字符。
 
 租户 ID 还会先经过 `chaos.mybatis.tenant.id-pattern` 白名单校验（与 chaos-core `RequestContextSnapshot` 规则一致），两层防护互为兜底。
@@ -279,11 +283,14 @@ chaos:
   mybatis:
     read-write:
       enabled: true
+      fallback-to-primary: true    # 所有副本不可用时只读事务改用主库（默认 true）
+      unhealthy-backoff: 30s       # 副本获取连接失败后跳过的时长
       replicas:
         - url: jdbc:mysql://mysql-replica:3306/order
           username: ${DB_READONLY_USER}
           password: ${DB_READONLY_PASSWORD}
           maximum-pool-size: 10
+          connection-timeout: 3s   # 建议配置较短值，副本故障时首个请求与探测请求最多等待该时长
 ```
 
 - 主库仍由 `spring.datasource` 配置。开启后主数据源（Bean 名 `dataSource`）被包装为 Spring 的 `LazyConnectionDataSourceProxy`：
@@ -291,7 +298,11 @@ chaos:
 - 规则只看事务是否只读：没有事务的查询不会走副本，避免写后立即读到主从复制延迟中的旧数据。
   需要分流的查询放在只读事务的应用服务方法里。
 - 连接在第一条 SQL 执行时才获取，事务已标记为只读，因此路由可靠；副本连接池以 `read-only=true` 创建。
-- 副本不做健康检查与故障摘除：某个副本不可用时轮询到它的请求会失败。需要故障摘除时在数据库前放负载均衡，这里只配一个地址。
+- 轻量健康检查：从某个副本获取连接失败时，该副本被标记为不健康并在 `unhealthy-backoff` 内跳过，本次请求继续尝试下一个副本；
+  退避期满后由下一次只读请求顺带重新探测（同一时刻只有一个请求探测），获取成功即恢复轮询。
+  所有副本都不可用时，`fallback-to-primary=true`（默认）改用主库连接，`false` 时抛出获取连接的异常。
+- 只覆盖获取连接阶段的失败；连接建立后执行 SQL 时断开、主从复制延迟不在检查范围内。副本较多或需要更完善的故障摘除、
+  延迟感知时，在数据库前放负载均衡（如 ProxySQL、云数据库只读地址），这里只配一个地址。
 - 与 `@DataSourceRoute` 多数据源路由及 `chaos.mybatis.tenant.routing-enabled=true` 租户物理隔离路由职责不同：读写分离不可与 `tenant.routing-enabled=true` 同时启用。
 
 ### 字段加密、盲索引与数据变更脱敏

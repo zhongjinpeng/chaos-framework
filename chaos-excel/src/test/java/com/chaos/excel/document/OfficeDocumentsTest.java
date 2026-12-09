@@ -76,4 +76,67 @@ class OfficeDocumentsTest {
                     rejection.reason());
         }
     }
+
+    /**
+     * 构造本地文件头视图与中央目录视图不一致的文件：前半段是无宏的工作簿（流式读取只看到它），
+     * 后半段是启用宏的工作簿（中央目录指向它，下游按文件解析时实际使用）。宏检测必须基于与安全扫描相同的中央目录视图。
+     */
+    @Test
+    void rejectsWorkbookWhoseLocalHeadersHideMacroEnabledCentralDirectory() throws Exception {
+        byte[] benign = xlsx(false);
+        byte[] macroEnabled = xlsx(true);
+        var rejection = assertThrows(
+                OfficeDocuments.Rejected.class,
+                () -> OfficeDocuments.validate(macroEnabled, OfficeDocuments.Format.XLSX, LIMITS));
+        assertEquals(OfficeDocuments.Reason.MACROS, rejection.reason());
+
+        var crafted = new ByteArrayOutputStream();
+        crafted.write(benign);
+        crafted.write(macroEnabled);
+        byte[] bytes = crafted.toByteArray();
+        // 中央目录视图（java.util.zip）只能看到启用宏的工作簿。
+        assertTrue(ZipArchives.inspect(bytes, LIMITS).contains("[Content_Types].xml"));
+        // 按本地文件头流式解析只能看到无宏的前半段，这正是原实现的绕过路径。
+        var streamed = org.apache.poi.openxml4j.opc.OPCPackage.open(new ByteArrayInputStream(bytes));
+        try {
+            assertFalse(streamed.getParts().stream()
+                    .anyMatch(part -> part.getContentType().contains("macroEnabled")));
+        } finally {
+            streamed.revert();
+        }
+
+        var smuggled = assertThrows(
+                OfficeDocuments.Rejected.class,
+                () -> OfficeDocuments.validate(bytes, OfficeDocuments.Format.XLSX, LIMITS));
+        assertEquals(OfficeDocuments.Reason.MACROS, smuggled.reason());
+    }
+
+    private static byte[] xlsx(boolean macroEnabled) throws Exception {
+        var plain = new ByteArrayOutputStream();
+        try (var workbook = new XSSFWorkbook()) {
+            workbook.createSheet("Synthetic");
+            workbook.write(plain);
+        }
+        if (!macroEnabled) {
+            return plain.toByteArray();
+        }
+        var rewritten = new ByteArrayOutputStream();
+        try (var in = new java.util.zip.ZipInputStream(new ByteArrayInputStream(plain.toByteArray()));
+                var out = new java.util.zip.ZipOutputStream(rewritten)) {
+            java.util.zip.ZipEntry entry;
+            while ((entry = in.getNextEntry()) != null) {
+                byte[] data = in.readAllBytes();
+                if (entry.getName().equals("[Content_Types].xml")) {
+                    data = new String(data, java.nio.charset.StandardCharsets.UTF_8)
+                            .replace("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+                                    "application/vnd.ms-excel.sheet.macroEnabled.main+xml")
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                }
+                out.putNextEntry(new java.util.zip.ZipEntry(entry.getName()));
+                out.write(data);
+                out.closeEntry();
+            }
+        }
+        return rewritten.toByteArray();
+    }
 }

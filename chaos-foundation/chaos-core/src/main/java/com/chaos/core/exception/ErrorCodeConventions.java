@@ -21,7 +21,8 @@ import java.util.Map;
  * <p>无匹配后缀时：业务异常（{@link BizException}，表示业务规则拒绝）为 400，其他异常为 500。
  * 设计原因：业务拒绝若返回 5xx，网关熔断会把它计为故障、监控会告警、客户端可能重试，且 5xx 响应会隐藏业务提示。</p>
  *
- * <p>框架内置的 {@link CommonErrorCode} 使用显式映射；纯数字错误码（历史写法，如 {@code "404"}）在 400–599 范围内按数值返回。</p>
+ * <p>框架内置的 {@link CommonErrorCode} 使用显式映射（如 {@code COMMON_BAD_GATEWAY} 为 502）；
+ * 纯数字错误码（历史写法，如 {@code "404"}）在 400–599 范围内按数值返回。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -37,9 +38,11 @@ public final class ErrorCodeConventions {
             Map.entry(CommonErrorCode.CONFLICT.code(), 409),
             Map.entry(CommonErrorCode.IDEMPOTENT_REJECTED.code(), 409),
             Map.entry(CommonErrorCode.UNSUPPORTED_MEDIA_TYPE.code(), 415),
+            Map.entry(CommonErrorCode.IDEMPOTENT_PAYLOAD_MISMATCH.code(), 422),
             Map.entry(CommonErrorCode.TOO_MANY_REQUESTS.code(), 429),
             Map.entry(CommonErrorCode.INTERNAL_ERROR.code(), 500),
             Map.entry(CommonErrorCode.SUCCESS.code(), 500),
+            Map.entry(CommonErrorCode.BAD_GATEWAY.code(), 502),
             Map.entry(CommonErrorCode.SERVICE_UNAVAILABLE.code(), 503));
 
     private ErrorCodeConventions() {

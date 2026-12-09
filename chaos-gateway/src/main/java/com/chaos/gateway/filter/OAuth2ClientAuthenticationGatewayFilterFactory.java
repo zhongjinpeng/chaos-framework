@@ -20,6 +20,7 @@ import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpRequestDecorator;
 import org.springframework.web.server.ServerWebExchange;
@@ -33,6 +34,8 @@ import reactor.core.publisher.Flux;
  * <p>安全约束：注入凭据前先读取请求的 {@code grant_type}（查询参数与表单体），只有恰好一个且属于
  * {@code chaos.gateway.oauth2-clients.<registration>.allowed-grant-types} 时才放行，否则返回 400。
  * 默认不允许 {@code client_credentials}，防止匿名调用方借网关注入的凭据直接以保密客户端身份换取 token。
+ * 非空请求体必须是 {@code application/x-www-form-urlencoded}：授权服务器也会解析 multipart，
+ * 若放行其他格式，网关与授权服务器看到的 grant_type 可能不同。
  * 表单体最多读取 {@value #MAX_FORM_BYTES} 字节，读取后原样转发给授权服务器。</p>
  *
  * @author Michael
@@ -73,6 +76,10 @@ public class OAuth2ClientAuthenticationGatewayFilterFactory
                 .map(OAuth2ClientAuthenticationGatewayFilterFactory::readAndRelease)
                 .defaultIfEmpty(new byte[0])
                 .flatMap(body -> {
+                    if (body.length > 0 && !isFormUrlEncoded(exchange)) {
+                        // 授权服务器会解析 multipart 等其他格式，网关按 & 切分的结果与之不一致，只能拒绝。
+                        return GatewayErrorResponseWriter.write(exchange, HttpStatus.BAD_REQUEST, CommonErrorCode.BAD_REQUEST);
+                    }
                     Set<String> grantTypes = grantTypes(exchange, body);
                     if (grantTypes.size() != 1 || !allowedGrantTypes.contains(grantTypes.iterator().next())) {
                         return GatewayErrorResponseWriter.write(exchange, HttpStatus.BAD_REQUEST, CommonErrorCode.BAD_REQUEST);
@@ -91,6 +98,11 @@ public class OAuth2ClientAuthenticationGatewayFilterFactory
         } finally {
             DataBufferUtils.release(buffer);
         }
+    }
+
+    private static boolean isFormUrlEncoded(ServerWebExchange exchange) {
+        MediaType contentType = exchange.getRequest().getHeaders().getContentType();
+        return contentType != null && MediaType.APPLICATION_FORM_URLENCODED.isCompatibleWith(contentType);
     }
 
     /**

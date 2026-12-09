@@ -36,6 +36,11 @@ String orderNo = businessNumberGenerator.next("order", tenantId); // 定时任�
 | `jdbc` | `JdbcSequenceStore`，按号段（默认 100 个）在独立事务中分配 | 重启后跳号，不重复；`step: 1` 时连续 | `chaos_sequence` 表（执行 `chaos-service` 中的 `db/chaos-sequence-schema-{mysql,postgresql,h2}.sql`） |
 | `memory` | `InMemorySequenceStore` | — | 仅开发；生产模式下启动失败 |
 
+`date-pattern` 在启动时校验，不合格直接启动失败：
+
+- 粒度不能比 `reset` 粗：`daily` 需要年月日（如 `yyyyMMdd`，`yyDDD` 也可以），`monthly` 需要年月，`yearly` 需要年，`never` 不限。否则计数器每天归零、单号里却看不出日期，第二天会生成与前一天相同的单号。
+- 数字字段必须定宽（`yyyy`/`yy`、`MM`、`dd`、`HH` 等）。`yyyyMd` 这类格式会让 2026-1-11 和 2026-11-1 都变成 `2026111`。
+
 计数器 key 为 `bizno:<规则>[:<租户>]:<周期>`，周期由 `reset` 决定（每天为 `20261205`），跨周期自动从 1 开始。每次取号上报治理指标 `chaos.number.generated`（标签 `rule`、`outcome`：`success` / `failure`）。
 
 ## 边界

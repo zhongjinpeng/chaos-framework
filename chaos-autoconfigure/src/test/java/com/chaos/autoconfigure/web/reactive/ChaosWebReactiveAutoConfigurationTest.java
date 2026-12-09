@@ -26,6 +26,7 @@ import com.chaos.web.reactive.ratelimit.RedisReactiveRateLimiter;
 import com.chaos.web.reactive.result.ReactiveResultHandler;
 import com.chaos.web.reactive.security.ReactiveBearerAuthenticationWebFilter;
 import com.chaos.web.reactive.xss.ReactiveSecurityWebFilter;
+import com.chaos.web.reactive.xss.ReactiveXssMode;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -70,6 +71,9 @@ class ChaosWebReactiveAutoConfigurationTest {
                     assertThat(context).hasSingleBean(ReactiveTraceExchangeFilterFunction.class);
                     assertThat(context).hasSingleBean(ReactiveResilienceExchangeFilterFunction.class);
                     assertThat(context).hasBean("loadBalancedWebClientBuilder");
+                    assertThat(context).hasBean("chaosReactiveMdcContextPropagation");
+                    assertThat(context.getBean(ReactiveSecurityWebFilter.class))
+                            .extracting("mode").isEqualTo(ReactiveXssMode.REJECT);
                     assertThat(context.getBean(ReactiveRateLimiter.class))
                             .isInstanceOf(InMemoryReactiveRateLimiter.class);
                     assertThat(context.getBean(ReactiveIdempotentRepository.class))

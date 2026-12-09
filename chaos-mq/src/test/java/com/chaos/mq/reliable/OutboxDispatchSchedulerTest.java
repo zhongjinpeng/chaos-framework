@@ -25,16 +25,16 @@ class OutboxDispatchSchedulerTest {
     private final ReliableMessageDispatcher dispatcher = mock(ReliableMessageDispatcher.class);
 
     /**
-     * 满批时应连续派发，直到不足一批或达到轮数上限。
+     * 本轮抢到消息时应继续派发，直到抢不到或达到轮数上限；多实例竞争时只抢到部分也不能提前结束本轮。
      */
     @Test
-    void shouldKeepDispatchingWhileBatchIsFull() {
-        when(dispatcher.dispatchDueMessages(anyInt())).thenReturn(10, 10, 3);
+    void shouldKeepDispatchingWhileMessagesAreClaimed() {
+        when(dispatcher.dispatchDueMessages(anyInt())).thenReturn(10, 3, 2, 0);
         OutboxDispatchScheduler scheduler = new OutboxDispatchScheduler(dispatcher, settings());
 
         scheduler.dispatchSafely();
 
-        verify(dispatcher, times(3)).dispatchDueMessages(10);
+        verify(dispatcher, times(4)).dispatchDueMessages(10);
     }
 
     /**

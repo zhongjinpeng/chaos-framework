@@ -34,6 +34,8 @@ public class ReliableMessageConsumerFactory {
 
     private final Duration processingTtl;
 
+    private final ContextHeaderTrustPolicy trustPolicy;
+
     /**
      * 创建可靠消费者工厂。
      *
@@ -51,6 +53,30 @@ public class ReliableMessageConsumerFactory {
             String appName,
             Duration idempotentTtl,
             Duration processingTtl) {
+        this(idempotentRepository, idempotentRequired, consumerGroup, appName, idempotentTtl, processingTtl,
+                ContextHeaderTrustPolicy.trustAll());
+    }
+
+    /**
+     * 创建带上下文消息头信任策略的可靠消费者工厂。
+     *
+     * @param idempotentRepository 幂等存储，不需要幂等时传 {@code null}
+     * @param idempotentRequired 是否要求幂等；为 {@code true} 而幂等存储为 {@code null} 时 {@link #wrap} 失败
+     * @param consumerGroup 消费组，参与幂等键；多个服务消费同一 topic 时必须不同
+     * @param appName 当前应用名，写入还原后的上下文
+     * @param idempotentTtl 完成标记保留时长
+     * @param processingTtl 处理中标记保留时长，应大于单条消息最大处理耗时
+     * @param trustPolicy 租户 / 用户消息头信任策略，为 {@code null} 时信任全部 topic
+     */
+    public ReliableMessageConsumerFactory(
+            IdempotentRepository idempotentRepository,
+            boolean idempotentRequired,
+            String consumerGroup,
+            String appName,
+            Duration idempotentTtl,
+            Duration processingTtl,
+            ContextHeaderTrustPolicy trustPolicy) {
+        this.trustPolicy = trustPolicy == null ? ContextHeaderTrustPolicy.trustAll() : trustPolicy;
         this.idempotentRepository = idempotentRepository;
         this.idempotentRequired = idempotentRequired;
         this.consumerGroup = consumerGroup == null ? "" : consumerGroup.trim();
@@ -79,7 +105,7 @@ public class ReliableMessageConsumerFactory {
                 ? handler
                 : new IdempotentMessageConsumer<>(handler, idempotentRepository, idempotentTtl, processingTtl,
                         consumerGroup);
-        return new ContextRestoringMessageConsumer<>(inner, appName);
+        return new ContextRestoringMessageConsumer<>(inner, appName, trustPolicy);
     }
 
     /**
@@ -92,7 +118,7 @@ public class ReliableMessageConsumerFactory {
         return group == null || group.isBlank() || group.trim().equals(consumerGroup)
                 ? this
                 : new ReliableMessageConsumerFactory(idempotentRepository, idempotentRequired, group, appName,
-                        idempotentTtl, processingTtl);
+                        idempotentTtl, processingTtl, trustPolicy);
     }
 
     /**

@@ -61,7 +61,7 @@ public final class ClientIpResolver {
         ServerHttpRequest request = exchange.getRequest();
         String resolved = resolver(trustedProxies).resolve(
                 remoteAddress(request),
-                request.getHeaders().getFirst(X_FORWARDED_FOR),
+                ForwardedClientIpResolver.joinHeaderValues(request.getHeaders().get(X_FORWARDED_FOR)),
                 request.getHeaders().getFirst(X_REAL_IP));
         exchange.getAttributes().put(ATTR_KEY, resolved);
         return resolved;

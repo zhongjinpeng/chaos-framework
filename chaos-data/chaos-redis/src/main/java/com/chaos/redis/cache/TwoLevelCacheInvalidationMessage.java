@@ -106,6 +106,18 @@ public record TwoLevelCacheInvalidationMessage(
         }
     }
 
+    /**
+     * 判断 key 在广播中是否只能以 {@code String.valueOf(key)} 文本（{@link OpaqueKey}）形式传递。
+     */
+    static boolean isOpaqueKey(Object key) {
+        return key != null
+                && !(key instanceof String)
+                && !(key instanceof Long)
+                && !(key instanceof Integer)
+                && !(key instanceof Boolean)
+                && !(key instanceof UUID);
+    }
+
     private static EncodedKey encodeKey(Object key) {
         if (key == null) {
             return new EncodedKey("N", "");

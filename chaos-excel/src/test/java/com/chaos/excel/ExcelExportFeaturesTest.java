@@ -18,7 +18,9 @@ class ExcelExportFeaturesTest {
     void shouldExportMultipleSheetsAndSanitizeFormulaLikeText() throws Exception {
         ExcelDocument document = ExcelExports.write("export", List.of(
                 ExportSheet.of("A", ExportRow.class, List.of(List.of(
-                        new ExportRow("=SUM(A1)", 1)))),
+                        new ExportRow("=SUM(A1)", 1),
+                        new ExportRow("-12", 2),
+                        new ExportRow("@user", 3)))),
                 ExportSheet.of("B", ExportRow.class, List.of(List.of(
                         new ExportRow("normal", 2))))),
                 ExportOptions.defaults().autoFilter(true));
@@ -28,10 +30,19 @@ class ExcelExportFeaturesTest {
             assertThat(workbook.getNumberOfSheets()).isEqualTo(2);
             Sheet first = workbook.getSheet("A");
             assertThat(first.getRow(0).getCell(0).getStringCellValue()).isEqualTo("文本");
-            assertThat(first.getRow(1).getCell(0).getStringCellValue()).isEqualTo("'=SUM(A1)");
+            // 公式样式文本原样保存，通过单元格"引号前缀"样式强制按文本处理，而不是篡改数据追加单引号
+            assertThat(first.getRow(1).getCell(0).getStringCellValue()).isEqualTo("=SUM(A1)");
+            assertThat(first.getRow(1).getCell(0).getCellStyle().getQuotePrefixed()).isTrue();
+            assertThat(first.getRow(2).getCell(0).getStringCellValue()).isEqualTo("-12");
+            assertThat(first.getRow(2).getCell(0).getCellStyle().getQuotePrefixed()).isTrue();
+            assertThat(first.getRow(3).getCell(0).getStringCellValue()).isEqualTo("@user");
+            // 同一工作簿内复用同一个引号前缀样式，而不是每个单元格新建
+            assertThat(first.getRow(3).getCell(0).getCellStyle().getIndex())
+                    .isEqualTo(first.getRow(1).getCell(0).getCellStyle().getIndex());
             assertThat(first.getRow(1).getCell(1).getNumericCellValue()).isEqualTo(1);
             assertThat(workbook.getSheet("B").getRow(1).getCell(0).getStringCellValue())
                     .isEqualTo("normal");
+            assertThat(workbook.getSheet("B").getRow(1).getCell(0).getCellStyle().getQuotePrefixed()).isFalse();
         }
     }
 

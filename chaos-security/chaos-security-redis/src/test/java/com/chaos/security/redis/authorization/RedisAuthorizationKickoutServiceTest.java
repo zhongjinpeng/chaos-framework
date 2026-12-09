@@ -1,6 +1,7 @@
 package com.chaos.security.redis.authorization;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -150,5 +151,60 @@ class RedisAuthorizationKickoutServiceTest {
 
         properties.getKickout().setScope(ChaosAuthorizationProperties.Scope.CLIENT);
         service.kickout(user, client, null);
+    }
+
+    /**
+     * 新授权保存后再互踢时，必须跳过刚签发的授权。
+     */
+    @Test
+    void shouldRetainNewlyIssuedAuthorization() {
+        RedisOAuth2AuthorizationService authService = mock(RedisOAuth2AuthorizationService.class);
+        ChaosAuthorizationProperties properties = new ChaosAuthorizationProperties();
+        properties.getKickout().setEnabled(true);
+        properties.getKickout().setScope(ChaosAuthorizationProperties.Scope.GLOBAL);
+        when(authService.isTenantIndexed()).thenReturn(false);
+        when(authService.findIdsByPrincipal("1001")).thenReturn(Set.of("new-auth"));
+
+        RedisAuthorizationKickoutService service = new RedisAuthorizationKickoutService(authService, properties);
+        service.kickout(user, client, null, "new-auth");
+
+        verify(authService, never()).findById("new-auth");
+        verify(authService, never()).remove(any());
+    }
+
+    /**
+     * 同一用户并发登录：较旧的登录互踢时跳过较新的授权，较新的登录互踢时撤销较旧的授权。
+     */
+    @Test
+    void shouldNotKickoutNewerAuthorizationOnConcurrentLogin() {
+        RedisOAuth2AuthorizationService authService = mock(RedisOAuth2AuthorizationService.class);
+        ChaosAuthorizationProperties properties = new ChaosAuthorizationProperties();
+        properties.getKickout().setEnabled(true);
+        properties.getKickout().setScope(ChaosAuthorizationProperties.Scope.GLOBAL);
+        Instant now = Instant.parse("2026-06-01T00:00:00Z");
+        OAuth2Authorization older = issued("login-a", now);
+        OAuth2Authorization newer = issued("login-b", now.plusMillis(5));
+        when(authService.isTenantIndexed()).thenReturn(false);
+        when(authService.findIdsByPrincipal("1001")).thenReturn(Set.of("login-a", "login-b"));
+        when(authService.findById("login-a")).thenReturn(older);
+        when(authService.findById("login-b")).thenReturn(newer);
+        RedisAuthorizationKickoutService service = new RedisAuthorizationKickoutService(authService, properties);
+
+        service.kickout(user, client, null, "login-a");
+        verify(authService, never()).remove(any());
+
+        service.kickout(user, client, null, "login-b");
+        verify(authService).remove(older);
+        verify(authService, never()).remove(newer);
+    }
+
+    private OAuth2Authorization issued(String id, Instant issuedAt) {
+        return OAuth2Authorization.withRegisteredClient(client)
+                .id(id)
+                .principalName("1001")
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .accessToken(new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, "token-" + id,
+                        issuedAt, issuedAt.plusSeconds(1800)))
+                .build();
     }
 }

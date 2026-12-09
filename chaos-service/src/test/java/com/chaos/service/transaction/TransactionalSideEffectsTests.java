@@ -4,10 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -83,6 +88,59 @@ class TransactionalSideEffectsTests {
         assertThat(sideEffects.hasActiveTransaction()).isFalse();
         transaction().executeWithoutResult(status -> assertThat(sideEffects.hasActiveTransaction()).isTrue());
         assertThat(sideEffects.hasActiveTransaction()).isFalse();
+    }
+
+    @Test
+    void actionRegisteredInForeignAfterCommitCallbackShouldStillRun() {
+        AtomicBoolean ran = new AtomicBoolean();
+        AtomicBoolean propagatingRan = new AtomicBoolean();
+
+        // 模拟未开启新事务的 @TransactionalEventListener(AFTER_COMMIT)：在已提交事务的 afterCommit 中登记副作用
+        transaction().executeWithoutResult(status -> TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        sideEffects.afterCommit(() -> ran.set(true));
+                        sideEffects.afterCommitPropagating(() -> propagatingRan.set(true));
+                    }
+                }));
+
+        assertThat(ran).isTrue();
+        assertThat(propagatingRan).isTrue();
+    }
+
+    @Test
+    void actionRegisteredInsideOwnAfterCommitCallbackShouldRunImmediately() {
+        List<String> order = new ArrayList<>();
+
+        transaction().executeWithoutResult(status -> sideEffects.afterCommit(() -> {
+            order.add("outer");
+            sideEffects.afterCommit(() -> order.add("nested"));
+            sideEffects.onRollback(() -> order.add("rollback"));
+            order.add("outer-end");
+        }));
+
+        assertThat(order).containsExactly("outer", "nested", "outer-end");
+    }
+
+    @Test
+    void supportsPropagationWithoutActualTransactionShouldBehaveAsNoTransaction() {
+        AtomicBoolean committed = new AtomicBoolean();
+        AtomicBoolean rolledBack = new AtomicBoolean();
+        TransactionTemplate supports = transaction();
+        supports.setPropagationBehavior(TransactionDefinition.PROPAGATION_SUPPORTS);
+
+        assertThatThrownBy(() -> supports.executeWithoutResult(status -> {
+            assertThat(TransactionSynchronizationManager.isSynchronizationActive()).isTrue();
+            assertThat(sideEffects.hasActiveTransaction()).isFalse();
+            sideEffects.afterCommit(() -> committed.set(true));
+            sideEffects.onRollback(() -> rolledBack.set(true));
+            assertThat(committed).isTrue();
+            throw new IllegalStateException("fail after auto-committed write");
+        })).isInstanceOf(IllegalStateException.class);
+
+        assertThat(committed).isTrue();
+        assertThat(rolledBack).isFalse();
     }
 
     private static TransactionTemplate transaction() {

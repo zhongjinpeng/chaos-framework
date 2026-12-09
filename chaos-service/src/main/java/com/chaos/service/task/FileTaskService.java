@@ -188,16 +188,30 @@ public class FileTaskService {
      * @return 已提交的任务
      */
     public FileTask submitImport(String taskType, InputStream upload, String resultFileName, FileTaskJob job) {
-        Path inputFile;
+        Objects.requireNonNull(upload, "upload must not be null");
+        Objects.requireNonNull(job, "job must not be null");
+        // 先粗略检查排队容量，避免整份上传落盘后才因队列已满被拒绝；最终以线程池提交结果为准。
+        if (executor.isShutdown() || executor.getQueue().remainingCapacity() == 0) {
+            record(taskType, "rejected");
+            throw new BizException(FileTaskErrorCode.FILE_TASK_RATE_LIMITED);
+        }
+        Path inputFile = null;
+        boolean submitted = false;
         try {
             inputFile = Files.createTempFile("chaos-file-task-input-", ".tmp");
             try (OutputStream output = Files.newOutputStream(inputFile)) {
                 upload.transferTo(output);
             }
+            FileTask task = submit(taskType, resultFileName, inputFile, job);
+            submitted = true;
+            return task;
         } catch (IOException ex) {
             throw new UncheckedIOException("failed to buffer uploaded file for import task", ex);
+        } finally {
+            if (!submitted) {
+                deleteQuietly(inputFile);
+            }
         }
-        return submit(taskType, resultFileName, inputFile, job);
     }
 
     /**
@@ -394,7 +408,14 @@ public class FileTaskService {
         Path outputFile = null;
         ExecutionContext context = new ExecutionContext(submitted.with(FileTaskStatus.RUNNING, 0, null, clock.instant()),
                 inputFile);
-        repository.save(context.task);
+        if (!repository.saveIfStatus(context.task, FileTaskStatus.PENDING)) {
+            // 排队期间已被超时扫描标记为失败（用户可能已经重新提交），或已被删除：不能再执行，否则会重复导入。
+            LOGGER.warn("File task {} ({}) is no longer pending, skipping execution",
+                    submitted.taskId(), submitted.taskType());
+            deleteQuietly(inputFile);
+            record(submitted.taskType(), "skipped");
+            return;
+        }
         try {
             outputFile = Files.createTempFile("chaos-file-task-output-", ".tmp");
             try (OutputStream output = Files.newOutputStream(outputFile)) {

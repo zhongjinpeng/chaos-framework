@@ -12,7 +12,8 @@ import java.util.Map;
  * @param comment 办理意见
  * @param expectedVersion 期望的任务版本，防止基于过期页面办理
  * @param requestId 幂等请求号；重复提交同一命令返回首次结果
- * @param variables 写入流程变量（覆盖同名变量），供后续网关条件使用
+ * @param variables 写入流程变量（覆盖同名变量），供后续网关条件使用；只能包含节点
+ *        {@link ProcessNode#withWritableVariables(java.util.Set) 允许写入} 的变量，否则整个办理被拒绝
  * @author Michael
  * @since 1.0.0
  */

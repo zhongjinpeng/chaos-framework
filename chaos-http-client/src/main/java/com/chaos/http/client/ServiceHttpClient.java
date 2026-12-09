@@ -8,8 +8,8 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -29,8 +29,6 @@ import org.springframework.web.client.RestTemplate;
  * @since 1.0.0
  */
 public class ServiceHttpClient {
-
-    private static final Set<String> SUCCESS_CODES = Set.of("0", "200", "SUCCESS");
 
     private final String baseUrl;
 
@@ -164,6 +162,8 @@ public class ServiceHttpClient {
         String token = tokens.token();
         if (token != null && !token.isBlank()) {
             headers.setBearerAuth(token);
+        } else {
+            token = null;
         }
         TraceHeaders.outgoing().forEach((name, value) -> {
             if (!headers.containsKey(name)) {
@@ -183,9 +183,9 @@ public class ServiceHttpClient {
                     throw new IllegalStateException("服务响应超过上限");
                 }
                 var tree = json.readTree(response);
-                if (tree != null && tree.has("code")) {
+                if (ResultEnvelopes.isResultEnvelope(tree)) {
                     String code = tree.path("code").asText();
-                    if (!SUCCESS_CODES.contains(code)) {
+                    if (!ResultEnvelopes.SUCCESS_CODES.contains(code)) {
                         throw errorTranslator.translate(code, tree.path("message").asText("服务调用失败"));
                     }
                     tree = tree.get("data");
@@ -200,17 +200,25 @@ public class ServiceHttpClient {
                 }
             } catch (HttpStatusCodeException ex) {
                 if (ex.getStatusCode().value() == 401 && attempt == 0) {
-                    tokens.invalidate();
+                    // 只使本次携带的旧令牌失效：并发 401 时其他线程已刷新的新令牌不会被反复清掉
+                    tokens.invalidate(token);
                     String refreshed = tokens.token();
                     if (refreshed != null && !refreshed.isBlank()) {
                         headers.setBearerAuth(refreshed);
+                        token = refreshed;
                     } else {
                         headers.remove(HttpHeaders.AUTHORIZATION);
+                        token = null;
                     }
                     continue;
                 }
+                // 错误体同样受响应上限约束；截断后的 JSON 无法解析，按原始 HTTP 异常抛出
+                byte[] errorBody = ex.getResponseBodyAsByteArray();
+                if (errorBody.length > maxResponseBytes) {
+                    errorBody = Arrays.copyOf(errorBody, maxResponseBytes);
+                }
                 try {
-                    var error = json.readTree(ex.getResponseBodyAsString(StandardCharsets.UTF_8));
+                    var error = json.readTree(errorBody);
                     throw errorTranslator.translate(
                             error.path("code").asText(), error.path("message").asText("服务调用失败"));
                 } catch (IOException malformed) {

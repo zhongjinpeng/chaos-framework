@@ -20,6 +20,7 @@ import com.chaos.redis.key.DefaultCacheKeyStrategy;
 import com.chaos.redis.key.PrefixedCacheKeyStrategy;
 import com.chaos.redis.key.RedisKeyPrefix;
 import com.chaos.redis.key.TenantAwareCacheKeyStrategy;
+import com.chaos.redis.listener.OrderedRedisMessageListenerContainer;
 import com.chaos.redis.lock.RedissonDistributedLock;
 import com.chaos.redis.lua.LuaScriptExecutor;
 import com.chaos.redis.push.RedisPushRelay;
@@ -332,9 +333,14 @@ public class ChaosRedisAutoConfiguration {
             String rawTopic = properties.getTwoLevelCache().getInvalidationTopic();
             String resolvedTopic = redisKeyPrefix.apply(rawTopic);
             RedisTwoLevelCacheInvalidationBridge bridge = new RedisTwoLevelCacheInvalidationBridge(
-                    template, resolvedTopic, twoLevelCacheManager::handleInvalidation);
+                    template, resolvedTopic, twoLevelCacheManager::handleInvalidation,
+                    twoLevelCacheManager::clearLocalCaches);
             twoLevelCacheManager.setInvalidator(bridge);
-            RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+            // 单线程有界执行器：避免默认 SimpleAsyncTaskExecutor 每条消息一个线程，并保证失效消息按序处理。
+            OrderedRedisMessageListenerContainer container =
+                    new OrderedRedisMessageListenerContainer("chaos-cache-invalidation-");
+            // 失效消息积压到被丢弃时，本地 L1 可能留着已被其他实例改掉的值，整体清空兜底。
+            container.setDropListener(twoLevelCacheManager::clearLocalCaches);
             container.setConnectionFactory(connectionFactory);
             container.addMessageListener(bridge, ChannelTopic.of(resolvedTopic));
             return container;
@@ -441,7 +447,8 @@ public class ChaosRedisAutoConfiguration {
         @ConditionalOnBean(RedisPushRelay.class)
         RedisMessageListenerContainer chaosPushListenerContainer(RedisConnectionFactory connectionFactory,
                 RedisPushRelay redisPushRelay) {
-            RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+            // 单线程有界执行器：同一用户的推送消息按到达顺序投递给 SSE 连接，线程数不随消息量增长。
+            RedisMessageListenerContainer container = new OrderedRedisMessageListenerContainer("chaos-push-relay-");
             container.setConnectionFactory(connectionFactory);
             container.addMessageListener(redisPushRelay, ChannelTopic.of(redisPushRelay.channel()));
             return container;

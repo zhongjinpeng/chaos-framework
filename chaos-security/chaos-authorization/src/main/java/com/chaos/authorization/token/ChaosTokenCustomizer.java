@@ -119,9 +119,9 @@ public class ChaosTokenCustomizer implements OAuth2TokenCustomizer<JwtEncodingCo
         context.getClaims()
                 .subject(user.userId())
                 .claim(ChaosJwtClaims.USER_ID, user.userId())
-                .claim(ChaosJwtClaims.USERNAME, user.username())
-                .claim(ChaosJwtClaims.PREFERRED_USERNAME, user.username())
-                .claim(ChaosJwtClaims.TENANT_ID, user.tenantId())
+                .claim(ChaosJwtClaims.USERNAME, nullToEmpty(user.username()))
+                .claim(ChaosJwtClaims.PREFERRED_USERNAME, nullToEmpty(user.username()))
+                .claim(ChaosJwtClaims.TENANT_ID, nullToEmpty(user.tenantId()))
                 .claim(ChaosJwtClaims.ROLES, user.roles())
                 .claim(ChaosJwtClaims.PERMISSIONS, user.permissions());
     }
@@ -130,11 +130,18 @@ public class ChaosTokenCustomizer implements OAuth2TokenCustomizer<JwtEncodingCo
         context.getClaims()
                 .subject(user.userId())
                 .claim(ChaosJwtClaims.USER_ID, user.userId())
-                .claim(ChaosJwtClaims.USERNAME, user.username())
-                .claim(ChaosJwtClaims.PREFERRED_USERNAME, user.username())
-                .claim(ChaosJwtClaims.TENANT_ID, user.tenantId())
+                .claim(ChaosJwtClaims.USERNAME, nullToEmpty(user.username()))
+                .claim(ChaosJwtClaims.PREFERRED_USERNAME, nullToEmpty(user.username()))
+                .claim(ChaosJwtClaims.TENANT_ID, nullToEmpty(user.tenantId()))
                 .claim(ChaosJwtClaims.ROLES, user.roles())
                 .claim(ChaosJwtClaims.PERMISSIONS, user.permissions());
+    }
+
+    /**
+     * 租户为空表示平台用户：claim 写空串，与授权对象属性、会话索引的处理保持一致（claim 不允许写 null）。
+     */
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private void copyUserClaimsFromAuthorization(JwtEncodingContext context) {

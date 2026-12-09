@@ -4,6 +4,7 @@ import com.chaos.mq.MessageEnvelope;
 import com.chaos.mq.MessageHeaders;
 import com.chaos.mq.MessagePublishException;
 import com.chaos.mq.MessagePublisher;
+import com.chaos.mq.RawJsonPayload;
 import java.time.Duration;
 import java.util.Objects;
 import org.apache.rocketmq.client.producer.SendResult;
@@ -51,6 +52,9 @@ public class RocketMqMessagePublisher implements MessagePublisher {
     /**
      * 同步发布消息到 RocketMQ topic 或 topic:tag。
      *
+     * <p>设置了顺序键（{@link MessageHeaders#ORDERING_KEY}）时使用 {@code syncSendOrderly} 按顺序键选择队列。
+     * {@link RawJsonPayload} 载荷按其 JSON 文本发送，RocketMQ 对字符串直接写出字节，不会再编码。</p>
+     *
      * @throws MessagePublishException 发送异常或 broker 返回非 SEND_OK
      */
     @Override
@@ -59,12 +63,16 @@ public class RocketMqMessagePublisher implements MessagePublisher {
         String destination = tracedMessage.tag() == null || tracedMessage.tag().isBlank()
                 ? tracedMessage.topic()
                 : tracedMessage.topic() + ":" + tracedMessage.tag();
-        MessageBuilder<Object> builder = MessageBuilder.withPayload(tracedMessage.payload());
+        Object payload = tracedMessage.payload() instanceof RawJsonPayload raw ? raw.json() : tracedMessage.payload();
+        MessageBuilder<Object> builder = MessageBuilder.withPayload(payload);
         tracedMessage.headers().forEach(builder::setHeader);
         builder.setHeader(MessageHeaders.MESSAGE_ID, tracedMessage.messageId());
         SendResult result;
         try {
-            result = rocketMQTemplate.syncSend(destination, builder.build(), sendTimeout.toMillis());
+            String orderingKey = tracedMessage.orderingKey();
+            result = orderingKey == null
+                    ? rocketMQTemplate.syncSend(destination, builder.build(), sendTimeout.toMillis())
+                    : rocketMQTemplate.syncSendOrderly(destination, builder.build(), orderingKey, sendTimeout.toMillis());
         } catch (RuntimeException ex) {
             throw new MessagePublishException("RocketMQ send failed, messageId=" + tracedMessage.messageId()
                     + ": " + ex.getMessage(), ex);

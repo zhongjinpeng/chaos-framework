@@ -1,14 +1,13 @@
 package com.chaos.web.xss;
 
+import com.chaos.core.xss.XssSanitizer;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 对参数和请求头做基础 HTML 转义的请求包装器。
@@ -24,18 +23,6 @@ import java.util.Set;
  * @since 1.0.0
  */
 public class XssRequestWrapper extends HttpServletRequestWrapper {
-
-    /**
-     * 这些请求头承载协议语义或认证凭据，转义会破坏其含义，保持原值。
-     */
-    private static final Set<String> RAW_HEADERS = Set.of(
-            "authorization", "cookie", "content-type", "accept", "accept-language", "accept-encoding",
-            "host", "idempotency-key", "x-request-id", "x-trace-id", "x-span-id",
-            "x-app-key", "x-timestamp", "x-nonce", "x-signature",
-            "traceparent", "tracestate", "baggage",
-            "if-none-match", "if-match", "if-modified-since", "if-unmodified-since",
-            "origin", "referer", "user-agent"
-    );
 
     private Map<String, String[]> cachedParameterMap;
 
@@ -99,7 +86,7 @@ public class XssRequestWrapper extends HttpServletRequestWrapper {
     }
 
     private static boolean isRawHeader(String name) {
-        return name != null && RAW_HEADERS.contains(name.toLowerCase(Locale.ROOT));
+        return XssSanitizer.isRawHeader(name);
     }
 
     private static String[] cleanAll(String[] values) {
@@ -114,17 +101,9 @@ public class XssRequestWrapper extends HttpServletRequestWrapper {
     }
 
     /**
-     * 对常见 HTML 危险字符做实体转义。
+     * 对常见 HTML 危险字符做实体转义，规则与 WebFlux 栈共用 {@link XssSanitizer}。
      */
     private static String clean(String value) {
-        if (value == null || value.isBlank()) {
-            return value;
-        }
-        return value
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\"", "&quot;")
-                .replace("'", "&#x27;");
+        return XssSanitizer.escape(value);
     }
 }

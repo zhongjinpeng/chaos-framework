@@ -18,7 +18,9 @@ import java.util.Objects;
  * 没有请求上下文。不还原时日志无法串联 traceId，MyBatis 租户插件在 {@code missing-tenant-behavior=DENY}
  * 下会直接拒绝 SQL。</p>
  *
- * <p>信任边界：消息头来自内部服务写入的 MQ，默认视为可信；不要把外部系统可以直接投递的 topic 接到该包装器上。
+ * <p>信任边界：消息头来自内部服务写入的 MQ，默认视为可信；外部系统可以直接投递的 topic 应通过
+ * {@link ContextHeaderTrustPolicy}（{@code chaos.mq.consumer.trusted-topics} / {@code trust-context-headers}）排除，
+ * 未受信 topic 只还原 trace 与灰度标签，不还原租户与用户。
  * 消费结束后恢复进入前的上下文，避免 listener 线程复用时串用上一条消息的租户。</p>
  *
  * @param <T> 消息体类型
@@ -31,15 +33,30 @@ public class ContextRestoringMessageConsumer<T> implements MessageConsumer<T> {
 
     private final String appName;
 
+    private final ContextHeaderTrustPolicy trustPolicy;
+
     /**
-     * 创建上下文还原消费者。
+     * 创建信任全部 topic 上下文消息头的上下文还原消费者。
      *
      * @param delegate 业务消费者
      * @param appName 当前应用名，写入 MDC
      */
     public ContextRestoringMessageConsumer(MessageConsumer<T> delegate, String appName) {
+        this(delegate, appName, ContextHeaderTrustPolicy.trustAll());
+    }
+
+    /**
+     * 创建上下文还原消费者。
+     *
+     * @param delegate 业务消费者
+     * @param appName 当前应用名，写入 MDC
+     * @param trustPolicy 租户 / 用户消息头信任策略，为 {@code null} 时信任全部 topic
+     */
+    public ContextRestoringMessageConsumer(MessageConsumer<T> delegate, String appName,
+            ContextHeaderTrustPolicy trustPolicy) {
         this.delegate = Objects.requireNonNull(delegate, "delegate must not be null");
         this.appName = appName == null ? "" : appName;
+        this.trustPolicy = trustPolicy == null ? ContextHeaderTrustPolicy.trustAll() : trustPolicy;
     }
 
     /**
@@ -49,14 +66,15 @@ public class ContextRestoringMessageConsumer<T> implements MessageConsumer<T> {
     public void consume(MessageEnvelope<T> message) {
         TraceContextSnapshot previous = TraceContext.capture();
         Map<String, String> headers = message.headers();
+        boolean trusted = trustPolicy.trusts(message.topic());
         try {
             TraceContext.startServer(
                     headers.get(ChaosHeaders.TRACE_ID),
                     headers.get(ChaosHeaders.TRACEPARENT),
                     headers.get(ChaosHeaders.TRACESTATE),
                     headers.get(ChaosHeaders.BAGGAGE),
-                    headers.get(ChaosHeaders.TENANT_ID),
-                    headers.get(ChaosHeaders.USER_ID),
+                    trusted ? headers.get(ChaosHeaders.TENANT_ID) : null,
+                    trusted ? headers.get(ChaosHeaders.USER_ID) : null,
                     appName
             );
             String grayTag = headers.get(ChaosHeaders.GRAY_TAG);

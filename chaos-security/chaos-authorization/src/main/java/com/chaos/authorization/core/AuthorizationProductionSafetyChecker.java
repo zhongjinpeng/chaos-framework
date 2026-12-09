@@ -6,8 +6,10 @@ import com.chaos.authorization.kickout.AuthorizationKickoutService;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.InMemoryAuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.NoopAuthorizationKickoutService;
+import com.chaos.authorization.ratelimit.AuthorizationRateLimiter;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
 import java.util.ArrayList;
@@ -59,6 +61,8 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
 
     private final boolean beanTypeChecksEnabled;
 
+    private final AuthorizationRateLimiter authorizationRateLimiter;
+
     /**
      * 创建生产安全检查器。
      *
@@ -103,6 +107,45 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
             AuthorizationKickoutService kickoutService,
             JwtRevocationService jwtRevocationService,
             AuditEventPublisher auditEventPublisher) {
+        this(
+                properties,
+                environment,
+                registeredClientRepository,
+                authorizationService,
+                authorizationConsentService,
+                sessionRegistry,
+                kickoutService,
+                jwtRevocationService,
+                auditEventPublisher,
+                null
+        );
+    }
+
+    /**
+     * 创建包含实际 Bean 类型检查（含认证端点配额限流后端）的生产安全检查器。
+     *
+     * @param properties 授权服务器配置
+     * @param environment Spring 环境
+     * @param registeredClientRepository OAuth2 客户端仓储
+     * @param authorizationService OAuth2 授权仓储
+     * @param authorizationConsentService OAuth2 授权同意仓储
+     * @param sessionRegistry 授权会话索引
+     * @param kickoutService 互踢服务
+     * @param jwtRevocationService JWT 撤销服务
+     * @param auditEventPublisher 审计发布器
+     * @param authorizationRateLimiter 认证端点配额守卫，可为 {@code null}
+     */
+    public AuthorizationProductionSafetyChecker(
+            ChaosAuthorizationProperties properties,
+            Environment environment,
+            RegisteredClientRepository registeredClientRepository,
+            OAuth2AuthorizationService authorizationService,
+            OAuth2AuthorizationConsentService authorizationConsentService,
+            AuthorizationSessionRegistry sessionRegistry,
+            AuthorizationKickoutService kickoutService,
+            JwtRevocationService jwtRevocationService,
+            AuditEventPublisher auditEventPublisher,
+            AuthorizationRateLimiter authorizationRateLimiter) {
         this.properties = properties;
         this.environment = environment;
         this.registeredClientRepository = registeredClientRepository;
@@ -112,6 +155,7 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
         this.kickoutService = kickoutService;
         this.jwtRevocationService = jwtRevocationService;
         this.auditEventPublisher = auditEventPublisher;
+        this.authorizationRateLimiter = authorizationRateLimiter;
         this.beanTypeChecksEnabled = true;
     }
 
@@ -135,6 +179,7 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
         this.kickoutService = kickoutService;
         this.jwtRevocationService = jwtRevocationService;
         this.auditEventPublisher = auditEventPublisher;
+        this.authorizationRateLimiter = null;
         this.beanTypeChecksEnabled = beanTypeChecksEnabled;
     }
 
@@ -226,6 +271,12 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
                 && authorizationConsentService instanceof InMemoryOAuth2AuthorizationConsentService) {
             warnings.add("OAuth2AuthorizationConsentService 使用 InMemoryOAuth2AuthorizationConsentService，"
                     + "重启或多实例部署时授权同意记录不会保留或共享");
+        }
+        if (beanTypeChecksEnabled
+                && authorizationRateLimiter != null
+                && authorizationRateLimiter.rateLimiter() instanceof InMemoryRateLimiter) {
+            warnings.add("认证端点配额（chaos.authorization.rate-limit）使用 InMemoryRateLimiter，多实例部署时各实例独立计数，"
+                    + "实际配额按实例数放大；提供 StringRedisTemplate（chaos-redis-starter）或 RateLimiter Bean 以共享计数");
         }
         return warnings;
     }

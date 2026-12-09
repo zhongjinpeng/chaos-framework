@@ -158,7 +158,7 @@ public OrderDTO draft() { ... }
 public CaptchaDTO captcha() { ... }
 ```
 
-- 幂等 key 格式：`idem:{method}:{path}:t={tenantId}:u={userId}:{key}`，不同用户、租户使用相同 key 不会互相阻塞；开启 `chaos.web.idempotent.include-payload-digest=true` 时，还会将请求查询参数与请求体的 SHA-256 摘要拼入幂等键，防止客户端误把不同请求体复用同一 `Idempotency-Key`。
+- 幂等 key 格式：`idem:{method}:{path}:t={tenantId}:u={userId}:{key}`，不同用户、租户使用相同 key 不会互相阻塞；开启 `chaos.web.idempotent.include-payload-digest=true` 时，还会校验请求查询参数与请求体的 SHA-256 指纹：同一 `Idempotency-Key` 携带不同请求内容返回 `422`（`COMMON_IDEMPOTENT_PAYLOAD_MISMATCH`）。
 - 不再使用 traceId 兜底（traceId 每个请求都不同，等于没有保护）。
 - 请求头 key 允许 1-128 个非空格可打印 ASCII 字符。
 - 引入 springdoc 时，Chaos 会在 Swagger 中为 `@Idempotent` 接口自动添加 `Idempotency-Key` 请求头输入框；

@@ -112,10 +112,15 @@ public final class ChaosCli {
             // 防止把选项当成名称，在当前目录创建以 "-" 开头的工程
             throw new IllegalArgumentException("缺少名称：create " + kind + " 的第二个参数应为名称，当前输入: " + name);
         }
+        // 名称会作为目录名、artifactId 与镜像名使用，限定为 DNS-1123 label 防止 ../ 等写出输出目录
+        CliInputValidator.requireDnsLabel(name, kind + " 名称");
         Map<String, String> opts = parseOptions(Arrays.copyOfRange(args, 2, args.length));
-        String groupId = opts.getOrDefault("group-id", "com.example");
-        String defaultPkg = groupId + "." + name.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
-        String basePackage = opts.getOrDefault("package", defaultPkg);
+        String groupId = CliInputValidator.requireGroupId(opts.getOrDefault("group-id", "com.example"));
+        String basePackage = opts.containsKey("package")
+                ? CliInputValidator.requireJavaPackage(opts.get("package"), "--package")
+                : CliInputValidator.requireJavaPackage(
+                        groupId + "." + name.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT),
+                        "由 --group-id 与名称推导的默认包名（可用 --package 显式指定）");
         ProjectTemplateType template = ProjectTemplateType.fromCli(opts.getOrDefault("template", "ddd"));
         Path outputRoot = Path.of(opts.getOrDefault("output", "."));
         boolean dryRun = opts.containsKey("dry-run");
@@ -140,7 +145,7 @@ public final class ChaosCli {
         Path outputDir = Path.of(opts.getOrDefault("output", "."));
 
         if ("docker".equals(target)) {
-            String appName = opts.getOrDefault("name", "chaos-app");
+            String appName = CliInputValidator.requireDnsLabel(opts.getOrDefault("name", "chaos-app"), "--name");
             int port = Integer.parseInt(opts.getOrDefault("port", "8080"));
             int managementPort = Integer.parseInt(opts.getOrDefault(
                     "management-port", String.valueOf(CloudNativeManifestGenerator.DEFAULT_MANAGEMENT_PORT)));
@@ -157,18 +162,20 @@ public final class ChaosCli {
         }
 
         if ("k8s".equals(target)) {
-            String appName = opts.getOrDefault("name", "chaos-app");
-            String namespace = opts.getOrDefault("namespace", "chaos-system");
-            String image = opts.getOrDefault("image", "registry.example.com/chaos/" + appName + ":1.0.0");
+            String appName = CliInputValidator.requireDnsLabel(opts.getOrDefault("name", "chaos-app"), "--name");
+            String namespace = CliInputValidator.requireDnsLabel(
+                    opts.getOrDefault("namespace", "chaos-system"), "--namespace");
+            String image = CliInputValidator.requireImageReference(
+                    opts.getOrDefault("image", "registry.example.com/chaos/" + appName + ":1.0.0"));
             int port = Integer.parseInt(opts.getOrDefault("port", "8080"));
             int managementPort = Integer.parseInt(opts.getOrDefault(
                     "management-port", String.valueOf(CloudNativeManifestGenerator.DEFAULT_MANAGEMENT_PORT)));
             String manifest = CloudNativeManifestGenerator.renderKubernetesManifest(
                     appName, namespace, image, port, managementPort);
             if (!dryRun) {
-                Path k8sDir = outputDir.resolve("k8s");
-                Files.createDirectories(k8sDir);
-                Files.writeString(k8sDir.resolve(appName + "-deployment.yaml"), manifest, StandardCharsets.UTF_8);
+                Path manifestFile = CliInputValidator.resolveWithin(outputDir, "k8s/" + appName + "-deployment.yaml");
+                Files.createDirectories(manifestFile.getParent());
+                Files.writeString(manifestFile, manifest, StandardCharsets.UTF_8);
             }
             out.println((dryRun ? "[DRY-RUN] " : "") + "已生成 Kubernetes 清单 k8s/" + appName + "-deployment.yaml");
             if (dryRun || opts.containsKey("diff")) {
@@ -195,8 +202,10 @@ public final class ChaosCli {
             default -> OverwritePolicy.PRESERVE_REGIONS;
         };
         Path customTpl = opts.containsKey("template-dir") ? Path.of(opts.get("template-dir")) : null;
-        String basePackage = opts.getOrDefault("package", "com.example.module");
-        String author = opts.getOrDefault("author", "Michael");
+        String basePackage = CliInputValidator.requireJavaPackage(
+                opts.getOrDefault("package", "com.example.module"), "--package");
+        // 未指定时由 GenerationRequest 取当前系统用户名
+        String author = opts.get("author");
 
         GenerationResult result = new CodeGenerator().generate(new GenerationRequest(
                 outputDir, basePackage, author, style, kinds, overwrite, dryRun, customTpl, naming, tables,
@@ -312,7 +321,7 @@ public final class ChaosCli {
                 用法:
                   chaos create <project|service|module> <name> [--template <type>] [--group-id <gid>] [--package <pkg>] [--output <dir>] [--dry-run]
                   chaos generate <entity|dto|vo|mapper|service|controller|test|crud|api> (--sql <file> | --jdbc-url <url> [--user <u>] [--password <p>])
-                         [--tables <t1,t2>] [--strip-prefix <p1,p2>] [--style ddd|layered] [--package <pkg>] [--author <name>]
+                         [--tables <t1,t2>] [--strip-prefix <p1,p2>] [--style ddd|layered] [--package <pkg>] [--author <name，默认系统用户名>]
                          [--overwrite preserve|skip|force] [--template-dir <dir>] [--output <dir>] [--dry-run] [--diff]
                          [--service-name <name>]  api 契约中 @FeignClient 的服务名，默认取包名最后一段加 -service
                   chaos generate <docker|k8s> --name <service-name> [--port <port>] [--management-port <port>] [--namespace <ns>] [--image <img:tag>] [--output <dir>] [--dry-run]

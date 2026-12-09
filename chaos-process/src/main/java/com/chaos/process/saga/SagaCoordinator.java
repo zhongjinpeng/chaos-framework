@@ -19,7 +19,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * 编排式 Saga 协调器：按顺序执行步骤，任一步失败时按已完成步骤的逆序补偿。
+ * 编排式 Saga 协调器：按顺序执行步骤，任一步失败时先补偿失败步骤本身（可由 {@link SagaStep#compensateOnFailure()}
+ * 关闭），再按已完成步骤的逆序补偿。
  *
  * <p>两种用法：</p>
  * <ul>
@@ -36,7 +37,11 @@ import org.slf4j.LoggerFactory;
  * 否则仍在执行的实例会被误接管；被接管的执行进程在下一次保存进度时发现版本冲突，会停止执行并交给恢复流程。</p>
  *
  * <p>任何一步补偿失败都会继续执行剩余补偿，失败汇总记录在结果中；持久化模式下实例进入
- * {@link SagaStatus#COMPENSATION_FAILED}，恢复任务按 {@code maxAttempts} 重试未成功的补偿。</p>
+ * {@link SagaStatus#COMPENSATION_FAILED}，恢复任务按 {@code maxAttempts} 重试未成功的补偿。恢复任务每次接管实例都计入
+ * {@code attempts}：补偿过程中反复崩溃而停在 {@link SagaStatus#COMPENSATING} 的实例达到上限后转为
+ * {@link SagaStatus#COMPENSATION_FAILED}；上下文无法解码（类型改名、JSON 不兼容）的实例直接转为
+ * {@link SagaStatus#COMPENSATION_FAILED}，均记录 “manual intervention required” 错误日志等待人工处理。
+ * 单个实例恢复失败不影响同批其他实例。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -134,7 +139,12 @@ public class SagaCoordinator {
                 completedSteps.add(step);
                 executedNames.add(step.name());
             } catch (RuntimeException failure) {
-                return compensateInMemory(sagaName, completedSteps, executedNames, failure, context);
+                List<SagaStep<C>> stepsToCompensate = new ArrayList<>(completedSteps);
+                if (step.compensateOnFailure()) {
+                    // 失败步骤可能已部分生效（远程调用超时等），与崩溃恢复一致一并补偿。
+                    stepsToCompensate.add(step);
+                }
+                return compensateInMemory(sagaName, stepsToCompensate, executedNames, failure, context);
             }
         }
         metrics.increment(ChaosMeterNames.PROCESS_SAGA_EXECUTIONS, "saga", sagaName, ChaosMeterNames.TAG_OUTCOME, "completed");
@@ -183,7 +193,7 @@ public class SagaCoordinator {
             try {
                 step.execute(context);
             } catch (RuntimeException failure) {
-                return compensatePersistent(definition, instance, context, failure);
+                return compensatePersistent(definition, instance, step, context, failure);
             }
             executedNames.add(step.name());
             // 最后一步与完成状态在同一次更新中写入，避免崩溃后把已经全部成功的实例误补偿。
@@ -216,28 +226,40 @@ public class SagaCoordinator {
         Instant staleBefore = clock.instant().minus(staleAfter);
         int handled = 0;
         for (SagaInstance candidate : repository.findRecoverable(staleBefore, maxAttempts, batchSize)) {
-            SagaDefinition<?> definition = definitions.get(candidate.sagaName());
-            if (definition == null) {
-                LOGGER.warn("Saga instance {} cannot be recovered: definition {} is not registered",
-                        candidate.sagaId(), candidate.sagaName());
-                SagaInstance deferred = advance(
-                        candidate,
-                        candidate.status(),
-                        candidate.completedSteps(),
-                        candidate.compensatedSteps(),
-                        candidate.context(),
-                        "saga definition not registered: " + candidate.sagaName(),
-                        candidate.attempts());
-                repository.update(deferred, candidate.version());
+            // 单个实例失败（存储异常、补偿过程抛出的非预期异常等）只记录日志，不影响本批其余实例。
+            try {
+                if (recoverCandidate(candidate)) {
+                    handled++;
+                }
+            } catch (RuntimeException ex) {
+                LOGGER.error("Saga instance {} ({}) recovery failed, will retry in a later round",
+                        candidate.sagaId(), candidate.sagaName(), ex);
                 metrics.increment(ChaosMeterNames.PROCESS_SAGA_RECOVERIES, "saga", candidate.sagaName(),
-                        ChaosMeterNames.TAG_OUTCOME, "definition_missing");
-                continue;
-            }
-            if (recoverOneWithContext(definition, candidate)) {
-                handled++;
+                        ChaosMeterNames.TAG_OUTCOME, "error");
             }
         }
         return handled;
+    }
+
+    private boolean recoverCandidate(SagaInstance candidate) {
+        SagaDefinition<?> definition = definitions.get(candidate.sagaName());
+        if (definition == null) {
+            LOGGER.warn("Saga instance {} cannot be recovered: definition {} is not registered",
+                    candidate.sagaId(), candidate.sagaName());
+            SagaInstance deferred = advance(
+                    candidate,
+                    candidate.status(),
+                    candidate.completedSteps(),
+                    candidate.compensatedSteps(),
+                    candidate.context(),
+                    "saga definition not registered: " + candidate.sagaName(),
+                    candidate.attempts());
+            repository.update(deferred, candidate.version());
+            metrics.increment(ChaosMeterNames.PROCESS_SAGA_RECOVERIES, "saga", candidate.sagaName(),
+                    ChaosMeterNames.TAG_OUTCOME, "definition_missing");
+            return false;
+        }
+        return recoverOneWithContext(definition, candidate);
     }
 
     /**
@@ -338,6 +360,8 @@ public class SagaCoordinator {
         RequestContextSnapshot previous = RequestContext.current().orElse(null);
         try {
             restoreInstanceContext(candidate);
+            // 先解码再认领：解码失败时异常直接抛给人工调用方，实例保持 COMPENSATION_FAILED，不会卡在 COMPENSATING。
+            C context = definition.contextDecoder().apply(candidate.context());
             SagaInstance claimed = advance(
                     candidate,
                     SagaStatus.COMPENSATING,
@@ -349,8 +373,7 @@ public class SagaCoordinator {
             if (!repository.update(claimed, candidate.version())) {
                 return false;
             }
-            C context = definition.contextDecoder().apply(candidate.context());
-            SagaExecutionResult result = compensateSteps(definition, claimed, context, null);
+            SagaExecutionResult result = compensateSteps(definition, claimed, context, null, false);
             return result.compensationFailures().isEmpty();
         } finally {
             restorePreviousContext(previous);
@@ -381,13 +404,29 @@ public class SagaCoordinator {
             // 崩溃时正在执行的那一步可能已经生效，一并补偿；先写入实例，避免恢复进程再次崩溃后遗漏。
             stepsToCompensate.add(definition.steps().get(stepsToCompensate.size()).name());
         }
+        if (candidate.status() == SagaStatus.COMPENSATING && candidate.attempts() >= maxAttempts) {
+            // 恢复补偿反复中断（例如补偿过程中进程崩溃），次数耗尽后转人工，避免无限重试。
+            String reason = "saga recovery attempts exhausted"
+                    + (candidate.lastError() == null ? "" : "; last error: " + candidate.lastError());
+            return giveUp(definition, candidate, stepsToCompensate, reason, candidate.attempts(),
+                    "attempts_exhausted", null);
+        }
+        C context;
+        try {
+            context = definition.contextDecoder().apply(candidate.context());
+        } catch (RuntimeException decodeError) {
+            // 上下文无法解码（上下文类型改名、JSON 不兼容等）时重试没有意义，直接转人工。
+            return giveUp(definition, candidate, stepsToCompensate,
+                    "saga context cannot be decoded: " + describe(decodeError),
+                    Math.max(candidate.attempts() + 1, maxAttempts), "context_undecodable", decodeError);
+        }
+        // 每次恢复尝试都计数：补偿过程中进程崩溃时实例停在 COMPENSATING，下一轮按次数判断是否转人工。
         SagaInstance claimed = advance(candidate, SagaStatus.COMPENSATING, stepsToCompensate,
-                candidate.compensatedSteps(), candidate.context(), candidate.lastError(), candidate.attempts());
+                candidate.compensatedSteps(), candidate.context(), candidate.lastError(), candidate.attempts() + 1);
         if (!repository.update(claimed, candidate.version())) {
             return false;
         }
-        C context = definition.contextDecoder().apply(candidate.context());
-        SagaExecutionResult result = compensateSteps(definition, claimed, context, null);
+        SagaExecutionResult result = compensateSteps(definition, claimed, context, null, true);
         metrics.increment(ChaosMeterNames.PROCESS_SAGA_RECOVERIES, "saga", definition.name(), ChaosMeterNames.TAG_OUTCOME,
                 result.compensationFailures().isEmpty() ? "compensated" : "compensation_failed");
         LOGGER.warn("Saga instance {} ({}) recovered by compensation, compensatedSteps={}, failures={}",
@@ -395,22 +434,49 @@ public class SagaCoordinator {
         return true;
     }
 
-    private <C> SagaExecutionResult compensatePersistent(
-            SagaDefinition<C> definition, SagaInstance instance, C context, RuntimeException failure) {
-        SagaInstance compensating = advance(instance, SagaStatus.COMPENSATING, instance.completedSteps(),
+    /**
+     * 放弃自动恢复：实例转为 {@link SagaStatus#COMPENSATION_FAILED}（次数不低于上限，恢复任务不再处理），等待人工
+     * {@link #retryCompensation(String)} 或 {@link #markResolved(String, String)}。
+     */
+    private boolean giveUp(SagaDefinition<?> definition, SagaInstance candidate, List<String> stepsToCompensate,
+            String reason, int attempts, String outcome, Throwable cause) {
+        SagaInstance failed = advance(candidate, SagaStatus.COMPENSATION_FAILED, stepsToCompensate,
+                candidate.compensatedSteps(), candidate.context(), reason, attempts);
+        if (!repository.update(failed, candidate.version())) {
+            return false;
+        }
+        LOGGER.error("Saga instance {} ({}) cannot be recovered automatically ({}), manual intervention required",
+                candidate.sagaId(), definition.name(), reason, cause);
+        metrics.increment(ChaosMeterNames.PROCESS_SAGA_RECOVERIES, "saga", definition.name(),
+                ChaosMeterNames.TAG_OUTCOME, outcome);
+        return true;
+    }
+
+    private <C> SagaExecutionResult compensatePersistent(SagaDefinition<C> definition, SagaInstance instance,
+            SagaStep<C> failedStep, C context, RuntimeException failure) {
+        List<String> stepsToCompensate = new ArrayList<>(instance.completedSteps());
+        if (failedStep.compensateOnFailure()) {
+            // 失败步骤可能已部分生效，与崩溃恢复一致一并补偿；先写入实例，避免补偿过程中崩溃后遗漏。
+            stepsToCompensate.add(failedStep.name());
+        }
+        SagaInstance compensating = advance(instance, SagaStatus.COMPENSATING, stepsToCompensate,
                 instance.compensatedSteps(), definition.contextEncoder().apply(context), describe(failure),
                 instance.attempts());
         if (!repository.update(compensating, instance.version())) {
             return takenOver(definition.name(), instance.sagaId(), instance.completedSteps());
         }
-        return compensateSteps(definition, compensating, context, failure);
+        SagaExecutionResult result = compensateSteps(definition, compensating, context, failure, false);
+        return new SagaExecutionResult(result.completed(), instance.completedSteps(), result.compensatedSteps(),
+                result.failure(), result.compensationFailures());
     }
 
     /**
      * 按逆序补偿 {@code instance.completedSteps()} 中尚未补偿的步骤，每补偿成功一步保存一次进度。
+     *
+     * @param attemptCounted 本次尝试是否已在认领时计入 {@code attempts}（恢复任务）；否则补偿失败时再计数
      */
-    private <C> SagaExecutionResult compensateSteps(
-            SagaDefinition<C> definition, SagaInstance instance, C context, RuntimeException failure) {
+    private <C> SagaExecutionResult compensateSteps(SagaDefinition<C> definition, SagaInstance instance, C context,
+            RuntimeException failure, boolean attemptCounted) {
         List<String> compensated = new ArrayList<>(instance.compensatedSteps());
         List<RuntimeException> compensationFailures = new ArrayList<>();
         SagaInstance current = instance;
@@ -446,7 +512,7 @@ public class SagaCoordinator {
         SagaInstance finished = advance(current, clean ? SagaStatus.COMPENSATED : SagaStatus.COMPENSATION_FAILED,
                 completed, compensated, current.context(),
                 clean ? current.lastError() : describe(compensationFailures.get(0)),
-                clean ? current.attempts() : current.attempts() + 1);
+                clean || attemptCounted ? current.attempts() : current.attempts() + 1);
         if (!repository.update(finished, current.version())) {
             return takenOver(definition.name(), current.sagaId(), completed);
         }

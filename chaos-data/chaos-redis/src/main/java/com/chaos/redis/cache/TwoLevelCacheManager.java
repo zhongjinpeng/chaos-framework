@@ -165,6 +165,14 @@ public class TwoLevelCacheManager implements CacheManager {
         }
     }
 
+    /**
+     * 清空本实例全部两级缓存的本地 L1（不操作 L2、不广播），用于失效广播可能丢失后的自愈：
+     * 广播发布失败、或 Pub/Sub 订阅（重新）建立时调用。
+     */
+    public void clearLocalCaches() {
+        caches.values().forEach(TwoLevelCache::clearLocal);
+    }
+
     @Override
     public Cache getCache(String name) {
         if (name == null || name.isBlank()) {

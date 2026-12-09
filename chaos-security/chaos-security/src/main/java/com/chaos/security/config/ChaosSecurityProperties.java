@@ -1,6 +1,8 @@
 package com.chaos.security.config;
 
 import com.chaos.core.constant.ChaosHeaders;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.security.api.access.AccessPolicyProperties;
 import com.chaos.security.api.access.PolicyCombiningAlgorithm;
 import com.chaos.security.api.access.PolicyDefinition;
@@ -176,7 +178,8 @@ public class ChaosSecurityProperties {
         private boolean enabled = false;
 
         /**
-         * 需要执行服务委托身份校验的路径模式（Spring PathPattern），默认仅作用于 {@code /internal/**}。
+         * 需要执行服务委托身份校验的路径模式（Spring PathPattern），默认仅作用于 {@code /internal/**}；
+         * 配置为空列表时作用于全部路径（所有请求都必须是服务委托请求）。
          */
         private List<String> paths = List.of("/internal/**");
 
@@ -220,6 +223,22 @@ public class ChaosSecurityProperties {
          */
         public Map<String, ServiceDelegationFilter.Caller> toCallerMap() {
             Map<String, ServiceDelegationFilter.Caller> result = new LinkedHashMap<>();
+            List<String> unrestricted = new ArrayList<>();
+            callers.forEach((clientId, rule) -> {
+                if (clientId != null && !clientId.isBlank() && rule != null
+                        && rule.getPathPrefixes().stream().allMatch(prefix -> prefix == null || prefix.isBlank())) {
+                    unrestricted.add(clientId.trim());
+                }
+            });
+            if (!unrestricted.isEmpty()) {
+                throw new ChaosDiagnosticException(new ChaosDiagnostic(
+                        "服务委托调用方未配置 path-prefixes：" + unrestricted,
+                        List.of("path-prefixes 为空的调用方不允许访问任何路径（旧版本表示不限制路径，可代任意租户和用户调用全部接口）"),
+                        List.of(
+                                "为每个调用方配置 chaos.security.service-delegation.callers.<clientId>.path-prefixes，"
+                                        + "例如 [\"/internal/orders\"]",
+                                "确实需要放行全部路径时显式配置 path-prefixes: [\"/\"]")));
+            }
             callers.forEach((clientId, rule) -> {
                 if (clientId != null && !clientId.isBlank() && rule != null) {
                     String effectiveName = rule.getName() == null || rule.getName().isBlank()
@@ -313,7 +332,7 @@ public class ChaosSecurityProperties {
         private String name;
 
         /**
-         * 允许该服务访问的路径前缀列表；为空时不额外限制路径前缀。
+         * 允许该服务访问的路径前缀列表，按路径段匹配；必须配置，为空时启动失败。需要放行全部路径时显式配置 {@code /}。
          */
         private List<String> pathPrefixes = new ArrayList<>();
 
@@ -380,6 +399,13 @@ public class ChaosSecurityProperties {
          */
         private String policyRedisKey = "chaos:security:access:policies";
 
+        /**
+         * 远端策略的本地快照文件路径（如 /var/lib/app/access-policies.json），默认不配置。
+         * 配置后每次从 Redis 成功加载且内容变化时原子写入该文件；实例重启后若 Redis key 缺失，
+         * 从快照恢复最后一次成功加载的策略，避免 DENY 规则因 key 被淘汰或误删而在重启后失效。
+         */
+        private String policySnapshotPath;
+
         public List<String> getAdminRoles() {
             return List.copyOf(adminRoles);
         }
@@ -436,6 +462,14 @@ public class ChaosSecurityProperties {
 
         public void setPolicyCacheTtl(Duration policyCacheTtl) {
             this.policyCacheTtl = policyCacheTtl;
+        }
+
+        public String getPolicySnapshotPath() {
+            return policySnapshotPath;
+        }
+
+        public void setPolicySnapshotPath(String policySnapshotPath) {
+            this.policySnapshotPath = policySnapshotPath;
         }
 
         public String getPolicyRedisKey() {

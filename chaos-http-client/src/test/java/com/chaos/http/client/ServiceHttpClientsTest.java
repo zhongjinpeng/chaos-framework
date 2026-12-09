@@ -60,18 +60,19 @@ class ServiceHttpClientsTest {
     }
 
     @Test
-    void shouldCloseEvictedAndOwnedJdkHttpClientsToReleaseSelectorManagerThreads() throws Exception {
+    void shouldKeepEvictedClientsUsableAndCloseThemOnlyOnShutdown() throws Exception {
         ServiceHttpClients clients = new ServiceHttpClients(new RestTemplateBuilder());
 
         RestTemplate first = clients.forTimeouts(100, 100);
         java.net.http.HttpClient firstHttpClient = extractJdkHttpClient(first);
         assertThat(firstHttpClient.isTerminated()).isFalse();
 
-        // 填满 MAX_CLIENTS（32）后触发第 33 个组合，淘汰并关闭旧 HttpClient
+        // 填满 MAX_CLIENTS（32）后触发第 33 个组合：旧组合移出缓存，但调用方仍持有，不得被关闭
         for (int i = 2; i <= ServiceHttpClients.MAX_CLIENTS + 1; i++) {
             clients.forTimeouts(100 + i, 100 + i);
         }
-        assertThat(firstHttpClient.isTerminated()).isTrue();
+        assertThat(firstHttpClient.isTerminated()).isFalse();
+        assertThat(clients.forTimeouts(100, 100)).isNotSameAs(first);
 
         // 当前活跃客户端在 close() 后同样终止底层 HttpClient
         RestTemplate latest = clients.forTimeouts(500, 500);
@@ -80,6 +81,7 @@ class ServiceHttpClientsTest {
 
         clients.close();
         assertThat(latestHttpClient.isTerminated()).isTrue();
+        assertThat(firstHttpClient.isTerminated()).isTrue();
     }
 
     private static java.net.http.HttpClient extractJdkHttpClient(RestTemplate restTemplate) throws Exception {
@@ -95,5 +97,22 @@ class ServiceHttpClientsTest {
                 org.springframework.http.client.JdkClientHttpRequestFactory.class.getDeclaredField("httpClient");
         httpClientField.setAccessible(true);
         return (java.net.http.HttpClient) httpClientField.get(factory);
+    }
+
+    @Test
+    void shouldBoundErrorBodyReadByDefaultErrorHandler() throws IOException {
+        ServiceHttpClients clients = new ServiceHttpClients(new RestTemplateBuilder());
+        RestTemplate template = clients.forTimeouts(1000, 1000);
+
+        assertThat(template.getErrorHandler()).isInstanceOf(ServiceHttpClients.BoundedResponseErrorHandler.class);
+        byte[] huge = new byte[ServiceHttpClients.MAX_ERROR_BODY_BYTES * 4];
+        var response = new org.springframework.mock.http.client.MockClientHttpResponse(
+                huge, org.springframework.http.HttpStatus.BAD_GATEWAY);
+        assertThatThrownBy(() -> template.getErrorHandler().handleError(
+                java.net.URI.create("http://svc/x"), org.springframework.http.HttpMethod.GET, response))
+                .isInstanceOfSatisfying(org.springframework.web.client.HttpServerErrorException.class,
+                        ex -> assertThat(ex.getResponseBodyAsByteArray())
+                                .hasSize(ServiceHttpClients.MAX_ERROR_BODY_BYTES));
+        clients.close();
     }
 }

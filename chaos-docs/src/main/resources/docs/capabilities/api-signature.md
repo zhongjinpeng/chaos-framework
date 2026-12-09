@@ -69,6 +69,11 @@ chaos:
 - 这些路径**不需要**加入 `chaos.security.permit-all`。
 - 请求体会读入内存计算摘要，超过 `max-body-bytes` 直接拒绝；文件上传类接口不要放在签名路径下。
 - **在线动态开通与停用凭据**：将 `chaos.security.api-signature.credential-source` 设为 `redis`（默认 key 前缀 `chaos:security:api-signature:credential:`）即可启用 `RedisApiCredentialProvider`，无需重启实例即可在线下发、轮换或即时停用第三方 AppKey；需要对接自有租户开放平台表时，也可自行注册 `ApiCredentialProvider` Bean（建议带短期本地缓存）。
+- **吊销优先于静态配置**：Redis 模式下 `credentials` 静态列表只是兜底，仅当 Redis 中**完全没有**该 AppKey 的键时才查询。
+  吊销 AppKey 请调用 `RedisApiCredentialProvider.revoke(appKey)`（`delete(appKey)` 等价），或直接写入墓碑：
+  `SET chaos:security:api-signature:credential:<appKey> '{"appKey":"<appKey>","revoked":true}'`；
+  墓碑立即生效且压过同名静态凭据。**不要**用 `DEL` 吊销：键被删除后同名静态凭据会重新生效。
+  吊销后应在下次发布时从静态配置中移除该 AppKey；确需恢复静态凭据时再调用 `purge(appKey)`（物理删除键）。
 
 | 错误码 | 原因 |
 | --- | --- |

@@ -292,4 +292,86 @@ class ReactiveBearerAuthenticationWebFilterTest {
 
         StepVerifier.create(ReactiveSecurityContext.currentUser()).verifyComplete();
     }
+
+    /**
+     * Opaque 模式下，授权服务器写入黑名单的 token（jti 优先、无 jti 时取摘要）必须 401，并剔除本地内省缓存。
+     */
+    @Test
+    void shouldRejectRevokedOpaqueTokenAndEvictIntrospectionCache() {
+        ChaosWebReactiveProperties props = new ChaosWebReactiveProperties();
+        props.getSecurity().setEnabled(true);
+        props.getSecurity().setTokenType(ChaosWebReactiveProperties.TokenType.OPAQUE);
+        Set<String> revoked = ConcurrentHashMap.newKeySet();
+        JwtRevocationService revocationService = new JwtRevocationService() {
+            @Override
+            public boolean isRevoked(String tokenId) {
+                return revoked.contains(tokenId);
+            }
+
+            @Override
+            public void revoke(String tokenId, Duration ttl) {
+                revoked.add(tokenId);
+            }
+        };
+        AtomicInteger remoteCalls = new AtomicInteger();
+        ReactiveOpaqueTokenIntrospector raw = token -> {
+            remoteCalls.incrementAndGet();
+            Map<String, Object> attributes = new java.util.HashMap<>();
+            attributes.put(OAuth2TokenIntrospectionClaimNames.SUB, "u-9");
+            attributes.put(OAuth2TokenIntrospectionClaimNames.EXP, Instant.now().plusSeconds(120));
+            if ("with-jti".equals(token)) {
+                attributes.put(OAuth2TokenIntrospectionClaimNames.JTI, "jti-9");
+            }
+            return Mono.just(new DefaultOAuth2AuthenticatedPrincipal("u-9", attributes, List.of()));
+        };
+        ReactiveOpaqueTokenIntrospector cached = ReactiveResourceServerSupport.wrapWithCacheAndTimeout(
+                raw, Duration.ofSeconds(30), 100, Duration.ofSeconds(2), null);
+        RecordingChaosMetrics metrics = new RecordingChaosMetrics();
+        ReactiveBearerAuthenticationWebFilter filter = new ReactiveBearerAuthenticationWebFilter(
+                props, null, revocationService, cached, metrics);
+
+        assertThat(opaqueStatus(filter, "with-jti")).isNull();
+        assertThat(opaqueStatus(filter, "no-jti")).isNull();
+        assertThat(remoteCalls).hasValue(2);
+
+        revoked.add("jti-9");
+        revoked.add(com.chaos.security.api.token.JwtTokenIds.fromTokenValue("no-jti"));
+        assertThat(opaqueStatus(filter, "with-jti")).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(opaqueStatus(filter, "no-jti")).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(metrics.recorded()).contains(ChaosMeterNames.SECURITY_TOKEN_REVOKED + "{source,resource-server}");
+
+        // 命中黑名单后缓存已剔除：下次请求重新内省
+        assertThat(opaqueStatus(filter, "with-jti")).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(remoteCalls).hasValue(3);
+
+        // 黑名单存储故障：默认 fail-closed 返回 503
+        JwtRevocationService broken = new JwtRevocationService() {
+            @Override
+            public boolean isRevoked(String tokenId) {
+                throw new IllegalStateException("redis down");
+            }
+
+            @Override
+            public void revoke(String tokenId, Duration ttl) {
+            }
+        };
+        ReactiveBearerAuthenticationWebFilter brokenFilter = new ReactiveBearerAuthenticationWebFilter(
+                props, null, broken, cached, null);
+        assertThat(opaqueStatus(brokenFilter, "other")).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+
+        // 关闭撤销检查时不查询黑名单
+        props.getSecurity().getJwt().setRevocationCheckEnabled(false);
+        assertThat(opaqueStatus(brokenFilter, "other")).isNull();
+    }
+
+    private static HttpStatus opaqueStatus(ReactiveBearerAuthenticationWebFilter filter, String token) {
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/docs")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .build());
+        filter.filter(exchange, ex -> Mono.empty()).block();
+        return exchange.getResponse().getStatusCode() == null
+                ? null
+                : HttpStatus.valueOf(exchange.getResponse().getStatusCode().value());
+    }
 }

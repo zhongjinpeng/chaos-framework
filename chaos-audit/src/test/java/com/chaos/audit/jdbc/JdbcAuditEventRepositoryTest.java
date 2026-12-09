@@ -1,12 +1,14 @@
 package com.chaos.audit.jdbc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chaos.audit.AuditAction;
 import com.chaos.audit.AuditEvent;
 import com.chaos.audit.AuditEventQuery;
 import com.chaos.audit.AuditOutcome;
 import com.chaos.core.context.RequestContext;
+import com.chaos.core.exception.BizException;
 import com.chaos.core.result.PageQuery;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -102,6 +104,20 @@ class JdbcAuditEventRepositoryTest {
             var acrossTenants = schemaRepo.findAcrossTenants(
                     new AuditEventQuery(null, null, null, null, null, null, null));
             assertThat(acrossTenants.total()).isEqualTo(5);
+        } finally {
+            RequestContext.clear();
+        }
+    }
+
+    @Test
+    void shouldRejectFindForAnotherTenantWhenContextTenantIsSet() {
+        RequestContext.setTenantId("tenant-b");
+        try {
+            assertThatThrownBy(() -> repository.find(
+                    new AuditEventQuery("tenant-a", null, null, null, null, null, null)))
+                    .isInstanceOf(BizException.class);
+            assertThat(repository.find(new AuditEventQuery("tenant-b", null, null, null, null, null, null)).total())
+                    .isZero();
         } finally {
             RequestContext.clear();
         }

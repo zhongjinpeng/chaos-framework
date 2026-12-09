@@ -107,7 +107,7 @@ class ReactivePushIntegrationTest {
     }
 
     @Test
-    void shouldEvictOldestConnectionAndSlowClient() {
+    void shouldEvictOldestConnectionAndKeepSlowClientConnected() {
         com.chaos.core.push.LocalPushRelay relay = new com.chaos.core.push.LocalPushRelay();
         ReactiveSseConnectionRegistry registry = new ReactiveSseConnectionRegistry(
                 relay, Duration.ofMinutes(1), Duration.ofMinutes(1), 1, 10);
@@ -124,7 +124,9 @@ class ReactivePushIntegrationTest {
                         relay.publish(new PushMessage("t", "slow", "e", "1"));
                     }
                 })
-                .expectComplete().verify(Duration.ofSeconds(5));
+                // 慢客户端缓冲写满后丢弃新消息并计数，连接保持（与 Servlet 栈一致），取消后释放槽位
+                .then(() -> assertThat(registry.connectionCount()).isEqualTo(2))
+                .thenCancel().verify(Duration.ofSeconds(5));
         assertThat(registry.connectionCount()).isEqualTo(1);
         registry.close();
         assertThat(registry.connectionCount()).isZero();

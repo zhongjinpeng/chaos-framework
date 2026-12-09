@@ -33,6 +33,8 @@ class ErrorCodeConventionsTest {
             "COMMON_TOO_MANY_REQUESTS, true, 429",
             "COMMON_INTERNAL_ERROR, true, 500",
             "COMMON_IDEMPOTENT_REJECTED, true, 409",
+            "COMMON_IDEMPOTENT_PAYLOAD_MISMATCH, true, 422",
+            "COMMON_BAD_GATEWAY, true, 502",
             // 历史数字码按数值返回，范围外为 500
             "404, true, 404",
             "422, true, 422",

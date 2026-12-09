@@ -146,8 +146,10 @@ public final class PoiWorkbookWriter {
             return;
         }
         if (value instanceof String text) {
-            cell.setCellValue(options.formulaSanitize() ? sanitize(text) : text);
-            cell.setCellStyle(styles.body);
+            cell.setCellValue(text);
+            cell.setCellStyle(options.formulaSanitize() && startsWithFormulaTrigger(text)
+                    ? styles.bodyQuotePrefixed()
+                    : styles.body);
             return;
         }
         if (value instanceof Number number) {
@@ -184,16 +186,19 @@ public final class PoiWorkbookWriter {
         cell.setCellStyle(styles.body);
     }
 
-    private static String sanitize(String value) {
+    /**
+     * 判断文本是否以公式控制符（{@code = + - @ \t \r}）开头。
+     *
+     * <p>命中时不修改单元格值（追加 {@code '} 会成为数据的一部分，导致回读或二次导入时数据被篡改），
+     * 而是使用"引号前缀"（quotePrefix）样式，让 Excel 始终把该单元格当作文本，即使用户编辑后也不会按公式计算。</p>
+     */
+    private static boolean startsWithFormulaTrigger(String value) {
         if (value.isEmpty()) {
-            return value;
+            return false;
         }
         char first = value.charAt(0);
-        if (first == '=' || first == '+' || first == '-' || first == '@'
-                || first == '\t' || first == '\r') {
-            return "'" + value;
-        }
-        return value;
+        return first == '=' || first == '+' || first == '-' || first == '@'
+                || first == '\t' || first == '\r';
     }
 
     private static final class Styles {
@@ -201,11 +206,22 @@ public final class PoiWorkbookWriter {
         private final CellStyle header;
         private final CellStyle body;
         private final Map<String, CellStyle> dates = new HashMap<>();
+        private CellStyle bodyQuotePrefixed;
 
         private Styles(SXSSFWorkbook workbook) {
             this.workbook = workbook;
             this.header = createHeaderStyle(workbook);
             this.body = createBodyStyle(workbook);
+        }
+
+        private CellStyle bodyQuotePrefixed() {
+            if (bodyQuotePrefixed == null) {
+                CellStyle style = workbook.createCellStyle();
+                style.cloneStyleFrom(body);
+                style.setQuotePrefixed(true);
+                bodyQuotePrefixed = style;
+            }
+            return bodyQuotePrefixed;
         }
 
         @SuppressWarnings("deprecation")

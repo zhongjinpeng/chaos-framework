@@ -139,9 +139,15 @@ public class PushController {
         }
         SseEmitter emitter = sseConnectionRegistry.connect(tenantId, userId);
         if (lastEventId != null && !lastEventId.isBlank() && replayHandler != null) {
-            List<PushMessage> missed = replayHandler.replay(tenantId, userId, lastEventId.trim());
-            if (missed != null && !missed.isEmpty()) {
-                sseConnectionRegistry.replay(emitter, missed);
+            try {
+                List<PushMessage> missed = replayHandler.replay(tenantId, userId, lastEventId.trim());
+                if (missed != null && !missed.isEmpty()) {
+                    sseConnectionRegistry.replay(emitter, missed);
+                }
+            } catch (RuntimeException | Error ex) {
+                // emitter 不会交给 MVC 初始化，其回调永不触发，必须显式释放连接槽位
+                sseConnectionRegistry.abandon(emitter);
+                throw ex;
             }
         }
         return emitter;

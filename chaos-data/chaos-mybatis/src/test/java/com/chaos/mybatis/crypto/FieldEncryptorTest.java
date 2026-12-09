@@ -9,6 +9,8 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import java.sql.Connection;
@@ -254,6 +256,75 @@ class FieldEncryptorTest {
         assertThatThrownBy(() -> FieldReencryptionService.ReencryptionSpec.of(
                 "bad;drop table x", "id", List.of("mobile"), 10))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * 通过 UpdateWrapper / LambdaUpdateWrapper 直接 set 源字段时盲索引必须同步重算；无法识别取值的原生 setSql 直接拒绝。
+     */
+    @Test
+    void blindIndexInterceptorShouldRecomputeOnWrapperUpdates() throws Exception {
+        FieldEncryptor encryptor = new FieldEncryptor(Map.of("k1", KEY_1), "k1", INDEX_KEY, false);
+        FieldEncryptors.install(encryptor);
+
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:blind_idx_wrapper_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("create table customer_profile ("
+                + "id bigint auto_increment primary key, "
+                + "name varchar(64), "
+                + "mobile varchar(256), "
+                + "mobile_index varchar(128))");
+
+        MybatisSqlSessionFactoryBean factoryBean = new MybatisSqlSessionFactoryBean();
+        factoryBean.setDataSource(dataSource);
+        factoryBean.setPlugins(new Interceptor[]{new BlindIndexMybatisInterceptor(encryptor)});
+        SqlSessionFactory factory = factoryBean.getObject();
+        factory.getConfiguration().addMapper(CustomerProfileMapper.class);
+        String encrypted = "typeHandler=" + EncryptedStringTypeHandler.class.getName();
+
+        try (SqlSession session = factory.openSession(true)) {
+            CustomerProfileMapper mapper = session.getMapper(CustomerProfileMapper.class);
+            CustomerProfileEntity created = new CustomerProfileEntity();
+            created.setName("Alice");
+            created.setMobile("13800138000");
+            mapper.insert(created);
+            Long id = created.getId();
+
+            mapper.update(null, new UpdateWrapper<CustomerProfileEntity>()
+                    .set("name", "Alice2")
+                    .set("mobile", "13700137000", encrypted)
+                    .eq("id", id));
+            assertThat(jdbc.queryForObject("select mobile_index from customer_profile where id = ?", String.class, id))
+                    .isEqualTo(encryptor.blindIndex("13700137000"));
+
+            mapper.update(new LambdaUpdateWrapper<CustomerProfileEntity>()
+                    .set(CustomerProfileEntity::getMobile, "13600136000", encrypted)
+                    .eq(CustomerProfileEntity::getId, id));
+            assertThat(jdbc.queryForObject("select mobile_index from customer_profile where id = ?", String.class, id))
+                    .isEqualTo(encryptor.blindIndex("13600136000"));
+            assertThat(mapper.selectById(id).getMobile()).isEqualTo("13600136000");
+
+            // 预先加密后的密文也应按明文计算盲索引
+            mapper.update(null, new UpdateWrapper<CustomerProfileEntity>()
+                    .set("mobile", encryptor.encrypt("13500135000"))
+                    .eq("id", id));
+            assertThat(jdbc.queryForObject("select mobile_index from customer_profile where id = ?", String.class, id))
+                    .isEqualTo(encryptor.blindIndex("13500135000"));
+
+            mapper.update(null, new UpdateWrapper<CustomerProfileEntity>().set("mobile", null).eq("id", id));
+            assertThat(jdbc.queryForObject("select mobile_index from customer_profile where id = ?", String.class, id))
+                    .isNull();
+
+            assertThatThrownBy(() -> mapper.update(null, new UpdateWrapper<CustomerProfileEntity>()
+                    .setSql("mobile = name")
+                    .eq("id", id)))
+                    .hasRootCauseInstanceOf(IllegalStateException.class)
+                    .rootCause().hasMessageContaining("mobile");
+
+            // 不涉及盲索引源字段的 wrapper 更新不受影响
+            mapper.update(null, new UpdateWrapper<CustomerProfileEntity>().setSql("name = 'Bob'").eq("id", id));
+            assertThat(mapper.selectById(id).getName()).isEqualTo("Bob");
+        }
     }
 
     @Test

@@ -61,6 +61,15 @@ class ServiceRestClientsTest {
                 out.write(bytes);
             }
         });
+        server.createContext("/api/items/unauthorized", exchange -> {
+            byte[] bytes = "{\"code\":\"COMMON_UNAUTHORIZED\",\"message\":\"token expired\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json;charset=UTF-8");
+            exchange.sendResponseHeaders(401, bytes.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        });
         server.start();
         baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
     }
@@ -118,6 +127,35 @@ class ServiceRestClientsTest {
                 .hasMessageContaining("商品不存在");
     }
 
+    @Test
+    void shouldInvalidateSentTokenAndSurfaceBadGatewayWhenDownstreamReturns401() {
+        java.util.List<String> invalidated = new java.util.ArrayList<>();
+        ServiceTokenProvider tokenProvider = new ServiceTokenProvider() {
+            @Override
+            public String token() {
+                return "svc-jwt";
+            }
+
+            @Override
+            public void invalidate() {
+                invalidated.add("*");
+            }
+
+            @Override
+            public void invalidate(String staleToken) {
+                invalidated.add(staleToken);
+            }
+        };
+        ServiceRestClients restClients = new ServiceRestClients(
+                new ServiceHttpClients(new RestTemplateBuilder()), tokenProvider, new ObjectMapper(), null);
+        ItemExchange proxy = restClients.createProxy(ItemExchange.class, baseUrl, 2000, 2000);
+
+        assertThatThrownBy(proxy::getUnauthorized)
+                .isInstanceOf(BizException.class)
+                .satisfies(ex -> assertThat(((BizException) ex).errorCode().code()).isEqualTo("COMMON_BAD_GATEWAY"));
+        assertThat(invalidated).containsExactly("svc-jwt");
+    }
+
     record ItemDto(String id, String auth) {
     }
 
@@ -138,5 +176,8 @@ class ServiceRestClientsTest {
 
         @GetExchange("/http-fail")
         ItemDto getHttpFail();
+
+        @GetExchange("/unauthorized")
+        ItemDto getUnauthorized();
     }
 }

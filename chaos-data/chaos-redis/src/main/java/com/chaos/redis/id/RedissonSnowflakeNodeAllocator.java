@@ -3,6 +3,7 @@ package com.chaos.redis.id;
 import com.chaos.core.id.SnowflakeNodeAllocator;
 import com.chaos.core.id.SnowflakeNodeLease;
 import com.chaos.redis.key.RedisKeyPrefix;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
@@ -33,6 +34,11 @@ import org.slf4j.LoggerFactory;
  *     <li>{@link SnowflakeNodeLease#close()} 按令牌删除槽位键并停止续期线程，应用关闭时由容器调用。</li>
  * </ul>
  *
+ * <p>时间戳高水位：每个槽位另有一个高水位键（与槽位键位于同一 Cluster slot），记录持有者可能已用到的最大毫秒时间戳
+ * （获取与每次续期时写入"本机当前时间 + 租期"，正常关闭时写入"本机当前时间 + 安全余量"）。新实例抢到槽位后，
+ * 若本机当前时间不大于该高水位，说明上一持有者（可能时钟更快）签发过不早于此刻的 ID，复用会产生重复主键，
+ * 因此立即放弃该槽位并尝试下一个。生成器从 {@code lastTimestamp = 0} 开始也因此不会与前任持有者的 ID 重叠。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
@@ -50,10 +56,39 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
 
     private static final Logger log = LoggerFactory.getLogger(RedissonSnowflakeNodeAllocator.class);
 
-    private static final String RENEW_SCRIPT =
-            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) end return 0";
+    /**
+     * 高水位键保留时长：只要各实例间时钟偏差小于该值，新持有者就能看到前任的高水位。
+     */
+    static final Duration HIGH_WATER_RETENTION = Duration.ofHours(24);
 
-    private static final String RELEASE_SCRIPT =
+    /**
+     * 正常关闭时在本机当前时间上追加的余量，覆盖关闭瞬间仍在途的发号调用。
+     */
+    static final long CLOSE_SAFETY_MARGIN_MILLIS = 1000L;
+
+    /**
+     * 续期：令牌匹配时延长租约，并把高水位推进到 {@code max(现值, ARGV[3])}。
+     */
+    static final String RENEW_SCRIPT =
+            "if redis.call('get', KEYS[1]) == ARGV[1] then "
+                    + "local mark = ARGV[3] "
+                    + "local current = redis.call('get', KEYS[2]) "
+                    + "if current and tonumber(current) > tonumber(mark) then mark = current end "
+                    + "redis.call('set', KEYS[2], mark, 'PX', ARGV[4]) "
+                    + "return redis.call('pexpire', KEYS[1], ARGV[2]) end return 0";
+
+    /**
+     * 正常关闭：令牌匹配时写入关闭时刻的高水位并删除槽位键。
+     */
+    static final String RELEASE_SCRIPT =
+            "if redis.call('get', KEYS[1]) == ARGV[1] then "
+                    + "redis.call('set', KEYS[2], ARGV[2], 'PX', ARGV[3]) "
+                    + "return redis.call('del', KEYS[1]) end return 0";
+
+    /**
+     * 放弃刚抢到但高水位未过的槽位：只按令牌删除槽位键，保留前任写下的高水位。
+     */
+    static final String ABANDON_SCRIPT =
             "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0";
 
     private final RedissonClient redissonClient;
@@ -68,6 +103,10 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
 
     private final AtomicReference<String> releaseScriptSha = new AtomicReference<>();
 
+    private final AtomicReference<String> abandonScriptSha = new AtomicReference<>();
+
+    private final Clock clock;
+
     /**
      * 创建分配器。
      *
@@ -81,6 +120,16 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
             RedisKeyPrefix keyPrefix,
             String namespace,
             Duration leaseTime) {
+        this(redissonClient, keyPrefix, namespace, leaseTime, Clock.systemUTC());
+    }
+
+    RedissonSnowflakeNodeAllocator(
+            RedissonClient redissonClient,
+            RedisKeyPrefix keyPrefix,
+            String namespace,
+            Duration leaseTime,
+            Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.redissonClient = Objects.requireNonNull(redissonClient, "redissonClient must not be null");
         this.keyPrefix = keyPrefix == null ? RedisKeyPrefix.none() : keyPrefix;
         if (namespace == null || namespace.isBlank()) {
@@ -106,18 +155,86 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
         for (int i = 0; i < SLOT_COUNT; i++) {
             int slot = (start + i) % SLOT_COUNT;
             String key = slotKey(slot);
-            boolean acquired = redissonClient.<String>getBucket(key, StringCodec.INSTANCE).setIfAbsent(token, leaseTime);
-            if (acquired) {
+            long startedAt = System.nanoTime();
+            Long issuableUntil = tryAcquireSlot(slot, token);
+            if (issuableUntil != null) {
                 log.info("Allocated snowflake node workerId={}, datacenterId={} from Redis lease {}", slot % 32, slot / 32, key);
-                return new RedisLease(key, token, slot % 32, slot / 32);
+                return new RedisLease(key, token, slot % 32, slot / 32, startedAt, issuableUntil);
             }
         }
         throw new IllegalStateException("All " + SLOT_COUNT + " snowflake node slots in namespace '" + namespace
-                + "' are leased; check for leaked instances or use a separate namespace");
+                + "' are leased or still cooling down after a previous holder; check for leaked instances "
+                + "or use a separate namespace");
+    }
+
+    /**
+     * 抢占槽位并校验时间戳高水位。
+     *
+     * @return 成功时返回本次写入的高水位（本机当前时间 + 租期）；槽位被占用或高水位未过时返回 {@code null}
+     */
+    private Long tryAcquireSlot(int slot, String token) {
+        String key = slotKey(slot);
+        boolean acquired = redissonClient.<String>getBucket(key, StringCodec.INSTANCE).setIfAbsent(token, leaseTime);
+        if (!acquired) {
+            return null;
+        }
+        // 槽位已由本实例独占，高水位只会由本实例改写，此后读取的值不会被并发推进。
+        String highWaterKey = highWaterKey(key);
+        try {
+            long now = clock.millis();
+            String previous = redissonClient.<String>getBucket(highWaterKey, StringCodec.INSTANCE).get();
+            if (previous != null && parseMillis(previous) >= now) {
+                log.debug("Skipping snowflake node slot {}: previous holder may have issued ids up to {} (now {})",
+                        key, previous, now);
+                abandonSlot(key, token);
+                return null;
+            }
+            long issuableUntil = now + leaseTime.toMillis();
+            redissonClient.<String>getBucket(highWaterKey, StringCodec.INSTANCE)
+                    .set(String.valueOf(issuableUntil), HIGH_WATER_RETENTION);
+            return issuableUntil;
+        } catch (RuntimeException ex) {
+            abandonSlot(key, token);
+            throw ex;
+        }
+    }
+
+    private void abandonSlot(String key, String token) {
+        try {
+            evalScriptCached(abandonScriptSha, ABANDON_SCRIPT, List.of(key), token);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to abandon snowflake node slot {}, it will expire in {}", key, leaseTime, ex);
+        }
+    }
+
+    private static long parseMillis(String value) {
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException ex) {
+            // 无法识别的高水位按"尚未安全"处理，宁可换槽位也不冒重复 ID 的风险。
+            return Long.MAX_VALUE;
+        }
     }
 
     String slotKey(int slot) {
         return keyPrefix.apply("chaos:snowflake-node:" + namespace + ":" + slot);
+    }
+
+    /**
+     * 槽位高水位键：与槽位键落在同一个 Redis Cluster hash slot，便于在同一 Lua 脚本内访问。
+     *
+     * <p>槽位键自带 hash tag（例如前缀为 {@code {app}:}）时直接追加后缀即可共享该 tag；否则把整个槽位键作为 hash tag，
+     * 其 CRC16 与槽位键本身一致。</p>
+     */
+    static String highWaterKey(String slotKey) {
+        int open = slotKey.indexOf('{');
+        if (open >= 0) {
+            int close = slotKey.indexOf('}', open + 1);
+            if (close > open + 1) {
+                return slotKey + ":hwm";
+            }
+        }
+        return "{" + slotKey + "}:hwm";
     }
 
     private Long evalScriptCached(
@@ -177,12 +294,19 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
          */
         private volatile long expiresAtNanos;
 
-        private RedisLease(String key, String token, long workerId, long datacenterId) {
+        /**
+         * 本实例写入过的最大高水位（墙上时钟毫秒），关闭时用于避免因本机时钟回拨把高水位写小。
+         */
+        private volatile long maxIssuableMillis;
+
+        private RedisLease(
+                String key, String token, long workerId, long datacenterId, long startedAtNanos, long issuableUntil) {
             this.key = key;
             this.token = token;
             this.workerId = workerId;
             this.datacenterId = datacenterId;
-            this.expiresAtNanos = System.nanoTime() + leaseTime.toNanos();
+            this.expiresAtNanos = startedAtNanos + leaseTime.toNanos();
+            this.maxIssuableMillis = issuableUntil;
             this.renewer = Executors.newSingleThreadScheduledExecutor(runnable -> {
                 Thread thread = new Thread(runnable, "chaos-snowflake-lease-renewer");
                 thread.setDaemon(true);
@@ -219,14 +343,18 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
             long startedAt = System.nanoTime();
             String currentKey = this.key;
             String currentToken = this.token;
+            long issuableUntil = clock.millis() + leaseTime.toMillis();
             try {
                 Long renewed = evalScriptCached(
                         renewScriptSha,
                         RENEW_SCRIPT,
-                        List.of(currentKey),
+                        List.of(currentKey, highWaterKey(currentKey)),
                         currentToken,
-                        String.valueOf(leaseTime.toMillis()));
+                        String.valueOf(leaseTime.toMillis()),
+                        String.valueOf(issuableUntil),
+                        String.valueOf(HIGH_WATER_RETENTION.toMillis()));
                 if (renewed != null && renewed == 1L) {
+                    maxIssuableMillis = Math.max(maxIssuableMillis, issuableUntil);
                     expiresAtNanos = startedAt + leaseTime.toNanos();
                 } else {
                     invalidate("lease key was lost or taken over by another instance");
@@ -256,9 +384,8 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
                     int slot = (preferredSlot + i) % SLOT_COUNT;
                     String candidateKey = slotKey(slot);
                     long startedAt = System.nanoTime();
-                    boolean acquired = redissonClient.<String>getBucket(candidateKey, StringCodec.INSTANCE)
-                            .setIfAbsent(newToken, leaseTime);
-                    if (acquired) {
+                    Long issuableUntil = tryAcquireSlot(slot, newToken);
+                    if (issuableUntil != null) {
                         boolean releasedOnClose = false;
                         stateLock.lock();
                         try {
@@ -270,13 +397,14 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
                                 this.workerId = slot % 32;
                                 this.datacenterId = slot / 32;
                                 this.expiresAtNanos = startedAt + leaseTime.toNanos();
+                                this.maxIssuableMillis = issuableUntil;
                                 this.valid.set(true);
                             }
                         } finally {
                             stateLock.unlock();
                         }
                         if (releasedOnClose) {
-                            releaseKeySilently(candidateKey, newToken);
+                            releaseKeySilently(candidateKey, newToken, issuableUntil);
                             return;
                         }
                         log.info("Re-acquired snowflake node lease workerId={}, datacenterId={} on {}",
@@ -301,6 +429,7 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
         public void close() {
             String keyToRelease;
             String tokenToRelease;
+            long issuedUntil;
             stateLock.lock();
             try {
                 if (!closed.compareAndSet(false, true)) {
@@ -309,16 +438,22 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
                 valid.set(false);
                 keyToRelease = this.key;
                 tokenToRelease = this.token;
+                issuedUntil = this.maxIssuableMillis;
             } finally {
                 stateLock.unlock();
             }
             renewer.shutdownNow();
-            releaseKeySilently(keyToRelease, tokenToRelease);
+            // 已停止发号：高水位收敛到"当前时间 + 余量"，让槽位尽快可被复用；本机时钟回拨时不低于已写入的租期上界。
+            long nowMillis = clock.millis();
+            long lastRenewedAt = issuedUntil - leaseTime.toMillis();
+            long mark = nowMillis < lastRenewedAt ? issuedUntil : nowMillis + CLOSE_SAFETY_MARGIN_MILLIS;
+            releaseKeySilently(keyToRelease, tokenToRelease, mark);
         }
 
-        private void releaseKeySilently(String leaseKey, String leaseToken) {
+        private void releaseKeySilently(String leaseKey, String leaseToken, long highWaterMark) {
             try {
-                evalScriptCached(releaseScriptSha, RELEASE_SCRIPT, List.of(leaseKey), leaseToken);
+                evalScriptCached(releaseScriptSha, RELEASE_SCRIPT, List.of(leaseKey, highWaterKey(leaseKey)),
+                        leaseToken, String.valueOf(highWaterMark), String.valueOf(HIGH_WATER_RETENTION.toMillis()));
             } catch (RuntimeException ex) {
                 log.warn("Failed to release snowflake node lease {}, it will expire in {}", leaseKey, leaseTime, ex);
             }

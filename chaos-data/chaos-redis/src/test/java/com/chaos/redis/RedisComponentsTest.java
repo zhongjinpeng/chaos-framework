@@ -33,10 +33,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
-import org.redisson.api.RBlockingQueue;
 import org.redisson.api.RBloomFilter;
 import org.redisson.api.RBucket;
-import org.redisson.api.RDelayedQueue;
 import org.redisson.api.RLock;
 import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
@@ -62,6 +60,29 @@ class RedisComponentsTest {
         repository.remove("mq:topic:1");
 
         verify(bucket).delete();
+    }
+
+    /**
+     * 带指纹占位走单 key Lua 脚本：返回 1 为占位成功（令牌即完整占位值），0 为重复，-1 为载荷不一致。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void idempotentAcquireWithFingerprintShouldUseSingleKeyScript() {
+        RScript script = mock(RScript.class);
+        when(client.getScript(any(Codec.class))).thenReturn(script);
+        when(script.eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.INTEGER), any(List.class),
+                any(), any(), any(), any())).thenReturn(1L, 0L, -1L);
+        RedissonIdempotentRepository repository = new RedissonIdempotentRepository(client, RedisKeyPrefix.of("app"));
+
+        com.chaos.core.idempotent.IdempotentAcquisition acquired = repository.acquire("k", Duration.ofSeconds(30), "abc");
+        assertThat(acquired.isAcquired()).isTrue();
+        assertThat(acquired.ownerToken()).endsWith("|fp=abc");
+        assertThat(repository.acquire("k", Duration.ofSeconds(30), "abc").outcome())
+                .isEqualTo(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.DUPLICATE);
+        assertThat(repository.acquire("k", Duration.ofSeconds(30), "xyz").outcome())
+                .isEqualTo(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.PAYLOAD_MISMATCH);
+        verify(script, org.mockito.Mockito.times(3)).eval(eq(RScript.Mode.READ_WRITE), anyString(),
+                eq(RScript.ReturnType.INTEGER), eq(List.of("app:k")), anyString(), eq("30000"), eq("|fp="), anyString());
     }
 
     /**
@@ -194,10 +215,15 @@ class RedisComponentsTest {
         assertThat(limiter.tryAcquire(new RateLimitContext("ip:1.1.1.1", 10))).isFalse();
         verify(script, org.mockito.Mockito.times(2)).eval(eq(RScript.Mode.READ_WRITE), anyString(),
                 eq(RScript.ReturnType.INTEGER), eq(List.of("app:chaos:rate-limit:{ip:1.1.1.1}")), eq("1000"), eq("10"));
+
+        // 长窗口配额：窗口毫秒数透传给脚本，计数 key 按窗口区分
+        limiter.tryAcquire(RateLimitContext.perWindow("sms:13800138000", 20, Duration.ofHours(1)));
+        verify(script).eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.INTEGER),
+                eq(List.of("app:chaos:rate-limit:{sms:13800138000}:w3600000")), eq("3600000"), eq("20"));
     }
 
     /**
-     * 未初始化的布隆过滤器 add 应给出明确提示，mightContain 返回 false。
+     * 未初始化的布隆过滤器 add 应给出明确提示；mightContain fail-open 返回 true，isInitialized 返回 false。
      */
     @Test
     @SuppressWarnings("unchecked")
@@ -207,10 +233,30 @@ class RedisComponentsTest {
         when(filter.isExists()).thenReturn(false);
         BloomFilterTemplate template = new BloomFilterTemplate(client);
 
-        assertThat(template.mightContain("users", "u1")).isFalse();
+        assertThat(template.mightContain("users", "u1")).isTrue();
+        assertThat(template.mightContain("users", "u2")).isTrue();
+        assertThat(template.isInitialized("users")).isFalse();
+        verify(filter, never()).contains(any());
         assertThatThrownBy(() -> template.add("users", "u1"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("create");
+    }
+
+    /**
+     * 已缓存句柄的过滤器在 Redis 中被 flush / 淘汰后，mightContain 应 fail-open 并丢弃本地句柄。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void bloomFilterShouldFailOpenWhenRemoteFilterDisappears() {
+        RBloomFilter<Object> filter = mock(RBloomFilter.class);
+        when(client.getBloomFilter("users")).thenReturn(filter);
+        BloomFilterTemplate template = new BloomFilterTemplate(client);
+        template.create("users", 100L, 0.01);
+        when(filter.contains("u1")).thenThrow(new IllegalStateException("Bloom filter is not initialized!"));
+        when(filter.isExists()).thenReturn(false);
+
+        assertThat(template.mightContain("users", "u1")).isTrue();
+        assertThat(template.isInitialized("users")).isFalse();
     }
 
     /**
@@ -232,22 +278,12 @@ class RedisComponentsTest {
     @Test
     @SuppressWarnings({"unchecked", "deprecation"})
     void shouldCoverDelayQueueLuaBloomAndLockFailureBranches() throws Exception {
-        RBlockingQueue<String> blockingQueue = mock(RBlockingQueue.class);
-        RDelayedQueue<String> delayedQueue = mock(RDelayedQueue.class);
-        when(client.<String>getBlockingQueue("app:orders")).thenReturn(blockingQueue);
-        when(client.getDelayedQueue(blockingQueue)).thenReturn(delayedQueue);
-        when(blockingQueue.take()).thenReturn("order-1");
-
         DelayQueueTemplate delayQueue = new DelayQueueTemplate(client, RedisKeyPrefix.of("app"));
         assertThatThrownBy(() -> delayQueue.offer("orders", "order-1", Duration.ofMillis(-1)))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> delayQueue.offer("orders", "order-1", null))
                 .isInstanceOf(IllegalArgumentException.class);
-        delayQueue.offer("orders", "order-1", Duration.ofSeconds(5));
-        verify(delayedQueue).offer("order-1", 5000L, TimeUnit.MILLISECONDS);
-        assertThat((String) delayQueue.take("orders")).isEqualTo("order-1");
         delayQueue.destroy();
-        verify(delayedQueue).destroy();
 
         RScript script = mock(RScript.class);
         when(client.getScript()).thenReturn(script);

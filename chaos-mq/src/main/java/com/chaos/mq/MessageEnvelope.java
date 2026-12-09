@@ -39,6 +39,32 @@ public record MessageEnvelope<T>(
     }
 
     /**
+     * 返回设置了顺序键（{@link MessageHeaders#ORDERING_KEY}）的新信封。
+     *
+     * @param orderingKey 顺序键，如订单号；为空白时移除顺序键
+     * @return 新信封
+     */
+    public MessageEnvelope<T> withOrderingKey(String orderingKey) {
+        Map<String, String> mergedHeaders = new LinkedHashMap<>(headers);
+        if (orderingKey == null || orderingKey.isBlank()) {
+            mergedHeaders.remove(MessageHeaders.ORDERING_KEY);
+        } else {
+            mergedHeaders.put(MessageHeaders.ORDERING_KEY, orderingKey);
+        }
+        return new MessageEnvelope<>(messageId, topic, tag, payload, mergedHeaders, createdAt);
+    }
+
+    /**
+     * 返回顺序键。
+     *
+     * @return 顺序键；未设置或为空白时返回 {@code null}
+     */
+    public String orderingKey() {
+        String orderingKey = headers.get(MessageHeaders.ORDERING_KEY);
+        return orderingKey == null || orderingKey.isBlank() ? null : orderingKey;
+    }
+
+    /**
      * 合并当前请求 trace 头，显式传入的消息头优先级更高。
      */
     public MessageEnvelope<T> withTraceHeaders() {

@@ -235,14 +235,18 @@ public class ChaosWebAutoConfiguration {
 
         @Bean(destroyMethod = "close")
         @ConditionalOnMissingBean
-        SseConnectionRegistry sseConnectionRegistry(PushRelay pushRelay, ChaosWebProperties properties) {
+        SseConnectionRegistry sseConnectionRegistry(
+                PushRelay pushRelay,
+                ChaosWebProperties properties,
+                ObjectProvider<ChaosMetrics> metricsProvider) {
             ChaosWebProperties.Push push = properties.getPush();
             return new SseConnectionRegistry(
                     pushRelay,
                     push.getConnectionTimeout(),
                     push.getHeartbeatInterval(),
                     push.getMaxConnectionsPerUser(),
-                    push.getMaxTotalConnections());
+                    push.getMaxTotalConnections(),
+                    metricsProvider.getIfAvailable());
         }
 
         /**

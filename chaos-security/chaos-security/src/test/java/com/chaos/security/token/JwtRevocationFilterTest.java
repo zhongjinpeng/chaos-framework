@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.chaos.audit.AuditAction;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.security.api.token.JwtRevocationService;
+import com.chaos.security.api.token.JwtTokenIds;
 import com.chaos.security.config.ChaosSecurityProperties;
 import com.chaos.test.audit.CapturingAuditEventPublisher;
 import java.time.Duration;
@@ -19,7 +20,10 @@ import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.core.DefaultOAuth2AuthenticatedPrincipal;
+import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthentication;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 /**
@@ -87,6 +91,55 @@ class JwtRevocationFilterTest {
         run(service(false, new IllegalStateException("redis down")), properties, invoked);
 
         assertThat(invoked).isTrue();
+    }
+
+    /**
+     * opaque token 被撤销（退出登录、互踢）后，即使本地 introspection 缓存仍命中也要立即拒绝，并剔除缓存。
+     */
+    @Test
+    void shouldRejectRevokedOpaqueTokenAndEvictIntrospectionCache() throws Exception {
+        List<String> checkedIds = new ArrayList<>();
+        List<String> evicted = new ArrayList<>();
+        JwtRevocationService service = new JwtRevocationService() {
+            @Override
+            public boolean isRevoked(String tokenId) {
+                checkedIds.add(tokenId);
+                return "jti-1".equals(tokenId);
+            }
+
+            @Override
+            public void revoke(String tokenId, Duration ttl) {
+            }
+        };
+        JwtRevocationFilter filter = new JwtRevocationFilter(
+                service, new ChaosSecurityProperties(), null, null, evicted::add);
+
+        SecurityContextHolder.getContext().setAuthentication(opaque("opaque-1", Map.of("jti", "jti-1", "userId", "1001")));
+        MockHttpServletResponse revoked = new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("GET", "/api/orders"), revoked, new MockFilterChain());
+
+        assertThat(revoked.getStatus()).isEqualTo(401);
+        assertThat(evicted).containsExactly("opaque-1");
+
+        SecurityContextHolder.getContext().setAuthentication(opaque("opaque-2", Map.of("userId", "1002")));
+        AtomicBoolean invoked = new AtomicBoolean();
+        filter.doFilter(new MockHttpServletRequest("GET", "/api/orders"), new MockHttpServletResponse(),
+                new MockFilterChain() {
+                    @Override
+                    public void doFilter(jakarta.servlet.ServletRequest request, jakarta.servlet.ServletResponse res) {
+                        invoked.set(true);
+                    }
+                });
+
+        assertThat(invoked).isTrue();
+        assertThat(checkedIds).containsExactly("jti-1", JwtTokenIds.fromTokenValue("opaque-2"));
+    }
+
+    private static BearerTokenAuthentication opaque(String tokenValue, Map<String, Object> attributes) {
+        OAuth2AccessToken token = new OAuth2AccessToken(
+                OAuth2AccessToken.TokenType.BEARER, tokenValue, Instant.now(), Instant.now().plusSeconds(60));
+        return new BearerTokenAuthentication(
+                new DefaultOAuth2AuthenticatedPrincipal("1001", attributes, List.of()), token, List.of());
     }
 
     private MockHttpServletResponse run(

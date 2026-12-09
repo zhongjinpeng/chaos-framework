@@ -154,9 +154,11 @@ public class JdbcProcessStore implements ProcessStore {
     @Override
     public boolean updateTask(ProcessTask task, long expectedVersion) {
         return jdbc.update("update " + table("task") + " set status = ?, assignee_id = ?, claim_expires_at = ?,"
-                        + " overdue = ?, completed_at = ?, version = ?, task_json = ? where task_id = ? and version = ?",
-                task.status().name(), task.assigneeId(), timestamp(task.claimExpiresAt()), task.overdue(),
-                timestamp(task.completedAt()), task.version(), json(task), task.id(), expectedVersion) == 1;
+                        + " due_at = ?, overdue = ?, completed_at = ?, version = ?, task_json = ?"
+                        + " where task_id = ? and version = ?",
+                task.status().name(), task.assigneeId(), timestamp(task.claimExpiresAt()), timestamp(task.dueAt()),
+                task.overdue(), timestamp(task.completedAt()), task.version(), json(task), task.id(),
+                expectedVersion) == 1;
     }
 
     @Override

@@ -6,10 +6,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessageEnvelope;
 import com.chaos.mq.MessageHeaders;
+import com.chaos.mq.MessagePublisher;
+import com.chaos.mq.RawJsonPayload;
+import com.chaos.mq.reliable.FixedRetryBackoffStrategy;
 import com.chaos.mq.reliable.ReliableMessage;
+import com.chaos.mq.reliable.ReliableMessageDispatcher;
 import com.chaos.mq.reliable.ReliableMessageStatus;
+import com.chaos.mq.reliable.UnreadablePayload;
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -92,6 +101,42 @@ class JdbcOutboxMessageRepositoryTest {
         assertThat(saved.retryTimes()).isEqualTo(1);
         assertThat(saved.nextRetryAt()).isEqualTo(Instant.parse("2026-05-25T01:00:00Z"));
         assertThat(saved.lastError()).isEqualTo("broker unavailable");
+    }
+
+    /**
+     * 多实例同时抢占：其他实例在本实例查询候选之后抢走了前几条，本实例应继续抢占候选窗口中后面的消息，
+     * 而不是只抢到 0 条就结束本轮。
+     */
+    @Test
+    void shouldContinuePastRowsClaimedConcurrentlyByOtherInstance() {
+        Instant now = Instant.parse("2026-05-25T00:00:00Z");
+        for (int i = 1; i <= 9; i++) {
+            repository.save(ReliableMessage.pending(new MessageEnvelope<>("race-" + i, "order.created", "created",
+                    "payload", Map.of(), now.minusSeconds(100 - i))));
+        }
+        JdbcOutboxMessageRepository other = repository;
+        List<String> otherClaimed = new java.util.ArrayList<>();
+        JdbcTemplate racingTemplate = new JdbcTemplate(database) {
+            @Override
+            public <T> List<T> query(String sql, org.springframework.jdbc.core.RowMapper<T> rowMapper, Object... args) {
+                List<T> rows = super.query(sql, rowMapper, args);
+                if (otherClaimed.isEmpty()) {
+                    // 候选已查出、尚未更新时，另一个实例抢走了同一批消息
+                    other.claimDueMessages(now, 3, now.minusSeconds(60))
+                            .forEach(message -> otherClaimed.add(message.message().messageId()));
+                }
+                return rows;
+            }
+        };
+        JdbcOutboxMessageRepository racing =
+                new JdbcOutboxMessageRepository(racingTemplate, new ObjectMapper(), "chaos_mq_outbox");
+
+        List<ReliableMessage> claimed = racing.claimDueMessages(now, 3, now.minusSeconds(60));
+
+        assertThat(otherClaimed).containsExactly("race-1", "race-2", "race-3");
+        assertThat(claimed).extracting(message -> message.message().messageId())
+                .containsExactly("race-4", "race-5", "race-6");
+        assertThat(repository.countByStatus(ReliableMessageStatus.SENDING)).isEqualTo(6L);
     }
 
     /**
@@ -249,10 +294,10 @@ class JdbcOutboxMessageRepositoryTest {
     }
 
     /**
-     * 强类型业务载荷入库时应记录 PAYLOAD_TYPE，出库时还原为原始类型；类不可加载或原始 String 时保留字符串。
+     * 强类型业务载荷入库时应记录 PAYLOAD_TYPE，出库时还原为原始类型；类不可加载时原样透传 JSON，原始 String 保留字符串。
      */
     @Test
-    void shouldRestoreTypedPayloadAndFallbackToJsonStringWhenClassMissingOrString() {
+    void shouldRestoreTypedPayloadAndPassThroughRawJsonWhenClassMissingOrString() throws Exception {
         OrderPayload typedPayload = new OrderPayload(
                 "ORD-100", new BigDecimal("299.50"), Instant.parse("2026-05-25T08:30:00Z"));
         repository.save(ReliableMessage.pending(new MessageEnvelope<>(
@@ -265,17 +310,22 @@ class JdbcOutboxMessageRepositoryTest {
         assertThat(restored.message().payload()).isEqualTo(typedPayload);
 
         repository.save(ReliableMessage.pending(new MessageEnvelope<>(
-                "unknown-type-1",
-                "order.created",
-                "created",
-                Map.of("orderNo", "ORD-200"),
-                Map.of(MessageHeaders.PAYLOAD_TYPE, "com.chaos.nonexistent.DeletedPayload"),
+                "unknown-type-1", "order.created", "created", Map.of("orderNo", "ORD-200", "amount", 12.5), Map.of(),
                 Instant.parse("2026-05-25T08:30:00Z"))));
+        // 模拟滚动发布：写入方的载荷类在出库实例上不存在
+        new JdbcTemplate(database).update("update chaos_mq_outbox set headers_json = ? where message_id = ?",
+                "{\"" + MessageHeaders.PAYLOAD_TYPE + "\":\"com.chaos.nonexistent.DeletedPayload\"}",
+                "unknown-type-1");
+        String storedJson = new JdbcTemplate(database).queryForObject(
+                "select payload_json from chaos_mq_outbox where message_id = ?", String.class, "unknown-type-1");
         ReliableMessage unknownRestored = repository.findByMessageId("unknown-type-1").orElseThrow();
-        assertThat(unknownRestored.message().payload())
-                .isInstanceOf(String.class)
-                .asString()
-                .contains("\"orderNo\":\"ORD-200\"");
+        assertThat(unknownRestored.message().payload()).isEqualTo(new RawJsonPayload(storedJson));
+        // JSON 序列化器（Kafka JsonSerializer / Jackson 消息转换器）必须原样输出，不能再编码成 JSON 字符串
+        assertThat(new ObjectMapper().writeValueAsString(unknownRestored.message().payload())).isEqualTo(storedJson);
+        try (var serializer = new org.springframework.kafka.support.serializer.JsonSerializer<Object>()) {
+            assertThat(new String(serializer.serialize("order.created", unknownRestored.message().payload()),
+                    java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(storedJson);
+        }
 
         repository.save(ReliableMessage.pending(new MessageEnvelope<>(
                 "str-1", "order.created", "created", "{\"raw\":true}", Map.of(),
@@ -283,6 +333,91 @@ class JdbcOutboxMessageRepositoryTest {
         ReliableMessage stringRestored = repository.findByMessageId("str-1").orElseThrow();
         assertThat(stringRestored.message().headers()).doesNotContainKey(MessageHeaders.PAYLOAD_TYPE);
         assertThat(stringRestored.message().payload()).isEqualTo("{\"raw\":true}");
+    }
+
+    /**
+     * PAYLOAD_TYPE 必须取自真实载荷类型：调用方透传的同名头（例如从消费到的消息复制）不能决定出库反序列化类型。
+     */
+    @Test
+    void shouldAlwaysRecordActualPayloadTypeIgnoringCallerHeader() {
+        OrderPayload payload = new OrderPayload("ORD-300", new BigDecimal("1.00"), Instant.parse("2026-05-25T08:30:00Z"));
+        repository.save(ReliableMessage.pending(new MessageEnvelope<>(
+                "spoofed-1", "order.created", "created", payload,
+                Map.of(MessageHeaders.PAYLOAD_TYPE, "java.util.HashMap"), Instant.parse("2026-05-25T08:30:00Z"))));
+        repository.save(ReliableMessage.pending(new MessageEnvelope<>(
+                "spoofed-2", "order.created", "created", "plain text",
+                Map.of(MessageHeaders.PAYLOAD_TYPE, OrderPayload.class.getName()),
+                Instant.parse("2026-05-25T08:30:00Z"))));
+
+        ReliableMessage typed = repository.findByMessageId("spoofed-1").orElseThrow();
+        assertThat(typed.message().headers()).containsEntry(MessageHeaders.PAYLOAD_TYPE, OrderPayload.class.getName());
+        assertThat(typed.message().payload()).isEqualTo(payload);
+        ReliableMessage text = repository.findByMessageId("spoofed-2").orElseThrow();
+        assertThat(text.message().headers()).doesNotContainKey(MessageHeaders.PAYLOAD_TYPE);
+        assertThat(text.message().payload()).isEqualTo("plain text");
+    }
+
+    /**
+     * 载荷类可加载但 JSON 不兼容（滚动发布期间新旧版本字段不一致）时，不能直接进死信，也不能阻塞抢占：
+     * 该行照常被抢占但不发送，按失败退避重试（next_retry_at 后移，移出候选窗口），超过最大重试次数后才经
+     * 死信处理器进入死信。
+     */
+    @Test
+    void shouldRetryUndeserializableRowWithBackoffThenDeadLetterThroughHandler() {
+        Instant now = Instant.parse("2026-05-25T09:00:00Z");
+        repository.save(ReliableMessage.pending(new MessageEnvelope<>(
+                "poison-1", "order.created", "created",
+                new OrderPayload("ORD-1", new BigDecimal("1.00"), Instant.parse("2026-05-25T08:00:00Z")),
+                Map.of(), Instant.parse("2026-05-25T08:00:00Z"))));
+        new JdbcTemplate(database).update(
+                "update chaos_mq_outbox set payload_json = ? where message_id = ?",
+                "{\"orderNo\":\"ORD-1\",\"amount\":\"not-a-number\"}", "poison-1");
+        repository.save(ReliableMessage.pending(new MessageEnvelope<>(
+                "healthy-1", "order.created", "created", Map.of("orderNo", "ORD-2"), Map.of(),
+                Instant.parse("2026-05-25T08:30:00Z"))));
+        List<String> published = new ArrayList<>();
+        List<ReliableMessage> deadLetters = new ArrayList<>();
+        MessagePublisher publisher = message -> published.add(message.messageId());
+
+        int dispatched = dispatcher(publisher, deadLetters, now).dispatchDueMessages(10);
+
+        assertThat(dispatched).isEqualTo(2);
+        assertThat(published).containsExactly("healthy-1");
+        assertThat(status("poison-1")).isEqualTo(ReliableMessageStatus.RETRYING.name());
+        assertThat(new JdbcTemplate(database).queryForObject(
+                "select retry_times from chaos_mq_outbox where message_id = ?", Integer.class, "poison-1"))
+                .isEqualTo(1);
+        assertThat(new JdbcTemplate(database).queryForObject(
+                "select last_error from chaos_mq_outbox where message_id = ?", String.class, "poison-1"))
+                .contains("deserialize");
+        // 退避期内不再出现在候选窗口中
+        assertThat(repository.claimDueMessages(now, 10, now.minusSeconds(60))).isEmpty();
+        assertThat(deadLetters).isEmpty();
+
+        dispatcher(publisher, deadLetters, now.plusSeconds(10)).dispatchDueMessages(10);
+
+        assertThat(published).containsExactly("healthy-1");
+        assertThat(status("poison-1")).isEqualTo(ReliableMessageStatus.DEAD_LETTER.name());
+        assertThat(deadLetters).singleElement().satisfies(message -> {
+            assertThat(message.message().messageId()).isEqualTo("poison-1");
+            assertThat(message.message().payload()).isInstanceOf(UnreadablePayload.class);
+            assertThat(message.lastError()).contains("deserialize");
+        });
+        // 原始载荷不被修改，修复后可重放
+        assertThat(new JdbcTemplate(database).queryForObject(
+                "select payload_json from chaos_mq_outbox where message_id = ?", String.class, "poison-1"))
+                .contains("not-a-number");
+    }
+
+    private ReliableMessageDispatcher dispatcher(MessagePublisher publisher, List<ReliableMessage> deadLetters,
+                                                 Instant now) {
+        return new ReliableMessageDispatcher(repository, publisher, deadLetters::add,
+                new FixedRetryBackoffStrategy(Duration.ofSeconds(5)), Clock.fixed(now, ZoneOffset.UTC), 1);
+    }
+
+    private String status(String messageId) {
+        return new JdbcTemplate(database).queryForObject(
+                "select status from chaos_mq_outbox where message_id = ?", String.class, messageId);
     }
 
     /**

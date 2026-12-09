@@ -50,6 +50,22 @@ class ChaosMybatisAutoConfigurationTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(ChaosMybatisAutoConfiguration.class));
 
+    /**
+     * MyBatis 后注册的插件包在外层。变更记录拦截器查询旧值时调用的是内层执行器，必须排在 MyBatis Plus 拦截器之后，
+     * 这条查询才会带上租户条件和数据权限。
+     */
+    @Test
+    void dataChangeInterceptorShouldWrapMybatisPlusInterceptor() {
+        contextRunner.run(context -> {
+            assertThat(context).hasNotFailed();
+            java.util.List<Class<?>> order = context.getBeanProvider(org.apache.ibatis.plugin.Interceptor.class)
+                    .orderedStream().<Class<?>>map(Object::getClass).toList();
+            assertThat(order).contains(MybatisPlusInterceptor.class, com.chaos.mybatis.change.DataChangeInterceptor.class);
+            assertThat(order.indexOf(com.chaos.mybatis.change.DataChangeInterceptor.class))
+                    .isGreaterThan(order.indexOf(MybatisPlusInterceptor.class));
+        });
+    }
+
     @Test
     void applicationAndMybatisShareDefaultGenerator() {
         contextRunner.withPropertyValues("chaos.mybatis.id-generator.worker-id=7",

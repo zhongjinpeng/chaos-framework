@@ -53,6 +53,7 @@
 | `chaos.notifications` | counter | `channel`、`outcome`（sent/failed） | 通知渠道发送次数 |
 | `chaos.number.generated` | counter | `rule`、`outcome`（success/failure） | 业务单号生成次数 |
 | `chaos.push.connections` | gauge | — | 当前实例活跃 SSE 推送连接数 |
+| `chaos.push.dropped` | counter | `reason`（queue-full / rejected） | Servlet SSE 推送因慢客户端队列已满或投递线程池拒绝而丢弃的消息数 |
 | `chaos.resilience.calls` | counter | `source`（gateway/feign/http-client）、`outcome`（success/failure/circuit-open/bulkhead-full/timeout） | 熔断与舱壁调用决策 |
 | `chaos.resilience.state.transitions` | counter | `source`、`outcome`（目标状态，小写） | 断路器状态切换 |
 | `http.server.requests` | timer | `method`、`uri`、`status`、`outcome` | Spring Boot 内置 HTTP 服务端请求耗时与计数（统一收录于 `ChaosMeterNames`） |

@@ -109,4 +109,26 @@ class RedisReactiveGovernanceIT {
                 .block(Duration.ofSeconds(5));
         assertThat(reacquired).isTrue();
     }
+
+    /**
+     * 验证真实 Redis 上带指纹占位的单 key 脚本：相同指纹为重复，不同指纹为载荷不一致，令牌可比较删除。
+     */
+    @Test
+    void shouldAcquireWithFingerprintAtomically() {
+        RedisReactiveIdempotentRepository repository =
+                new RedisReactiveIdempotentRepository(reactiveRedisTemplate, "it:web-reactive:idem:");
+        String key = "t1:u1:POST:/api/orders:fp-01";
+
+        com.chaos.core.idempotent.IdempotentAcquisition first =
+                repository.acquire(key, Duration.ofSeconds(30), "aa").block(Duration.ofSeconds(5));
+        assertThat(first).isNotNull();
+        assertThat(first.isAcquired()).isTrue();
+        assertThat(repository.acquire(key, Duration.ofSeconds(30), "aa").block(Duration.ofSeconds(5)).outcome())
+                .isEqualTo(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.DUPLICATE);
+        assertThat(repository.acquire(key, Duration.ofSeconds(30), "bb").block(Duration.ofSeconds(5)).outcome())
+                .isEqualTo(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.PAYLOAD_MISMATCH);
+
+        repository.release(key, first.ownerToken()).block(Duration.ofSeconds(5));
+        assertThat(repository.exists(key).block(Duration.ofSeconds(5))).isFalse();
+    }
 }

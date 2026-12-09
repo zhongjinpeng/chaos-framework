@@ -20,6 +20,7 @@ import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.web.server.ServerWebExchange;
@@ -162,13 +163,15 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
                                 if (Boolean.TRUE.equals(revoked)) {
                                     metrics.increment(ChaosMeterNames.SECURITY_TOKEN_REVOKED,
                                             ChaosMeterNames.TAG_SOURCE, "gateway");
-                                    return Mono.error(new JwtException("jwt token has been revoked"));
+                                    return Mono.error(new BadJwtException("jwt token has been revoked"));
                                 }
                                 return Mono.just(jwt);
                             });
                 });
+        // 只有令牌本身无效（BadJwtException：格式、签名、过期、已撤销等）才返回 401；
+        // JWKS 拉取失败等其他 JwtException 属于基础设施故障，返回 503，避免授权服务器抖动时把所有用户“踢下线”。
         return GatewayRequestTimingSupport.time(authentication, timing, "auth")
-                .onErrorResume(JwtException.class,
+                .onErrorResume(BadJwtException.class,
                         ex -> unauthorized(exchange, ex.getMessage(), "invalid-token").then(Mono.empty()))
                 .onErrorResume(ex -> {
                     if (!(ex instanceof RevocationUnavailableException)) {

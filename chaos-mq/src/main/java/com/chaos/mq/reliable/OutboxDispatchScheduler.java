@@ -18,7 +18,7 @@ import org.slf4j.LoggerFactory;
  * 没人调用 {@link ReliableMessageDispatcher#dispatchDueMessages(int)} 时消息会永远停在 PENDING。</p>
  *
  * <p>多实例部署时每个实例都会运行调度器，依赖仓储的原子 claim 保证同一消息只被一个实例发送。
- * 一轮派发满批时立即进入下一轮，避免积压时仍按固定间隔慢慢消化。</p>
+ * 一轮派发抢到消息时立即进入下一轮，避免积压时仍按固定间隔慢慢消化。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -114,13 +114,14 @@ public class OutboxDispatchScheduler implements AutoCloseable {
     }
 
     /**
-     * 执行一轮派发；满批时继续派发，最多连续 {@code maxRoundsPerTick} 轮。
+     * 执行一轮派发；只要上一轮抢到了消息就继续派发，最多连续 {@code maxRoundsPerTick} 轮。
+     *
+     * <p>多实例竞争时某一轮可能只抢到部分消息，不能据此判断积压已经清空，因此直到抢不到消息才结束。</p>
      */
     void dispatchSafely() {
         try {
             int rounds = 0;
-            int minContinueThreshold = Math.max(1, settings.batchSize() / 2);
-            while (dispatcher.dispatchDueMessages(settings.batchSize()) >= minContinueThreshold
+            while (dispatcher.dispatchDueMessages(settings.batchSize()) > 0
                     && ++rounds < settings.maxRoundsPerTick()) {
                 if (Thread.currentThread().isInterrupted()) {
                     return;

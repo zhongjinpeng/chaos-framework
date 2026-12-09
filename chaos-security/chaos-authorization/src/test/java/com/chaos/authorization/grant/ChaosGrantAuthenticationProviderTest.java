@@ -3,6 +3,12 @@ package com.chaos.authorization.grant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -22,6 +28,8 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
@@ -32,6 +40,7 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.core.OAuth2RefreshToken;
 import org.springframework.security.oauth2.core.OAuth2Token;
 import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AccessTokenAuthenticationToken;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientAuthenticationToken;
@@ -143,7 +152,7 @@ class ChaosGrantAuthenticationProviderTest {
         assertThat(response.getAdditionalParameters())
                 .containsEntry(ChaosJwtClaims.USER_ID, "1001")
                 .containsEntry(ChaosJwtClaims.TENANT_ID, "tenant-a");
-        verify(kickoutService).kickout(any(), any(), any(AuthorizationLoginContext.class));
+        verify(kickoutService).kickout(any(), any(), any(AuthorizationLoginContext.class), anyString());
         verify(kickoutService).record(any(), any(), any(), any(AuthorizationLoginContext.class));
         assertThat(events).singleElement().satisfies(event ->
                 assertThat(event.action()).isEqualTo(AuditAction.AUTH_LOGIN_SUCCESS));
@@ -213,5 +222,143 @@ class ChaosGrantAuthenticationProviderTest {
                 ChaosAuthorizationGrantTypes.PASSWORD, clientPrincipal, Map.of("scope", "read")));
 
         assertThat(sessionRegistry.findByTenantAndPrincipal("tenant-a", "1001")).hasSize(1);
+    }
+
+    /**
+     * 平台用户（租户、用户名为空）登录应正常签发，令牌响应里租户为空串。
+     */
+    @Test
+    void shouldIssueTokenForPlatformUserWithoutTenant() {
+        LoginUser platformUser = new LoginUser("1", null, null, Set.of(), Set.of());
+        ChaosGrantAuthenticationProvider provider = new ChaosGrantAuthenticationProvider(
+                List.of(handlerReturning(platformUser)),
+                new InMemoryOAuth2AuthorizationService(),
+                accessTokenGenerator(),
+                new NoopAuthorizationKickoutService(),
+                event -> { });
+        useAuthorizationServerContext();
+
+        OAuth2AccessTokenAuthenticationToken response =
+                (OAuth2AccessTokenAuthenticationToken) provider.authenticate(passwordRequest());
+
+        assertThat(response.getAdditionalParameters())
+                .containsEntry(ChaosJwtClaims.USER_ID, "1")
+                .containsEntry(ChaosJwtClaims.USERNAME, "")
+                .containsEntry(ChaosJwtClaims.TENANT_ID, "");
+    }
+
+    /**
+     * token 生成失败时不能先把用户的旧会话踢掉。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNotKickoutWhenTokenGenerationFails() {
+        OAuth2TokenGenerator<OAuth2Token> tokenGenerator = mock(OAuth2TokenGenerator.class);
+        when(tokenGenerator.generate(any(OAuth2TokenContext.class))).thenThrow(new IllegalStateException("签名失败"));
+        AuthorizationKickoutService kickoutService = mock(AuthorizationKickoutService.class);
+        ChaosGrantAuthenticationProvider provider = new ChaosGrantAuthenticationProvider(
+                List.of(handlerReturning(alice())),
+                new InMemoryOAuth2AuthorizationService(),
+                tokenGenerator,
+                kickoutService,
+                event -> { });
+        useAuthorizationServerContext();
+
+        assertThatThrownBy(() -> provider.authenticate(passwordRequest())).isInstanceOf(IllegalStateException.class);
+
+        verify(kickoutService, never()).kickout(any(), any(), any());
+        verify(kickoutService, never()).kickout(any(), any(), any(), any());
+    }
+
+    /**
+     * 互踢在新授权保存之后执行，并保留新授权。
+     */
+    @Test
+    void shouldKickoutAfterSaveAndRetainNewAuthorization() {
+        InMemoryOAuth2AuthorizationService authService = spy(new InMemoryOAuth2AuthorizationService());
+        AuthorizationKickoutService kickoutService = mock(AuthorizationKickoutService.class);
+        ChaosGrantAuthenticationProvider provider = new ChaosGrantAuthenticationProvider(
+                List.of(handlerReturning(alice())), authService, accessTokenGenerator(), kickoutService, event -> { });
+        useAuthorizationServerContext();
+
+        provider.authenticate(passwordRequest());
+
+        ArgumentCaptor<OAuth2Authorization> saved = ArgumentCaptor.forClass(OAuth2Authorization.class);
+        InOrder order = inOrder(authService, kickoutService);
+        order.verify(authService).save(saved.capture());
+        order.verify(kickoutService).kickout(any(), any(), any(), eq(saved.getValue().getId()));
+    }
+
+    /**
+     * 互踢失败时撤回刚保存的新授权，避免开启互踢后残留并存会话。
+     */
+    @Test
+    void shouldRemoveNewAuthorizationWhenKickoutFails() {
+        InMemoryOAuth2AuthorizationService authService = new InMemoryOAuth2AuthorizationService();
+        AuthorizationKickoutService kickoutService = mock(AuthorizationKickoutService.class);
+        doThrow(new IllegalStateException("redis down"))
+                .when(kickoutService).kickout(any(), any(), any(), anyString());
+        ChaosGrantAuthenticationProvider provider = new ChaosGrantAuthenticationProvider(
+                List.of(handlerReturning(alice())), authService, accessTokenGenerator(), kickoutService, event -> { });
+        useAuthorizationServerContext();
+
+        assertThatThrownBy(() -> provider.authenticate(passwordRequest())).hasMessage("redis down");
+
+        assertThat(authService.findByToken("access-1", OAuth2TokenType.ACCESS_TOKEN)).isNull();
+    }
+
+    private static LoginUser alice() {
+        return new LoginUser("1001", "alice", "tenant-a", Set.of("user"), Set.of());
+    }
+
+    private static ChaosGrantAuthenticationHandler handlerReturning(LoginUser user) {
+        return new ChaosGrantAuthenticationHandler() {
+            @Override
+            public AuthorizationGrantType grantType() {
+                return ChaosAuthorizationGrantTypes.PASSWORD;
+            }
+
+            @Override
+            public LoginUser authenticate(Map<String, Object> parameters) {
+                return user;
+            }
+        };
+    }
+
+    @SuppressWarnings("unchecked")
+    private static OAuth2TokenGenerator<OAuth2Token> accessTokenGenerator() {
+        OAuth2TokenGenerator<OAuth2Token> tokenGenerator = mock(OAuth2TokenGenerator.class);
+        when(tokenGenerator.generate(any(OAuth2TokenContext.class))).thenReturn(
+                new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, "access-1",
+                        Instant.now(), Instant.now().plusSeconds(300)));
+        return tokenGenerator;
+    }
+
+    private static ChaosGrantAuthenticationToken passwordRequest() {
+        RegisteredClient client = RegisteredClient.withId("client-1")
+                .clientId("chaos-client")
+                .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                .clientSecret("{noop}secret")
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
+                .scope("read")
+                .build();
+        OAuth2ClientAuthenticationToken clientPrincipal = new OAuth2ClientAuthenticationToken(
+                client, ClientAuthenticationMethod.CLIENT_SECRET_BASIC, "{noop}secret");
+        return new ChaosGrantAuthenticationToken(
+                ChaosAuthorizationGrantTypes.PASSWORD, clientPrincipal, Map.of("scope", "read"));
+    }
+
+    private static void useAuthorizationServerContext() {
+        AuthorizationServerContextHolder.setContext(new AuthorizationServerContext() {
+            @Override
+            public String getIssuer() {
+                return "https://auth.example.com";
+            }
+
+            @Override
+            public AuthorizationServerSettings getAuthorizationServerSettings() {
+                return AuthorizationServerSettings.builder().build();
+            }
+        });
     }
 }

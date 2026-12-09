@@ -141,6 +141,12 @@ public final class AccessPolicyFactory {
                     path + ".values 实际配置了 " + condition.values().size() + " 个值",
                     "只保留 " + operator.maxValues() + " 个值，或把 operator 换成 IN / NOT_IN");
         }
+        if (operator == AttributeOperator.BETWEEN && AttributeMatchers.reversedBetweenBounds(condition.values())) {
+            throw fail(
+                    "授权策略 " + definition.id() + " 的 BETWEEN 下界大于上界：" + condition.values(),
+                    path + ".values 第一个值是下界、第二个值是上界；只有当天时刻（HH:mm[:ss]）允许下界大于上界表示跨越午夜",
+                    "把 " + path + ".values 调整为 [下界, 上界]，例如 [\"100\", \"500\"] 或 [\"2026-01-01\", \"2026-12-31\"]");
+        }
         if (operator == AttributeOperator.REGEX) {
             validateRegex(definition, condition.values(), path);
         }

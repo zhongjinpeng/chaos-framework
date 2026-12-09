@@ -61,6 +61,18 @@ class PeriodicTaskTest {
     }
 
     @Test
+    void errorsShouldNotEscapeSoLaterRoundsStillRun() {
+        AtomicInteger unlocks = new AtomicInteger();
+        DistributedLock lock = (key, waitTime, leaseTime) -> Optional.of(handle(unlocks::incrementAndGet));
+        PeriodicTask task = new PeriodicTask("erroring", Duration.ofHours(1), Duration.ofHours(1), () -> {
+            throw new NoClassDefFoundError("com/example/Missing");
+        }, lock, null);
+
+        assertFalse(task.runOnce());
+        assertEquals(1, unlocks.get());
+    }
+
+    @Test
     void shouldRunWithoutLockAndStartStopIdempotently() {
         AtomicInteger runs = new AtomicInteger();
         PeriodicTask task = new PeriodicTask("plain", Duration.ofHours(1), Duration.ofHours(1), runs::incrementAndGet,

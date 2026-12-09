@@ -100,23 +100,17 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
         String tenant = optionalTenant(parameters);
         String lockKey = lockKey(tenant, username);
         String accountLockKey = accountLockKey(username);
-        // 锁定检查放在密码校验之前：锁定期内不再调用业务身份服务，攻击者无法继续通过响应差异试探密码。
-        if (loginFailureLimiter != null
-                && (loginFailureLimiter.isLocked(lockKey) || loginFailureLimiter.isLocked(accountLockKey))) {
-            throw new OAuth2AuthenticationException(new OAuth2Error(
-                    OAuth2ErrorCodes.INVALID_GRANT,
-                    "too many failed login attempts, please try again later",
-                    null
-            ));
-        }
+        // 校验密码之前先原子占用尝试名额：锁定期内不再调用业务身份服务，并发请求也无法同时越过阈值。
+        acquireAttempt(lockKey, accountLockKey);
         LoginUser user;
         try {
             user = userService.authenticateByUsername(tenant, username, password);
         } catch (RuntimeException ex) {
             if (loginFailureLimiter != null
-                    && (ex instanceof BadCredentialsException || ex instanceof UsernameNotFoundException)) {
-                loginFailureLimiter.recordFailure(lockKey);
-                loginFailureLimiter.recordFailure(accountLockKey);
+                    && !(ex instanceof BadCredentialsException || ex instanceof UsernameNotFoundException)) {
+                // 只有凭据错误计为失败，基础设施故障退还名额。
+                loginFailureLimiter.releaseAttempt(lockKey);
+                loginFailureLimiter.releaseAttempt(accountLockKey);
             }
             if (ex instanceof AuthenticationServiceException) {
                 throw new OAuth2AuthenticationException(new OAuth2Error(
@@ -137,6 +131,23 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
             loginFailureLimiter.reset(accountLockKey);
         }
         return user;
+    }
+
+    private void acquireAttempt(String lockKey, String accountLockKey) {
+        if (loginFailureLimiter == null) {
+            return;
+        }
+        if (loginFailureLimiter.tryAcquireAttempt(lockKey)) {
+            if (loginFailureLimiter.tryAcquireAttempt(accountLockKey)) {
+                return;
+            }
+            loginFailureLimiter.releaseAttempt(lockKey);
+        }
+        throw new OAuth2AuthenticationException(new OAuth2Error(
+                OAuth2ErrorCodes.INVALID_GRANT,
+                "too many failed login attempts, please try again later",
+                null
+        ));
     }
 
     /**

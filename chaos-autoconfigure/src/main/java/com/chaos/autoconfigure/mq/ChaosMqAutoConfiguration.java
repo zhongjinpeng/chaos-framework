@@ -1,10 +1,12 @@
 package com.chaos.autoconfigure.mq;
 
 import com.chaos.core.idempotent.IdempotentRepository;
+import com.chaos.mq.consumer.ContextHeaderTrustPolicy;
 import com.chaos.mq.consumer.ReliableMessageConsumerFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessagePublisher;
 import com.chaos.mq.jdbc.JdbcOutboxMessageRepository;
+import com.chaos.mq.jdbc.OutboxClaimStrategy;
 import com.chaos.mq.jdbc.OutboxSchemaVerifier;
 import com.chaos.mq.kafka.ChaosKafkaErrorHandlers;
 import com.chaos.mq.kafka.ChaosKafkaRecordInterceptor;
@@ -15,8 +17,10 @@ import com.chaos.mq.kafka.KafkaMessagePublisher;
 import com.chaos.mq.reliable.OutboxMessageRepository;
 import com.chaos.mq.rocketmq.RocketMqListenerContainerPostProcessor;
 import com.chaos.mq.rocketmq.RocketMqMessagePublisher;
+import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
+import javax.sql.DataSource;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -39,6 +43,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcOperations;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaOperations;
@@ -47,6 +53,11 @@ import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.listener.CommonErrorHandler;
 import org.springframework.kafka.listener.RecordInterceptor;
 import org.springframework.kafka.transaction.KafkaAwareTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.ResourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.ReflectionUtils;
 
 /**
  * MQ adapter 自动装配。
@@ -90,7 +101,8 @@ public class ChaosMqAutoConfiguration {
         String group = consumer.getGroup().isBlank() ? appName : consumer.getGroup();
         IdempotentRepository repository = consumer.isIdempotentEnabled() ? idempotentRepository.getIfAvailable() : null;
         return new ReliableMessageConsumerFactory(repository, consumer.isIdempotentEnabled(), group, appName,
-                consumer.getIdempotentTtl(), consumer.getProcessingTtl());
+                consumer.getIdempotentTtl(), consumer.getProcessingTtl(),
+                ContextHeaderTrustPolicy.of(consumer.isTrustContextHeaders(), consumer.getTrustedTopics()));
     }
 
     /**
@@ -141,7 +153,8 @@ public class ChaosMqAutoConfiguration {
                     group,
                     appName,
                     consumer.getIdempotentTtl(),
-                    consumer.getProcessingTtl());
+                    consumer.getProcessingTtl(),
+                    ContextHeaderTrustPolicy.of(consumer.isTrustContextHeaders(), consumer.getTrustedTopics()));
         }
 
         @Bean
@@ -292,12 +305,17 @@ public class ChaosMqAutoConfiguration {
      * JDBC outbox 装配。
      */
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass({JdbcOperations.class, JdbcOutboxMessageRepository.class, ObjectMapper.class})
+    @ConditionalOnClass({JdbcOperations.class, JdbcOutboxMessageRepository.class, ObjectMapper.class,
+            PlatformTransactionManager.class})
     @ConditionalOnProperty(prefix = "chaos.mq.outbox", name = "enabled", havingValue = "true", matchIfMissing = true)
     static class JdbcOutboxConfiguration {
 
         /**
          * 存在 JdbcOperations 时注册 JDBC outbox 仓储。
+         *
+         * <p>抢占事务只使用管理 JdbcTemplate 数据源的事务管理器，传播行为为 REQUIRES_NEW，保证 SKIP LOCKED 的行锁
+         * 只在一个短事务内持有。找不到时（例如唯一的事务管理器是 KafkaTransactionManager）不使用 SKIP LOCKED，
+         * 并在启动时输出一次 WARN。</p>
          */
         @Bean
         @ConditionalOnBean(JdbcOperations.class)
@@ -305,11 +323,88 @@ public class ChaosMqAutoConfiguration {
         public OutboxMessageRepository outboxMessageRepository(
                 JdbcOperations jdbcOperations,
                 ObjectProvider<ObjectMapper> objectMapper,
+                ObjectProvider<PlatformTransactionManager> transactionManagers,
                 ChaosMqProperties properties) {
+            ChaosMqProperties.Outbox outbox = properties.getOutbox();
+            OutboxClaimStrategy strategy = switch (outbox.getClaimStrategy()) {
+                case SKIP_LOCKED -> OutboxClaimStrategy.SKIP_LOCKED;
+                case CONDITIONAL_UPDATE -> OutboxClaimStrategy.CONDITIONAL_UPDATE;
+                case AUTO -> OutboxClaimStrategy.AUTO;
+            };
+            PlatformTransactionManager transactionManager = strategy == OutboxClaimStrategy.CONDITIONAL_UPDATE
+                    ? null
+                    : claimTransactionManager(jdbcOperations, transactionManagers);
+            if (transactionManager == null && strategy != OutboxClaimStrategy.CONDITIONAL_UPDATE
+                    && transactionManagers.orderedStream().findAny().isPresent()) {
+                LOGGER.warn("No PlatformTransactionManager manages the outbox DataSource (for example only a "
+                        + "KafkaTransactionManager is present), outbox claim will not use FOR UPDATE SKIP LOCKED "
+                        + "because its row locks require a JDBC transaction on the same DataSource. Register a "
+                        + "DataSourceTransactionManager/JdbcTransactionManager for it, or set "
+                        + "chaos.mq.outbox.claim-strategy=conditional-update to silence this warning.");
+            }
+            TransactionTemplate claimTransactions = null;
+            if (transactionManager != null) {
+                claimTransactions = new TransactionTemplate(transactionManager);
+                claimTransactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            }
             return new JdbcOutboxMessageRepository(
                     jdbcOperations,
                     objectMapper.getIfAvailable(ObjectMapper::new),
-                    properties.getOutbox().getTableName());
+                    outbox.getTableName(),
+                    claimTransactions,
+                    strategy,
+                    outbox.isStrictOrdering());
+        }
+
+        /**
+         * 选择抢占事务管理器：只接受管理 JdbcTemplate 所用数据源（比较前展开 {@link DelegatingDataSource}，
+         * 如 {@code TransactionAwareDataSourceProxy}）的事务管理器，包括 {@code DataSourceTransactionManager}、
+         * {@code JdbcTransactionManager} 以及暴露 {@code getDataSource()} 的 JPA / Hibernate 事务管理器。
+         *
+         * <p>不会退回“唯一的事务管理器”：它可能是 {@code KafkaTransactionManager}，此时 SELECT FOR UPDATE 在自动提交下
+         * 执行、行锁立即释放，每次抢占还会开启并提交一个空的 Kafka 事务。</p>
+         *
+         * @return 匹配的事务管理器，找不到时为 {@code null}
+         */
+        static PlatformTransactionManager claimTransactionManager(
+                JdbcOperations jdbcOperations, ObjectProvider<PlatformTransactionManager> transactionManagers) {
+            if (!(jdbcOperations instanceof JdbcTemplate jdbcTemplate) || jdbcTemplate.getDataSource() == null) {
+                return null;
+            }
+            DataSource dataSource = unwrap(jdbcTemplate.getDataSource());
+            return transactionManagers.orderedStream()
+                    .filter(manager -> dataSource.equals(managedDataSource(manager)))
+                    .findFirst()
+                    .orElse(null);
+        }
+
+        private static DataSource managedDataSource(PlatformTransactionManager manager) {
+            if (manager instanceof ResourceTransactionManager resource
+                    && resource.getResourceFactory() instanceof DataSource managed) {
+                return unwrap(managed);
+            }
+            // JpaTransactionManager / HibernateTransactionManager 会把 JDBC 连接绑定到它们的 DataSource 上；
+            // spring-orm 是可选依赖，按方法名读取，避免引用可选类型。
+            Method getter = ReflectionUtils.findMethod(manager.getClass(), "getDataSource");
+            if (getter != null && DataSource.class.isAssignableFrom(getter.getReturnType())
+                    && getter.getParameterCount() == 0) {
+                try {
+                    Object managed = getter.invoke(manager);
+                    return managed instanceof DataSource source ? unwrap(source) : null;
+                } catch (ReflectiveOperationException | RuntimeException ex) {
+                    return null;
+                }
+            }
+            return null;
+        }
+
+        private static DataSource unwrap(DataSource dataSource) {
+            DataSource current = dataSource;
+            for (int depth = 0; depth < 10 && current instanceof DelegatingDataSource delegating
+                    && delegating.getTargetDataSource() != null; depth++) {
+                current = delegating.getTargetDataSource();
+            }
+            return current;
         }
 
         /**

@@ -12,11 +12,22 @@ import java.util.function.Consumer;
  */
 public class LocalPushRelay implements PushRelay {
 
+    private static final System.Logger LOGGER = System.getLogger(LocalPushRelay.class.getName());
+
     private final List<Consumer<PushMessage>> subscribers = new CopyOnWriteArrayList<>();
 
+    /**
+     * 依次交给每个订阅者。某个订阅者抛异常只记录日志，不影响其他订阅者，也不抛给发布方。
+     */
     @Override
     public void publish(PushMessage message) {
-        subscribers.forEach(subscriber -> subscriber.accept(message));
+        for (Consumer<PushMessage> subscriber : subscribers) {
+            try {
+                subscriber.accept(message);
+            } catch (RuntimeException ex) {
+                LOGGER.log(System.Logger.Level.WARNING, "Push subscriber failed, continuing with the rest", ex);
+            }
+        }
     }
 
     @Override

@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS chaos_mq_outbox
     claimed_at TIMESTAMP,
     claim_owner VARCHAR(128),
     last_error VARCHAR(1024),
+    ordering_key VARCHAR(255),
     created_at TIMESTAMP NOT NULL,
     updated_at TIMESTAMP NOT NULL,
     CONSTRAINT uk_chaos_mq_outbox_message_id UNIQUE (message_id)
@@ -40,3 +41,4 @@ CREATE TABLE IF NOT EXISTS chaos_mq_outbox
 CREATE INDEX IF NOT EXISTS idx_chaos_mq_outbox_due ON chaos_mq_outbox (status, next_retry_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_chaos_mq_outbox_claimed ON chaos_mq_outbox (status, claimed_at);
 CREATE INDEX IF NOT EXISTS idx_chaos_mq_outbox_updated ON chaos_mq_outbox (status, updated_at);
+CREATE INDEX IF NOT EXISTS idx_chaos_mq_outbox_ordering ON chaos_mq_outbox (ordering_key, status, id);

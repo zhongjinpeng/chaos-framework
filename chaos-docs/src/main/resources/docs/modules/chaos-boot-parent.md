@@ -19,7 +19,7 @@
 <parent>
     <groupId>com.chaos</groupId>
     <artifactId>chaos-boot-parent</artifactId>
-    <version>1.0.0</version>
+    <version>1.0.1</version>
     <relativePath/>
 </parent>
 
@@ -52,7 +52,7 @@
         <dependency>
             <groupId>com.chaos</groupId>
             <artifactId>chaos-dependencies</artifactId>
-            <version>1.0.0</version>
+            <version>1.0.1</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>

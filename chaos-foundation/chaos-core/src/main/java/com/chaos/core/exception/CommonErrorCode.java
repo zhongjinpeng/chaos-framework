@@ -23,8 +23,14 @@ public enum CommonErrorCode implements ErrorCode {
     TOO_MANY_REQUESTS("COMMON_TOO_MANY_REQUESTS", "too many requests"),
     CONFLICT("COMMON_CONFLICT", "data conflict; refresh and retry"),
     IDEMPOTENT_REJECTED("COMMON_IDEMPOTENT_REJECTED", "duplicate request"),
+    IDEMPOTENT_PAYLOAD_MISMATCH("COMMON_IDEMPOTENT_PAYLOAD_MISMATCH",
+            "idempotency key was already used with a different request payload"),
     INTERNAL_ERROR("COMMON_INTERNAL_ERROR", "internal server error"),
-    SERVICE_UNAVAILABLE("COMMON_SERVICE_UNAVAILABLE", "service unavailable");
+    SERVICE_UNAVAILABLE("COMMON_SERVICE_UNAVAILABLE", "service unavailable"),
+    /**
+     * 依赖的下游服务调用失败且原因不应透传给调用方，如下游以服务身份调用时返回 401/403（HTTP 502）。
+     */
+    BAD_GATEWAY("COMMON_BAD_GATEWAY", "upstream service error");
 
     private final String code;
 

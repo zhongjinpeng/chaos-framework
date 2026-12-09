@@ -98,6 +98,7 @@ public final class ChaosBuiltInDiagnosticRules {
                 ChaosBuiltInDiagnosticRules::servletLibraryInReactiveApplication,
                 ChaosBuiltInDiagnosticRules::synchronousJdbcAudit,
                 ChaosBuiltInDiagnosticRules::missingAuthorizationPolicySource,
+                ChaosBuiltInDiagnosticRules::unencryptedRedisJwkStore,
                 ChaosBuiltInDiagnosticRules::nacosIsolation);
     }
 
@@ -207,6 +208,23 @@ public final class ChaosBuiltInDiagnosticRules {
     }
 
     /**
+     * 授权服务器使用 Redis 共享 JWK 但未配置加密密钥：签名私钥以明文 JSON 保存在 Redis，
+     * 任何能读 Redis 的人（备份、只读账号、运维脚本）都能伪造任意用户的 token。
+     */
+    static List<Finding> unencryptedRedisJwkStore(ChaosDiagnosticContext context) {
+        boolean redisStore = "REDIS".equals(normalize(context.property("chaos.authorization.jwk.store-type"), "LOCAL"))
+                || "REDIS".equals(normalize(context.property("chaos.authorization.jwt.store-type"), "LOCAL"));
+        if (!context.isEnabled("authorization") || !redisStore
+                || !context.property("chaos.authorization.jwk.redis-encryption-key").isEmpty()) {
+            return List.of();
+        }
+        return List.of(new Finding(Severity.WARN, "authorization",
+                "Redis JWK 存储未配置加密密钥，JWT 签名私钥以明文保存在 Redis，能读取 Redis 的人可以伪造任意 token",
+                "配置 chaos.authorization.jwk.redis-encryption-key（openssl rand -base64 32，所有实例相同，建议用环境变量注入），"
+                        + "已有明文值会在下次加载时自动迁移为密文"));
+    }
+
+    /**
      * JDBC 审计已开启但仍是同步写入：每次登录、每次权限拒绝都会在请求线程内多一次数据库写入。
      */
     static List<Finding> synchronousJdbcAudit(ChaosDiagnosticContext context) {
@@ -289,6 +307,16 @@ public final class ChaosBuiltInDiagnosticRules {
             findings.add(new Finding(Severity.WARN, "web-reactive",
                     "开启了 chaos.web.reactive.forwarding.trust-identity-headers，但没有配置可信代理，身份头不会被采纳",
                     "配置 chaos.web.reactive.forwarding.trusted-proxies 为网关所在网段；服务可被外部直接访问时不要开启信任身份头"));
+        }
+        // 授权服务器的认证端点配额按客户端 IP 计数；生产上几乎总在网关/Ingress 之后，不配置可信代理时所有用户共用代理 IP 的配额，
+        // 一个人刷登录就能让所有人登录被限流
+        if (context.isEnabled("authorization")
+                && (behindProxy || context.productionMode())
+                && context.listProperty("chaos.authorization.trusted-proxies").isEmpty()) {
+            findings.add(new Finding(Severity.WARN, "authorization",
+                    "chaos.authorization.trusted-proxies 为空：在代理之后部署时，认证端点配额按代理 IP 计数，所有用户共用一份配额",
+                    "把网关、负载均衡或 Ingress 的网段加入 chaos.authorization.trusted-proxies，例如 10.0.0.0/8；"
+                            + "授权服务器直接对外暴露时可忽略"));
         }
         return findings;
     }

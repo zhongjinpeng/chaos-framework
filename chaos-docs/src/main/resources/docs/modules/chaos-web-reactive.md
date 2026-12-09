@@ -6,13 +6,13 @@
 
 - **统一响应封装与 OpenAPI 模型对齐**：`ReactiveResultHandler`（继承 `ResponseBodyResultHandler`，`order = -1`），自动将非 `ApiResult`、非 `HttpEntity`/`Resource`/`byte[]` 的 `Mono` / `Flux` / 同步控制器返回包装为统一 `ApiResult`（携带当前请求 `traceId`）；支持 `@IgnoreReactiveWrap` 注解与路径白名单跳过（默认排除 `/actuator/**`、`/v3/api-docs/**`、`/swagger-ui/**`），自动跳过 SSE / NDJSON 流式响应；存在 SpringDoc WebFlux 时自动将接口 OpenAPI Schema 包装为 `ApiResult<T>`。
 - **统一全局异常处理与国际化**：`ReactiveGlobalExceptionHandler`（`@RestControllerAdvice`），处理 `ChaosException`、`WebExchangeBindException`、`ConstraintViolationException`、`ServerWebInputException`、数据写入冲突（409）、Spring `ErrorResponse` 异常及未知异常，接入 `chaos-core` 中英文错误消息资源包，输出与 Servlet MVC 完全一致的 `ApiResult<Void>`。
-- **全链路 Trace、可信代理与全信号 SLF4J MDC 桥接**：`ReactiveTraceWebFilter`（`HIGHEST_PRECEDENCE + 2`）解析 `traceparent`、`tracestate`、`baggage`、`X-Trace-Id`，按 `chaos.web.reactive.forwarding.*` 可信代理规则采信客户端 IP、`X-Tenant-Id`、`X-User-Id` 与 `X-Gray-Tag`，写入 Reactor `Context`（`ReactiveRequestContext.current()`）并在响应式算子全信号边界自动桥接/清理 SLF4J MDC（`traceId`、`spanId`、`tenantId`、`userId`、`grayTag`）；`ReactiveAccessLogWebFilter` 输出结构化 `event=request_timing` 耗时日志。
-- **响应式资源服务器认证与撤销校验**：`ReactiveBearerAuthenticationWebFilter`（`chaos.web.reactive.security.*`），支持自包含 **JWT 验签 + Redis JWT 黑名单实时撤销检查**（默认 fail-closed）以及 **Opaque 远程内省 + 本地有界缓存**，验签通过后将认证主体身份写入响应式请求上下文。
+- **全链路 Trace、可信代理与全信号 SLF4J MDC 桥接**：`ReactiveTraceWebFilter`（`HIGHEST_PRECEDENCE + 2`）解析 `traceparent`、`tracestate`、`baggage`、`X-Trace-Id`，按 `chaos.web.reactive.forwarding.*` 可信代理规则采信客户端 IP、`X-Tenant-Id`、`X-User-Id` 与 `X-Gray-Tag`，写入 Reactor `Context`（`ReactiveRequestContext.current()`）并在响应式算子全信号边界自动桥接/清理 SLF4J MDC（`traceId`、`spanId`、`tenantId`、`userId`、`grayTag`）。跨线程 MDC 依赖 Reactor 自动上下文传播：类路径存在 `io.micrometer:context-propagation`（Actuator 会传递引入）时，自动配置注册 `ReactiveMdcThreadLocalAccessor`，并在应用未显式设置 `spring.reactor.context-propagation` 时调用 `Hooks.enableAutomaticContextPropagation()`，`Mono.fromFuture`、第三方客户端回调等非 Reactor 线程上的日志同样带有 trace 字段；显式设为 `limited` 时只注册访问器，不开启自动传播。框架不再安装作用于整个 JVM 的 `Schedulers.onScheduleHook`；`ReactiveAccessLogWebFilter` 输出结构化 `event=request_timing` 耗时日志。
+- **响应式资源服务器认证与撤销校验**：`ReactiveBearerAuthenticationWebFilter`（`chaos.web.reactive.security.*`），支持自包含 **JWT 验签 + Redis JWT 黑名单实时撤销检查**（默认 fail-closed）以及 **Opaque 远程内省 + 本地有界缓存**（内省成功后同样按 `jti`、缺失时按 token 摘要检查黑名单，命中即 401 并剔除本地内省缓存，开关复用 `jwt.revocation-check-enabled` / `jwt.revocation-fail-open`），验签通过后将认证主体身份写入响应式请求上下文。
 - **响应式租户状态门禁**：配合 `chaos-tenant` 提供 `ReactiveTenantAccessWebFilter`（`chaos.tenant.reactive-filter.*`），在响应式入口执行租户状态 fail-closed 准入与歧义路径拒绝。
 - **Jackson 脱敏与长整型精度保护**：自动对齐 `@Sensitive` 敏感字段序列化脱敏与 `chaos.web.safe-long-serialization` 超出 JS 安全整数范围转字符串能力。
 - **非阻塞限流与幂等（含 Redisson / ReactiveRedis 双桥接）**：`ReactiveRateLimitWebFilter` 与 `ReactiveIdempotentWebFilter`，同时支持 `ReactiveStringRedisTemplate` 原生响应式 Redis 与 `chaos-redis-starter` Redisson 桥接（幂等 key 自动按租户与用户隔离，非法 key 返回 400，响应状态码 ≥ 400 或异常时按持有者令牌安全释放占位）。
 - **受治理 `@LoadBalanced WebClient`**：自动为 `WebClient.Builder` 与 `@LoadBalanced WebClient.Builder`（`chaos.web.reactive.client.*`）织入 W3C Trace / 租户 / 用户 / `X-Gray-Tag` 透传、灰度实例优先路由（`GrayTagServiceInstanceListSupplier`）以及按目标服务隔离的断路器与并发舱壁。
-- **XSS 与安全响应头**：`ReactiveSecurityWebFilter` 写入 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 并拦截查询参数中的危险脚本片段。
+- **XSS 与安全响应头**：`ReactiveSecurityWebFilter` 写入 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`；输入处理由 `chaos.web.reactive.xss-mode` 决定：`REJECT`（默认）用 chaos-core `XssSanitizer` 检测查询参数中的 HTML 标签起始、`on*=` 事件属性与 `javascript:`/`vbscript:`/`data:text/html` 伪协议（先解码字符实体、去除空白与控制字符）并返回 400；`ESCAPE` 与 Servlet 栈 `chaos.web.xss-enabled=true` 使用同一转义规则，转义查询参数、表单参数与非协议请求头后继续处理。
 
 ## 依赖方式
 
@@ -96,6 +96,7 @@ chaos:
   web:
     reactive:
       idempotent:
+        include-payload-digest: true   # 同一 Idempotency-Key 换了请求内容返回 422（COMMON_IDEMPOTENT_PAYLOAD_MISMATCH）
         replay:
           enabled: true          # 重复请求返回首次响应；流式或超过 max-body-size 的响应仍返回 409
           max-body-size: 64KB
@@ -113,7 +114,7 @@ chaos:
 
 **字典翻译**默认开启：标注 `@Dict` 的响应字段追加 `<字段名>Label`，枚举字典用 `chaos.web.reactive.dict.enums` 登记，数据库等来源注册 `DictionaryProvider` Bean；`chaos.web.reactive.dict.endpoint-enabled=true` 开放 `GET /api/dicts/items`。存在非枚举来源时，响应序列化在弹性线程池执行，不阻塞 Netty 线程；`WebClient` 请求体不受影响。
 
-**SSE 推送**由 `chaos.web.reactive.push.enabled=true` 开启，接口与 Servlet 栈相同（`POST /api/push/tickets`、`GET /api/push/connect`），业务注入 `ReactivePushService`，断线补发注册 `ReactivePushReplayHandler`。每个连接最多缓冲 256 条消息，慢客户端写满后断开重连；生产环境需要 `chaos-redis-starter`。
+**SSE 推送**由 `chaos.web.reactive.push.enabled=true` 开启，接口与 Servlet 栈相同（`POST /api/push/tickets`、`GET /api/push/connect`），业务注入 `ReactivePushService`，断线补发注册 `ReactivePushReplayHandler`。每个连接最多缓冲 256 条消息且严格按发布顺序写出，慢客户端写满后丢弃新消息并计入 `chaos.push.dropped{reason="queue-full"}`（连接保留，与 Servlet 栈一致）；心跳按连接合并，读取跟不上时不堆积；连接完成、出错、超时或取消时都会释放槽位。生产环境需要 `chaos-redis-starter`。
 
 **操作日志** `@OperationLog` 可用于返回 `Mono` / `Flux` 的方法（需 `chaos-audit-starter`），在订阅完成、失败或取消时记录最终结果；字段级数据变更按线程收集，响应式方法不记录。
 

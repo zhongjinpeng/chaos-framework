@@ -86,6 +86,15 @@ public record ProcessTask(
                 event, newComment, version + 1);
     }
 
+    /**
+     * 超时自动转交：指派给新办理人，清除超时标记并按新的办理时限重新计时，使新办理人同样受超时策略约束。
+     */
+    ProcessTask transferOnTimeout(String newAssignee, Instant newClaimExpiresAt, Instant newDueAt) {
+        return new ProcessTask(id, processInstanceId, nodeKey, tenantId, processCode, businessType, businessId,
+                ProcessTaskStatus.CLAIMED, newAssignee, null, candidateUserIds, candidateRoleCodes, groupId,
+                newClaimExpiresAt, newDueAt, false, createdAt, completedAt, completionEvent, comment, version + 1);
+    }
+
     ProcessTask markOverdue() {
         return new ProcessTask(id, processInstanceId, nodeKey, tenantId, processCode, businessType, businessId, status,
                 assigneeId, ownerId, candidateUserIds, candidateRoleCodes, groupId, claimExpiresAt, dueAt, true,

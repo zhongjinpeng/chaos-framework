@@ -21,6 +21,8 @@ import java.util.Set;
  * @param multiInstance 会签配置；{@code null} 表示单人任务（用户任务）
  * @param serviceTask 服务任务名称，对应 {@link ProcessServiceTask#name()}（服务任务）
  * @param timeoutPolicy 任务超时后的自动处置策略；{@code null} 表示仅标记并发事件（用户任务）
+ * @param writableVariables 办理任务时允许写入的流程变量名白名单（用户任务）；{@code null} 表示未声明，
+ *        按引擎的严格模式决定是否允许写入，空集合表示不允许写入任何变量。见 {@link #withWritableVariables(Set)}
  * @author Michael
  * @since 1.0.0
  */
@@ -35,7 +37,29 @@ public record ProcessNode(
         Duration dueIn,
         MultiInstance multiInstance,
         String serviceTask,
-        ProcessTimeoutPolicy timeoutPolicy) {
+        ProcessTimeoutPolicy timeoutPolicy,
+        Set<String> writableVariables) {
+
+    /**
+     * 创建未声明可写变量的节点。
+     *
+     * @param key 节点标识
+     * @param type 节点类型
+     * @param name 展示名称
+     * @param candidateUserIds 候选用户
+     * @param candidateRoleCodes 候选角色
+     * @param claimLease 领取租约
+     * @param dueIn 办理时限
+     * @param multiInstance 会签配置
+     * @param serviceTask 服务任务名称
+     * @param timeoutPolicy 超时策略
+     */
+    public ProcessNode(String key, ProcessNodeType type, String name, Set<String> candidateUserIds,
+            Set<String> candidateRoleCodes, Duration claimLease, Duration dueIn, MultiInstance multiInstance,
+            String serviceTask, ProcessTimeoutPolicy timeoutPolicy) {
+        this(key, type, name, candidateUserIds, candidateRoleCodes, claimLease, dueIn, multiInstance, serviceTask,
+                timeoutPolicy, null);
+    }
 
     /**
      * 创建只有标识和类型的节点。
@@ -44,7 +68,7 @@ public record ProcessNode(
      * @param type 节点类型
      */
     public ProcessNode(String key, ProcessNodeType type) {
-        this(key, type, null, Set.of(), Set.of(), null, null, null, null, null);
+        this(key, type, null, Set.of(), Set.of(), null, null, null, null, null, null);
     }
 
     /**
@@ -59,7 +83,7 @@ public record ProcessNode(
         candidateRoleCodes = candidateRoleCodes == null ? Set.of() : Set.copyOf(candidateRoleCodes);
         boolean userTask = type == ProcessNodeType.USER_TASK;
         if (!userTask && (!candidateUserIds.isEmpty() || !candidateRoleCodes.isEmpty() || claimLease != null
-                || dueIn != null || multiInstance != null || timeoutPolicy != null)) {
+                || dueIn != null || multiInstance != null || timeoutPolicy != null || writableVariables != null)) {
             throw new IllegalArgumentException("Task assignment options can only be configured for USER_TASK nodes: " + key);
         }
         if (claimLease != null && (claimLease.isZero() || claimLease.isNegative())) {
@@ -76,6 +100,14 @@ public record ProcessNode(
         }
         if (type != ProcessNodeType.SERVICE_TASK && serviceTask != null) {
             throw new IllegalArgumentException("Only SERVICE_TASK nodes can name a service task: " + key);
+        }
+        if (writableVariables != null) {
+            for (String variable : writableVariables) {
+                if (variable == null || variable.isBlank()) {
+                    throw new IllegalArgumentException("Writable variable names must not be blank: " + key);
+                }
+            }
+            writableVariables = Set.copyOf(writableVariables);
         }
     }
 
@@ -142,7 +174,7 @@ public record ProcessNode(
      */
     public ProcessNode withName(String newName) {
         return new ProcessNode(key, type, newName, candidateUserIds, candidateRoleCodes, claimLease, dueIn, multiInstance,
-                serviceTask, timeoutPolicy);
+                serviceTask, timeoutPolicy, writableVariables);
     }
 
     /**
@@ -153,7 +185,7 @@ public record ProcessNode(
      */
     public ProcessNode withClaimLease(Duration lease) {
         return new ProcessNode(key, type, name, candidateUserIds, candidateRoleCodes, lease, dueIn, multiInstance,
-                serviceTask, timeoutPolicy);
+                serviceTask, timeoutPolicy, writableVariables);
     }
 
     /**
@@ -164,7 +196,7 @@ public record ProcessNode(
      */
     public ProcessNode withDueIn(Duration due) {
         return new ProcessNode(key, type, name, candidateUserIds, candidateRoleCodes, claimLease, due, multiInstance,
-                serviceTask, timeoutPolicy);
+                serviceTask, timeoutPolicy, writableVariables);
     }
 
     /**
@@ -175,7 +207,7 @@ public record ProcessNode(
      */
     public ProcessNode withMultiInstance(MultiInstance config) {
         return new ProcessNode(key, type, name, candidateUserIds, candidateRoleCodes, claimLease, dueIn, config,
-                serviceTask, timeoutPolicy);
+                serviceTask, timeoutPolicy, writableVariables);
     }
 
     /**
@@ -186,6 +218,24 @@ public record ProcessNode(
      */
     public ProcessNode withTimeoutPolicy(ProcessTimeoutPolicy policy) {
         return new ProcessNode(key, type, name, candidateUserIds, candidateRoleCodes, claimLease, dueIn, multiInstance,
-                serviceTask, policy);
+                serviceTask, policy, writableVariables);
+    }
+
+    /**
+     * 声明办理任务时允许写入的流程变量（白名单）。
+     *
+     * <p>办理命令携带白名单之外的变量时整个操作被拒绝（{@link ProcessErrorCode#PROCESS_VARIABLE_NOT_WRITABLE}），
+     * 不会部分写入。后续网关条件、会签审批人列表依赖的变量（如 {@code amount}、{@code approvers}）
+     * 如果不应由办理人修改，就不要放进白名单；办理人只需提交意见、不写变量时传空集合。</p>
+     *
+     * <p>未声明（{@code null}）时：引擎默认兼容旧行为允许写入任意变量，严格模式下不允许写入任何变量。
+     * 白名单是定义内容的一部分，给已注册的版本新增或修改白名单需要提升定义版本号。</p>
+     *
+     * @param variables 允许写入的变量名；{@code null} 表示未声明
+     * @return 新节点
+     */
+    public ProcessNode withWritableVariables(Set<String> variables) {
+        return new ProcessNode(key, type, name, candidateUserIds, candidateRoleCodes, claimLease, dueIn, multiInstance,
+                serviceTask, timeoutPolicy, variables);
     }
 }

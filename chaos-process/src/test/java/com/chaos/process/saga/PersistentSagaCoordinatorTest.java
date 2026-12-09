@@ -63,8 +63,13 @@ class PersistentSagaCoordinatorTest {
         SagaExecutionResult result = coordinator.execute(definition, "order-1");
 
         assertThat(result.isCleanlyCompensated()).isTrue();
-        assertThat(result.compensatedSteps()).containsExactly("reserve");
-        assertThat(journal).containsExactly("execute:reserve:order-1", "compensate:reserve:order-1");
+        assertThat(result.executedSteps()).containsExactly("reserve");
+        // 与崩溃恢复一致：失败步骤可能已部分生效，同样补偿
+        assertThat(result.compensatedSteps()).containsExactly("pay", "reserve");
+        assertThat(journal).containsExactly("execute:reserve:order-1", "compensate:pay:order-1",
+                "compensate:reserve:order-1");
+        SagaInstance stored = coordinator.findByStatus(SagaStatus.COMPENSATED, 0, 10).get(0);
+        assertThat(stored.compensatedSteps()).containsExactly("pay", "reserve");
     }
 
     @Test
@@ -270,6 +275,102 @@ class PersistentSagaCoordinatorTest {
         assertThat(deleted).isEqualTo(2);
         assertThat(repository.findById(sagaId)).isEmpty();
         assertThat(repository.findById("saga-manual-resolve")).isEmpty();
+    }
+
+    @Test
+    void shouldMoveUndecodableContextToCompensationFailedAndContinueBatch() {
+        SagaDefinition<String> definition = new SagaDefinition<>("checkout", List.of(step("reserve"), step("pay")),
+                context -> context, data -> {
+                    if (data.startsWith("legacy:")) {
+                        throw new IllegalArgumentException("unknown context type");
+                    }
+                    return data;
+                });
+        repository.insert(new SagaInstance("saga-legacy", "checkout", "", "", "",
+                SagaStatus.COMPENSATING, List.of("reserve"), List.of(), "legacy:order-0", null, 0, 1L,
+                START.minusSeconds(60), START.minusSeconds(60)));
+        repository.insert(new SagaInstance("saga-ok", "checkout", "", "", "",
+                SagaStatus.RUNNING, List.of("reserve"), List.of(), "order-1", null, 0, 1L, START, START));
+        Clock later = Clock.fixed(START.plus(Duration.ofMinutes(10)), ZoneOffset.UTC);
+        SagaCoordinator coordinator = new SagaCoordinator(null, repository, List.of(definition), later,
+                Duration.ofMinutes(5), 3, 10);
+
+        assertThat(coordinator.recover()).isEqualTo(2);
+
+        SagaInstance legacy = repository.findById("saga-legacy").orElseThrow();
+        assertThat(legacy.status()).isEqualTo(SagaStatus.COMPENSATION_FAILED);
+        assertThat(legacy.attempts()).isGreaterThanOrEqualTo(3);
+        assertThat(legacy.lastError()).contains("cannot be decoded").contains("unknown context type");
+        assertThat(repository.findById("saga-ok").orElseThrow().status()).isEqualTo(SagaStatus.COMPENSATED);
+        assertThat(journal).containsExactly("compensate:pay:order-1", "compensate:reserve:order-1");
+        // 已转人工，不再被自动恢复
+        assertThat(coordinator.recover()).isZero();
+    }
+
+    @Test
+    void shouldCountRecoveryAttemptsAndGiveUpOnRepeatedlyInterruptedCompensation() {
+        SagaDefinition<String> definition = definition("checkout", step("reserve"), step("pay"));
+        // 模拟每次恢复都在补偿途中崩溃：实例停在 COMPENSATING，恢复任务每次接管都计数
+        repository.insert(new SagaInstance("saga-crashy", "checkout", "", "", "",
+                SagaStatus.COMPENSATING, List.of("reserve"), List.of(), "order-1", "boom", 3, 1L, START, START));
+        SagaCoordinator coordinator = coordinator(
+                Clock.fixed(START.plus(Duration.ofMinutes(10)), ZoneOffset.UTC), definition);
+
+        assertThat(coordinator.recover()).isEqualTo(1);
+
+        SagaInstance stored = repository.findById("saga-crashy").orElseThrow();
+        assertThat(stored.status()).isEqualTo(SagaStatus.COMPENSATION_FAILED);
+        assertThat(stored.lastError()).contains("attempts exhausted").contains("boom");
+        assertThat(journal).isEmpty();
+        assertThat(coordinator.recover()).isZero();
+
+        // 次数未耗尽的 COMPENSATING 实例照常补偿，并计入一次恢复尝试
+        repository.insert(new SagaInstance("saga-once", "checkout", "", "", "",
+                SagaStatus.COMPENSATING, List.of("reserve"), List.of(), "order-2", null, 1, 1L, START, START));
+        assertThat(coordinator.recover()).isEqualTo(1);
+        SagaInstance recovered = repository.findById("saga-once").orElseThrow();
+        assertThat(recovered.status()).isEqualTo(SagaStatus.COMPENSATED);
+        assertThat(recovered.attempts()).isEqualTo(2);
+    }
+
+    @Test
+    void shouldIsolatePerInstanceRecoveryFailures() {
+        SagaDefinition<String> definition = definition("checkout", step("reserve"), step("pay"));
+        SagaStateRepository flaky = new SagaStateRepository() {
+            @Override
+            public void insert(SagaInstance instance) {
+                repository.insert(instance);
+            }
+
+            @Override
+            public boolean update(SagaInstance instance, long expectedVersion) {
+                if (instance.sagaId().equals("saga-broken")) {
+                    throw new IllegalStateException("database unavailable");
+                }
+                return repository.update(instance, expectedVersion);
+            }
+
+            @Override
+            public java.util.Optional<SagaInstance> findById(String sagaId) {
+                return repository.findById(sagaId);
+            }
+
+            @Override
+            public List<SagaInstance> findRecoverable(Instant staleBefore, int maxAttempts, int limit) {
+                return repository.findRecoverable(staleBefore, maxAttempts, limit);
+            }
+        };
+        repository.insert(new SagaInstance("saga-broken", "checkout", "", "", "",
+                SagaStatus.RUNNING, List.of("reserve"), List.of(), "order-0", null, 0, 1L,
+                START.minusSeconds(60), START.minusSeconds(60)));
+        repository.insert(new SagaInstance("saga-healthy", "checkout", "", "", "",
+                SagaStatus.RUNNING, List.of("reserve"), List.of(), "order-1", null, 0, 1L, START, START));
+        SagaCoordinator coordinator = new SagaCoordinator(null, flaky, List.of(definition),
+                Clock.fixed(START.plus(Duration.ofMinutes(10)), ZoneOffset.UTC), Duration.ofMinutes(5), 3, 10);
+
+        assertThat(coordinator.recover()).isEqualTo(1);
+        assertThat(repository.findById("saga-healthy").orElseThrow().status()).isEqualTo(SagaStatus.COMPENSATED);
+        assertThat(repository.findById("saga-broken").orElseThrow().status()).isEqualTo(SagaStatus.RUNNING);
     }
 
     @SafeVarargs

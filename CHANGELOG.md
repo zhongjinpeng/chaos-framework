@@ -2,9 +2,221 @@
 
 所有重要变更都记录在这里。版本格式遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
-## 未发布
+## 1.0.1 — 2026-12-09
 
-暂无。
+### 修复
+
+- **`chaos-mq`**：JDBC Outbox 抢占时，单行载荷无法反序列化（载荷类改名或字段类型变化、JSON 损坏）不再让整个查询失败；该行按条件更新直接转入 `DEAD_LETTER`，`last_error` 记录原因，修复载荷类后可用 `replayDeadLetter` 重放。此前这一行会一直排在最前，所有实例的派发都会停住。
+- **`chaos-gateway`**：`OAuth2ClientAuthentication` 过滤器要求非空请求体必须是 `application/x-www-form-urlencoded`，否则返回 400。此前 multipart 请求可以让网关和授权服务器解析出不同的 `grant_type`，从而绕过 `allowed-grant-types`。
+- **`chaos-authorization`**：
+  - 短信发送冷却只按手机号计算，不再包含客户端传入的 `tenant_id`（换租户即可无限发短信）。
+  - 手机号统一规范化为纯数字并去掉 `00` 前缀，冷却、存储和核验都使用规范化后的号码；`SmsSender` 仍收到原始号码。
+  - 密码和短信登录改为在校验凭据前原子占用尝试名额，修复并发请求同时通过锁定检查、获得远超阈值的猜测次数的问题。
+  - `LoginFailureLimiter` 新增默认方法 `tryAcquireAttempt` / `releaseAttempt`：内存实现与 `RedisLoginFailureLimiter`（Lua）都已覆盖；自定义实现不覆盖时退化为原来的非原子行为。
+- **`chaos-web`**：`RateLimitInterceptor` 跳过 `DispatcherType.ASYNC` 再派发。此前异步接口（`CompletableFuture` / `DeferredResult` / `Callable`）每次请求计数两次，业务已经执行成功后仍可能返回 429。
+
+#### 数据访问（`chaos-mybatis` / `chaos-redis` / `chaos-excel`）
+
+- **租户隔离**：修复 DATABASE/SCHEMA 模式下，`@DataSourceRoute` 显式路由到共享数据源时 `tenant_id` 条件被跳过、导致跨租户读写的问题。现在只有连接确实走当前租户自己的路由时，才跳过行级租户条件。
+- **雪花 ID**：修复槽位释放或租约过期后，被时钟较慢的新实例复用而产生重复 ID 的问题。槽位新增时间戳高水位（获取、续期、关闭时写入）；新持有者本机时间没越过高水位之前不会使用该槽位。
+- **缓存 key**：修复租户 ID 含 `:` 时 `TwoLevelCache`、`TenantAwareCacheKeyStrategy` 的缓存 key 跨租户冲突。租户段会转义 `%` 和 `:`；不含这两个字符的租户，key 格式不变。
+- **盲索引**：修复用 `UpdateWrapper` / `LambdaUpdateWrapper` 更新加密字段时盲索引不同步的问题。现在会按 set 的值自动重算盲索引；对无法识别取值的 `setSql`、`setIncrBy` 等写法，直接拒绝执行。
+- **分布式锁**：修复 `RedissonDistributedLock` 在非加锁线程调用 `LockHandle.unlock()` 时只告警不释放、看门狗永久续期的问题，改为按加锁线程 ID 释放。
+- **两级缓存一致性**：
+  - 回源加载期间如果发生写入、淘汰或远端失效，放弃回填旧值。
+  - 失效广播发布失败或 Pub/Sub 重新订阅时，清空本地 L1（新增 `TwoLevelCacheManager.clearLocalCaches()`）。
+  - 自定义对象 key 的远端淘汰改为通过索引定位，不再全量扫描 L1。
+- **Excel 导出**：导出文件和导入错误报告的公式注入防护改用单元格"引号前缀"样式，不再在数据前加 `'` 改写数据。
+
+#### 消息、流程与应用服务（`chaos-mq` / `chaos-process` / `chaos-service`）
+
+- **Outbox**：
+  - 抢占时按 `limit` 的 3 倍读取候选，被其他实例抢走的行直接跳过、继续抢占；调度器只要上一轮抢到消息就进入下一轮。修复多实例竞争时落败实例一轮只抢到 0 条、积压消化变慢的问题。
+  - 入库时 `chaos-payload-type` 总是取自真实载荷类型，不再被调用方透传的同名消息头覆盖。
+  - 派发实例加载不到载荷类时（例如滚动发布期间），用新增的 `RawJsonPayload` 原样透传原始 JSON，修复 JSON 序列化器把载荷二次编码成字符串的问题。
+- **消息顺序**：新增顺序键消息头 `chaos-ordering-key`（`MessageEnvelope#withOrderingKey`）。Kafka 用它作 record key，RocketMQ 用它作 `syncSendOrderly` 的 hashKey。Outbox 重试不保证同一顺序键严格有序，见模块文档。
+- **消费端租户信任**：新增 `chaos.mq.consumer.trust-context-headers`（默认 `true`）和 `chaos.mq.consumer.trusted-topics`（默认为空，表示全部受信；支持 `*` 前缀匹配），控制是否从消息头还原租户和用户。外部可投递的 topic 应排除在外。
+- **Saga**：某一步运行失败时，先补偿失败步骤本身，与崩溃恢复的语义保持一致。新增 `SagaStep#compensateOnFailure()`（默认 `true`）。
+- **分布式定时任务**：`DistributedJobRunner` 新增最短持锁时间 `chaos.job.lock.min-hold-time`（默认 `1s`，设为 `0` 关闭），修复实例间时钟偏差导致同一调度点被重复执行的问题。
+- **领域事件**：在 AFTER_COMMIT 监听器里通过 `REQUIRES_NEW` 开启的新事务中发布的事件，改为在新事务提交后才发布（回滚则丢弃）。嵌套回调结束后恢复外层标记，而不是直接清除。
+- **文件任务**：`FileTaskService#submitImport` 在队列已满时先拒绝、再读取上传流；复制上传文件或提交失败时删除临时文件。
+
+#### 安全、认证与网关（`chaos-security*` / `chaos-authorization` / `chaos-gateway`）
+
+- **JWK 加密存储**：授权服务器的 Redis JWK 存储支持 AES-256-GCM 信封加密，密钥配置项为 `chaos.authorization.jwk.redis-encryption-key`（Base64 编码的 32 字节密钥，或不少于 32 个字符的口令）。
+  - 历史明文 JWKSet 在首次加载时自动迁移为密文。
+  - 未配置密钥时仍以明文存储，并在启动诊断中告警。
+  - 新增 `JwkSetProtector` SPI。
+- **动态 ABAC 策略**：曾经加载过策略之后，如果 Redis key 被淘汰或误删，继续使用最后一次成功加载的策略并记录 ERROR，不再静默清空 DENY 规则。要清空策略，需要显式写入 `[]`。
+- **登录 IP**：自定义 grant 登录时，`ip` / `user_agent` 改由服务端推导，客户端传入的同名参数不再生效。
+  - 客户端 IP 经可信代理解析：新增 `chaos.authorization.trusted-proxies`，未配置时沿用 `chaos.web.forwarding.trusted-proxies`。
+  - 多行 `X-Forwarded-For` 会被合并后再解析。
+- **ABAC `BETWEEN`**：改为 `[下界, 上界]` 有序语义。
+  - 时刻类型下界大于上界时，表示跨午夜区间（如 `["22:00","06:00"]`）。
+  - 其他类型下界大于上界时，启动期报错。
+  - 策略 JSON 解码时保持 `values` 的顺序。
+- **网关 JWT 校验**：只有 `BadJwtException` 返回 401；JWKS 拉取失败等基础设施故障返回 503。
+- **opaque token 撤销**：opaque token 也会检查撤销黑名单（优先用 `jti`，否则用 token 摘要）。`JwtRevocationFilter` 和网关 `OpaqueTokenAuthenticationGatewayFilter` 命中后返回 401，并剔除本地的 introspection 缓存。
+- **平台用户登录**：租户为空的平台用户登录不再返回 500，`tenantId` 统一按空串写入令牌和响应。
+- **登录互踢**：
+  - 互踢改到新 token 签发并保存成功之后执行，并保留新授权；互踢失败时撤回新授权。
+  - `AuthorizationKickoutService` 新增默认方法 `kickout(user, client, context, retainedAuthorizationId)`。
+- **服务令牌判定**：`ServiceDelegationFilter` 与 `ServiceTokenGuard` 统一了"纯服务令牌"的判定规则（JWT 必须声明 `client_credentials`）。服务委托调用方的 `path-prefixes` 为空时不再放行所有路径。
+
+#### Web、响应式与服务调用（`chaos-web` / `chaos-web-reactive` / `chaos-http-client` / `chaos-core` / `chaos-domain` / `chaos-gateway`）
+
+- **X-Forwarded-For 多行**：修复只读取第一行、可被伪造的问题，Servlet、WebFlux 和网关都已修复。新增 `ForwardedClientIpResolver.joinHeaderValues`。
+- **`ServiceHttpClients`**：修复 LRU 淘汰时关闭仍被调用方持有的 JDK `HttpClient` 的问题。淘汰只把客户端移出缓存，容器销毁时再统一关闭。
+- **`ClientCredentialsTokenProvider`**：token 刷新失败后进入指数退避（从 1s 开始，上限 30s），授权服务故障期间调用方会快速失败。
+- **SSE**：
+  - 修复 `PushReplayHandler` 抛异常导致连接槽位泄漏的问题，新增 `SseConnectionRegistry.abandon(SseEmitter)`。
+  - 改为每个连接一个有界队列加单写者串行投递，保证同一连接上的消息顺序；心跳按连接合并。
+  - 丢弃的消息计入新指标 `chaos.push.dropped`。
+- **WebFlux 幂等**：修复客户端断开导致请求取消时，幂等占位不释放的问题。
+- **WebFlux MDC**：
+  - 改为基于 Reactor 自动上下文传播（`ReactiveMdcThreadLocalAccessor`）。
+  - 移除作用于整个 JVM 的 `Schedulers.onScheduleHook`。
+  - 尊重应用显式设置的 `spring.reactor.context-propagation`。
+- **WebFlux XSS**：
+  - 改用 chaos-core 的 `XssSanitizer`，默认的 `REJECT` 模式检测能力更强。
+  - 新增 `chaos.web.reactive.xss-mode=ESCAPE`，行为与 Servlet 栈的转义一致。
+- **访问日志**：`AccessLogFilter` 对异步请求改为在异步完成时，按最终状态码和完整耗时记录。
+- **幂等载荷指纹**：开启 `include-payload-digest` 后，同一幂等键携带不同载荷返回 422（`COMMON_IDEMPOTENT_PAYLOAD_MISMATCH`）。
+- **`Entity.hashCode()`**：改为只依赖运行时类型，分配 ID 前后保持不变。
+
+#### 第三轮修复
+
+- **授权索引**：`RedisOAuth2AuthorizationService` 的租户、用户、客户端、设备维度索引改为 ZSET（`<prefix>:zidx:*`），分数是授权的过期时间，每次读写都会剔除已过期的成员。授权按 TTL 过期后，索引不再无限增长。旧版 SET 索引仍可读取，会随原有 TTL 自然过期，不需要迁移。
+- **API 凭据吊销**：`RedisApiCredentialProvider` 新增 `revoke(appKey)`，写入墓碑后不会再被静态配置"复活"。`delete` 现在也写墓碑；新增 `purge` 用于物理删除，删除后恢复静态兜底。
+- **WebFlux opaque token 撤销**：`ReactiveBearerAuthenticationWebFilter` 补上撤销检查，命中撤销时返回 401 并剔除本地内省缓存。新增 `JwtTokenIds.resolveFromClaims`，Servlet、网关、响应式三端共用同一套 token 标识规则。
+- **ABAC 本地快照**：新增 `chaos.security.access.policy-snapshot-path` / `chaos.gateway.access.policy-snapshot-path`（默认关闭）。每次成功加载策略后写入本地快照；重启时如果 Redis key 缺失，就从快照恢复。
+- **认证端点配额**：新增 `chaos.authorization.rate-limit.*`，默认启用。
+  - 短信发码：每个 IP 10 次/分钟，每个手机号 10 次/小时，全局 1000 条/分钟。
+  - 登录：每个 IP 60 次/分钟。
+  - 图形验证码：每个 IP 30 次/分钟。
+  - 超限返回 429，token 端点返回 OAuth2 错误 `rate_limited` 并带 `Retry-After`。
+  - 计数优先使用分布式限流器；只有内存实现时，在生产模式下告警。
+- **限流 SPI**：`RateLimitContext` 新增统计窗口 `window`（默认 1 秒），内存和 Redisson 实现都支持分钟级、小时级的长窗口。
+- **延迟队列**：`DelayQueueTemplate` 改为基于 Redis ZSET 和 Lua 实现。
+  - 任意实例都能消费到期元素，不再只有调用过 `offer` 的实例才能取到。
+  - 新增 `poll`/`take(queue, visibilityTimeout)`、`ack`、`retry` 和 `DelayedMessage`：消息至少送达一次，在可见性超时内没有确认就会重投。
+  - 原有的 `take(queue)` 保持取出即删除的语义。
+  - 升级时会自动转移旧 `RDelayedQueue` 里的数据。
+- **Outbox 抢占策略**：新增 `chaos.mq.outbox.claim-strategy`（`auto` / `skip-locked` / `conditional-update`）。`auto` 只在 PostgreSQL 9.5+ 上、并且存在管理同一 DataSource 的事务管理器时使用 `FOR UPDATE SKIP LOCKED`；MySQL 8+ / MariaDB 10.6+ 需显式配置 `skip-locked`（排序无法走索引时 InnoDB 会锁住整段积压，见 `chaos-mq.md`）。
+- **Outbox 同键严格顺序**：给表加上可选列 `ordering_key` 后，同一顺序键下如果有更早的消息还没发完，后面的消息不会被派发；进入死信的消息不会阻塞后续消息。可用 `chaos.mq.outbox.strict-ordering=false` 关闭；没有这一列时行为不变。
+- **读写分离副本健康检查**：获取连接失败的副本会在 `unhealthy-backoff`（默认 30s）内被跳过，期满后由单个请求重新探测。所有副本都不可用时，默认回退到主库（`fallback-to-primary=true`）。
+- **幂等载荷指纹**：
+  - 新增 `IdempotentRepository#acquire(key, ttl, fingerprint)`，加锁和指纹比较在同一个原子操作里完成，消除并发请求被误判为 422 的窗口。
+  - WebFlux 新增 `chaos.web.reactive.idempotent.include-payload-digest`，语义和 Servlet 一致。
+- **WebFlux SSE**：与 Servlet 对齐，慢客户端的缓冲写满后丢弃新消息并计入 `chaos.push.dropped`，不再断开连接；心跳按连接合并；修复补发流为 null 时连接槽位泄漏。
+
+#### 第四轮修复
+
+- **审计脱敏**：内置 JSON 脱敏器限制嵌套深度（64 层），超过时整段按敏感值掩码。此前登录失败时把用户名写成数万层 `[[[…]]]` 就会触发 `StackOverflowError`。
+- **异步审计**：`AsyncAuditEventPublisher` 的工作线程遇到 `Error`（`OutOfMemoryError` 除外）只丢弃当前事件，不再退出。此前线程一旦退出不会重建，之后的审计全部被丢弃。
+- **周期任务**：`PeriodicTask` 遇到 `Error`（`OutOfMemoryError` 除外）只结束本轮，不再取消后续调度。Saga 恢复、流程超时扫描、审计清理都依赖它。
+- **审计查询租户隔离**：`JdbcAuditEventRepository.find()` 在当前租户非空、查询条件指定了其他租户时返回 `COMMON_FORBIDDEN`，不再照查。跨租户查询请用 `findAcrossTenants`。
+- **数据变更记录**：`DataChangeInterceptor` 固定排在 `MybatisPlusInterceptor` 外层，查询修改前旧值时也会带上租户条件和数据权限。此前 `removeByIds` 混入其他租户的 ID 时，那一行的完整旧值会被写进本租户的操作日志。
+- **审计字段填充**：`updatedAt` / `updatedBy` 在更新时总是刷新，不再只在为空时填充（"先查出、修改、再 `updateById`"时会停在旧值）。插入时能取到当前操作人的话，`createdBy` / `updatedBy` 总是写成当前操作人，客户端传入的值不再生效。
+- **流程超时扫描**：某个任务的超时策略（例如自动完成后执行服务任务）抛异常时，只把它标记为超时、不执行策略并记录 ERROR，扫描继续处理其他任务。此前这个最早到期的任务每一轮都排在第一个，全局的超时标记和事件都停住。
+- **文件任务**：任务开始执行时按状态做条件更新（`PENDING → RUNNING`）。排队期间已被超时扫描标为失败的任务不再执行，避免用户重新提交后同一批数据导入两次。`FileTaskRepository` 新增默认方法 `saveIfStatus`，JDBC 与内存实现都已覆盖为原子更新。
+- **Excel 导入**：以只读方式打开暂存的 xlsx。此前 POI 关闭时会把整个文件重新压缩写回，暂存文件的大小和摘要随之改变，每次读取还多一轮解压加压缩。
+- **授权服务器生产模板**：`auth-server` 的生产配置模板、archetype 和示例补上 `chaos.authorization.trusted-proxies`。
+- **两级缓存失效**：失效广播的监听容器在积压中丢弃消息时清空本地 L1，不再留下脏数据。
+- **Redis Pub/Sub 监听**：两级缓存失效和 SSE 推送的监听容器改为单线程、有界队列顺序投递（新增 `OrderedRedisMessageListenerContainer`）。此前默认每条消息新建一个线程，线程数无上限，同一用户的推送会乱序。
+- **布隆过滤器**：`BloomFilterTemplate#mightContain` 在过滤器不存在（冷启动、Redis 被清空）时返回 `true`，并按过滤器名限频告警；新增 `isInitialized(name)`。此前返回 `false`，所有合法 ID 都会被判为不存在。
+- **Schema 隔离连接归还**：PostgreSQL 用 `SHOW search_path` 记录并原样恢复完整的 search_path；恢复失败时先 `abort` 连接再归还，避免带着其他租户 Schema 的连接回到连接池。
+- **BATCH 执行器下的变更记录**：`DataChangeInterceptor` 把 `BATCH_UPDATE_RETURN_VALUE` 视为已生效，`updateBatchById` 等批量写不再丢变更记录。`update(entity, wrapper)`、`delete(wrapper)`、`deleteByMap` 仍不记录，已写入类说明。
+- **提交后登记的副作用**：`TransactionalSideEffects` 在外层事务的提交后阶段登记的动作不再丢失；没有真实事务时（如 `SUPPORTS`）`hasActiveTransaction()` 返回 `false`。
+- **流程超时**：挂起期间到期的任务，在 `resume` 时补跑超时策略；超时自动转交后清除超时标记并按节点时限重新计时。`JdbcProcessStore#updateTask` 补上 `due_at` 列的更新。
+- **Saga 恢复**：逐个实例隔离异常，一个失败不再中断整批；每次接管都计入 `attempts`，次数耗尽或上下文无法解码时转为 `COMPENSATION_FAILED` 并记录需要人工介入。
+- **服务令牌**：
+  - 下游返回 401 时，Feign、`ServiceHttpClient`、`ServiceRestClients` 都会让本次携带的令牌失效。
+  - 新增 `ServiceTokenProvider#invalidate(String staleToken)`：只在缓存的仍是这个旧令牌时才清除，避免并发 401 引发连环刷新。
+  - 等待刷新锁最多 8 秒，超时快速失败。
+- **下游鉴权错误**：下游返回的 401/403 类错误码对外改为 `COMMON_BAD_GATEWAY`（502），原始错误码保留在 `RemoteServiceErrorCode#remoteCode()`。此前会原样透传给终端用户，前端可能因此把用户登出。
+- **`ServiceHttpClient` 信封判定**：与 `ServiceRestClients` 共用 `ResultEnvelopes` 规则，只带 `code` 字段的普通 DTO 不再被当成失败响应。错误响应体按 `maxResponseBytes` 截断，默认错误处理器最多读 64 KiB。
+- **业务单号**：`BusinessNumberRule` 在构造时校验 `date-pattern` 的粒度和定宽，防止跨天或跨月生成重复单号。
+- **代码生成**：
+  - DDL/JDBC 注释写入 Javadoc、字符串字面量、SpEL 和 Mapper XML 前按场景转义，不能再借注释注入代码。
+  - 表名、列名转成合法的 Java 标识符；写文件前确认路径在输出目录内；`basePackage` 校验包名格式。
+  - 默认作者改为当前系统用户名。
+- **CLI**：项目、服务、模块名和 k8s namespace 必须是 DNS-1123 标签，包名、groupId、镜像名都做格式校验，输出路径不能越出输出目录。此前 `../x` 可以写到目录外，`--image` 可以往生成的 YAML 里注入字段。
+- **发布流程**：`release.yml` 的镜像 tag 改为经环境变量传入并按正则校验，不再直接拼进 `run` 脚本。
+- **k8s 参考清单**：Deployment 去掉写死的 `replicas`，交给 HPA 管理；HPA 去掉内存指标，只按 CPU 扩缩。
+- **升级指南**：新增 `docs/upgrade.md`，汇总 Outbox `ordering_key` 的 `ALTER TABLE` 语句、需要覆盖的新 SPI 方法和升级前要确认的配置。
+- **可选依赖隔离**：授权服务器引入了 Redis、但没有 `chaos-security-redis` 时，启动不再因 `NoClassDefFoundError: JwkSetProtector` 失败（JWK 加密改动引入的回归）。
+
+#### 第五轮修复
+
+- **数据权限 LIKE**：只有值首尾的 `%` 是通配符，中间的 `%`、`_` 按字面匹配，条件统一带 `ESCAPE '!'`。此前部门路径含 `_` 时会被当成单字符通配，权限范围扩大。
+- **SQL 字面量**：PostgreSQL、Kingbase、openGauss、DM 等反斜杠语义取决于会话配置的数据库，数据权限值和租户 ID 含反斜杠时直接拒绝。此前在 `standard_conforming_strings=off` 时 `\'` 可以闭合字符串。
+- **流程变量写入白名单**：新增 `ProcessNode#withWritableVariables`。声明后，办理任务时写入白名单外的变量返回 `PROCESS_VARIABLE_NOT_WRITABLE`（400），防止办理人改写网关条件变量（如金额）绕过审批分支。新增 `chaos.process.strict-variable-writes`（默认 `false`），开启后未声明白名单的节点不允许写入任何变量。
+- **审计写入不再连累业务事务**：非 fail-fast 的 JDBC 审计在调用方事务内用保存点写入，写入失败只回滚保存点。此前在 PostgreSQL 上审计插入失败会让整个业务事务提交失败。
+- **Excel 解析加固**：
+  - 数字精度或指数绝对值超过 1000 视为 `#NUM!` 单元格错误，防止 `1e1000000000` 这类值耗尽 CPU 或内存。
+  - 行号不是正数、超出上限或不严格递增时，整个文件报错；缺少行号时按上一行 +1。
+  - `OfficeDocuments` 改为先落临时文件、基于中央目录检查后再按中央目录解析，安全检查与解析看到的条目一致。
+- **HTTP 超时后的迟到响应**：`ResilientHttpRequestInterceptor` 和 Feign 包装器在调用方放弃后拿到的响应会被关闭，不再泄漏连接。
+- **单实例推送**：`LocalPushRelay` 中某个订阅者抛异常不再影响其他订阅者。
+- **CLI 生成的 k8s 清单**：Deployment 去掉写死的 `replicas`，交给 HPA 管理。
+- **Servlet 幂等**：写指纹标记失败时释放占位。此前同一个幂等键在 TTL 内的重试都会返回 409。
+- **SSE 访问日志**：`text/event-stream` 响应不再按慢请求告警，连接到期超时也不再记为失败。此前每次 SSE 断开或重连都会打一条 WARN。
+- **响应式 MDC**：`chaos-cloud-reactive-starter` 加入 `context-propagation` 依赖。此前只引入这个 starter 时，切换线程后日志里的 traceId、租户、用户为空。
+- **JWK 加密滚动升级**：配置 `redis-encryption-key` 后不再自动把 Redis 中已有的明文 JWKSet 改写成密文，新增 `chaos.authorization.jwk.redis-encryption-migrate`（默认 `false`）显式开启迁移。此前新实例一启动就改写，滚动升级期间旧实例签发 token 和 `/oauth2/jwks` 返回 500。
+- **ABAC 策略非法时回退**：Redis 中的策略解析或校验失败（例如 BETWEEN 上下界颠倒）时，回退到上一次成功加载的策略或本地快照，并记 ERROR、累加 `invalidPolicyCount()`；两者都没有时仍拒绝访问。
+- **短信失败锁定**：锁定计数按规范化后的手机号，`138-0013-8000` 与 `13800138000` 共用一个名额。
+- **并发登录**：开启单会话踢出时，只撤销签发时间严格更早的授权（相同时按授权 ID），并发登录不再互相踢掉。
+- **短信配额**：手机号或全局配额拒绝发送时释放冷却，不再白白占用冷却时间。
+- **短信网关失败**：`SmsSender` 抛异常时释放发送冷却，用户可以立即重发。
+- **授权服务可信代理诊断**：在代理之后（配置了 `server.forward-headers-strategy`）或生产模式下没有配置 `chaos.authorization.trusted-proxies` 时，启动诊断给出 WARN。
+- **WebFlux XSS 拦截规则收窄**：只拦截浏览器会解析成标签的写法（`<标签名` 后跟空白、`/` 或 `>`，闭合标签，`<!`、`<?`），`q=a<b`、`x</y` 这类参数不再被 `REJECT` 模式拒绝。
+- **自定义幂等仓储提示**：开启载荷指纹时，没有覆盖 `acquire(key, ttl, fingerprint)` 的仓储在启动时输出 WARN。
+
+### 行为变更（升级前请确认）
+
+- **数据权限 LIKE**：值中间的 `_`、`%` 改为按字面匹配；全是 `%` 的值会被拒绝。
+- **反斜杠**：PostgreSQL 等数据库下，含反斜杠的数据权限值和租户 ID 会被拒绝。
+- **JWK 加密**：配置 `redis-encryption-key` 后已有明文 JWKSet 不再自动加密；全部实例升级后再开启 `chaos.authorization.jwk.redis-encryption-migrate`，见 `chaos-authorization.md`。
+- **ABAC BETWEEN**：上下界颠倒的策略会被拒绝。升级前请检查 Redis 中的策略；如果 Redis 和本地快照里都是颠倒的区间，重启后仍会拒绝所有受保护请求。
+- **流程定义**：给已注册的流程版本加可写变量白名单，必须提升版本号，否则注册冲突。
+- **Excel**：重复行号以前能通过，现在会被拒绝；超大数字报 `#NUM!` 行错误。
+- **自定义 `IdempotentRepository`**：没覆盖 `acquire(key, ttl, fingerprint)` 时，"已占位、指纹未写入"的窗口内到达的相同载荷重复请求会被判为 422（应为 409）。
+- **审计字段**：插入时能取到当前操作人的话，实体上已有的 `createdBy` / `updatedBy` 会被覆盖；需要保留原值的数据迁移请在没有登录上下文的线程里执行。
+- **审计查询**：`JdbcAuditEventRepository.find()` 指定的租户与当前租户不一致时抛 `BizException(COMMON_FORBIDDEN)`。
+- **布隆过滤器**：过滤器不存在时 `mightContain` 返回 `true`。需要区分"未初始化"的调用方请用 `isInitialized`。
+- **Redis Pub/Sub**：监听容器单线程顺序投递，消息积压超过 5 秒会被丢弃并告警。
+- **下游鉴权错误**：下游返回的 401/403 对调用方变为 502 `COMMON_BAD_GATEWAY`。
+- **业务单号**：`date-pattern` 粒度比 `reset` 粗，或数字字段不定宽时，启动失败。
+- **`ServiceHttpClient`**：只带 `code` 字段、没有 `data`/`traceId`/`message` 的响应不再当作 Result 信封。
+- **流程与 Saga**：恢复挂起实例时会执行挂起期间到期任务的超时策略；超时自动转交会重新计时；Saga 每次恢复都计数，次数耗尽转为 `COMPENSATION_FAILED`。
+- **`TransactionalSideEffects`**：没有真实事务时（如 `SUPPORTS`），`afterCommit` 动作立即执行，`onRollback` 被忽略。
+- **CLI 与代码生成**：名称只能用小写字母、数字和 `-`；Javadoc 中的 `@`、`<` 会显示为 HTML 实体；模板变量 `tableComment` 改为转义后的值，原始字面量用新增的 `tableCommentLiteral`。
+- **自定义 `FileTaskRepository`**：建议覆盖新增的 `saveIfStatus` 为条件更新，默认实现先读后写，不是原子的。
+- **认证端点配额默认启用**：授权服务器部署在代理后面时，必须配置 `chaos.authorization.trusted-proxies`，否则所有请求都按代理 IP 计数，按 IP 的配额会变成全站共享一份。
+- **Outbox 自动使用 `SKIP LOCKED`**：仅 PostgreSQL 且有管理同一 DataSource 的事务管理器时自动启用；想保持原来的行为，配置 `claim-strategy=conditional-update`。MySQL / MariaDB 默认仍是条件更新。
+- **Outbox 不可读载荷**：载荷类能加载但 JSON 反序列化失败的消息按普通失败重试退避，超过上限再进死信并调用 `DeadLetterMessageHandler`；不再立即进死信。
+- **Kafka 发送 `RawJsonPayload`**：`StringSerializer` 发 JSON 字符串、`ByteArraySerializer` 发 UTF-8 字节；开启类型头的 `JsonSerializer` 会让这条消息重试，交给能加载载荷类的实例发送。
+- **Outbox 抢占事务管理器**：不再使用"唯一的事务管理器"（例如 `KafkaTransactionManager`），只接受管理同一 DataSource 的；找不到时输出 WARN 并回退到条件更新。
+- **Outbox 顺序键升级**：先加 `ordering_key` 列再全量替换实例（列只在启动时探测）；Kafka record key 改为顺序键，compacted topic 或以 key 当消息 ID 的消费者需注意。
+- **Outbox 同键严格顺序默认开启**：用新版建表脚本建的表带有 `ordering_key` 列，只要消息带了顺序键，就会严格按顺序派发。
+- **读写分离回退主库**：所有副本都不可用时，只读事务默认回退到主库，而不是直接失败。
+- **`RedisApiCredentialProvider.delete` 改为写墓碑**：要恢复静态配置兜底，请用 `purge`。
+- **WebFlux opaque 模式每次请求都查撤销黑名单**：黑名单不可用时默认返回 503（fail-closed）。
+- **WebFlux SSE 慢客户端不再被断开**：缓冲写满后丢弃新消息并计数，连接保持。
+- **Redis 延迟队列改用新的 key 结构**：滚动升级期间，旧版本实例无法消费新格式的消息。
+
+- **Saga 补偿**：失败步骤本身也会被补偿，补偿实现必须能处理"正向操作没有发生"的情况；不需要补偿的步骤可以让 `compensateOnFailure()` 返回 `false`。
+- **ABAC 时间区间**：`BETWEEN` 原先写成 `["18:00","09:00"]` 的配置，现在表示跨夜区间。
+- **服务委托配置**：启用服务委托时，任一调用方的 `path-prefixes` 为空会导致启动失败；要放行全部路径，需显式配置 `["/"]`。
+- **授权服务器部署在代理后**：需要配置可信代理，否则登录记录里的 IP 是代理地址。
+- **幂等载荷指纹**：开启载荷摘要时，同一幂等键携带不同载荷返回 422，不再当作新请求执行。
+- **WebFlux XSS 默认 `REJECT`**：`<svg/onload=…>`、实体编码的 `javascript:` 等以前能通过的输入，现在返回 400。
+- **定时任务最短持锁**：默认 `1s`，多实例下秒级或更密的任务可能跳过调度点。
+- **Excel 导出**：不再在单元格内容前加 `'`。
+- **自定义 SPI 实现**：
+  - 自定义 `AuthorizationKickoutService` 应覆盖新增的 4 参数 `kickout`，否则可能踢掉刚签发的新会话。
+  - 自定义 `MessagePublisher` 可能会收到 `RawJsonPayload` 类型的载荷。
 
 ## 1.0.0 — 2026-12-09
 

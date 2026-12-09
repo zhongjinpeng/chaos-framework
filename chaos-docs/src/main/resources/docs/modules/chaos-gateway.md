@@ -163,7 +163,8 @@ chaos:
           - sms_code
 ```
 
-`OAuth2ClientAuthentication` 会删除调用方传入的 `Authorization` 并注入所选注册的 Basic 凭据，同时校验表单中的 `grant_type`（缺失、重复或不在 `allowed-grant-types` 列表内直接返回 400）。
+`OAuth2ClientAuthentication` 会删除调用方传入的 `Authorization` 并注入所选注册的 Basic 凭据，同时校验表单中的 `grant_type`（缺失、重复或不在 `allowed-grant-types` 列表内直接返回 400）。非空请求体必须是 `application/x-www-form-urlencoded`，
+multipart 等其他格式直接返回 400，避免网关与授权服务器解析出不同的 `grant_type`。
 客户端选择必须固化在路由上，不能直接信任调用方提交的 `client_id`。`client-secret` 必须是原始密钥，
 不能填写授权服务器存储的 BCrypt 摘要。
 
@@ -370,6 +371,7 @@ groups:
 
 ## 注意事项
 
+- JWT 校验错误分级：令牌本身无效（`BadJwtException`：格式、签名、过期、已撤销）返回 401；JWKS 拉取失败等其他 `JwtException` 返回 503，避免授权服务器抖动时客户端被迫清空登录态。opaque 模式在 introspection（含本地缓存命中）后同样检查撤销黑名单（复用 `chaos.gateway.jwt.revocation-check-enabled` / `revocation-fail-open`），命中时返回 401 并剔除本地缓存。
 - 生产环境必须配置 `jwk-set-uri`、`jwt.issuer-uri`、`jwt.audiences` 并提供 Redis JWT 黑名单（配置 `spring.data.redis.*`）：JWT 必须携带 `exp` claim，且在生产模式下未配置 `issuer-uri`/`audiences` 或仍使用 `NoopJwtRevocationService` 时**默认阻断启动**（可通过 `chaos.production-safety.*` 在迁移期临时降级为告警）。
 - opaque token 模式必须配置 introspection URI 和客户端凭证；开启后 Gateway 会通过 introspection claim 透传 `X-User-Id` 与 `X-Tenant-Id`。
 - 引入 Redis JWT 黑名单实现后，网关会检查已撤销 JWT，并在通过后向下游透传 `X-User-Id` 与 `X-Tenant-Id`。

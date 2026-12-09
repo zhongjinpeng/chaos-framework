@@ -91,6 +91,36 @@ class OAuth2ClientAuthenticationGatewayFilterFactoryTest {
         assertThat(conflicting.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
 
+    /**
+     * 回归：过滤器曾按 {@code &} 切分任意类型的请求体。multipart 字段值里藏一个 {@code grant_type=password}，
+     * 网关看到的是允许的 password，授权服务器解析 multipart 后执行的却是 client_credentials。
+     */
+    @Test
+    void shouldRejectNonFormBodyToPreventGrantTypeSmuggling() {
+        GatewayFilter filter = webFilter();
+        String boundary = "chaos-boundary";
+        String multipart = "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"x\"\r\n\r\n"
+                + "a&grant_type=password&b\r\n"
+                + "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"grant_type\"\r\n\r\n"
+                + "client_credentials\r\n"
+                + "--" + boundary + "--\r\n";
+        MockServerWebExchange smuggled = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/auth/web/token")
+                        .contentType(MediaType.parseMediaType("multipart/form-data; boundary=" + boundary))
+                        .body(multipart));
+        MockServerWebExchange untyped = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/auth/web/token")
+                        .body("grant_type=password&username=u&password=p"));
+
+        filter.filter(smuggled, next -> Mono.error(new AssertionError("multipart must be rejected"))).block();
+        filter.filter(untyped, next -> Mono.error(new AssertionError("untyped body must be rejected"))).block();
+
+        assertThat(smuggled.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(untyped.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
     private static GatewayFilter webFilter() {
         OAuth2ClientAuthenticationGatewayFilterFactory.Config config =
                 new OAuth2ClientAuthenticationGatewayFilterFactory.Config();

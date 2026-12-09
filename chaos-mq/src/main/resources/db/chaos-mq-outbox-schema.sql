@@ -13,6 +13,7 @@ create table if not exists chaos_mq_outbox (
     claimed_at timestamp,
     claim_owner varchar(128),
     last_error varchar(1024),
+    ordering_key varchar(255),
     created_at timestamp not null,
     updated_at timestamp not null,
     constraint uk_chaos_mq_outbox_message_id unique (message_id)
@@ -29,3 +30,7 @@ create index if not exists idx_chaos_mq_outbox_claimed
 -- 已发送清理：status = SENT and updated_at < retention
 create index if not exists idx_chaos_mq_outbox_updated
     on chaos_mq_outbox (status, updated_at);
+
+-- 同键严格顺序（可选列）：查找同一 ordering_key 下 id 更小且未结束的消息。去掉 ordering_key 列即关闭严格顺序。
+create index if not exists idx_chaos_mq_outbox_ordering
+    on chaos_mq_outbox (ordering_key, status, id);

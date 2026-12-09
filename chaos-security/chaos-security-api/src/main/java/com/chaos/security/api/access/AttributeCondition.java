@@ -29,6 +29,10 @@ public record AttributeCondition(
     public AttributeCondition {
         operator = operator == null ? AttributeOperator.EQ : operator;
         values = AccessCollections.copyStrings(values);
+        if (operator == AttributeOperator.BETWEEN && AttributeMatchers.reversedBetweenBounds(values)) {
+            throw new IllegalArgumentException("BETWEEN 下界不能大于上界：" + values
+                    + "（只有当天时刻 HH:mm[:ss] 允许下界大于上界，表示跨越午夜）");
+        }
     }
 
     /**
@@ -116,7 +120,11 @@ public record AttributeCondition(
     }
 
     /**
-     * 属性落在闭区间内。
+     * 属性落在闭区间 [from, to] 内。
+     *
+     * <p>{@code from}、{@code to} 都是当天时刻且 {@code from} 晚于 {@code to} 时表示跨越午夜的区间，
+     * 例如 {@code between(environment.time, "22:00", "06:00")}；其他类型 {@code from} 大于 {@code to} 时抛出
+     * {@link IllegalArgumentException}。</p>
      */
     public static AttributeCondition between(AttributeReference left, String from, String to) {
         Set<String> bounds = new LinkedHashSet<>();

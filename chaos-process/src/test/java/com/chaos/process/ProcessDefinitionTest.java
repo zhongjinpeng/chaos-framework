@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -133,5 +134,20 @@ class ProcessDefinitionTest {
                                 .withMultiInstance(MultiInstance.all("approvers", "approve", "reject")),
                         ProcessNode.end("e")),
                 List.of(new ProcessTransition("start", "START", "t"), new ProcessTransition("t", "approve", "e"))));
+    }
+
+    @Test
+    void writableVariablesShouldOnlyApplyToUserTasksAndBeImmutable() {
+        HashSet<String> names = new HashSet<>(Set.of("note"));
+        ProcessNode node = ProcessNode.userTask("review", Set.of(), Set.of()).withWritableVariables(names);
+        names.add("amount");
+
+        assertEquals(Set.of("note"), node.writableVariables());
+        assertThrows(UnsupportedOperationException.class, () -> node.writableVariables().add("amount"));
+        assertEquals(null, ProcessNode.userTask("review", Set.of(), Set.of()).writableVariables());
+        assertThrows(IllegalArgumentException.class,
+                () -> ProcessNode.gateway("route").withWritableVariables(Set.of("amount")));
+        assertThrows(IllegalArgumentException.class,
+                () -> ProcessNode.userTask("review", Set.of(), Set.of()).withWritableVariables(Set.of(" ")));
     }
 }

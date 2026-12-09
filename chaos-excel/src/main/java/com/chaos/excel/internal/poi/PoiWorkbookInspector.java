@@ -9,7 +9,6 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
-import org.apache.poi.openxml4j.opc.OPCPackage;
 import org.apache.poi.xssf.eventusermodel.XSSFReader;
 
 /**
@@ -44,8 +43,8 @@ public final class PoiWorkbookInspector {
     }
 
     private static List<String> readSheetNames(Path path, boolean visibleOnly) {
-        try (OPCPackage packageFile = OPCPackage.open(path.toFile());
-                InputStream workbook = new XSSFReader(packageFile).getWorkbookData()) {
+        try (ReadOnlyPackage packageFile = ReadOnlyPackage.open(path);
+                InputStream workbook = new XSSFReader(packageFile.get()).getWorkbookData()) {
             XMLInputFactory factory = XMLInputFactory.newFactory();
             factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
             factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);

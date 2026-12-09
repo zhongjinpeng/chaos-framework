@@ -28,9 +28,9 @@ public final class ProjectScaffolder {
      * 按脚手架参数生成标准化工程或子模块骨架。
      *
      * @param kind 创建粒度（{@code project} / {@code service} / {@code module}）
-     * @param name 工程或模块名称（如 {@code billing-service}）
+     * @param name 工程或模块名称（如 {@code billing-service}），须为 DNS-1123 label
      * @param groupId Maven GroupId
-     * @param basePackage Java 根包名
+     * @param basePackage Java 根包名，须为合法 Java 包名
      * @param template 工程模板类型
      * @param outputRoot 输出父目录
      * @param dryRun 是否仅预览而不落盘
@@ -47,7 +47,10 @@ public final class ProjectScaffolder {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("Project/module name must not be blank");
         }
-        Path projectDir = outputRoot.resolve(name);
+        CliInputValidator.requireDnsLabel(name, "工程/模块名称");
+        CliInputValidator.requireGroupId(groupId);
+        CliInputValidator.requireJavaPackage(basePackage, "--package");
+        Path projectDir = CliInputValidator.resolveWithin(outputRoot, name);
         List<String> created = new ArrayList<>();
 
         Path parentPom = outputRoot.resolve("pom.xml");
@@ -1311,7 +1314,7 @@ public final class ProjectScaffolder {
         out.add(prefix + rel);
         if (!dryRun) {
             try {
-                Path target = root.resolve(rel);
+                Path target = CliInputValidator.resolveWithin(root, rel);
                 if (target.getParent() != null) {
                     Files.createDirectories(target.getParent());
                 }

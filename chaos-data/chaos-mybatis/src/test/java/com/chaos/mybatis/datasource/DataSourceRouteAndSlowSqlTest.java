@@ -16,6 +16,8 @@ import com.chaos.tenant.TenantPlan;
 import com.chaos.tenant.TenantStatus;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -200,6 +202,58 @@ class DataSourceRouteAndSlowSqlTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> DefaultTenantSchemaSwitcher.validateSchemaIdentifier(" "))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * PostgreSQL 多条目 search_path 必须通过 SHOW search_path 捕获并原样恢复，而不是退化为单个 Schema。
+     */
+    @Test
+    void shouldCaptureAndRestoreFullPostgresSearchPathVerbatim() throws Exception {
+        List<String> executedSql = new ArrayList<>();
+        Connection pgConn = mockDialectConnection("jdbc:postgresql://localhost:5432/app", "public", executedSql);
+        Statement showStatement = Mockito.mock(Statement.class);
+        ResultSet rs = Mockito.mock(ResultSet.class);
+        Statement setStatement = Mockito.mock(Statement.class);
+        Mockito.when(pgConn.createStatement()).thenReturn(showStatement, setStatement);
+        Mockito.when(showStatement.executeQuery("SHOW search_path")).thenReturn(rs);
+        Mockito.when(rs.next()).thenReturn(true);
+        Mockito.when(rs.getString(1)).thenReturn("\"$user\", public, ext");
+        Mockito.when(setStatement.execute(Mockito.anyString())).thenAnswer(inv -> {
+            executedSql.add(inv.getArgument(0));
+            return false;
+        });
+        PreparedStatement restore = Mockito.mock(PreparedStatement.class);
+        Mockito.when(pgConn.prepareStatement("SELECT set_config('search_path', ?, false)")).thenReturn(restore);
+
+        try (Connection ignored = new DefaultTenantSchemaSwitcher().switchSchema(pgConn, "tenant_pg")) {
+            assertThat(executedSql).containsExactly("SET search_path TO tenant_pg");
+        }
+
+        InOrder order = Mockito.inOrder(restore, pgConn);
+        order.verify(restore).setString(1, "\"$user\", public, ext");
+        order.verify(restore).execute();
+        order.verify(pgConn).close();
+        Mockito.verify(pgConn, Mockito.never()).abort(Mockito.any());
+    }
+
+    /**
+     * 恢复原 Schema 失败时必须先 abort 物理连接再 close，不能把绑定其他租户 Schema 的连接原样归还连接池。
+     */
+    @Test
+    void shouldAbortConnectionWhenRestoringSchemaFails() throws Exception {
+        Connection mysqlConn = mockDialectConnection("jdbc:mysql://localhost:3306/main_db", "main_db", new ArrayList<>());
+        Mockito.when(mysqlConn.getCatalog()).thenReturn("main_db");
+        java.sql.SQLException restoreFailure = new java.sql.SQLException("restore failed");
+        Mockito.doNothing().doThrow(restoreFailure).when(mysqlConn).setCatalog(Mockito.anyString());
+
+        Connection wrapped = new DefaultTenantSchemaSwitcher().switchSchema(mysqlConn, "tenant_mysql");
+        assertThatThrownBy(wrapped::close).isSameAs(restoreFailure);
+
+        InOrder order = Mockito.inOrder(mysqlConn);
+        order.verify(mysqlConn).setCatalog("tenant_mysql");
+        order.verify(mysqlConn).setCatalog("main_db");
+        order.verify(mysqlConn).abort(Mockito.any());
+        order.verify(mysqlConn).close();
     }
 
     @Test

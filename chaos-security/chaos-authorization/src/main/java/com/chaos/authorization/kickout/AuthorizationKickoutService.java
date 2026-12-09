@@ -33,6 +33,29 @@ public interface AuthorizationKickoutService {
     void kickout(LoginUser user, RegisteredClient registeredClient, AuthorizationLoginContext loginContext);
 
     /**
+     * 新授权保存成功后应用互踢策略，保留刚签发的授权。
+     *
+     * <p>{@code ChaosGrantAuthenticationProvider} 在 token 生成并保存成功后才调用本方法，避免签发失败时用户
+     * 旧会话已被踢掉。默认委托 {@link #kickout(LoginUser, RegisteredClient, AuthorizationLoginContext)}；
+     * 通过授权存储或会话索引查找旧会话的自定义实现应覆盖本方法，跳过 {@code retainedAuthorizationId}，
+     * 并且只撤销签发早于它的授权（见 {@link AuthorizationRecency}）：同一用户并发登录时两次登录都会先保存再互踢，
+     * 只跳过自己会让两者互相撤销。</p>
+     *
+     * @param user 已认证用户
+     * @param registeredClient token 请求使用的 OAuth2 客户端
+     * @param loginContext 登录上下文
+     * @param retainedAuthorizationId 刚保存、不能被踢掉的新授权 ID，可为 {@code null}
+     * @since 1.0.0
+     */
+    default void kickout(
+            LoginUser user,
+            RegisteredClient registeredClient,
+            AuthorizationLoginContext loginContext,
+            String retainedAuthorizationId) {
+        kickout(user, registeredClient, loginContext);
+    }
+
+    /**
      * 记录新签发授权。
      *
      * <p>默认不处理，只有需要维护会话索引的实现才覆盖该方法。</p>

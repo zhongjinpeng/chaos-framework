@@ -165,7 +165,45 @@ class ChaosDataPermissionHandlerTest {
 
         Expression expression = handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList");
 
-        assertThat(expression.toString()).isEqualTo("biz_order.region_code LIKE '3301%'");
+        assertThat(expression.toString()).isEqualTo("biz_order.region_code LIKE '3301%' ESCAPE '!'");
+    }
+
+    /**
+     * LIKE 值中的 {@code _}、中间的 {@code %} 和转义符必须按字面匹配，只有首尾 {@code %} 保留为通配符。
+     */
+    @Test
+    void shouldEscapeLikeWildcardsInLiteralPart() {
+        assertThat(ChaosDataPermissionHandler.likePattern("/org_a/dept_1/%")).isEqualTo("/org!_a/dept!_1/%");
+        assertThat(ChaosDataPermissionHandler.likePattern("%/50%off!/%")).isEqualTo("%/50!%off!!/%");
+        assertThat(ChaosDataPermissionHandler.likePattern("3301")).isEqualTo("3301");
+        assertThat(ChaosDataPermissionHandler.likePattern("%%a_b%%")).isEqualTo("%%a!_b%%");
+        assertThatThrownBy(() -> ChaosDataPermissionHandler.likePattern("%%"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * MySQL 与 PostgreSQL 方言下 LIKE 条件都应附带 ESCAPE 子句，并正确处理引号与反斜杠。
+     */
+    @Test
+    void shouldBuildEscapedLikeExpressionPerDialect() {
+        DataScopeContext.set("dept");
+        ChaosMybatisProperties mysql = new ChaosMybatisProperties();
+        mysql.setDbType(DbType.MYSQL);
+        assertThat(likeHandler(mysql, "/org_a/o'k\\%").getSqlSegment(new Table("t"), null, "M.select").toString())
+                .isEqualTo("t.dept_path LIKE '/org!_a/o''k\\\\%' ESCAPE '!'");
+
+        ChaosMybatisProperties postgres = new ChaosMybatisProperties();
+        postgres.setDbType(DbType.POSTGRE_SQL);
+        assertThat(likeHandler(postgres, "/org_a/o'k%").getSqlSegment(new Table("t"), null, "M.select").toString())
+                .isEqualTo("t.dept_path LIKE '/org!_a/o''k%' ESCAPE '!'");
+        assertThatThrownBy(() -> likeHandler(postgres, "/a\\' OR 1=1 --%")
+                        .getSqlSegment(new Table("t"), null, "M.select"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static ChaosDataPermissionHandler likeHandler(ChaosMybatisProperties properties, String value) {
+        return new ChaosDataPermissionHandler(
+                scope -> Optional.of(DataScopeCondition.like("dept_path", value)), properties);
     }
 
     /**
@@ -257,7 +295,7 @@ class ChaosDataPermissionHandlerTest {
 
         DataScopeContext.set("like_num");
         assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList").toString())
-                .isEqualTo("biz_order.region_code LIKE '3301'");
+                .isEqualTo("biz_order.region_code LIKE '3301' ESCAPE '!'");
     }
 
     /**

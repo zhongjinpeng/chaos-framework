@@ -26,6 +26,15 @@ public final class MessageHeaders {
     public static final String PAYLOAD_TYPE = "chaos-payload-type";
 
     /**
+     * 顺序键（如订单号）：同一顺序键的消息投递到同一分区 / 队列，以保持分区内顺序。
+     *
+     * <p>Kafka 适配器用作 record key（未设置时为 messageId），RocketMQ 适配器用作 {@code syncSendOrderly} 的 hashKey。
+     * JDBC outbox 表存在 {@code ordering_key} 列时，同键消息按写入顺序逐条派发（前一条未结束时后一条等待，进入死信后放行）；
+     * 没有该列时 Outbox 某条消息进入重试，同键的后续消息不会等待它，严格顺序需消费端按版本号等方式兜底。</p>
+     */
+    public static final String ORDERING_KEY = "chaos-ordering-key";
+
+    /**
      * 死信重放的目标消费组；存在时其他消费组跳过该消息。
      */
     public static final String REPLAY_TARGET_GROUP = "chaos-replay-target-group";

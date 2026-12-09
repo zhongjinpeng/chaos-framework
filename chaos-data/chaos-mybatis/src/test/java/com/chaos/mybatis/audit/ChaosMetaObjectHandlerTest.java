@@ -53,6 +53,35 @@ class ChaosMetaObjectHandlerTest {
     }
 
     /**
+     * 更新时总是刷新更新时间和更新人（"先查出、修改、再 updateById"时实体带着旧值）；
+     * 插入时客户端传入的创建人、更新人被当前操作人覆盖，避免审计人被伪造。
+     */
+    @Test
+    void shouldOverwriteStaleUpdateFieldsAndForgedAuditors() {
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-06-01T10:00:00Z"), ZoneOffset.UTC);
+        ChaosMetaObjectHandler handler = new ChaosMetaObjectHandler(() -> "10001", fixedClock);
+
+        SampleEntity forged = new SampleEntity();
+        forged.setCreatedBy("admin");
+        forged.setUpdatedBy("admin");
+        handler.insertFill(SystemMetaObject.forObject(forged));
+        assertThat(forged.getCreatedBy()).isEqualTo("10001");
+        assertThat(forged.getUpdatedBy()).isEqualTo("10001");
+
+        SampleEntity loaded = new SampleEntity();
+        loaded.setUpdatedAt(LocalDateTime.of(2020, 1, 1, 0, 0));
+        loaded.setUpdatedBy("someone-else");
+        handler.updateFill(SystemMetaObject.forObject(loaded));
+        assertThat(loaded.getUpdatedAt()).isEqualTo(LocalDateTime.of(2026, 6, 1, 10, 0));
+        assertThat(loaded.getUpdatedBy()).isEqualTo("10001");
+
+        SampleEntity anonymous = new SampleEntity();
+        anonymous.setUpdatedBy("previous");
+        new ChaosMetaObjectHandler(() -> "", fixedClock).updateFill(SystemMetaObject.forObject(anonymous));
+        assertThat(anonymous.getUpdatedBy()).isEqualTo("previous");
+    }
+
+    /**
      * 取不到操作人时字段保持为空，而不是写入空字符串；已有逻辑删除值不覆盖；支持布尔逻辑删除。
      */
     @Test
