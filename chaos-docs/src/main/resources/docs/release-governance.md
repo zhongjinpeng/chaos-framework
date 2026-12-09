@@ -22,7 +22,7 @@
 整个工程使用 Maven CI friendly 版本：
 
 - 所有 POM 的版本（含 `<parent>` 中的版本）写作 `${revision}`。
-- 默认值位于 `.mvn/maven.config`：`-Drevision=1.0.0`。发布新版本只需修改这一处，或临时 `-Drevision=1.0.1` 覆盖。
+- 默认值位于 `.mvn/maven.config`：`-Drevision=1.0.1`。发布新版本只需修改这一处，或临时 `-Drevision=<版本>` 覆盖。
 - `flatten-maven-plugin`（`resolveCiFriendliesOnly`）在 `process-resources` 阶段生成 `.flattened-pom.xml`，
   install/deploy 出去的 POM 中 `${revision}` 已被替换为真实版本，下游可以正常解析 parent 和 BOM。
 
@@ -79,8 +79,8 @@ API 兼容检查使用 `japicmp-maven-plugin`，绑定在 `chaos-release` profil
   verify
 ```
 
-- **1.0.0 是首个对外发布版本，没有可比基线**，因此 `chaos.api.check.skip` 暂为 `true`。
-  发布 1.0.1 及之后的版本时，把 `chaos.release.compareVersion` 设为上一个已发布版本并把 skip 改回 `false`。
+- **1.0.0 是首个对外发布版本，没有可比基线**，当时 `chaos.api.check.skip` 为 `true`。从 1.0.1 起检查已启用
+  （`chaos.api.check.skip=false`），每次发布前把 `chaos.release.compareVersion` 设为上一个已发布版本。
 - 按语义化版本判定是否阻断（`breakBuildBasedOnSemanticVersioning=true`）：插件比较基线版本与当前 `revision`，
   `PATCH` 升级出现任何 API 变化、`MINOR` 升级出现不兼容变更时阻断；`MAJOR` 升级允许不兼容变更。
 - 基线制品在仓库中不存在（新模块、首次发布、私服未同步）时自动跳过（`ignoreMissingOldVersion=true`），不会阻断发布。

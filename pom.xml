@@ -84,10 +84,9 @@
         <!--
             API 兼容检查：默认对比上一个已发布版本；基线不存在时跳过而不是失败。
             按语义化版本判定：PATCH 不允许任何 API 变化，MINOR 只允许兼容新增，MAJOR 允许不兼容变更。
-            1.0.0 是首个对外发布版本，没有可比基线，因此留空并跳过检查；
-            发布 1.0.1 及之后的版本时，把 compareVersion 设为上一个已发布版本并把 skip 改回 false。
+            1.0.0 是首个对外发布版本，没有可比基线；从 1.0.1 起启用检查，compareVersion 设为上一个已发布版本。
         -->
-        <chaos.api.check.skip>true</chaos.api.check.skip>
+        <chaos.api.check.skip>false</chaos.api.check.skip>
         <chaos.release.compareVersion>1.0.0</chaos.release.compareVersion>
         <gpg.skip>true</gpg.skip>
         <!-- 覆盖率门槛：全局默认保持报告模式，核心模块可在各自 pom.xml 中覆盖指令/分支门槛；CI 可用 -Dchaos.coverage.minimum 提高全局线门槛。 -->
