@@ -3,7 +3,9 @@ package com.chaos.security.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.security.api.auth.LoginUser;
+import com.chaos.security.config.ChaosSecurityProperties;
 import jakarta.servlet.http.HttpServletResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -19,7 +21,9 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 /**
  * {@link ServiceDelegationFilter} 单元测试。
@@ -177,5 +181,75 @@ class ServiceDelegationFilterTest {
         assertThat(seenCaller.get()).isEqualTo("gateway");
         assertThat(org.slf4j.MDC.get("tenantId")).isNull();
         assertThat(internalReq.getAttribute(com.chaos.core.context.RequestContextAttributes.TENANT_ID)).isNull();
+    }
+
+    /**
+     * 缺少 grant type 的 JWT 不是纯服务令牌，与 ServiceTokenGuard 口径一致。
+     */
+    @Test
+    void shouldRejectJwtWithoutClientCredentialsGrantType() throws Exception {
+        SecurityContextHolder.getContext().setAuthentication(jwtAuth(Map.of(
+                "client_id", "gateway-client", "scope", "internal.delegate")));
+        MockHttpServletResponse missingGrant = new MockHttpServletResponse();
+        filter.doFilter(delegatedRequest(), missingGrant, new MockFilterChain());
+        assertThat(missingGrant.getStatus()).isEqualTo(HttpServletResponse.SC_FORBIDDEN);
+
+        SecurityContextHolder.getContext().setAuthentication(jwtAuth(Map.of(
+                "client_id", "gateway-client", "scope", "internal.delegate", "grantType", "password")));
+        MockHttpServletResponse passwordGrant = new MockHttpServletResponse();
+        filter.doFilter(delegatedRequest(), passwordGrant, new MockFilterChain());
+        assertThat(passwordGrant.getStatus()).isEqualTo(HttpServletResponse.SC_FORBIDDEN);
+
+        SecurityContextHolder.getContext().setAuthentication(jwtAuth(Map.of(
+                "client_id", "gateway-client", "scope", "internal.delegate", "grantType", "client_credentials")));
+        MockHttpServletResponse serviceGrant = new MockHttpServletResponse();
+        filter.doFilter(delegatedRequest(), serviceGrant, new MockFilterChain());
+        assertThat(serviceGrant.getStatus()).isEqualTo(HttpServletResponse.SC_OK);
+    }
+
+    /**
+     * 未配置路径前缀的调用方不能访问任何路径；显式配置 / 才放行全部路径。
+     */
+    @Test
+    void callerWithoutPathPrefixesShouldBeDeniedEverything() {
+        assertThat(new ServiceDelegationFilter.Caller("order", List.of()).allows("/internal/orders")).isFalse();
+        assertThat(new ServiceDelegationFilter.Caller("order", null).allows("/internal/orders")).isFalse();
+        assertThat(new ServiceDelegationFilter.Caller("order", List.of("/")).allows("/internal/orders")).isTrue();
+    }
+
+    /**
+     * 自动装配配置里调用方未配置 path-prefixes 时启动期失败，而不是静默放行全部路径。
+     */
+    @Test
+    void propertiesShouldRejectCallerWithoutPathPrefixes() {
+        ChaosSecurityProperties.ServiceDelegation delegation = new ChaosSecurityProperties.ServiceDelegation();
+        ChaosSecurityProperties.CallerRule rule = new ChaosSecurityProperties.CallerRule();
+        delegation.setCallers(Map.of("gateway-client", rule));
+
+        assertThatThrownBy(delegation::toCallerMap)
+                .isInstanceOf(ChaosDiagnosticException.class)
+                .hasMessageContaining("gateway-client");
+
+        rule.setPathPrefixes(List.of("/internal/orders"));
+        delegation.setCallers(Map.of("gateway-client", rule));
+        assertThat(delegation.toCallerMap()).containsKey("gateway-client");
+    }
+
+    private static MockHttpServletRequest delegatedRequest() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/internal/orders");
+        request.addHeader("X-Delegated-Tenant", "tenant-a");
+        request.addHeader("X-Delegated-User", "u-1");
+        return request;
+    }
+
+    private static JwtAuthenticationToken jwtAuth(Map<String, Object> claims) {
+        Jwt jwt = Jwt.withTokenValue("svc-jwt")
+                .header("alg", "RS256")
+                .subject("gateway-client")
+                .claims(values -> values.putAll(claims))
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(60))
+                .build();
+        return new JwtAuthenticationToken(jwt, List.of());
     }
 }

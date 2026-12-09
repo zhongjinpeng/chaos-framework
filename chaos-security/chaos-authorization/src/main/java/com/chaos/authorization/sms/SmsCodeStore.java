@@ -21,6 +21,18 @@ public interface SmsCodeStore {
     boolean tryAcquireSendCooldown(String tenant, String mobile, Duration cooldown);
 
     /**
+     * 释放刚占用的发送冷却锁：占用冷却后发码被配额拒绝时调用，被拒绝的请求不应开始冷却。
+     *
+     * <p>默认不处理（冷却锁到期自然释放），自定义实现可覆盖。</p>
+     *
+     * @param tenant 租户标识，可为空字符串
+     * @param mobile 手机号
+     * @since 1.0.0
+     */
+    default void releaseSendCooldown(String tenant, String mobile) {
+    }
+
+    /**
      * 保存验证码单向摘要。
      *
      * @param tenant 租户标识，可为空字符串

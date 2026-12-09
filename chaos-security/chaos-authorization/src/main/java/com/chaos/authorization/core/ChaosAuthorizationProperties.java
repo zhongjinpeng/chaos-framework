@@ -61,6 +61,15 @@ public class ChaosAuthorizationProperties {
     private List<String> permitAllPaths = new ArrayList<>();
 
     /**
+     * 可信反向代理 IP 或 CIDR 列表，只有直连对端命中时才从 {@code X-Forwarded-For} / {@code X-Real-IP} 解析登录 IP。
+     *
+     * <p>默认空列表：不信任任何代理，登录审计、会话记录中的 IP 取直连地址。授权服务器部署在网关、Ingress 或负载均衡
+     * 之后时，配置这些代理所在网段，例如 {@code 10.0.0.0/8}。未配置时回退读取 {@code chaos.web.forwarding.trusted-proxies}。</p>
+     */
+    @NotNull(message = "chaos.authorization.trusted-proxies must not be null")
+    private List<String> trustedProxies = new ArrayList<>();
+
+    /**
      * token 存储与格式配置。
      */
     @Valid
@@ -158,12 +167,27 @@ public class ChaosAuthorizationProperties {
     @NotNull(message = "chaos.authorization.session-endpoint must not be null")
     private SessionEndpoint sessionEndpoint = new SessionEndpoint();
 
+    /**
+     * 认证端点配额（短信发码、password / sms_code 登录、图形验证码创建），按客户端 IP、手机号与全局维度限流。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.rate-limit must not be null")
+    private RateLimit rateLimit = new RateLimit();
+
     public boolean isEnabled() {
         return enabled;
     }
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public List<String> getTrustedProxies() {
+        return trustedProxies;
+    }
+
+    public void setTrustedProxies(List<String> trustedProxies) {
+        this.trustedProxies = trustedProxies == null ? new ArrayList<>() : trustedProxies;
     }
 
     public String getIssuer() {
@@ -318,6 +342,14 @@ public class ChaosAuthorizationProperties {
         this.sessionEndpoint = sessionEndpoint == null ? new SessionEndpoint() : sessionEndpoint;
     }
 
+    public RateLimit getRateLimit() {
+        return rateLimit;
+    }
+
+    public void setRateLimit(RateLimit rateLimit) {
+        this.rateLimit = rateLimit == null ? new RateLimit() : rateLimit;
+    }
+
     /**
      * 判断是否启用基于 Redis 的集群共享 JWK 存储（兼容 {@code chaos.authorization.jwt.store-type=redis}
      * 与 {@code chaos.authorization.jwk.store-type=redis}）。
@@ -330,7 +362,7 @@ public class ChaosAuthorizationProperties {
      * 用户名密码登录失败锁定配置。
      *
      * <p>password grant 默认开启且验证码默认关闭，没有失败锁定时 token 端点可以被无限次尝试密码。
-     * 锁定维度为"租户 + 用户名"，客户端 IP 维度的限流应由网关 {@code chaos.gateway.rate-limit} 负责。</p>
+     * 锁定维度为"租户 + 用户名"，客户端 IP 维度的配额见 {@code chaos.authorization.rate-limit}。</p>
      */
     public static class LoginLock {
 
@@ -826,6 +858,27 @@ public class ChaosAuthorizationProperties {
         @NotNull(message = "chaos.authorization.jwk.cache-ttl must not be null")
         private Duration cacheTtl = Duration.ofMinutes(1);
 
+        /**
+         * Redis JWK 存储的 AES-256-GCM 加密密钥（store-type=redis 时生效，{@code chaos.authorization.jwt.store-type=redis}
+         * 同样使用该配置）。
+         *
+         * <p>取值为 Base64 编码的 32 字节随机密钥（推荐，{@code openssl rand -base64 32}），或至少 32 个字符的口令；
+         * 建议通过环境变量注入，例如 {@code CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY}。所有授权服务器实例必须相同。
+         * 配置后新建的 JWKSet 以密文写入 Redis；Redis 中已有的明文 JWKSet 默认保持明文读写（含密钥轮换），
+         * 需要开启 {@code chaos.authorization.jwk.redis-encryption-migrate} 才迁移为密文。为空时保持明文存储
+         * （兼容旧版本），启动诊断会给出告警。</p>
+         */
+        private String redisEncryptionKey;
+
+        /**
+         * 是否把 Redis 中已有的明文 JWKSet 迁移为密文（需同时配置 {@code redis-encryption-key}），默认关闭。
+         *
+         * <p>滚动升级分两步：先让所有实例升级并配置相同的 {@code redis-encryption-key}（此时明文保持明文，
+         * 旧实例仍可读取）；全部实例完成后再开启本开关并重启，下一次加载或密钥轮换时以 CAS 原子迁移为密文。
+         * 迁移后未配置密钥的实例将无法读取 JWKSet。</p>
+         */
+        private boolean redisEncryptionMigrate;
+
         public JwkStoreType getStoreType() {
             return storeType;
         }
@@ -848,6 +901,22 @@ public class ChaosAuthorizationProperties {
 
         public void setCacheTtl(Duration cacheTtl) {
             this.cacheTtl = cacheTtl == null ? Duration.ofMinutes(1) : cacheTtl;
+        }
+
+        public String getRedisEncryptionKey() {
+            return redisEncryptionKey;
+        }
+
+        public void setRedisEncryptionKey(String redisEncryptionKey) {
+            this.redisEncryptionKey = redisEncryptionKey;
+        }
+
+        public boolean isRedisEncryptionMigrate() {
+            return redisEncryptionMigrate;
+        }
+
+        public void setRedisEncryptionMigrate(boolean redisEncryptionMigrate) {
+            this.redisEncryptionMigrate = redisEncryptionMigrate;
         }
 
         public List<PreviousKey> getPreviousPublicKeys() {
@@ -1560,5 +1629,307 @@ public class ChaosAuthorizationProperties {
          * Redis 索引，适合生产多实例。
          */
         REDIS
+    }
+
+    /**
+     * 认证端点配额配置。
+     *
+     * <p>客户端 IP 按 {@code chaos.authorization.trusted-proxies}（未配置时 {@code chaos.web.forwarding.trusted-proxies}）
+     * 解析；部署在负载均衡后却没有配置可信代理时，所有请求的 IP 都是代理地址，按 IP 的配额会退化为全站共享配额。
+     * 每个维度的 {@code limit <= 0} 表示关闭该维度。</p>
+     */
+    public static class RateLimit {
+
+        /**
+         * 是否启用认证端点配额。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 限流后端故障（例如 Redis 不可用）时是否放行；默认放行并记录告警，避免限流组件故障导致全员无法登录。
+         */
+        private boolean failOpen = true;
+
+        /**
+         * 未注册 RateLimiter Bean 且存在 StringRedisTemplate 时，Redis 计数 key 的前缀。
+         */
+        @NotBlank(message = "chaos.authorization.rate-limit.redis-key-prefix must not be blank")
+        private String redisKeyPrefix = "chaos:authorization:rate-limit";
+
+        /**
+         * 退化为本地内存限流时最多保留的计数 key 数。
+         */
+        @Min(value = 1, message = "chaos.authorization.rate-limit.max-local-keys must be positive")
+        private int maxLocalKeys = 100_000;
+
+        /**
+         * 短信验证码发送配额（只作用于内置发码端点）。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.sms-send must not be null")
+        private SmsSendRateLimit smsSend = new SmsSendRateLimit();
+
+        /**
+         * 登录（token 端点自定义 grant_type）配额。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.login must not be null")
+        private LoginRateLimit login = new LoginRateLimit();
+
+        /**
+         * 图形验证码创建配额。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.captcha must not be null")
+        private CaptchaRateLimit captcha = new CaptchaRateLimit();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public boolean isFailOpen() {
+            return failOpen;
+        }
+
+        public void setFailOpen(boolean failOpen) {
+            this.failOpen = failOpen;
+        }
+
+        public String getRedisKeyPrefix() {
+            return redisKeyPrefix;
+        }
+
+        public void setRedisKeyPrefix(String redisKeyPrefix) {
+            this.redisKeyPrefix = redisKeyPrefix;
+        }
+
+        public int getMaxLocalKeys() {
+            return maxLocalKeys;
+        }
+
+        public void setMaxLocalKeys(int maxLocalKeys) {
+            this.maxLocalKeys = maxLocalKeys;
+        }
+
+        public SmsSendRateLimit getSmsSend() {
+            return smsSend;
+        }
+
+        public void setSmsSend(SmsSendRateLimit smsSend) {
+            this.smsSend = smsSend == null ? new SmsSendRateLimit() : smsSend;
+        }
+
+        public LoginRateLimit getLogin() {
+            return login;
+        }
+
+        public void setLogin(LoginRateLimit login) {
+            this.login = login == null ? new LoginRateLimit() : login;
+        }
+
+        public CaptchaRateLimit getCaptcha() {
+            return captcha;
+        }
+
+        public void setCaptcha(CaptchaRateLimit captcha) {
+            this.captcha = captcha == null ? new CaptchaRateLimit() : captcha;
+        }
+    }
+
+    /**
+     * 单个限流维度：窗口内最多 {@code limit} 次，{@code limit <= 0} 表示关闭。
+     */
+    public static class Quota {
+
+        /**
+         * 窗口内允许的次数，小于等于 0 表示关闭该维度。
+         */
+        private int limit;
+
+        /**
+         * 统计窗口。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.*.window must not be null")
+        private Duration window = Duration.ofMinutes(1);
+
+        /**
+         * 创建关闭状态的配额。
+         */
+        public Quota() {
+        }
+
+        /**
+         * 创建指定次数与窗口的配额。
+         *
+         * @param limit 窗口内次数
+         * @param window 统计窗口
+         */
+        public Quota(int limit, Duration window) {
+            this.limit = limit;
+            this.window = window;
+        }
+
+        /**
+         * 是否启用该维度。
+         */
+        public boolean isActive() {
+            return limit > 0 && window != null && !window.isZero() && !window.isNegative();
+        }
+
+        public int getLimit() {
+            return limit;
+        }
+
+        public void setLimit(int limit) {
+            this.limit = limit;
+        }
+
+        public Duration getWindow() {
+            return window;
+        }
+
+        public void setWindow(Duration window) {
+            this.window = window;
+        }
+    }
+
+    /**
+     * 短信验证码发送配额。
+     */
+    public static class SmsSendRateLimit {
+
+        /**
+         * 单个客户端 IP 的发送次数，默认每分钟 10 次。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.sms-send.per-ip must not be null")
+        private Quota perIp = new Quota(10, Duration.ofMinutes(1));
+
+        /**
+         * 单个手机号的发送次数，默认每小时 10 次（另有 {@code chaos.authorization.sms.send-cooldown} 重发冷却）。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.sms-send.per-mobile must not be null")
+        private Quota perMobile = new Quota(10, Duration.ofHours(1));
+
+        /**
+         * 全站发送总量，默认每分钟 1000 条，防止短信费用被刷爆；按业务量调整或设为 0 关闭。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.sms-send.global must not be null")
+        private Quota global = new Quota(1000, Duration.ofMinutes(1));
+
+        public Quota getPerIp() {
+            return perIp;
+        }
+
+        public void setPerIp(Quota perIp) {
+            this.perIp = perIp == null ? new Quota() : perIp;
+        }
+
+        public Quota getPerMobile() {
+            return perMobile;
+        }
+
+        public void setPerMobile(Quota perMobile) {
+            this.perMobile = perMobile == null ? new Quota() : perMobile;
+        }
+
+        public Quota getGlobal() {
+            return global;
+        }
+
+        public void setGlobal(Quota global) {
+            this.global = global == null ? new Quota() : global;
+        }
+    }
+
+    /**
+     * 登录配额。
+     */
+    public static class LoginRateLimit {
+
+        /**
+         * 受配额约束的 grant_type，默认 password 与 sms_code。
+         */
+        private List<String> grantTypes = new ArrayList<>(List.of("password", "sms_code"));
+
+        /**
+         * 单个客户端 IP 的登录请求次数，默认每分钟 60 次。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.login.per-ip must not be null")
+        private Quota perIp = new Quota(60, Duration.ofMinutes(1));
+
+        /**
+         * 全站登录请求总量，默认关闭：全局登录配额本身可被攻击者耗尽而拒绝所有正常用户，按容量规划谨慎开启。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.login.global must not be null")
+        private Quota global = new Quota(0, Duration.ofMinutes(1));
+
+        public List<String> getGrantTypes() {
+            return grantTypes;
+        }
+
+        public void setGrantTypes(List<String> grantTypes) {
+            this.grantTypes = grantTypes == null ? new ArrayList<>() : new ArrayList<>(grantTypes);
+        }
+
+        public Quota getPerIp() {
+            return perIp;
+        }
+
+        public void setPerIp(Quota perIp) {
+            this.perIp = perIp == null ? new Quota() : perIp;
+        }
+
+        public Quota getGlobal() {
+            return global;
+        }
+
+        public void setGlobal(Quota global) {
+            this.global = global == null ? new Quota() : global;
+        }
+    }
+
+    /**
+     * 图形验证码创建配额。
+     */
+    public static class CaptchaRateLimit {
+
+        /**
+         * 单个客户端 IP 的创建次数，默认每分钟 30 次。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.captcha.per-ip must not be null")
+        private Quota perIp = new Quota(30, Duration.ofMinutes(1));
+
+        /**
+         * 全站创建总量，默认关闭。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.captcha.global must not be null")
+        private Quota global = new Quota(0, Duration.ofMinutes(1));
+
+        public Quota getPerIp() {
+            return perIp;
+        }
+
+        public void setPerIp(Quota perIp) {
+            this.perIp = perIp == null ? new Quota() : perIp;
+        }
+
+        public Quota getGlobal() {
+            return global;
+        }
+
+        public void setGlobal(Quota global) {
+            this.global = global == null ? new Quota() : global;
+        }
     }
 }

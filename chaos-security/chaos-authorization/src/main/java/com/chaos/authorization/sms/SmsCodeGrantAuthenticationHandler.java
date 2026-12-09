@@ -73,6 +73,36 @@ public class SmsCodeGrantAuthenticationHandler implements ChaosGrantAuthenticati
     }
 
     /**
+     * 校验验证码之前原子占用尝试名额，并发猜码无法同时越过阈值；验证码错误时名额保留，即计为一次失败。
+     */
+    private void acquireAttempt(String mobileLockKey, String tenantLockKey) {
+        if (loginFailureLimiter == null) {
+            return;
+        }
+        if (loginFailureLimiter.tryAcquireAttempt(mobileLockKey)) {
+            if (tenantLockKey.equals(mobileLockKey) || loginFailureLimiter.tryAcquireAttempt(tenantLockKey)) {
+                return;
+            }
+            loginFailureLimiter.releaseAttempt(mobileLockKey);
+        }
+        throw new OAuth2AuthenticationException(new OAuth2Error(
+                OAuth2ErrorCodes.INVALID_GRANT,
+                "too many failed sms verification attempts, please try again later",
+                null
+        ));
+    }
+
+    private void releaseAttempt(String mobileLockKey, String tenantLockKey) {
+        if (loginFailureLimiter == null) {
+            return;
+        }
+        loginFailureLimiter.releaseAttempt(mobileLockKey);
+        if (!tenantLockKey.equals(mobileLockKey)) {
+            loginFailureLimiter.releaseAttempt(tenantLockKey);
+        }
+    }
+
+    /**
      * 校验手机号锁定状态与短信验证码，并在通过后按租户和手机号加载登录用户。
      */
     @Override
@@ -80,23 +110,18 @@ public class SmsCodeGrantAuthenticationHandler implements ChaosGrantAuthenticati
         String mobile = required(parameters, MOBILE).trim();
         String code = required(parameters, CODE);
         String tenant = optionalTenant(parameters);
-        String mobileLockKey = "sms:" + mobile;
-        String tenantLockKey = tenant.isEmpty() ? mobileLockKey : "sms:" + tenant + ":" + mobile;
-        if (loginFailureLimiter != null
-                && (loginFailureLimiter.isLocked(tenantLockKey) || loginFailureLimiter.isLocked(mobileLockKey))) {
-            throw new OAuth2AuthenticationException(new OAuth2Error(
-                    OAuth2ErrorCodes.INVALID_GRANT,
-                    "too many failed sms verification attempts, please try again later",
-                    null
-            ));
+        String lockMobile = lockMobile(mobile);
+        String mobileLockKey = "sms:" + lockMobile;
+        String tenantLockKey = tenant.isEmpty() ? mobileLockKey : "sms:" + tenant + ":" + lockMobile;
+        acquireAttempt(mobileLockKey, tenantLockKey);
+        boolean verified;
+        try {
+            verified = smsCodeVerifier.verify(tenant, mobile, code);
+        } catch (RuntimeException ex) {
+            releaseAttempt(mobileLockKey, tenantLockKey);
+            throw ex;
         }
-        if (!smsCodeVerifier.verify(tenant, mobile, code)) {
-            if (loginFailureLimiter != null) {
-                loginFailureLimiter.recordFailure(mobileLockKey);
-                if (!tenantLockKey.equals(mobileLockKey)) {
-                    loginFailureLimiter.recordFailure(tenantLockKey);
-                }
-            }
+        if (!verified) {
             throw new OAuth2AuthenticationException(new OAuth2Error(
                     OAuth2ErrorCodes.INVALID_GRANT,
                     "invalid sms code",
@@ -120,6 +145,15 @@ public class SmsCodeGrantAuthenticationHandler implements ChaosGrantAuthenticati
             throw new OAuth2AuthenticationException(new OAuth2Error(
                     OAuth2ErrorCodes.INVALID_GRANT, "mobile user is unavailable", null), ex);
         }
+    }
+
+    /**
+     * 失败锁定 key 与验证码存储使用同一手机号规范化规则，避免 {@code 138-0013-8000}、{@code 1 3800138000}
+     * 等写法各自拥有一份失败名额；规范化后为空（非数字标识）时退回原值。
+     */
+    private static String lockMobile(String mobile) {
+        String normalized = DefaultSmsCodeService.normalizeMobile(mobile);
+        return normalized.isEmpty() ? mobile : normalized;
     }
 
     private String required(Map<String, Object> parameters, String name) {

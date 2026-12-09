@@ -15,6 +15,7 @@ import com.chaos.security.redis.signature.RedisApiCredentialProvider;
 import com.chaos.security.redis.signature.RedisNonceStore;
 import com.chaos.security.redis.token.RedisJwtRevocationService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Path;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -106,7 +107,8 @@ public class ChaosSecurityRedisAutoConfiguration {
             RedisAuthorizationPolicySource source = new RedisAuthorizationPolicySource(
                     stringRedisTemplate,
                     access.getPolicyRedisKey(),
-                    new AuthorizationPolicyJsonCodec());
+                    new AuthorizationPolicyJsonCodec(),
+                    snapshotPath(access.getPolicySnapshotPath()));
             return new CachingAuthorizationPolicySource(
                     source,
                     access.getPolicyCacheTtl(),
@@ -161,7 +163,8 @@ public class ChaosSecurityRedisAutoConfiguration {
             RedisAuthorizationPolicySource source = new RedisAuthorizationPolicySource(
                     stringRedisTemplate,
                     access.getPolicyRedisKey(),
-                    new AuthorizationPolicyJsonCodec());
+                    new AuthorizationPolicyJsonCodec(),
+                    snapshotPath(access.getPolicySnapshotPath()));
             return new CachingAuthorizationPolicySource(
                     source,
                     access.getPolicyCacheTtl(),
@@ -203,5 +206,12 @@ public class ChaosSecurityRedisAutoConfiguration {
                     objectMapperProvider.getIfAvailable(ObjectMapper::new),
                     fallback);
         }
+    }
+
+    /**
+     * 解析可选的授权策略本地快照路径，未配置时返回 {@code null}。
+     */
+    static Path snapshotPath(String configured) {
+        return configured == null || configured.isBlank() ? null : Path.of(configured.trim());
     }
 }

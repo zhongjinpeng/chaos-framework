@@ -38,8 +38,11 @@ import org.springframework.web.util.pattern.PathPatternParser;
  * 服务间委托身份过滤器。
  *
  * <p>同时兼容 Opaque introspection（{@link BearerTokenAuthentication}）与自包含 JWT
- * （{@link JwtAuthenticationToken}）两种服务令牌模式：严格要求令牌为纯服务凭据（不得携带终端用户 {@code userId}，
- * 且若携带 {@code grantType} / {@code grant_type} 则必须为 {@code client_credentials}），防止普通用户令牌借用同客户端标识伪造委托身份。</p>
+ * （{@link JwtAuthenticationToken}）两种服务令牌模式：严格要求令牌为纯服务凭据，判定规则与 {@link ServiceTokenGuard}
+ * 一致（JWT 必须声明 {@code client_credentials} 授权类型且不得携带终端用户 {@code userId}），防止普通用户令牌借用同客户端标识
+ * 伪造委托身份。</p>
+ *
+ * <p>调用方必须配置允许的路径前缀；{@code pathPrefixes} 为空表示不允许访问任何路径，需要放行全部路径时显式配置 {@code /}。</p>
  *
  * <p>校验通过后，将委托租户与操作人同步写入 {@link SecurityContextHolder}、{@link RequestContext}、
  * {@link RequestContextAttributes} 以及 SLF4J {@link MDC}，并在请求结束后完整恢复进入前的上下文。</p>
@@ -250,7 +253,7 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
             String client = firstNonBlank(
                     stringAttr(attrs, ChaosJwtClaims.CLIENT_ID),
                     stringAttr(attrs, "client_id"));
-            boolean pure = isPureServiceAttributes(attrs);
+            boolean pure = ServiceCredentialRules.isPureServiceOpaque(bearer);
             return new VerifiedServiceToken(client, bearer.getToken().getScopes(), pure);
         }
         if (authentication instanceof JwtAuthenticationToken jwtAuth) {
@@ -262,24 +265,10 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
                     stringAttr(claims, "azp"),
                     jwt.getSubject());
             Set<String> scopes = extractJwtScopes(claims);
-            boolean pure = isPureServiceAttributes(claims);
+            boolean pure = ServiceCredentialRules.isPureServiceJwt(claims);
             return new VerifiedServiceToken(client, scopes, pure);
         }
         return null;
-    }
-
-    private static boolean isPureServiceAttributes(Map<String, Object> attributes) {
-        if (attributes == null) {
-            return false;
-        }
-        String userId = stringAttr(attributes, ChaosJwtClaims.USER_ID);
-        if (!userId.isBlank()) {
-            return false;
-        }
-        String grantType = firstNonBlank(
-                stringAttr(attributes, ChaosJwtClaims.GRANT_TYPE),
-                stringAttr(attributes, "grant_type"));
-        return grantType.isBlank() || "client_credentials".equals(grantType);
     }
 
     private static Set<String> extractJwtScopes(Map<String, Object> claims) {
@@ -420,7 +409,7 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
      * 允许的服务调用方及其可访问的路径前缀。
      *
      * @param name 记录到认证 details 的调用方名称
-     * @param pathPrefixes 允许访问的路径前缀；为空表示不限制路径
+     * @param pathPrefixes 允许访问的路径前缀；为空表示不允许访问任何路径，放行全部路径需显式配置 {@code /}
      */
     public record Caller(String name, List<String> pathPrefixes) {
 
@@ -445,9 +434,6 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
          * @return 允许访问返回 {@code true}
          */
         boolean allows(String path) {
-            if (pathPrefixes.isEmpty()) {
-                return true;
-            }
             if (path == null || isAmbiguous(path)) {
                 return false;
             }

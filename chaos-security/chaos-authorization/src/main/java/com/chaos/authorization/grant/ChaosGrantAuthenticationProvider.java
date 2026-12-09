@@ -6,6 +6,7 @@ import com.chaos.audit.AuditOutcome;
 import com.chaos.audit.AuditSupport;
 import com.chaos.authorization.kickout.AuthorizationKickoutService;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
+import com.chaos.authorization.ratelimit.AuthorizationRateLimiter;
 import com.chaos.authorization.session.AuthorizationLoginContext;
 import com.chaos.authorization.session.AuthorizationSessionAttributes;
 import com.chaos.authorization.session.AuthorizationSessionParameterNames;
@@ -45,8 +46,8 @@ import org.springframework.util.StringUtils;
 /**
  * 自定义 grant_type 认证提供者。
  *
- * <p>该提供者负责调用业务登录处理器、执行互踢策略、生成 access token/refresh token，
- * 并保存 {@link OAuth2Authorization}。</p>
+ * <p>该提供者负责调用业务登录处理器、生成 access token/refresh token、保存 {@link OAuth2Authorization}，
+ * 并在新授权保存成功后执行互踢策略。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -64,6 +65,8 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
     private final AuthorizationSessionRegistry sessionRegistry;
 
     private final AuditEventPublisher auditEventPublisher;
+
+    private final AuthorizationRateLimiter rateLimiter;
 
     /**
      * 创建自定义 grant_type 认证提供者。
@@ -90,6 +93,26 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
             AuthorizationKickoutService kickoutService,
             AuthorizationSessionRegistry sessionRegistry,
             AuditEventPublisher auditEventPublisher) {
+        this(handlers, authorizationService, tokenGenerator, kickoutService, sessionRegistry, auditEventPublisher, null);
+    }
+
+    /**
+     * 创建带认证端点配额的自定义 grant_type 认证提供者。
+     *
+     * <p>配额在客户端认证通过、调用业务登录处理器之前检查（按可信代理解析的客户端 IP 与全局维度），
+     * 超限时抛出错误码为 {@link AuthorizationRateLimiter#RATE_LIMITED_ERROR} 的 OAuth2 异常，token 端点返回 429。</p>
+     *
+     * @param rateLimiter 认证端点配额守卫，可为 {@code null}（不限流）
+     */
+    public ChaosGrantAuthenticationProvider(
+            List<ChaosGrantAuthenticationHandler> handlers,
+            OAuth2AuthorizationService authorizationService,
+            OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator,
+            AuthorizationKickoutService kickoutService,
+            AuthorizationSessionRegistry sessionRegistry,
+            AuditEventPublisher auditEventPublisher,
+            AuthorizationRateLimiter rateLimiter) {
+        this.rateLimiter = rateLimiter;
         this.handlers = new LinkedHashMap<>();
         handlers.forEach(handler -> this.handlers.put(handler.grantType().getValue(), handler));
         this.authorizationService = authorizationService;
@@ -122,12 +145,12 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
         Map<String, Object> loginParameters = grantAuthentication.getAdditionalParameters();
         LoginUser loginUser;
         try {
+            enforceRateLimit(grantAuthentication, loginContext);
             loginUser = handler.authenticate(loginParameters);
         } catch (AuthenticationException ex) {
             publishLoginFailure(registeredClient, loginParameters, loginContext, ex);
             throw ex;
         }
-        kickoutService.kickout(loginUser, registeredClient, loginContext);
         LoginUserAuthenticationToken userPrincipal = new LoginUserAuthenticationToken(loginUser);
         Set<String> authorizedScopes = resolveAuthorizedScopes(registeredClient, grantAuthentication.getAdditionalParameters());
 
@@ -146,6 +169,7 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
 
         OAuth2Authorization authorization = authorizationBuilder.build();
         authorizationService.save(authorization);
+        kickoutAfterSave(loginUser, registeredClient, loginContext, authorization);
         if (sessionRegistry != null && !sessionRegistry.isNoop()) {
             sessionRegistry.save(authorization);
         }
@@ -153,6 +177,41 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
         publishLoginSuccess(registeredClient, loginUser, loginContext);
         return new OAuth2AccessTokenAuthenticationToken(
                 registeredClient, clientPrincipal, accessToken, refreshToken, additionalParameters(loginUser));
+    }
+
+    /**
+     * 检查登录配额：超限时不调用业务身份服务，直接返回 429。
+     */
+    private void enforceRateLimit(
+            ChaosGrantAuthenticationToken grantAuthentication,
+            AuthorizationLoginContext loginContext) {
+        if (rateLimiter != null
+                && !rateLimiter.tryAcquireLogin(grantAuthentication.getGrantType().getValue(), loginContext.ip())) {
+            throw oauth2(AuthorizationRateLimiter.RATE_LIMITED_ERROR, "too many login requests, please try again later");
+        }
+    }
+
+    /**
+     * 新授权保存成功后再执行互踢，并保留刚签发的授权。
+     *
+     * <p>互踢放在签发之后：token 生成或授权保存失败时用户原有会话不受影响，不会出现旧会话已被踢、
+     * 新会话又没签出来的情况。互踢本身失败时撤回刚保存的新授权并抛出异常，保证开启互踢后不会残留并存会话。</p>
+     */
+    private void kickoutAfterSave(
+            LoginUser loginUser,
+            RegisteredClient registeredClient,
+            AuthorizationLoginContext loginContext,
+            OAuth2Authorization authorization) {
+        try {
+            kickoutService.kickout(loginUser, registeredClient, loginContext, authorization.getId());
+        } catch (RuntimeException ex) {
+            try {
+                authorizationService.remove(authorization);
+            } catch (RuntimeException removeFailure) {
+                ex.addSuppressed(removeFailure);
+            }
+            throw ex;
+        }
     }
 
     /**
@@ -208,11 +267,16 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
      * <p>键名复用 {@link ChaosJwtClaims}：资源服务器、网关按同一组常量解析，写死字符串迟早两边对不上。</p>
      */
     private Map<String, Object> additionalParameters(LoginUser loginUser) {
-        return Map.of(
-                ChaosJwtClaims.USER_ID, loginUser.userId(),
-                ChaosJwtClaims.USERNAME, loginUser.username(),
-                ChaosJwtClaims.TENANT_ID, loginUser.tenantId()
-        );
+        Map<String, Object> parameters = new LinkedHashMap<>();
+        parameters.put(ChaosJwtClaims.USER_ID, nullToEmpty(loginUser.userId()));
+        parameters.put(ChaosJwtClaims.USERNAME, nullToEmpty(loginUser.username()));
+        // 租户为空表示平台用户，与授权对象属性、会话索引一致按空串处理
+        parameters.put(ChaosJwtClaims.TENANT_ID, nullToEmpty(loginUser.tenantId()));
+        return parameters;
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     /**

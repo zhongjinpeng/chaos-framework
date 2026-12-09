@@ -14,6 +14,7 @@ import com.chaos.audit.AuditEventPublisher;
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
 import com.chaos.authorization.grant.ChaosAuthorizationGrantTypes;
 import com.chaos.authorization.session.AuthorizationLoginContext;
+import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.security.api.token.JwtRevocationService;
 import java.time.Duration;
@@ -22,6 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
@@ -106,8 +108,8 @@ class IndexedAuthorizationKickoutServiceTest {
 
     @Test
     void shouldNotKickoutSameUserIdInAnotherTenant() {
-        org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService authService =
-                new org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService();
+        InMemoryOAuth2AuthorizationService authService =
+                new InMemoryOAuth2AuthorizationService();
         InMemoryAuthorizationSessionRegistry registry = new InMemoryAuthorizationSessionRegistry();
         ChaosAuthorizationProperties properties = new ChaosAuthorizationProperties();
         properties.getKickout().setEnabled(true);
@@ -117,13 +119,13 @@ class IndexedAuthorizationKickoutServiceTest {
                 .id("auth-tenant-a")
                 .principalName("1001")
                 .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
-                .attribute(com.chaos.security.api.auth.ChaosJwtClaims.TENANT_ID, "tenant-a")
+                .attribute(ChaosJwtClaims.TENANT_ID, "tenant-a")
                 .build();
         OAuth2Authorization tenantBAuth = OAuth2Authorization.withRegisteredClient(client)
                 .id("auth-tenant-b")
                 .principalName("1001")
                 .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
-                .attribute(com.chaos.security.api.auth.ChaosJwtClaims.TENANT_ID, "tenant-b")
+                .attribute(ChaosJwtClaims.TENANT_ID, "tenant-b")
                 .build();
         authService.save(tenantAAuth);
         authService.save(tenantBAuth);
@@ -136,5 +138,91 @@ class IndexedAuthorizationKickoutServiceTest {
 
         assertThat(authService.findById("auth-tenant-a")).isNull();
         assertThat(authService.findById("auth-tenant-b")).isNotNull();
+    }
+
+    /**
+     * 新授权保存后再互踢时，必须跳过刚签发的授权。
+     */
+    @Test
+    void shouldRetainNewlyIssuedAuthorization() {
+        InMemoryAuthorizationSessionRegistry registry = new InMemoryAuthorizationSessionRegistry();
+        InMemoryOAuth2AuthorizationService authService =
+                new InMemoryOAuth2AuthorizationService();
+        ChaosAuthorizationProperties properties = new ChaosAuthorizationProperties();
+        properties.getKickout().setEnabled(true);
+        properties.getKickout().setScope(ChaosAuthorizationProperties.Scope.GLOBAL);
+        OAuth2Authorization old = authorization("old-auth");
+        OAuth2Authorization fresh = authorization("new-auth");
+        authService.save(old);
+        authService.save(fresh);
+        registry.save(old);
+        registry.save(fresh);
+        IndexedAuthorizationKickoutService service = new IndexedAuthorizationKickoutService(
+                authService, registry, mock(JwtRevocationService.class), properties, event -> { });
+
+        service.kickout(user, client, AuthorizationLoginContext.empty(), "new-auth");
+
+        assertThat(authService.findById("old-auth")).isNull();
+        assertThat(authService.findById("new-auth")).isNotNull();
+    }
+
+    /**
+     * 同一用户并发登录：两次登录都先保存再互踢，较旧的登录不能踢掉较新的登录，最终只保留最新的一个。
+     */
+    @Test
+    void shouldKeepNewestAuthorizationWhenConcurrentLoginsKickEachOther() {
+        InMemoryAuthorizationSessionRegistry registry = new InMemoryAuthorizationSessionRegistry();
+        InMemoryOAuth2AuthorizationService authService = new InMemoryOAuth2AuthorizationService();
+        ChaosAuthorizationProperties properties = new ChaosAuthorizationProperties();
+        properties.getKickout().setEnabled(true);
+        properties.getKickout().setScope(ChaosAuthorizationProperties.Scope.GLOBAL);
+        Instant now = Instant.parse("2026-06-01T00:00:00Z");
+        OAuth2Authorization loginA = issuedAuthorization("login-a", now);
+        OAuth2Authorization loginB = issuedAuthorization("login-b", now.plusMillis(5));
+        authService.save(loginA);
+        authService.save(loginB);
+        registry.save(loginA);
+        registry.save(loginB);
+        IndexedAuthorizationKickoutService service = new IndexedAuthorizationKickoutService(
+                authService, registry, mock(JwtRevocationService.class), properties, event -> { });
+
+        service.kickout(user, client, AuthorizationLoginContext.empty(), "login-a");
+        service.kickout(user, client, AuthorizationLoginContext.empty(), "login-b");
+
+        assertThat(authService.findById("login-a")).isNull();
+        assertThat(authService.findById("login-b")).isNotNull();
+    }
+
+    /**
+     * 签发时间相同时按授权 ID 排出唯一顺序，两次互踢结果一致，不会两个都被撤销。
+     */
+    @Test
+    void shouldBreakIssuedAtTiesByAuthorizationId() {
+        Instant now = Instant.parse("2026-06-01T00:00:00Z");
+        OAuth2Authorization first = issuedAuthorization("auth-1", now);
+        OAuth2Authorization second = issuedAuthorization("auth-2", now);
+
+        assertThat(AuthorizationRecency.supersededBy(first, second)).isTrue();
+        assertThat(AuthorizationRecency.supersededBy(second, first)).isFalse();
+        assertThat(AuthorizationRecency.supersededBy(second, second)).isFalse();
+        assertThat(AuthorizationRecency.supersededBy(authorization("legacy"), second)).isTrue();
+        assertThat(AuthorizationRecency.supersededBy(second, null)).isTrue();
+    }
+
+    private OAuth2Authorization issuedAuthorization(String id, Instant issuedAt) {
+        return OAuth2Authorization.from(authorization(id))
+                .accessToken(new org.springframework.security.oauth2.core.OAuth2AccessToken(
+                        org.springframework.security.oauth2.core.OAuth2AccessToken.TokenType.BEARER,
+                        "token-" + id, issuedAt, issuedAt.plus(Duration.ofMinutes(30))))
+                .build();
+    }
+
+    private OAuth2Authorization authorization(String id) {
+        return OAuth2Authorization.withRegisteredClient(client)
+                .id(id)
+                .principalName("1001")
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
+                .attribute(ChaosJwtClaims.TENANT_ID, "tenant-a")
+                .build();
     }
 }

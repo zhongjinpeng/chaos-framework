@@ -165,6 +165,46 @@ class RedisAuthorizationStoresIT {
         assertThat(smsCodeStore.consume("tenant-1", "13800138000", "digest-123456")).isFalse();
     }
 
+    /**
+     * 登录失败限制器的尝试名额在多线程并发下不能超过阈值，基础设施故障可退还名额。
+     */
+    @Test
+    void shouldAtomicallyAcquireLoginAttemptsOnRealRedis() throws Exception {
+        RedisLoginFailureLimiter limiter = new RedisLoginFailureLimiter(
+                stringRedisTemplate, "chaos:it:login-fail", 3, Duration.ofMinutes(15));
+        int threads = 20;
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger acquired = new java.util.concurrent.atomic.AtomicInteger();
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(threads)) {
+            java.util.List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> {
+                    start.await();
+                    if (limiter.tryAcquireAttempt("*:alice")) {
+                        acquired.incrementAndGet();
+                    }
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (java.util.concurrent.Future<?> future : futures) {
+                future.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        }
+        assertThat(acquired.get()).isEqualTo(3);
+        assertThat(limiter.isLocked("*:alice")).isTrue();
+        assertThat(stringRedisTemplate.getExpire("chaos:it:login-fail:*:alice")).isPositive();
+
+        limiter.releaseAttempt("*:alice");
+        assertThat(limiter.isLocked("*:alice")).isFalse();
+        assertThat(limiter.tryAcquireAttempt("*:alice")).isTrue();
+        assertThat(limiter.tryAcquireAttempt("*:alice")).isFalse();
+
+        limiter.reset("*:alice");
+        limiter.releaseAttempt("*:alice");
+        assertThat(stringRedisTemplate.hasKey("chaos:it:login-fail:*:alice")).isFalse();
+    }
+
     private static OAuth2Authorization buildAuthorization(
             String id, String accessVal, String refreshVal, String tenantId, String deviceId) {
         RegisteredClient client = RegisteredClient.withId("web-client")

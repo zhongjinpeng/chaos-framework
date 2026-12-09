@@ -13,8 +13,10 @@ import com.chaos.security.api.access.CachingAuthorizationPolicySource;
 import com.chaos.security.api.access.CompositeAuthorizationPolicy;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.redis.token.RedisJwtRevocationService;
+import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -128,6 +130,35 @@ class ChaosSecurityRedisAutoConfigurationTest {
                 .withBean(StringRedisTemplate.class, () -> stringRedisTemplate("[]"))
                 .run(context -> assertThat(context).hasSingleBean(
                         com.chaos.security.redis.signature.RedisApiCredentialProvider.class));
+    }
+
+    /**
+     * 配置 policy-snapshot-path 后，资源服务与网关的 Redis 策略来源都会把成功加载的策略写入本地快照。
+     */
+    @Test
+    void shouldWritePolicySnapshotWhenSnapshotPathConfigured(@TempDir Path tempDir) {
+        Path serviceSnapshot = tempDir.resolve("service-policies.json");
+        contextRunner
+                .withPropertyValues(
+                        "chaos.security.access.policy-source=redis",
+                        "chaos.security.access.policy-snapshot-path=" + serviceSnapshot)
+                .withBean(StringRedisTemplate.class, () -> stringRedisTemplate("[]"))
+                .run(context -> {
+                    assertThat(context.getBean(CachingAuthorizationPolicySource.class).policies()).isEmpty();
+                    assertThat(serviceSnapshot).hasContent("[]");
+                });
+
+        Path gatewaySnapshot = tempDir.resolve("gateway-policies.json");
+        contextRunner
+                .withPropertyValues(
+                        "chaos.gateway.access.policy-source=redis",
+                        "chaos.gateway.access.policy-snapshot-path=" + gatewaySnapshot)
+                .withBean(StringRedisTemplate.class, () -> stringRedisTemplate("[]"))
+                .run(context -> {
+                    assertThat(context.getBean(CachingAuthorizationPolicySource.class).policies()).isEmpty();
+                    assertThat(gatewaySnapshot).hasContent("[]");
+                });
+        assertThat(ChaosSecurityRedisAutoConfiguration.snapshotPath(" ")).isNull();
     }
 
     @SuppressWarnings("unchecked")

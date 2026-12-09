@@ -44,4 +44,20 @@ class RedisLoginFailureLimiterTest {
         limiter.reset("tenant:alice");
         verify(redisTemplate).delete("chaos:login-fail:tenant:alice");
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAcquireAttemptAtomicallyWithThresholdAndReleaseIt() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        RedisLoginFailureLimiter limiter = new RedisLoginFailureLimiter(
+                redisTemplate, "chaos:login-fail", 3, Duration.ofMinutes(15));
+        when(redisTemplate.execute(any(RedisScript.class), eq(List.of("chaos:login-fail:*:alice")), eq("900000"), eq("3")))
+                .thenReturn(1L, 0L);
+
+        assertThat(limiter.tryAcquireAttempt("*:alice")).isTrue();
+        assertThat(limiter.tryAcquireAttempt("*:alice")).isFalse();
+
+        limiter.releaseAttempt("*:alice");
+        verify(redisTemplate).execute(any(RedisScript.class), eq(List.of("chaos:login-fail:*:alice")));
+    }
 }

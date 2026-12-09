@@ -72,6 +72,35 @@ public class InMemoryLoginFailureLimiter implements LoginFailureLimiter {
     }
 
     @Override
+    public boolean tryAcquireAttempt(String key) {
+        Instant now = clock.instant();
+        if (counters.size() >= maxEntries && !counters.containsKey(key)) {
+            counters.entrySet().removeIf(entry -> entry.getValue().expired(now));
+        }
+        boolean[] acquired = new boolean[1];
+        counters.compute(key, (ignored, existing) -> {
+            if (existing == null || existing.expired(now)) {
+                acquired[0] = true;
+                return new FailureCounter(1, now.plus(lockDuration));
+            }
+            if (existing.failures() >= maxFailures) {
+                return existing;
+            }
+            acquired[0] = true;
+            return new FailureCounter(existing.failures() + 1, now.plus(lockDuration));
+        });
+        return acquired[0];
+    }
+
+    @Override
+    public void releaseAttempt(String key) {
+        Instant now = clock.instant();
+        counters.computeIfPresent(key, (ignored, existing) -> existing.expired(now) || existing.failures() <= 1
+                ? null
+                : new FailureCounter(existing.failures() - 1, existing.expiresAt()));
+    }
+
+    @Override
     public void reset(String key) {
         counters.remove(key);
     }

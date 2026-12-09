@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.type.CollectionType;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import java.io.IOException;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -41,7 +42,8 @@ public class AuthorizationPolicyJsonCodec {
     }
 
     /**
-     * 使用自定义 ObjectMapper 创建编解码器；调用方需要自行注册枚举宽松解析。
+     * 使用自定义 ObjectMapper 创建编解码器；调用方需要自行注册枚举宽松解析，并把 {@code Set} 映射为
+     * {@code LinkedHashSet}（BETWEEN 依赖比较值顺序区分上下界）。
      */
     public AuthorizationPolicyJsonCodec(ObjectMapper objectMapper) {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
@@ -96,6 +98,8 @@ public class AuthorizationPolicyJsonCodec {
         SimpleModule module = new SimpleModule();
         module.addDeserializer(AccessEffect.class, new RelaxedEnumDeserializer<>(AccessEffect.class));
         module.addDeserializer(AttributeOperator.class, new RelaxedEnumDeserializer<>(AttributeOperator.class));
+        // BETWEEN 依赖 values 的先后顺序区分上下界，Set 必须按 JSON 数组顺序反序列化
+        module.addAbstractTypeMapping(Set.class, LinkedHashSet.class);
         return JsonMapper.builder()
                 .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .addModule(module)

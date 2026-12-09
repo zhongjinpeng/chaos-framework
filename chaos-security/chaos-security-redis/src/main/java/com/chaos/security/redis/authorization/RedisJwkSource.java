@@ -18,6 +18,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
@@ -29,13 +31,20 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
  *     <li>首次启动时通过 {@code SETNX} 原子协商初始签名密钥集（{@code JWKSet.toString(false)} 保留当前签名私钥），
  *     确保所有副本收敛到同一把签名私钥而互不覆盖；</li>
  *     <li>读取侧内置短期本地缓存（{@code cacheTtl}），避免每次签发与 {@code /oauth2/jwks} 请求都穿透 Redis；</li>
- *     <li>支持调用 {@link #rotate(RSAKey)} 在线切换新签名密钥，旧私钥自动退化为仅验签的公钥保留在集合中。</li>
+ *     <li>支持调用 {@link #rotate(RSAKey)} 在线切换新签名密钥，旧私钥自动退化为仅验签的公钥保留在集合中；</li>
+ *     <li>写入 Redis 前经 {@link JwkSetProtector} 保护：配置 {@link AesGcmJwkSetProtector} 后新建的 JWKSet
+ *     以 AES-256-GCM 密文存储；未配置时保持明文存储（兼容旧版本）。</li>
+ *     <li>Redis 中已有历史明文 JWKSet 时，默认<strong>保持明文格式</strong>读写（包括密钥轮换），不会自动迁移：
+ *     滚动升级期间未配置密钥的旧实例仍能读取。所有实例都已配置相同密钥后，再通过
+ *     {@link #setMigratePlaintext(boolean)} 显式开启迁移，由下一次加载或轮换以 CAS 原子替换为密文。</li>
  * </ul>
  *
  * @author Michael
  * @since 1.0.0
  */
 public class RedisJwkSource implements JWKSource<SecurityContext> {
+
+    private static final Logger log = LoggerFactory.getLogger(RedisJwkSource.class);
 
     private static final int DEFAULT_MAX_RETAINED_KEYS = 8;
 
@@ -59,7 +68,14 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
 
     private final int maxRetainedKeys;
 
+    private final JwkSetProtector protector;
+
     private final ReentrantLock lock = new ReentrantLock();
+
+    /**
+     * 是否把 Redis 中的历史明文 JWKSet 迁移为密文；默认关闭，避免滚动升级期间旧实例无法解密。
+     */
+    private volatile boolean migratePlaintext;
 
     private volatile CachedJwkSet cached;
 
@@ -105,6 +121,25 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
             Duration cacheTtl,
             Clock clock,
             int maxRetainedKeys) {
+        this(redisTemplate, redisKey, initialJwkSetSupplier, additionalPublicKeys, cacheTtl, clock, maxRetainedKeys,
+                JwkSetProtector.plaintext());
+    }
+
+    /**
+     * 创建带 JWKSet 存储保护的 Redis 共享 JWK 源。
+     *
+     * @param protector 写入 Redis 前的 JWKSet 保护器，为 {@code null} 时明文存储
+     */
+    public RedisJwkSource(
+            StringRedisTemplate redisTemplate,
+            String redisKey,
+            Supplier<JWKSet> initialJwkSetSupplier,
+            List<JWK> additionalPublicKeys,
+            Duration cacheTtl,
+            Clock clock,
+            int maxRetainedKeys,
+            JwkSetProtector protector) {
+        this.protector = protector == null ? JwkSetProtector.plaintext() : protector;
         this.redisTemplate = Objects.requireNonNull(redisTemplate, "redisTemplate must not be null");
         this.redisKey = (redisKey == null || redisKey.isBlank()) ? "chaos:authorization:jwk:set" : redisKey.trim();
         this.initialJwkSetSupplier = Objects.requireNonNull(initialJwkSetSupplier, "initialJwkSetSupplier must not be null");
@@ -137,7 +172,7 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
                 String previousJson = redisTemplate.opsForValue().get(redisKey);
                 JWKSet existing;
                 if (previousJson != null && !previousJson.isBlank()) {
-                    existing = parseJwkSet(previousJson);
+                    existing = parseStored(previousJson);
                 } else {
                     existing = loadOrInitializeFromRedis();
                     previousJson = redisTemplate.opsForValue().get(redisKey);
@@ -158,7 +193,7 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
                     }
                 }
                 JWKSet rotatedSet = mergeAdditionalPublicKeys(new JWKSet(updated));
-                String updatedJson = rotatedSet.toString(false);
+                String updatedJson = encodeForStore(rotatedSet, previousJson);
                 if (previousJson != null && !previousJson.isBlank()) {
                     Long casResult = redisTemplate.execute(CAS_SET_SCRIPT, List.of(redisKey), previousJson, updatedJson);
                     if (casResult == null) {
@@ -182,6 +217,26 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * 设置是否把 Redis 中的历史明文 JWKSet 迁移为密文（默认 {@code false}）。
+     *
+     * <p>只有配置了加密保护器时才生效。必须确认所有授权服务器实例都已升级并配置了相同的
+     * {@code chaos.authorization.jwk.redis-encryption-key} 后再开启：迁移后未配置密钥的实例读取 JWKSet 会失败，
+     * {@code /oauth2/token} 与 {@code /oauth2/jwks} 将不可用。</p>
+     *
+     * @param migratePlaintext 为 {@code true} 时加载或轮换会把明文 JWKSet 原子替换为密文
+     */
+    public void setMigratePlaintext(boolean migratePlaintext) {
+        this.migratePlaintext = migratePlaintext;
+    }
+
+    /**
+     * 是否开启历史明文 JWKSet 迁移。
+     */
+    public boolean isMigratePlaintext() {
+        return migratePlaintext;
     }
 
     /**
@@ -212,20 +267,71 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
     }
 
     private JWKSet loadOrInitializeFromRedis() throws KeySourceException {
-        String json = redisTemplate.opsForValue().get(redisKey);
-        if (json != null && !json.isBlank()) {
-            return parseJwkSet(json);
+        String stored = redisTemplate.opsForValue().get(redisKey);
+        if (stored != null && !stored.isBlank()) {
+            JWKSet jwkSet = parseStored(stored);
+            if (migratePlaintext) {
+                migrateToProtected(stored, jwkSet);
+            }
+            return jwkSet;
         }
         JWKSet candidate = Objects.requireNonNull(initialJwkSetSupplier.get(), "initial JWKSet must not be null");
-        Boolean initialized = redisTemplate.opsForValue().setIfAbsent(redisKey, candidate.toString(false));
+        Boolean initialized = redisTemplate.opsForValue().setIfAbsent(redisKey, protector.protect(candidate.toString(false)));
         if (Boolean.TRUE.equals(initialized)) {
             return candidate;
         }
         String existing = redisTemplate.opsForValue().get(redisKey);
         if (existing != null && !existing.isBlank()) {
-            return parseJwkSet(existing);
+            return parseStored(existing);
         }
         throw new KeySourceException("Failed to initialize or reload shared JWKSet from Redis key: " + redisKey);
+    }
+
+    /**
+     * 按 Redis 中现有值的格式编码待写入的 JWKSet：现有值是历史明文且未开启迁移时继续写明文，
+     * 保证滚动升级期间未配置密钥的旧实例仍能读取；其余情况（新建、已是密文、已开启迁移）交给保护器加密。
+     */
+    private String encodeForStore(JWKSet jwkSet, String previousStored) {
+        String json = jwkSet.toString(false);
+        if (!migratePlaintext && isLegacyPlaintext(previousStored)) {
+            return json;
+        }
+        return protector.protect(json);
+    }
+
+    /**
+     * 配置了加密而存储值不是本保护器格式（历史明文）。
+     */
+    private boolean isLegacyPlaintext(String stored) {
+        return stored != null && !stored.isBlank() && protector.encrypting() && !protector.isProtected(stored);
+    }
+
+    /**
+     * 显式开启迁移且 Redis 中仍是历史明文时，用 CAS 原子替换为密文；失败（并发轮换、Redis 抖动）只记日志，下次加载再试。
+     */
+    private void migrateToProtected(String stored, JWKSet jwkSet) {
+        if (!isLegacyPlaintext(stored)) {
+            return;
+        }
+        try {
+            String protectedValue = protector.protect(jwkSet.toString(false));
+            Long result = redisTemplate.execute(CAS_SET_SCRIPT, List.of(redisKey), stored, protectedValue);
+            if (result != null && result == 1L) {
+                log.info("Redis JWKSet（key={}）已从明文迁移为加密存储", redisKey);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Redis JWKSet（key={}）明文迁移为加密存储失败，下次加载时重试：{}", redisKey, ex.toString());
+        }
+    }
+
+    private JWKSet parseStored(String stored) throws KeySourceException {
+        String json;
+        try {
+            json = protector.unprotect(stored);
+        } catch (IllegalStateException ex) {
+            throw new KeySourceException(ex.getMessage(), ex);
+        }
+        return parseJwkSet(json);
     }
 
     private JWKSet mergeAdditionalPublicKeys(JWKSet base) {

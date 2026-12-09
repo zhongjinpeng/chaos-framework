@@ -146,4 +146,26 @@ class ChaosTokenCustomizerTest {
         assertThat(builtOpaque.getClaimAsString(ChaosJwtClaims.TENANT_ID)).isEqualTo("tenant-a");
         assertThat(builtOpaque.getClaimAsString(ChaosJwtClaims.DEVICE_ID)).isEqualTo("dev-2");
     }
+
+    /**
+     * 平台用户（租户为空）登录不能因为 claim 写 null 而失败，租户按空串写入。
+     */
+    @Test
+    void shouldWriteEmptyTenantForPlatformUser() {
+        LoginUser platformUser = new LoginUser("1", null, null, Set.of(), Set.of());
+        JwtClaimsSet.Builder claimsBuilder = JwtClaimsSet.builder();
+        JwtEncodingContext context = JwtEncodingContext.with(JwsHeader.with(SignatureAlgorithm.RS256), claimsBuilder)
+                .registeredClient(client)
+                .principal(new LoginUserAuthenticationToken(platformUser))
+                .tokenType(OAuth2TokenType.ACCESS_TOKEN)
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
+                .build();
+
+        customizer.customize(context);
+        JwtClaimsSet claims = claimsBuilder.build();
+
+        assertThat(claims.getSubject()).isEqualTo("1");
+        assertThat(claims.getClaimAsString(ChaosJwtClaims.TENANT_ID)).isEmpty();
+        assertThat(claims.getClaimAsString(ChaosJwtClaims.USERNAME)).isEmpty();
+    }
 }

@@ -2,6 +2,7 @@ package com.chaos.security.redis.signature;
 
 import com.chaos.security.api.signature.ApiCredential;
 import com.chaos.security.api.signature.ApiCredentialProvider;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashSet;
@@ -18,6 +19,11 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  * <p>每个 {@code appKey} 对应一个独立字符串键（默认前缀 {@code chaos:security:api-signature:credential:}），
  * 值为 JSON 对象 {@code {"appKey":..., "secret":..., "tenantId":..., "permissions":[...], "enabled":true}}。
  * 支持在线开通、轮换密钥或即时停用开放 API 合作方而无需重启资源服务或网关。</p>
+ *
+ * <p>吊销优先于静态兜底：{@link #revoke(String)} / {@link #delete(String)} 写入墓碑值
+ * {@code {"appKey":...,"revoked":true}}，查到墓碑时直接返回空，<b>不再</b>回落到静态配置源；
+ * 只有 Redis 中完全没有该键时才查询静态兜底源。要让被吊销的静态 AppKey 恢复生效，
+ * 须显式调用 {@link #purge(String)}（或直接删除该 Redis 键）。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -95,6 +101,9 @@ public class RedisApiCredentialProvider implements ApiCredentialProvider {
         }
         try {
             StoredCredential dto = objectMapper.readValue(json, StoredCredential.class);
+            if (dto != null && Boolean.TRUE.equals(dto.revoked())) {
+                return Optional.empty();
+            }
             if (dto == null || dto.secret() == null) {
                 return Optional.empty();
             }
@@ -131,7 +140,8 @@ public class RedisApiCredentialProvider implements ApiCredentialProvider {
                 credential.secret(),
                 credential.tenantId(),
                 new LinkedHashSet<>(credential.permissions()),
-                credential.enabled());
+                credential.enabled(),
+                null);
         try {
             redisTemplate.opsForValue().set(keyPrefix + credential.appKey(), objectMapper.writeValueAsString(dto));
         } catch (JsonProcessingException ex) {
@@ -140,11 +150,42 @@ public class RedisApiCredentialProvider implements ApiCredentialProvider {
     }
 
     /**
+     * 吊销指定 {@code appKey}：写入墓碑值，吊销同时压过静态配置兜底源中的同名凭据。
+     *
+     * @param appKey 调用方标识
+     */
+    public void revoke(String appKey) {
+        if (!isSafeAppKey(appKey)) {
+            throw new IllegalArgumentException("Illegal appKey: " + appKey);
+        }
+        StoredCredential tombstone = new StoredCredential(appKey, null, null, null, false, true);
+        try {
+            redisTemplate.opsForValue().set(keyPrefix + appKey, objectMapper.writeValueAsString(tombstone));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("序列化开放 API 凭据墓碑失败", ex);
+        }
+    }
+
+    /**
      * 删除指定 {@code appKey} 的凭据。
+     *
+     * <p>等价于 {@link #revoke(String)}：写入墓碑而非物理删除键，避免同名静态兜底凭据被"复活"。
+     * 需要物理删除并恢复静态兜底时使用 {@link #purge(String)}。</p>
      *
      * @param appKey 调用方标识
      */
     public void delete(String appKey) {
+        if (isSafeAppKey(appKey)) {
+            revoke(appKey);
+        }
+    }
+
+    /**
+     * 物理删除指定 {@code appKey} 的 Redis 键（含墓碑），此后查询回落到静态兜底源。
+     *
+     * @param appKey 调用方标识
+     */
+    public void purge(String appKey) {
         if (isSafeAppKey(appKey)) {
             redisTemplate.delete(keyPrefix + appKey);
         }
@@ -170,12 +211,14 @@ public class RedisApiCredentialProvider implements ApiCredentialProvider {
                         || c == '.');
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     private record StoredCredential(
             String appKey,
             String secret,
             String tenantId,
             Set<String> permissions,
-            Boolean enabled
+            Boolean enabled,
+            Boolean revoked
     ) {
     }
 }

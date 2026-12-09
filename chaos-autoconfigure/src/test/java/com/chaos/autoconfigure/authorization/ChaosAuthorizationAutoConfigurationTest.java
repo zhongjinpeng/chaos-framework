@@ -229,7 +229,8 @@ class ChaosAuthorizationAutoConfigurationTest {
                         "chaos.authorization.client.registrations.management.secret={noop}management-secret",
                         "chaos.authorization.session-endpoint.enabled=true",
                         "chaos.authorization.sms.send-endpoint-enabled=true",
-                        "chaos.authorization.jwt.store-type=redis")
+                        "chaos.authorization.jwt.store-type=redis",
+                        "chaos.authorization.jwk.redis-encryption-migrate=true")
                 .run(context -> {
                     assertThat(context.getBeansOfType(SecurityFilterChain.class))
                             .containsKeys(
@@ -240,6 +241,7 @@ class ChaosAuthorizationAutoConfigurationTest {
                     assertThat(context).hasSingleBean(DefaultSmsCodeService.class);
                     assertThat(context).hasSingleBean(SmsCodeController.class);
                     assertThat(context.getBean(JWKSource.class)).isInstanceOf(RedisJwkSource.class);
+                    assertThat(((RedisJwkSource) context.getBean(JWKSource.class)).isMigratePlaintext()).isTrue();
                 });
     }
 
@@ -346,6 +348,36 @@ class ChaosAuthorizationAutoConfigurationTest {
             assertThat(context.getBean(JwtRevocationService.class))
                 .isInstanceOf(NoopJwtRevocationService.class);
         });
+    }
+
+    /**
+     * 认证端点配额：默认启用；无 Redis 时退化为内存限流，有 StringRedisTemplate 时使用 Redis 共享计数，
+     * 容器中已有分布式 RateLimiter 时直接复用，可整体关闭。
+     */
+    @Test
+    void shouldRegisterAuthorizationRateLimiterWithBestAvailableBackend() {
+        contextRunner.run(context -> assertThat(context.getBean(
+                        com.chaos.authorization.ratelimit.AuthorizationRateLimiter.class).rateLimiter())
+                .isInstanceOf(com.chaos.core.ratelimit.support.InMemoryRateLimiter.class));
+
+        contextRunner
+                .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+                .run(context -> assertThat(context.getBean(
+                                com.chaos.authorization.ratelimit.AuthorizationRateLimiter.class).rateLimiter())
+                        .isInstanceOf(com.chaos.security.redis.authorization.RedisAuthorizationRateLimiter.class));
+
+        com.chaos.core.ratelimit.RateLimiter distributed = ctx -> true;
+        contextRunner
+                .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+                .withBean(com.chaos.core.ratelimit.RateLimiter.class, () -> distributed)
+                .run(context -> assertThat(context.getBean(
+                                com.chaos.authorization.ratelimit.AuthorizationRateLimiter.class).rateLimiter())
+                        .isSameAs(distributed));
+
+        contextRunner
+                .withPropertyValues("chaos.authorization.rate-limit.enabled=false")
+                .run(context -> assertThat(context)
+                        .doesNotHaveBean(com.chaos.authorization.ratelimit.AuthorizationRateLimiter.class));
     }
 
     /**
@@ -457,7 +489,8 @@ class ChaosAuthorizationAutoConfigurationTest {
                     beanFactory.getBeanProvider(AuthorizationSessionRegistry.class),
                     beanFactory.getBeanProvider(AuthorizationKickoutService.class),
                     beanFactory.getBeanProvider(JwtRevocationService.class),
-                    beanFactory.getBeanProvider(AuditEventPublisher.class)
+                    beanFactory.getBeanProvider(AuditEventPublisher.class),
+                    beanFactory.getBeanProvider(com.chaos.authorization.ratelimit.AuthorizationRateLimiter.class)
             );
         }
     }

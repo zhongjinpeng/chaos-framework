@@ -54,6 +54,39 @@ class SmsCodeGrantAuthenticationHandlerTest {
                         assertThat(ex.getError().getErrorCode()).isEqualTo(OAuth2ErrorCodes.INVALID_REQUEST));
     }
 
+    /**
+     * 失败锁定按规范化后的手机号计数：换一种手机号写法不能获得新的失败名额。
+     */
+    @Test
+    void shouldShareFailureLockAcrossMobileFormats() {
+        com.chaos.authorization.password.InMemoryLoginFailureLimiter limiter =
+                new com.chaos.authorization.password.InMemoryLoginFailureLimiter(3, Duration.ofMinutes(5), 100);
+        SmsCodeGrantAuthenticationHandler lockedHandler = new SmsCodeGrantAuthenticationHandler(
+                new com.chaos.authorization.core.ChaosAuthorizationUserService() {
+                    @Override
+                    public LoginUser authenticateByUsername(String username, String password) {
+                        throw new UnsupportedOperationException();
+                    }
+
+                    @Override
+                    public LoginUser loadByMobile(String mobile) {
+                        return expectedUser;
+                    }
+                },
+                (mobile, code) -> false,
+                limiter);
+
+        for (String mobile : new String[] {"138-0013-8000", "1 3800138000", "13800138000"}) {
+            assertThatThrownBy(() -> lockedHandler.authenticate(Map.of("mobile", mobile, "code", "000000")))
+                    .isInstanceOfSatisfying(OAuth2AuthenticationException.class, ex ->
+                            assertThat(ex.getError().getDescription()).isEqualTo("invalid sms code"));
+        }
+        assertThat(limiter.isLocked("sms:13800138000")).isTrue();
+        assertThatThrownBy(() -> lockedHandler.authenticate(Map.of("mobile", "+0013800138000", "code", "000000")))
+                .isInstanceOfSatisfying(OAuth2AuthenticationException.class, ex ->
+                        assertThat(ex.getError().getDescription()).contains("too many failed"));
+    }
+
     @Test
     void shouldIsolateSmsCodeSendCooldownAndOneTimeVerifyAcrossTenants() {
         InMemorySmsCodeStore store = new InMemorySmsCodeStore(100);

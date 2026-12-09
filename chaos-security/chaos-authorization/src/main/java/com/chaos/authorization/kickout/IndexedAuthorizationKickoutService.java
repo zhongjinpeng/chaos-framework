@@ -9,6 +9,7 @@ import com.chaos.authorization.session.AuthorizationLoginContext;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.security.api.token.JwtRevocationService;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
@@ -57,11 +58,35 @@ public class IndexedAuthorizationKickoutService implements AuthorizationKickoutS
      */
     @Override
     public void kickout(LoginUser user, RegisteredClient registeredClient, AuthorizationLoginContext loginContext) {
+        kickout(user, registeredClient, loginContext, null);
+    }
+
+    /**
+     * 根据互踢范围撤销旧授权，跳过刚签发的授权以及比它更新的授权。
+     *
+     * <p>同一用户并发登录时，较旧的登录不能踢掉较新的登录（见 {@link AuthorizationRecency}），
+     * 否则两次登录互相撤销后都会失效。</p>
+     */
+    @Override
+    public void kickout(
+            LoginUser user,
+            RegisteredClient registeredClient,
+            AuthorizationLoginContext loginContext,
+            String retainedAuthorizationId) {
         if (!properties.getKickout().isEnabled()) {
             return;
         }
-        Set<AuthorizationSession> sessions = sessions(user, registeredClient, loginContext);
-        sessions.forEach(this::revokeAndRemove);
+        List<AuthorizationSession> candidates = sessions(user, registeredClient, loginContext).stream()
+                .filter(session -> retainedAuthorizationId == null
+                        || !retainedAuthorizationId.equals(session.authorizationId()))
+                .toList();
+        if (candidates.isEmpty()) {
+            return;
+        }
+        OAuth2Authorization retained = retainedAuthorizationId == null
+                ? null
+                : authorizationService.findById(retainedAuthorizationId);
+        candidates.forEach(session -> revokeAndRemove(session, retained));
     }
 
     /**
@@ -124,8 +149,11 @@ public class IndexedAuthorizationKickoutService implements AuthorizationKickoutS
                 .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
-    private void revokeAndRemove(AuthorizationSession session) {
+    private void revokeAndRemove(AuthorizationSession session, OAuth2Authorization retained) {
         OAuth2Authorization authorization = authorizationService.findById(session.authorizationId());
+        if (authorization != null && retained != null && !AuthorizationRecency.supersededBy(authorization, retained)) {
+            return;
+        }
         if (authorization == null) {
             tokenRevoker.revokeAccessToken(session);
             sessionRegistry.remove(session);

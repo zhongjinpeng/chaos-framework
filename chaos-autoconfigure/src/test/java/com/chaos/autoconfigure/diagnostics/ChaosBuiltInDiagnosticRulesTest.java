@@ -235,6 +235,22 @@ class ChaosBuiltInDiagnosticRulesTest {
     }
 
     /**
+     * 授权服务器 Redis JWK 存储未配置加密密钥时告警；配置后不再提示。
+     */
+    @Test
+    void unencryptedRedisJwkStoreRule() {
+        assertThat(ChaosBuiltInDiagnosticRules.unencryptedRedisJwkStore(context(false, "authorization"))).isEmpty();
+
+        environment.setProperty("chaos.authorization.jwk.store-type", "redis");
+        assertThat(ChaosBuiltInDiagnosticRules.unencryptedRedisJwkStore(context(false))).isEmpty();
+        assertThat(ChaosBuiltInDiagnosticRules.unencryptedRedisJwkStore(context(false, "authorization")))
+                .singleElement().extracting(Finding::severity).isEqualTo(Severity.WARN);
+
+        environment.setProperty("chaos.authorization.jwk.redis-encryption-key", "secret");
+        assertThat(ChaosBuiltInDiagnosticRules.unencryptedRedisJwkStore(context(false, "authorization"))).isEmpty();
+    }
+
+    /**
      * JDBC 审计开启但仍同步写入时告警；开启异步后不再提示。
      */
     @Test

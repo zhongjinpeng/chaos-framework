@@ -110,21 +110,49 @@ final class AttributeMatchers {
     }
 
     /**
-     * 落在两个边界值之间（闭区间，与边界值先后顺序无关）。
+     * 落在两个边界值之间（闭区间，第一个值为下界、第二个值为上界）。
+     *
+     * <p>两个边界都是当天时刻（{@code HH:mm[:ss]}）且下界大于上界时表示跨越午夜的区间，例如
+     * {@code ["22:00", "06:00"]} 表示 22:00 到次日 06:00。其他类型下界大于上界属于配置错误，
+     * {@link AccessPolicyFactory} 与 {@link AttributeCondition} 会在构造期拒绝；这里兜底按空区间处理，
+     * 不会把区间悄悄翻转成相反的含义。</p>
      */
     static boolean between(AttributeMatchContext context) {
         if (!context.hasLeftValue() || context.values().size() != 2) {
             return false;
         }
         Iterator<String> bounds = context.values().iterator();
-        OptionalInt toFirst = AttributeValues.compare(context.leftValue(), bounds.next());
-        OptionalInt toSecond = AttributeValues.compare(context.leftValue(), bounds.next());
-        if (toFirst.isEmpty() || toSecond.isEmpty()) {
+        String lower = bounds.next();
+        String upper = bounds.next();
+        OptionalInt toLower = AttributeValues.compare(context.leftValue(), lower);
+        OptionalInt toUpper = AttributeValues.compare(context.leftValue(), upper);
+        if (toLower.isEmpty() || toUpper.isEmpty()) {
             return false;
         }
-        int first = toFirst.getAsInt();
-        int second = toSecond.getAsInt();
-        return (first >= 0 && second <= 0) || (second >= 0 && first <= 0);
+        boolean afterLower = toLower.getAsInt() >= 0;
+        boolean beforeUpper = toUpper.getAsInt() <= 0;
+        OptionalInt order = AttributeValues.compare(lower, upper);
+        if (order.isPresent() && order.getAsInt() > 0) {
+            return AttributeValues.crossesMidnight(lower, upper) && (afterLower || beforeUpper);
+        }
+        return afterLower && beforeUpper;
+    }
+
+    /**
+     * BETWEEN 边界值是否下界大于上界且不是跨午夜的时刻区间。
+     *
+     * @param bounds 按配置顺序排列的边界值
+     * @return 边界顺序非法时返回 {@code true}
+     */
+    static boolean reversedBetweenBounds(Collection<String> bounds) {
+        if (bounds == null || bounds.size() != 2) {
+            return false;
+        }
+        Iterator<String> iterator = bounds.iterator();
+        String lower = iterator.next();
+        String upper = iterator.next();
+        OptionalInt order = AttributeValues.compare(lower, upper);
+        return order.isPresent() && order.getAsInt() > 0 && !AttributeValues.crossesMidnight(lower, upper);
     }
 
     /**

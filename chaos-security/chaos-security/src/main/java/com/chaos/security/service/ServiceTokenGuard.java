@@ -9,7 +9,6 @@ import java.util.Set;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.OAuth2TokenIntrospectionClaimNames;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
 import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthentication;
@@ -57,13 +56,10 @@ public final class ServiceTokenGuard {
 
     private static String verifyJwt(JwtAuthenticationToken jwtAuthentication, String requiredScope) {
         Map<String, Object> claims = jwtAuthentication.getToken().getClaims();
-        if (hasUserId(claims)) {
+        if (ServiceCredentialRules.hasUserId(claims)) {
             throw new AccessDeniedException("需要纯客户端凭证令牌，不能使用终端用户令牌");
         }
-        Object rawGrantType = claims.containsKey(ChaosJwtClaims.GRANT_TYPE)
-                ? claims.get(ChaosJwtClaims.GRANT_TYPE)
-                : claims.get("grant_type");
-        if (!AuthorizationGrantType.CLIENT_CREDENTIALS.getValue().equals(rawGrantType)) {
+        if (!ServiceCredentialRules.isPureServiceJwt(claims)) {
             throw new AccessDeniedException("需要客户端凭证令牌及客户端标识");
         }
         String clientId = resolveClientId(claims);
@@ -80,17 +76,12 @@ public final class ServiceTokenGuard {
     }
 
     private static String verifyOpaque(BearerTokenAuthentication bearerAuthentication, String requiredScope) {
-        if (bearerAuthentication.getPrincipal() instanceof LoginUserOpaqueTokenPrincipal) {
-            throw new AccessDeniedException("需要纯客户端凭证令牌，不能使用终端用户令牌");
-        }
         Map<String, Object> attributes = bearerAuthentication.getTokenAttributes();
-        if (hasUserId(attributes)) {
+        if (bearerAuthentication.getPrincipal() instanceof LoginUserOpaqueTokenPrincipal
+                || ServiceCredentialRules.hasUserId(attributes)) {
             throw new AccessDeniedException("需要纯客户端凭证令牌，不能使用终端用户令牌");
         }
-        Object rawGrantType = attributes.containsKey(ChaosJwtClaims.GRANT_TYPE)
-                ? attributes.get(ChaosJwtClaims.GRANT_TYPE)
-                : attributes.get("grant_type");
-        if (rawGrantType != null && !AuthorizationGrantType.CLIENT_CREDENTIALS.getValue().equals(rawGrantType)) {
+        if (!ServiceCredentialRules.isPureServiceOpaque(bearerAuthentication)) {
             throw new AccessDeniedException("需要客户端凭证令牌及客户端标识");
         }
         String clientId = resolveClientId(attributes);
@@ -113,14 +104,6 @@ public final class ServiceTokenGuard {
             throw new AccessDeniedException("服务令牌缺少所需作用域");
         }
         return clientId;
-    }
-
-    private static boolean hasUserId(Map<String, Object> attributes) {
-        if (attributes == null) {
-            return false;
-        }
-        Object raw = attributes.get(ChaosJwtClaims.USER_ID);
-        return raw != null && !String.valueOf(raw).isBlank();
     }
 
     private static String resolveClientId(Map<String, Object> attributes) {

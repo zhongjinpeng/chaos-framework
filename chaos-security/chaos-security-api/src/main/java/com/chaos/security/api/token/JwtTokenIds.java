@@ -6,6 +6,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.Map;
 
 /**
  * JWT token 标识工具。
@@ -23,6 +24,11 @@ public final class JwtTokenIds {
      */
     public static final Duration DEFAULT_REVOCATION_TTL = Duration.ofHours(2);
 
+    /**
+     * JWT / token introspection 响应中的 token 唯一标识 claim 名。
+     */
+    public static final String JTI_CLAIM = "jti";
+
     private JwtTokenIds() {
     }
 
@@ -38,6 +44,21 @@ public final class JwtTokenIds {
             return jti;
         }
         return fromTokenValue(tokenValue);
+    }
+
+    /**
+     * 按 claim 集合（JWT claims 或 opaque token 内省属性）中的 {@code jti} 优先、token 摘要兜底生成 token 标识。
+     *
+     * <p>资源服务器、响应式资源服务器与网关检查 opaque token 撤销状态时统一使用该方法，
+     * 与授权服务器撤销时写入黑名单的标识保持一致。</p>
+     *
+     * @param claims claim 集合，可为 {@code null}
+     * @param tokenValue 原始 token 字符串
+     * @return token 标识
+     */
+    public static String resolveFromClaims(Map<String, ?> claims, String tokenValue) {
+        Object jti = claims == null ? null : claims.get(JTI_CLAIM);
+        return resolve(jti == null ? null : jti.toString(), tokenValue);
     }
 
     /**

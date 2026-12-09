@@ -7,12 +7,14 @@ import com.chaos.audit.AuditSupport;
 import com.chaos.audit.NoopAuditEventPublisher;
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
 import com.chaos.authorization.kickout.AuthorizationKickoutService;
+import com.chaos.authorization.kickout.AuthorizationRecency;
 import com.chaos.authorization.kickout.AuthorizationSession;
 import com.chaos.authorization.kickout.AuthorizationTokenRevoker;
 import com.chaos.authorization.session.AuthorizationLoginContext;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
+import java.util.List;
 import java.util.Set;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
@@ -61,11 +63,34 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
      */
     @Override
     public void kickout(LoginUser user, RegisteredClient registeredClient, AuthorizationLoginContext loginContext) {
+        kickout(user, registeredClient, loginContext, null);
+    }
+
+    /**
+     * 根据配置范围撤销旧授权，跳过刚签发的授权以及比它更新的授权。
+     *
+     * <p>同一用户并发登录时，较旧的登录不能踢掉较新的登录（见 {@link AuthorizationRecency}），
+     * 否则两次登录互相撤销后都会失效。</p>
+     */
+    @Override
+    public void kickout(
+            LoginUser user,
+            RegisteredClient registeredClient,
+            AuthorizationLoginContext loginContext,
+            String retainedAuthorizationId) {
         if (!properties.getKickout().isEnabled()) {
             return;
         }
-        Set<String> authorizationIds = authorizationIds(user, registeredClient, loginContext);
-        authorizationIds.forEach(authorizationId -> revokeAndRemove(user, registeredClient, authorizationId));
+        List<String> candidates = authorizationIds(user, registeredClient, loginContext).stream()
+                .filter(authorizationId -> !authorizationId.equals(retainedAuthorizationId))
+                .toList();
+        if (candidates.isEmpty()) {
+            return;
+        }
+        OAuth2Authorization retained = retainedAuthorizationId == null
+                ? null
+                : authorizationService.findById(retainedAuthorizationId);
+        candidates.forEach(authorizationId -> revokeAndRemove(user, registeredClient, authorizationId, retained));
     }
 
     private Set<String> authorizationIds(
@@ -108,10 +133,17 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
         };
     }
 
-    private void revokeAndRemove(LoginUser user, RegisteredClient registeredClient, String authorizationId) {
+    private void revokeAndRemove(
+            LoginUser user,
+            RegisteredClient registeredClient,
+            String authorizationId,
+            OAuth2Authorization retained) {
         OAuth2Authorization authorization = authorizationService.findById(authorizationId);
         if (authorization == null) {
             removeStaleIndex(user, registeredClient, authorizationId);
+            return;
+        }
+        if (retained != null && !AuthorizationRecency.supersededBy(authorization, retained)) {
             return;
         }
         String existingTenant = AuthorizationSession.resolveTenantId(authorization);

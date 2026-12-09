@@ -217,6 +217,55 @@ class PasswordGrantAuthenticationHandlerTest {
         assertThat(userService.calls).isEqualTo(2);
     }
 
+    /**
+     * 回归：锁定检查与失败计数曾是两步，并发请求全部通过 isLocked 后才开始计数，
+     * 一次突发即可获得远超阈值的猜测次数。
+     */
+    @Test
+    void shouldNotExceedFailureThresholdUnderConcurrentGuesses() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        ChaosAuthorizationUserService slowFailing = new ChaosAuthorizationUserService() {
+            @Override
+            public LoginUser authenticateByUsername(String username, String password) {
+                calls.incrementAndGet();
+                try {
+                    release.await(500, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new BadCredentialsException("invalid credentials");
+            }
+
+            @Override
+            public LoginUser loadByMobile(String mobile) {
+                return null;
+            }
+        };
+        PasswordGrantAuthenticationHandler handler = new PasswordGrantAuthenticationHandler(
+                slowFailing, null, new InMemoryLoginFailureLimiter(3, java.time.Duration.ofMinutes(15), 100));
+        int threads = 10;
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(threads)) {
+            java.util.List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> {
+                    start.await();
+                    assertThatThrownBy(() -> handler.authenticate(passwordParameters()))
+                            .isInstanceOf(OAuth2AuthenticationException.class);
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (java.util.concurrent.Future<?> future : futures) {
+                future.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            release.countDown();
+        }
+
+        assertThat(calls.get()).isEqualTo(3);
+    }
+
     private static class FailingUserService implements ChaosAuthorizationUserService {
 
         private int calls;
@@ -309,6 +358,7 @@ class PasswordGrantAuthenticationHandlerTest {
     void infrastructureFailuresNeverCountAsInvalidPasswords() {
         var limiter = org.mockito.Mockito.mock(com.chaos.authorization.password.LoginFailureLimiter.class);
         var users = org.mockito.Mockito.mock(ChaosAuthorizationUserService.class);
+        org.mockito.Mockito.when(limiter.tryAcquireAttempt(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
         var handler = new PasswordGrantAuthenticationHandler(users, null, limiter);
         var serverError = new OAuth2AuthenticationException(new org.springframework.security.oauth2.core.OAuth2Error("server_error"));
         org.mockito.Mockito.when(users.authenticateByUsername("", "alice", "correct"))
@@ -320,6 +370,8 @@ class PasswordGrantAuthenticationHandlerTest {
                             ex -> assertThat(ex.getError().getErrorCode()).isEqualTo("server_error"));
         }
         org.mockito.Mockito.verify(limiter, org.mockito.Mockito.never()).recordFailure(org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.times(2)).releaseAttempt(":alice");
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.times(2)).releaseAttempt("*:alice");
     }
 
 }

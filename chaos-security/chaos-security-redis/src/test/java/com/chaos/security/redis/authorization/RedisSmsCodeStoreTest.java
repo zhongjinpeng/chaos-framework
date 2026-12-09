@@ -36,6 +36,9 @@ class RedisSmsCodeStoreTest {
         assertThat(store.tryAcquireSendCooldown("tenant-a", "13800138000", Duration.ofSeconds(60))).isTrue();
         assertThat(store.tryAcquireSendCooldown("tenant-a", "13800138000", Duration.ofSeconds(60))).isFalse();
 
+        store.releaseSendCooldown("tenant-a", "13800138000");
+        verify(redisTemplate).delete("chaos:test:sms:cooldown:tenant-a:13800138000");
+
         store.save("tenant-a", "13800138000", "digest-abc", Duration.ofMinutes(5));
         verify(valueOps).set("chaos:test:sms:code:tenant-a:13800138000", "digest-abc", Duration.ofMinutes(5));
 

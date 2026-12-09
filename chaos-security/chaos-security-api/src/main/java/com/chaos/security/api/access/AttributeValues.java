@@ -70,6 +70,20 @@ final class AttributeValues {
         return OptionalInt.of(leftText.compareTo(rightText));
     }
 
+    /**
+     * 两个边界值是否构成跨越午夜的当天时刻区间：两者都是时刻（{@code HH:mm[:ss]}）且下界晚于上界。
+     */
+    static boolean crossesMidnight(String lower, String upper) {
+        LocalTime from = parseTimeOfDay(lower);
+        LocalTime to = parseTimeOfDay(upper);
+        return from != null && to != null && from.isAfter(to);
+    }
+
+    private static LocalTime parseTimeOfDay(String text) {
+        String normalized = AccessCollections.normalizeString(text);
+        return normalized.isBlank() ? null : tryParseLocalTime(normalized);
+    }
+
     private static final List<Function<String, ? extends Comparable<?>>> TEMPORAL_PARSERS = List.of(
             AttributeValues::tryParseInstant,
             AttributeValues::tryParseLocalDateTime,
