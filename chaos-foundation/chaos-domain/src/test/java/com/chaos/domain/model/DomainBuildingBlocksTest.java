@@ -10,7 +10,9 @@ import com.chaos.core.result.PageResult;
 import com.chaos.domain.specification.Specification;
 import com.chaos.domain.support.DomainTexts;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -39,6 +41,26 @@ class DomainBuildingBlocksTest {
         assertTrue(first.domainEvents().isEmpty());
     }
 
+    /**
+     * 新建实体先放入哈希集合、持久化后才分配 ID，哈希值不能因此改变，否则集合再也找不到它。
+     */
+    @Test
+    void shouldKeepHashCodeStableWhenIdentityIsAssignedLater() {
+        LateIdEntity entity = new LateIdEntity();
+        Set<LateIdEntity> set = new HashSet<>();
+        set.add(entity);
+
+        entity.id = 42L;
+
+        assertTrue(set.contains(entity));
+        assertTrue(set.remove(entity));
+        LateIdEntity sameId = new LateIdEntity();
+        sameId.id = 42L;
+        assertEquals(entity, sameId);
+        assertEquals(entity.hashCode(), sameId.hashCode());
+        assertNotEquals(new LateIdEntity(), new LateIdEntity());
+    }
+
     @Test
     void shouldComposeSpecificationsAndCalculatePages() {
         Specification<Integer> positive = v -> v > 0;
@@ -57,6 +79,15 @@ class DomainBuildingBlocksTest {
         // 2 个代理对 Emoji 仅占 2 个 Unicode 码点，但 UTF-16 length 为 4
         String twoEmojis = "\uD83D\uDE00\uD83D\uDE80";
         assertEquals(twoEmojis, DomainTexts.requireText(twoEmojis, 2, "表情", IllegalArgumentException::new));
+    }
+
+    private static final class LateIdEntity extends Entity<Long> {
+        private Long id;
+
+        @Override
+        public Long id() {
+            return id;
+        }
     }
 
     private static final class SampleAggregate extends AggregateRoot<Long> {

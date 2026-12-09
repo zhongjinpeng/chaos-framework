@@ -171,6 +171,93 @@ class FileTaskServiceTest {
                 });
     }
 
+    /**
+     * 排队期间已被超时扫描标为失败的任务（用户可能已经重新提交）轮到执行时必须放弃，否则同一批数据会导入两次。
+     */
+    @Test
+    void taskFailedWhileQueuedShouldNotRunLater() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        FileTask running = fileTaskService.submitExport("slow", "a.csv", context -> release.await(5, TimeUnit.SECONDS));
+        await().pollInSameThread().atMost(Duration.ofSeconds(5))
+                .until(() -> fileTaskService.find(running.taskId()).status() == FileTaskStatus.RUNNING);
+        CountDownLatch executed = new CountDownLatch(1);
+        FileTask queued = fileTaskService.submitExport("queued", "b.csv", context -> executed.countDown());
+        Thread.sleep(5);
+
+        assertThat(fileTaskService.failInterrupted(Duration.ofHours(1), Duration.ZERO)).isEqualTo(1);
+        release.countDown();
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            assertThat(fileTaskService.activeTaskCount()).isZero();
+            assertThat(fileTaskService.queuedTaskCount()).isZero();
+        });
+        assertThat(executed.await(200, TimeUnit.MILLISECONDS)).isFalse();
+        assertThat(fileTaskService.find(queued.taskId()).status()).isEqualTo(FileTaskStatus.FAILED);
+        awaitMetric("chaos.file.tasks:type,queued,outcome,skipped");
+    }
+
+    /**
+     * 队列已满时应在缓冲上传文件之前拒绝，避免整份上传落盘后才发现无法排队。
+     */
+    @Test
+    void importShouldBeRejectedBeforeBufferingUploadWhenQueueIsFull() {
+        CountDownLatch release = new CountDownLatch(1);
+        FileTaskJob blocking = context -> release.await(5, TimeUnit.SECONDS);
+        FileTask running = fileTaskService.submitExport("slow", "a.csv", blocking);
+        await().pollInSameThread().atMost(Duration.ofSeconds(5))
+                .until(() -> fileTaskService.find(running.taskId()).status() == FileTaskStatus.RUNNING);
+        fileTaskService.submitExport("queued", "b.csv", blocking);
+        java.util.concurrent.atomic.AtomicBoolean read = new java.util.concurrent.atomic.AtomicBoolean();
+        InputStream upload = new InputStream() {
+            @Override
+            public int read() {
+                read.set(true);
+                return -1;
+            }
+        };
+        try {
+            assertThatThrownBy(() -> fileTaskService.submitImport("rejected-import", upload, "r.xlsx", context -> { }))
+                    .isInstanceOf(BizException.class).hasMessageContaining("排队任务较多");
+            assertThat(read).as("队列已满时不应读取上传流").isFalse();
+        } finally {
+            release.countDown();
+        }
+    }
+
+    /**
+     * 复制上传流失败时必须删除已创建的临时文件。
+     */
+    @Test
+    void importShouldDeleteTempFileWhenBufferingUploadFails() throws Exception {
+        java.util.Set<Path> before = listInputTempFiles();
+        InputStream failing = new InputStream() {
+            private int count;
+
+            @Override
+            public int read() throws java.io.IOException {
+                if (count++ > 10) {
+                    throw new java.io.IOException("client aborted");
+                }
+                return 'x';
+            }
+        };
+
+        assertThatThrownBy(() -> fileTaskService.submitImport("customer-import", failing, "r.xlsx", context -> { }))
+                .isInstanceOf(java.io.UncheckedIOException.class);
+
+        java.util.Set<Path> leaked = listInputTempFiles();
+        leaked.removeAll(before);
+        assertThat(leaked).isEmpty();
+    }
+
+    private static java.util.Set<Path> listInputTempFiles() throws java.io.IOException {
+        Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
+        try (var files = java.nio.file.Files.list(tmp)) {
+            return files.filter(file -> file.getFileName().toString().startsWith("chaos-file-task-input-"))
+                    .collect(java.util.stream.Collectors.toCollection(java.util.HashSet::new));
+        }
+    }
+
     @Test
     void rollingRestartSweepShouldProtectFreshPendingTasksAndPurgeExpiredObjects() throws Exception {
         Instant now = Instant.now();

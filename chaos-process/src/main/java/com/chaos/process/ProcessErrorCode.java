@@ -33,7 +33,9 @@ public enum ProcessErrorCode implements ErrorCode {
     /** 排他网关没有成立的分支，也没有默认分支。 */
     PROCESS_BRANCH_UNMATCHED("流程条件不满足任何分支，请检查流程变量"),
     /** 会签审批人为空。 */
-    PROCESS_ASSIGNEE_MISSING("会签节点没有审批人");
+    PROCESS_ASSIGNEE_MISSING("会签节点没有审批人"),
+    /** 办理命令写入了节点未允许办理人修改的流程变量。 */
+    PROCESS_VARIABLE_NOT_WRITABLE("当前节点不允许修改这些流程变量");
 
     private final String message;
 

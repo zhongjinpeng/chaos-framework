@@ -24,6 +24,25 @@ public interface FileTaskRepository {
     void save(FileTask task);
 
     /**
+     * 只有当前状态等于 {@code expected} 时才更新任务，用于状态转换（例如 {@code PENDING → RUNNING}）。
+     *
+     * <p>超时扫描可能已经把排队过久的任务标记为失败，用户随后会重新提交；原任务这时才轮到执行的话必须放弃，
+     * 否则同一批数据会被导入两次。默认实现先读后写，不是原子的，自定义实现应覆盖为条件更新。</p>
+     *
+     * @param task 新的任务状态
+     * @param expected 期望的当前状态
+     * @return 是否更新成功
+     */
+    default boolean saveIfStatus(FileTask task, FileTaskStatus expected) {
+        Optional<FileTask> current = findById(task.taskId());
+        if (current.isEmpty() || current.get().status() != expected) {
+            return false;
+        }
+        save(task);
+        return true;
+    }
+
+    /**
      * 按 ID 查询。
      *
      * @param taskId 任务 ID

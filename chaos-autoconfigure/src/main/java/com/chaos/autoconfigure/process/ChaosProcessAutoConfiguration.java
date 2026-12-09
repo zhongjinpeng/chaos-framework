@@ -198,11 +198,13 @@ public class ChaosProcessAutoConfiguration {
     @ConditionalOnMissingBean(ProcessEngine.class)
     public DefaultProcessEngine processEngine(ProcessStore processStore, ObjectProvider<ChaosMetrics> metricsProvider,
             ObjectProvider<ProcessEventListener> listeners, ObjectProvider<ProcessServiceTask> serviceTasks,
-            ApplicationEventPublisher applicationEventPublisher, ObjectProvider<Clock> clock) {
+            ApplicationEventPublisher applicationEventPublisher, ObjectProvider<Clock> clock,
+            ChaosProcessProperties properties) {
         List<ProcessEventListener> allListeners = new ArrayList<>(listeners.orderedStream().toList());
         allListeners.add(applicationEventPublisher::publishEvent);
         return new DefaultProcessEngine(processStore, clock.getIfAvailable(Clock::systemUTC),
-                metricsProvider.getIfAvailable(), allListeners, serviceTasks.orderedStream().toList());
+                metricsProvider.getIfAvailable(), allListeners, serviceTasks.orderedStream().toList(),
+                properties.isStrictVariableWrites());
     }
 
     /**

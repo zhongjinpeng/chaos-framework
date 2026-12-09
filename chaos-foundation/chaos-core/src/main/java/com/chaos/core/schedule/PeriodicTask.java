@@ -125,6 +125,14 @@ public final class PeriodicTask {
             // 吞掉异常：抛出会让 ScheduledExecutorService 取消后续调度。
             LOGGER.log(System.Logger.Level.ERROR, "Periodic task " + name + " failed", ex);
             return false;
+        } catch (Error ex) {
+            // StackOverflowError、NoClassDefFoundError 等同样会取消后续调度，而且没有任何提示，
+            // Saga 恢复、超时扫描、审计清理会悄悄停掉。只有 OutOfMemoryError 交给 JVM 处理。
+            if (ex instanceof OutOfMemoryError) {
+                throw ex;
+            }
+            LOGGER.log(System.Logger.Level.ERROR, "Periodic task " + name + " failed with error", ex);
+            return false;
         } finally {
             try {
                 handle.ifPresent(LockHandle::unlock);

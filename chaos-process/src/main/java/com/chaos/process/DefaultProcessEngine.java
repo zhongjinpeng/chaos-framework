@@ -42,6 +42,11 @@ import java.util.stream.Collectors;
  *
  * <p>事件：在同一事务内、状态写入之后同步通知 {@link ProcessEventListener}；监听器抛出异常时整个操作回滚。</p>
  *
+ * <p>流程变量写入：办理任务时命令携带的变量只能是节点 {@link ProcessNode#withWritableVariables(Set)} 声明的变量，
+ * 否则返回 {@link ProcessErrorCode#PROCESS_VARIABLE_NOT_WRITABLE}。节点未声明时，默认（兼容模式）允许写入任意变量，
+ * 严格模式（{@code strictVariableWrites = true}）下不允许写入任何变量。网关条件或会签审批人依赖用户提交数据的定义应声明白名单，
+ * 否则办理人可以改写 {@code amount} 等变量绕过审批分支。</p>
+ *
  * <p>自动节点（服务任务、排他网关）在触发它的操作中连续执行，最多 {@value #MAX_AUTOMATIC_STEPS} 步，超过视为定义中存在死循环。</p>
  *
  * @author Michael
@@ -49,6 +54,8 @@ import java.util.stream.Collectors;
  */
 @Beta
 public class DefaultProcessEngine implements ProcessEngine {
+
+    private static final System.Logger LOGGER = System.getLogger(DefaultProcessEngine.class.getName());
 
     private static final int MAX_AUTOMATIC_STEPS = 100;
 
@@ -64,8 +71,10 @@ public class DefaultProcessEngine implements ProcessEngine {
 
     private final Map<String, ProcessCondition> conditions = new ConcurrentHashMap<>();
 
+    private final boolean strictVariableWrites;
+
     /**
-     * 创建引擎。
+     * 创建兼容模式的引擎：未声明可写变量的节点允许办理人写入任意流程变量。
      *
      * @param store 存储
      * @param clock 时钟
@@ -75,6 +84,23 @@ public class DefaultProcessEngine implements ProcessEngine {
      */
     public DefaultProcessEngine(ProcessStore store, Clock clock, ChaosMetrics metrics,
             List<ProcessEventListener> listeners, List<ProcessServiceTask> serviceTasks) {
+        this(store, clock, metrics, listeners, serviceTasks, false);
+    }
+
+    /**
+     * 创建引擎。
+     *
+     * @param store 存储
+     * @param clock 时钟
+     * @param metrics 指标，为 {@code null} 时不记录
+     * @param listeners 事件监听器
+     * @param serviceTasks 服务任务，名称不能重复
+     * @param strictVariableWrites 严格模式：为 {@code true} 时未声明 {@link ProcessNode#writableVariables()} 的节点
+     *        不允许办理人写入任何流程变量；为 {@code false} 时兼容旧行为，允许写入任意变量
+     */
+    public DefaultProcessEngine(ProcessStore store, Clock clock, ChaosMetrics metrics,
+            List<ProcessEventListener> listeners, List<ProcessServiceTask> serviceTasks, boolean strictVariableWrites) {
+        this.strictVariableWrites = strictVariableWrites;
         this.store = Objects.requireNonNull(store, "store must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
@@ -202,6 +228,7 @@ public class DefaultProcessEngine implements ProcessEngine {
             Context context = runningContext(task.processInstanceId());
             requireAssignee(task, command.operatorId(), command.expectedVersion(), context.now,
                     ChaosMeterNames.PROCESS_TASKS_COMPLETED);
+            requireWritableVariables(context.definition.node(task.nodeKey()), command.variables());
             context.variables.putAll(command.variables());
             ProcessTask result;
             if (task.ownerId() != null) {
@@ -245,8 +272,43 @@ public class DefaultProcessEngine implements ProcessEngine {
 
     @Override
     public ProcessInstance resume(ProcessInstanceOperation operation) {
-        return changeSuspension(operation, ProcessInstanceStatus.SUSPENDED, ProcessInstanceStatus.RUNNING,
-                ProcessActivity.Type.RESUMED);
+        ProcessInstance resumed = changeSuspension(operation, ProcessInstanceStatus.SUSPENDED,
+                ProcessInstanceStatus.RUNNING, ProcessActivity.Type.RESUMED);
+        return applyPendingTimeoutPolicies(resumed);
+    }
+
+    /**
+     * 恢复后补执行挂起期间到期任务的超时策略。
+     *
+     * <p>挂起期间到期的任务已被标记超时，但策略只对运行中的实例生效；而超时扫描只处理未标记超时的任务，
+     * 恢复后不再补执行就会永远停在超时状态。仍处于活动状态且已标记超时的任务即策略尚未生效
+     * （自动取消/自动完成会结束任务，自动转交会清除超时标记）。每个任务单独事务执行，
+     * 失败只记录日志，不影响恢复本身和其它任务。</p>
+     */
+    private ProcessInstance applyPendingTimeoutPolicies(ProcessInstance resumed) {
+        ProcessInstance current = resumed;
+        for (ProcessTask candidate : store.findActiveTasks(resumed.id())) {
+            if (!candidate.overdue()) {
+                continue;
+            }
+            try {
+                current = store.inTransaction(() -> {
+                    ProcessInstance instance = store.findInstance(resumed.id()).orElseThrow();
+                    ProcessTask task = store.findTask(candidate.id()).orElse(null);
+                    if (instance.status() == ProcessInstanceStatus.RUNNING && task != null
+                            && task.status().active() && task.overdue()) {
+                        applyTimeoutPolicy(instance, task, clock.instant());
+                        return store.findInstance(resumed.id()).orElseThrow();
+                    }
+                    return instance;
+                });
+            } catch (RuntimeException ex) {
+                LOGGER.log(System.Logger.Level.ERROR, "Timeout policy failed for overdue process task "
+                        + candidate.id() + " after resuming instance " + resumed.id()
+                        + ", the task stays overdue and needs manual handling", ex);
+            }
+        }
+        return current;
     }
 
     @Override
@@ -295,25 +357,23 @@ public class DefaultProcessEngine implements ProcessEngine {
             RequestContextSnapshot previousContext = RequestContext.current().orElse(null);
             try {
                 RequestContext.setTenantId(candidate.tenantId());
-                boolean updated = store.inTransaction(() -> {
-                    ProcessTask task = store.findTask(candidate.id()).orElse(null);
-                    if (task == null || !task.status().active() || task.overdue() || task.dueAt() == null
-                            || task.dueAt().isAfter(now)) {
-                        return false;
+                boolean updated;
+                try {
+                    updated = store.inTransaction(() -> markOverdue(candidate.id(), now, true));
+                } catch (RuntimeException ex) {
+                    // 超时策略（自动完成会执行服务任务、网关）抛异常时整个事务回滚。这个任务仍是最早到期的候选，
+                    // 如果直接抛出，之后每一轮都会卡在它身上，全局的超时标记和事件都停住。
+                    // 这里只标记超时、不执行策略，让扫描继续往后走；策略需要人工处理。
+                    LOGGER.log(System.Logger.Level.ERROR, "Timeout policy failed for process task "
+                            + candidate.id() + ", marking it overdue without applying the policy", ex);
+                    try {
+                        updated = store.inTransaction(() -> markOverdue(candidate.id(), now, false));
+                    } catch (RuntimeException markEx) {
+                        LOGGER.log(System.Logger.Level.ERROR,
+                                "Failed to mark process task " + candidate.id() + " overdue", markEx);
+                        updated = false;
                     }
-                    RequestContext.setTenantId(task.tenantId());
-                    ProcessTask overdue = task.markOverdue();
-                    if (!store.updateTask(overdue, task.version())) {
-                        return false;
-                    }
-                    ProcessInstance instance = store.findInstance(task.processInstanceId()).orElseThrow();
-                    store.insertActivity(new ProcessActivity(newId(), task.tenantId(), task.processInstanceId(),
-                            task.id(), task.nodeKey(), ProcessActivity.Type.OVERDUE, null, null,
-                            task.assigneeId(), null, now));
-                    publish(new ProcessTaskOverdueEvent(instance, overdue));
-                    applyTimeoutPolicy(instance, overdue, now);
-                    return true;
-                });
+                }
                 if (updated) {
                     marked++;
                 }
@@ -326,6 +386,28 @@ public class DefaultProcessEngine implements ProcessEngine {
             }
         }
         return marked;
+    }
+
+    private boolean markOverdue(String taskId, Instant now, boolean applyPolicy) {
+        ProcessTask task = store.findTask(taskId).orElse(null);
+        if (task == null || !task.status().active() || task.overdue() || task.dueAt() == null
+                || task.dueAt().isAfter(now)) {
+            return false;
+        }
+        RequestContext.setTenantId(task.tenantId());
+        ProcessTask overdue = task.markOverdue();
+        if (!store.updateTask(overdue, task.version())) {
+            return false;
+        }
+        ProcessInstance instance = store.findInstance(task.processInstanceId()).orElseThrow();
+        store.insertActivity(new ProcessActivity(newId(), task.tenantId(), task.processInstanceId(),
+                task.id(), task.nodeKey(), ProcessActivity.Type.OVERDUE, null, null,
+                task.assigneeId(), null, now));
+        publish(new ProcessTaskOverdueEvent(instance, overdue));
+        if (applyPolicy) {
+            applyTimeoutPolicy(instance, overdue, now);
+        }
+        return true;
     }
 
     @Override
@@ -385,11 +467,11 @@ public class DefaultProcessEngine implements ProcessEngine {
                 String comment = policy.reason() == null || policy.reason().isBlank()
                         ? "任务超时自动转交"
                         : policy.reason();
-                ProcessTask transferred = overdueTask.assign(
-                        ProcessTaskStatus.CLAIMED,
+                // 清除超时标记并按节点时限重新计时，否则新办理人永远不会再触发超时
+                ProcessTask transferred = overdueTask.transferOnTimeout(
                         policy.targetUserId(),
-                        null,
-                        node.claimLease() == null ? null : now.plus(node.claimLease()));
+                        node.claimLease() == null ? null : now.plus(node.claimLease()),
+                        node.dueIn() == null ? null : now.plus(node.dueIn()));
                 updateTask(transferred, overdueTask.version());
                 context.activity(overdueTask.id(), overdueTask.nodeKey(), ProcessActivity.Type.TRANSFERRED,
                         "SYSTEM", null, policy.targetUserId(), comment);
@@ -648,6 +730,26 @@ public class DefaultProcessEngine implements ProcessEngine {
                 record(metric, "conflict");
             }
             throw new ProcessException(ProcessErrorCode.PROCESS_TASK_FORBIDDEN);
+        }
+    }
+
+    /**
+     * 校验办理命令只写入节点允许的流程变量；有任一变量不允许时整个办理被拒绝，不做部分写入。
+     * 错误详情只列变量名，不回显变量值。
+     */
+    private void requireWritableVariables(ProcessNode node, Map<String, Object> variables) {
+        if (variables.isEmpty()) {
+            return;
+        }
+        Set<String> writable = node.writableVariables();
+        if (writable == null && !strictVariableWrites) {
+            return;
+        }
+        Set<String> allowed = writable == null ? Set.of() : writable;
+        List<String> rejected = variables.keySet().stream().filter(name -> !allowed.contains(name)).sorted().toList();
+        if (!rejected.isEmpty()) {
+            throw new ProcessException(ProcessErrorCode.PROCESS_VARIABLE_NOT_WRITABLE,
+                    "节点 " + node.key() + " 不允许写入 " + rejected);
         }
     }
 

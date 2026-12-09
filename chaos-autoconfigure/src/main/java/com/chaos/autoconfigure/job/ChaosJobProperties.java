@@ -69,6 +69,12 @@ public class ChaosJobProperties {
          */
         private Duration leaseTime;
 
+        /**
+         * 最小持锁时间（类似 ShedLock 的 lockAtLeastFor）。任务结束早于该时长时，其他实例在剩余时间内的同名任务触发会被跳过，
+         * 避免实例间时钟偏差导致同一调度点被执行多次；应大于实例间最大时钟偏差、小于任务最短调度间隔，0 表示执行结束立即释放。
+         */
+        private Duration minHoldTime = Duration.ofSeconds(1);
+
         public String getKeyPrefix() {
             return keyPrefix;
         }
@@ -83,6 +89,14 @@ public class ChaosJobProperties {
 
         public void setLeaseTime(Duration leaseTime) {
             this.leaseTime = leaseTime;
+        }
+
+        public Duration getMinHoldTime() {
+            return minHoldTime;
+        }
+
+        public void setMinHoldTime(Duration minHoldTime) {
+            this.minHoldTime = minHoldTime;
         }
     }
 }

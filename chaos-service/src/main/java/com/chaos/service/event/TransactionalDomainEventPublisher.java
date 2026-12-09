@@ -27,6 +27,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * 调用方会误以为业务失败而重试，造成重复数据。因此提交后发布的监听器异常只记录日志、不向上抛出，
  * 并继续执行后续同步回调。无事务时立即发布，异常按原样抛出。</p>
  *
+ * <p><b>嵌套事务：</b>AFTER_COMMIT 监听器中直接发布的事件立即发布（原事务已提交，再登记回调不会触发）；
+ * 监听器内通过 {@code REQUIRES_NEW} 开启的新事务里发布的事件登记到新事务，提交后才发布、回滚则丢弃。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
@@ -34,7 +37,11 @@ public class TransactionalDomainEventPublisher implements DomainEventPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(TransactionalDomainEventPublisher.class);
 
-    private static final ThreadLocal<Boolean> IN_AFTER_COMMIT = new ThreadLocal<>();
+    /**
+     * 正在执行 AFTER_COMMIT 回调的已提交事务标记。标记本身登记在该事务的同步列表中，借此区分
+     * “仍处于已提交事务的回调阶段”与“回调里开启的 {@code REQUIRES_NEW} 新事务”（新事务拥有独立的同步列表）。
+     */
+    private static final ThreadLocal<TransactionSynchronization> AFTER_COMMIT_MARKER = new ThreadLocal<>();
 
     private final ApplicationEventPublisher applicationEventPublisher;
 
@@ -70,8 +77,7 @@ public class TransactionalDomainEventPublisher implements DomainEventPublisher {
         if (relay != null && !relay.isRelaying(event)) {
             relay.enqueueConverted(event);
         }
-        if (TransactionSynchronizationManager.isSynchronizationActive()
-                && !Boolean.TRUE.equals(IN_AFTER_COMMIT.get())) {
+        if (TransactionSynchronizationManager.isSynchronizationActive() && !inCommittedTransactionCallback()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
@@ -83,15 +89,33 @@ public class TransactionalDomainEventPublisher implements DomainEventPublisher {
         }
     }
 
+    /**
+     * 当前同步列表是否属于正在执行 AFTER_COMMIT 回调的已提交事务：此时再登记同步回调永远不会触发，必须立即发布。
+     */
+    private static boolean inCommittedTransactionCallback() {
+        TransactionSynchronization marker = AFTER_COMMIT_MARKER.get();
+        return marker != null && TransactionSynchronizationManager.getSynchronizations().contains(marker);
+    }
+
     private void publishAfterCommit(DomainEvent event) {
-        IN_AFTER_COMMIT.set(Boolean.TRUE);
+        TransactionSynchronization previous = AFTER_COMMIT_MARKER.get();
+        TransactionSynchronization marker = new TransactionSynchronization() {
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(marker);
+        }
+        AFTER_COMMIT_MARKER.set(marker);
         try {
             applicationEventPublisher.publishEvent(event);
         } catch (RuntimeException ex) {
             log.error("Domain event listener failed after transaction commit, eventType={}; "
                     + "the business transaction is already committed", event.getClass().getName(), ex);
         } finally {
-            IN_AFTER_COMMIT.remove();
+            if (previous == null) {
+                AFTER_COMMIT_MARKER.remove();
+            } else {
+                AFTER_COMMIT_MARKER.set(previous);
+            }
         }
     }
 }

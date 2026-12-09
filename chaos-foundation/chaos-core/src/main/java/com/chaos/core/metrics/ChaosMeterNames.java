@@ -142,6 +142,12 @@ public final class ChaosMeterNames {
     public static final String PUSH_CONNECTIONS = "chaos.push.connections";
 
     /**
+     * SSE 推送丢弃的消息数。标签：{@link #TAG_REASON}（queue-full：慢客户端单连接待发队列已满；
+     * rejected：投递线程池拒绝）。
+     */
+    public static final String PUSH_DROPPED = "chaos.push.dropped";
+
+    /**
      * 熔断与舱壁调用决策次数。标签：{@link #TAG_SOURCE}（gateway / feign / http-client）、
      * {@link #TAG_OUTCOME}（success / failure / circuit-open / bulkhead-full / timeout）。
      */

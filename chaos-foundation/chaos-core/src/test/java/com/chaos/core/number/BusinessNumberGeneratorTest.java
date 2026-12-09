@@ -2,6 +2,7 @@ package com.chaos.core.number;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.chaos.core.metrics.ChaosMetrics;
 import java.time.Clock;
@@ -11,6 +12,8 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * {@link BusinessNumberGenerator} 单元测试。
@@ -58,6 +61,26 @@ class BusinessNumberGeneratorTest {
         assertThrows(IllegalStateException.class, () -> generator.next("order", ""));
         assertThrows(IllegalArgumentException.class, () -> new BusinessNumberRule("bad code", "", "", 6,
                 BusinessNumberRule.ResetPeriod.NEVER, false));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "'', DAILY", "yyyyMM, DAILY", "MMdd, DAILY", "yyyy, MONTHLY", "MMdd, YEARLY",
+            "yyyyMd, DAILY", "yyyyMMd, NEVER", "yyyyMMMdd, DAILY", "YYYYMMdd, DAILY", "yyyyMMdd[HH], DAILY",
+            "yyyMMdd, DAILY", "yyyyMMddEEE, DAILY"})
+    void shouldRejectDatePatternsThatCanRepeatNumbers(String pattern, BusinessNumberRule.ResetPeriod reset) {
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> new BusinessNumberRule("order", "ORD", pattern, 6, reset, false));
+
+        assertTrue(ex.getMessage().contains("order"), ex.getMessage());
+    }
+
+    @ParameterizedTest
+    @CsvSource(quoteCharacter = '"', value = {
+            "yyyyMMdd, DAILY", "yyMMdd, DAILY", "uuuu-MM-dd, DAILY", "yyyyDDD, DAILY", "'D'yyyyMMddHHmmss, DAILY",
+            "yyyyMM, MONTHLY", "yyyyMMdd, MONTHLY", "yyyy, YEARLY", "\"\", NEVER", "MM, NEVER"})
+    void shouldAcceptFixedWidthPatternsFineEnoughForReset(String pattern, BusinessNumberRule.ResetPeriod reset) {
+        new BusinessNumberRule("order", "ORD", pattern, 6, reset, false);
     }
 
     @Test

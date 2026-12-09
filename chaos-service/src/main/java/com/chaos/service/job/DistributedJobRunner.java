@@ -43,6 +43,11 @@ import org.springframework.util.ClassUtils;
  *     <li>执行结束后释放锁并恢复线程原有全部上下文，避免调度线程复用时串用上一次的 trace 或租户信息。</li>
  * </ol>
  *
+ * <p>最小持锁时间（{@code minHoldTime}，类似 ShedLock 的 {@code lockAtLeastFor}）：任务执行很快时，若结束后立即释放锁，
+ * 各实例之间的时钟偏差会让其他实例的同一个调度触发点在锁释放后抢到锁并再次执行。配置大于 0 的最小持锁时间后，
+ * 抢到执行锁的实例会再获取一把 {@code lockKey + ":min-hold"} 的固定租约锁且不主动释放，租约到期前其他实例的触发都会跳过。
+ * 该值应大于实例间可能的最大时钟偏差、小于任务的最短调度间隔。</p>
+ *
  * <p>未配置 {@link DistributedLock} 时退化为本地执行并在启动时告警，多实例部署会重复执行。</p>
  *
  * @author Michael
@@ -68,6 +73,8 @@ public class DistributedJobRunner {
 
     private final String appName;
 
+    private final Duration minHoldTime;
+
     /**
      * 创建任务执行器。
      *
@@ -77,10 +84,25 @@ public class DistributedJobRunner {
      * @param appName 应用名，写入执行上下文
      */
     public DistributedJobRunner(DistributedLock distributedLock, String keyPrefix, Duration leaseTime, String appName) {
+        this(distributedLock, keyPrefix, leaseTime, appName, Duration.ZERO);
+    }
+
+    /**
+     * 创建带最小持锁时间的任务执行器。
+     *
+     * @param distributedLock 分布式锁；为 {@code null} 时本地执行
+     * @param keyPrefix 锁 key 前缀
+     * @param leaseTime 锁租约；{@code null} 时启用锁实现的自动续期（Redisson watchdog）
+     * @param appName 应用名，写入执行上下文
+     * @param minHoldTime 最小持锁时间；{@code null}、0 或负数表示执行结束立即释放
+     */
+    public DistributedJobRunner(DistributedLock distributedLock, String keyPrefix, Duration leaseTime, String appName,
+            Duration minHoldTime) {
         this.distributedLock = distributedLock;
         this.keyPrefix = keyPrefix == null ? "chaos:job:" : keyPrefix;
         this.leaseTime = leaseTime;
         this.appName = appName == null ? "" : appName;
+        this.minHoldTime = minHoldTime == null || minHoldTime.isNegative() ? Duration.ZERO : minHoldTime;
         if (distributedLock == null) {
             log.warn("No DistributedLock bean found, scheduled jobs run without mutual exclusion and will be executed "
                     + "once per instance in multi-instance deployments");
@@ -211,6 +233,9 @@ public class DistributedJobRunner {
                 return false;
             }
             handle = acquired.get();
+            if (!minHoldTime.isZero() && !acquireMinimumHold(lockKey, jobName, tenantId, handle)) {
+                return false;
+            }
         }
         ContextSnapshot previousContext = null;
         AutoCloseable traceGuard = null;
@@ -269,6 +294,34 @@ public class DistributedJobRunner {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * 获取最小持锁锁：固定租约、不主动释放，到期自动失效。获取失败说明其他实例刚在最小持锁时间内执行过，
+     * 释放执行锁并跳过本次触发。
+     */
+    private boolean acquireMinimumHold(String lockKey, String jobName, String tenantId, LockHandle handle) {
+        boolean held;
+        try {
+            held = distributedLock.tryLock(lockKey + ":min-hold", Duration.ZERO, minHoldTime).isPresent();
+        } catch (RuntimeException | Error ex) {
+            releaseQuietly(handle, lockKey);
+            throw ex;
+        }
+        if (!held) {
+            releaseQuietly(handle, lockKey);
+            log.debug("Job skipped because it ran on another instance within min-hold-time, jobName={}, tenantId={}",
+                    jobName, tenantId);
+        }
+        return held;
+    }
+
+    private static void releaseQuietly(LockHandle handle, String lockKey) {
+        try {
+            handle.unlock();
+        } catch (RuntimeException ex) {
+            log.warn("Failed to unlock distributed job lock, lockKey={}", lockKey, ex);
         }
     }
 

@@ -81,6 +81,32 @@ public final class ForwardedClientIpResolver {
     }
 
     /**
+     * 按出现顺序把同名请求头的多行取值合并成一条逗号分隔的转发链。
+     *
+     * <p>RFC 9110 规定同名字段的多行等价于逗号拼接；有的代理会追加一行新的 {@code X-Forwarded-For} 而不是
+     * 改写原行，此时只读第一行会让客户端自带（可伪造）的那一行生效。所有适配器都应使用本方法取全部行再解析。</p>
+     *
+     * @param headerValues 请求中该头的全部取值（按到达顺序），可为空
+     * @return 合并后的取值；没有非空取值时返回 {@code null}
+     */
+    public static String joinHeaderValues(Iterable<String> headerValues) {
+        if (headerValues == null) {
+            return null;
+        }
+        StringBuilder joined = new StringBuilder();
+        for (String value : headerValues) {
+            if (value == null || value.isBlank()) {
+                continue;
+            }
+            if (!joined.isEmpty()) {
+                joined.append(',');
+            }
+            joined.append(value);
+        }
+        return joined.isEmpty() ? null : joined.toString();
+    }
+
+    /**
      * 判断直连对端是否为可信代理；该判断也用于决定是否信任上游透传的身份请求头。
      */
     public boolean isTrustedProxy(String remoteAddress) {

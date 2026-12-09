@@ -45,6 +45,9 @@ public interface SagaStateRepository {
      * 查询需要恢复的实例：{@link SagaStatus#RUNNING} / {@link SagaStatus#COMPENSATING} 且长时间未更新，
      * 或 {@link SagaStatus#COMPENSATION_FAILED} 且失败次数未超过上限并长时间未更新。
      *
+     * <p>{@link SagaStatus#COMPENSATING} 实例不按次数过滤：次数耗尽的实例由协调器转为
+     * {@link SagaStatus#COMPENSATION_FAILED}，否则会永远停在 {@code COMPENSATING} 且无人处理。</p>
+     *
      * @param staleBefore 最近更新时间早于该时刻的实例才会返回
      * @param maxAttempts 补偿失败次数上限
      * @param limit 最多返回条数

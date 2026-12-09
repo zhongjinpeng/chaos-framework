@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 class SagaCoordinatorTest {
 
     @Test
-    void shouldCompensateCompletedStepsInReverseOrderWhenStepFails() {
+    void shouldCompensateFailedAndCompletedStepsInReverseOrderWhenStepFails() {
         List<String> journal = new ArrayList<>();
         SagaCoordinator coordinator = new SagaCoordinator();
 
@@ -37,8 +37,43 @@ class SagaCoordinatorTest {
         assertThat(result.completed()).isFalse();
         assertThat(result.isCleanlyCompensated()).isTrue();
         assertThat(result.executedSteps()).containsExactly("reserve-stock", "lock-coupon");
-        assertThat(result.compensatedSteps()).containsExactly("lock-coupon", "reserve-stock");
-        assertThat(journal).containsExactly("do:stock", "do:coupon", "undo:coupon", "undo:stock");
+        // 失败步骤可能已部分生效（如远程调用超时），与崩溃恢复一致先补偿失败步骤本身
+        assertThat(result.compensatedSteps()).containsExactly("charge-payment", "lock-coupon", "reserve-stock");
+        assertThat(journal).containsExactly("do:stock", "do:coupon", "undo:payment", "undo:coupon", "undo:stock");
+    }
+
+    @Test
+    void shouldSkipFailedStepCompensationWhenStepOptsOut() {
+        List<String> journal = new ArrayList<>();
+        SagaStep<List<String>> reserveStock = step("reserve-stock",
+                ctx -> ctx.add("do:stock"),
+                ctx -> ctx.add("undo:stock"));
+        SagaStep<List<String>> localWrite = new SagaStep<>() {
+            @Override
+            public String name() {
+                return "local-write";
+            }
+
+            @Override
+            public void execute(List<String> context) {
+                throw new IllegalStateException("rolled back locally");
+            }
+
+            @Override
+            public void compensate(List<String> context) {
+                context.add("undo:local");
+            }
+
+            @Override
+            public boolean compensateOnFailure() {
+                return false;
+            }
+        };
+
+        SagaExecutionResult result = new SagaCoordinator().execute("s", List.of(reserveStock, localWrite), journal);
+
+        assertThat(result.compensatedSteps()).containsExactly("reserve-stock");
+        assertThat(journal).containsExactly("do:stock", "undo:stock");
     }
 
     private static SagaStep<List<String>> step(

@@ -72,6 +72,9 @@ public abstract class AggregateRoot<ID> extends Entity<ID> {
     /**
      * 由仓储实现回填或更新聚合根乐观锁版本号。
      *
+     * <p>仅供基础设施层（仓储、PO 转换器）在加载或保存后调用，领域与应用代码不应修改版本号。
+     * 保持 {@code public} 是因为仓储实现位于其他包（{@code chaos-codegen} 生成的仓储与示例工程都直接调用）。</p>
+     *
      * @param version 版本号
      */
     public void assignVersion(Long version) {

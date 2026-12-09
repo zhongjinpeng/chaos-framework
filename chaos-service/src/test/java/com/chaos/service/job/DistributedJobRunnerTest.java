@@ -209,4 +209,79 @@ class DistributedJobRunnerTest {
         }
     }
 
+
+    /**
+     * 任务很快结束时，若立即释放锁，时钟偏差下其他实例的同一 cron 触发会再次执行；最小持锁时间内应跳过。
+     */
+    @Test
+    void shouldKeepMinimumHoldSoSkewedInstanceSkipsSameTick() {
+        ExpiringFakeLock sharedLock = new ExpiringFakeLock();
+        List<String> executed = new ArrayList<>();
+        DistributedJobRunner instanceA = new DistributedJobRunner(sharedLock, "chaos:job:", null, "order",
+                Duration.ofSeconds(5));
+        DistributedJobRunner instanceB = new DistributedJobRunner(sharedLock, "chaos:job:", null, "order",
+                Duration.ofSeconds(5));
+
+        assertThat(instanceA.run("close", ctx -> executed.add("a"))).isTrue();
+        assertThat(instanceB.run("close", ctx -> executed.add("b"))).isFalse();
+        assertThat(executed).containsExactly("a");
+        assertThat(sharedLock.isHeld("chaos:job:close")).as("执行锁本身应已释放").isFalse();
+
+        sharedLock.advance(Duration.ofSeconds(6));
+        assertThat(instanceB.run("close", ctx -> executed.add("b"))).isTrue();
+        assertThat(executed).containsExactly("a", "b");
+    }
+
+    /**
+     * 未配置最小持锁时间（兼容构造器）时，保持执行结束立即释放的原有行为。
+     */
+    @Test
+    void shouldReleaseImmediatelyWithoutMinimumHold() {
+        ExpiringFakeLock sharedLock = new ExpiringFakeLock();
+        List<String> executed = new ArrayList<>();
+        DistributedJobRunner runner = new DistributedJobRunner(sharedLock, "chaos:job:", null, "order");
+
+        assertThat(runner.run("close", ctx -> executed.add("a"))).isTrue();
+        assertThat(runner.run("close", ctx -> executed.add("b"))).isTrue();
+        assertThat(executed).containsExactly("a", "b");
+    }
+
+    /**
+     * 按租约过期的非重入内存锁，模拟多实例共享的 Redis 锁。
+     */
+    private static final class ExpiringFakeLock implements DistributedLock {
+
+        private final java.util.Map<String, Long> expiries = new java.util.HashMap<>();
+
+        private long now = 0;
+
+        void advance(Duration duration) {
+            now += duration.toMillis();
+        }
+
+        boolean isHeld(String key) {
+            Long expiry = expiries.get(key);
+            return expiry != null && expiry > now;
+        }
+
+        @Override
+        public Optional<LockHandle> tryLock(String key, Duration waitTime, Duration leaseTime) {
+            if (isHeld(key)) {
+                return Optional.empty();
+            }
+            long lease = leaseTime == null || leaseTime.isZero() ? Long.MAX_VALUE - now : leaseTime.toMillis();
+            expiries.put(key, now + lease);
+            return Optional.of(new LockHandle() {
+                @Override
+                public void unlock() {
+                    expiries.remove(key);
+                }
+
+                @Override
+                public boolean isHeldByCurrentThread() {
+                    return isHeld(key);
+                }
+            });
+        }
+    }
 }

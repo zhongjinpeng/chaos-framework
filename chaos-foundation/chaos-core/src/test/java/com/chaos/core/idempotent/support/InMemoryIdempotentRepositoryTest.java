@@ -91,4 +91,25 @@ class InMemoryIdempotentRepositoryTest {
         repository.release("order-1", ownerB);
         org.junit.jupiter.api.Assertions.assertTrue(repository.acquire("order-1", java.time.Duration.ofMinutes(1)).isPresent());
     }
+
+    /**
+     * 带指纹占位：占用者指纹相同返回重复，不同返回载荷不一致；无指纹的占用者按重复处理；令牌可正常释放。
+     */
+    @Test
+    void acquireWithFingerprintComparesAtomically() {
+        InMemoryIdempotentRepository repo = new InMemoryIdempotentRepository();
+        com.chaos.core.idempotent.IdempotentAcquisition first = repo.acquire("k", Duration.ofMinutes(1), "fp-a");
+        assertTrue(first.isAcquired());
+        assertEquals(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.DUPLICATE,
+                repo.acquire("k", Duration.ofMinutes(1), "fp-a").outcome());
+        assertEquals(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.PAYLOAD_MISMATCH,
+                repo.acquire("k", Duration.ofMinutes(1), "fp-b").outcome());
+
+        repo.release("k", first.ownerToken());
+        assertTrue(repo.acquire("k", Duration.ofMinutes(1), "fp-b").isAcquired());
+
+        repo.acquire("plain", Duration.ofMinutes(1));
+        assertEquals(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.DUPLICATE,
+                repo.acquire("plain", Duration.ofMinutes(1), "fp-a").outcome());
+    }
 }

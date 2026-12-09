@@ -361,6 +361,199 @@ abstract class ProcessEngineContractTest {
         assertThat(localStore.findInstance(transferInst.id())).isPresent();
     }
 
+    @Test
+    void overdueScanShouldMarkTaskAndContinueWhenTimeoutPolicyFails() {
+        ProcessStore localStore = newStore();
+        ProcessServiceTask failing = new ProcessServiceTask() {
+            @Override
+            public String name() {
+                return "explode";
+            }
+
+            @Override
+            public void execute(ProcessInstance instance, Map<String, Object> variables) {
+                throw new IllegalStateException("downstream unavailable");
+            }
+        };
+        DefaultProcessEngine localEngine = new DefaultProcessEngine(localStore, clock, null, List.of(), List.of(failing));
+        localEngine.register(new ProcessDefinition("broken-auto-complete", 1,
+                List.of(ProcessNode.start("start"),
+                        ProcessNode.userTask("step1", Set.of("bob"), Set.of())
+                                .withDueIn(Duration.ofHours(1))
+                                .withTimeoutPolicy(ProcessTimeoutPolicy.autoComplete("ok", "超时自动通过")),
+                        ProcessNode.serviceTask("calc", "explode"),
+                        ProcessNode.end("done")),
+                List.of(new ProcessTransition("start", "START", "step1"),
+                        new ProcessTransition("step1", "ok", "calc"),
+                        new ProcessTransition("calc", "done", "done"))));
+        localEngine.register(new ProcessDefinition("notify-only", 1,
+                List.of(ProcessNode.start("start"),
+                        ProcessNode.userTask("step1", Set.of("bob"), Set.of()).withDueIn(Duration.ofHours(2)),
+                        ProcessNode.end("done")),
+                List.of(new ProcessTransition("start", "START", "step1"),
+                        new ProcessTransition("step1", "ok", "done"))));
+        ProcessInstance broken = localEngine.start(new ProcessInstanceCommand(
+                TENANT, "broken-auto-complete", "DOC", "B-1", null, Map.of(), "req-b-1", "alice"));
+        ProcessInstance healthy = localEngine.start(new ProcessInstanceCommand(
+                TENANT, "notify-only", "DOC", "H-1", null, Map.of(), "req-h-1", "alice"));
+
+        clock.advance(Duration.ofHours(3));
+
+        assertThat(localEngine.markOverdueTasks(clock.instant(), 10)).isEqualTo(2);
+        assertThat(localEngine.activeTasks(TENANT, broken.id())).singleElement()
+                .satisfies(task -> assertThat(task.overdue()).isTrue());
+        assertThat(localEngine.instance(TENANT, broken.id()).status()).isEqualTo(ProcessInstanceStatus.RUNNING);
+        assertThat(localEngine.activeTasks(TENANT, healthy.id())).singleElement()
+                .satisfies(task -> assertThat(task.overdue()).isTrue());
+        assertThat(localEngine.markOverdueTasks(clock.instant(), 10)).isZero();
+    }
+
+    @Test
+    void resumeShouldApplyTimeoutPolicyOfTaskThatBecameOverdueWhileSuspended() {
+        engine.register(new ProcessDefinition("suspended-auto-cancel", 1,
+                List.of(ProcessNode.start("start"),
+                        ProcessNode.userTask("step1", Set.of("bob"), Set.of())
+                                .withDueIn(Duration.ofHours(1))
+                                .withTimeoutPolicy(ProcessTimeoutPolicy.autoCancel("SLA 超时取消")),
+                        ProcessNode.end("done")),
+                List.of(new ProcessTransition("start", "START", "step1"),
+                        new ProcessTransition("step1", "ok", "done"))));
+        ProcessInstance instance = start("suspended-auto-cancel", "SC-1", Map.of(), "alice");
+        engine.suspend(new ProcessInstanceOperation(TENANT, instance.id(), "admin", "核查中"));
+
+        clock.advance(Duration.ofHours(2));
+        assertThat(engine.markOverdueTasks(clock.instant(), 10)).isEqualTo(1);
+        assertThat(engine.instance(TENANT, instance.id()).status()).isEqualTo(ProcessInstanceStatus.SUSPENDED);
+        assertThat(engine.activeTasks(TENANT, instance.id())).singleElement()
+                .satisfies(task -> assertThat(task.overdue()).isTrue());
+
+        ProcessInstance resumed = engine.resume(new ProcessInstanceOperation(TENANT, instance.id(), "admin", null));
+
+        assertThat(resumed.status()).isEqualTo(ProcessInstanceStatus.CANCELLED);
+        assertThat(engine.instance(TENANT, instance.id()).status()).isEqualTo(ProcessInstanceStatus.CANCELLED);
+        assertThat(engine.activeTasks(TENANT, instance.id())).isEmpty();
+    }
+
+    @Test
+    void autoTransferShouldRestartTimerSoNewAssigneeCanTimeOutAgain() {
+        engine.register(new ProcessDefinition("transfer-twice", 1,
+                List.of(ProcessNode.start("start"),
+                        ProcessNode.userTask("step1", Set.of("bob"), Set.of())
+                                .withDueIn(Duration.ofHours(1))
+                                .withTimeoutPolicy(ProcessTimeoutPolicy.autoTransfer("director", "超时升级主管")),
+                        ProcessNode.end("done")),
+                List.of(new ProcessTransition("start", "START", "step1"),
+                        new ProcessTransition("step1", "ok", "done"))));
+        ProcessInstance instance = start("transfer-twice", "TT-1", Map.of(), "alice");
+
+        clock.advance(Duration.ofHours(2));
+        assertThat(engine.markOverdueTasks(clock.instant(), 10)).isEqualTo(1);
+        Instant transferredAt = clock.instant();
+        assertThat(engine.activeTasks(TENANT, instance.id())).singleElement().satisfies(task -> {
+            assertThat(task.assigneeId()).isEqualTo("director");
+            assertThat(task.overdue()).isFalse();
+            assertThat(task.dueAt()).isEqualTo(transferredAt.plus(Duration.ofHours(1)));
+        });
+
+        assertThat(engine.markOverdueTasks(clock.instant().plus(Duration.ofMinutes(30)), 10)).isZero();
+        assertThat(engine.markOverdueTasks(clock.instant().plus(Duration.ofHours(2)), 10)).isEqualTo(1);
+        assertThat(events).filteredOn(ProcessTaskOverdueEvent.class::isInstance).hasSize(2);
+    }
+
+    @Test
+    void completionShouldOnlyWriteWhitelistedVariables() {
+        engine.register(reviewThenRouteByAmount(Set.of("note")));
+        ProcessInstance instance = start("guarded-expense", "G-1", Map.of("amount", 80_000), "alice");
+        ProcessTask task = claimFirst(instance, "bob");
+
+        assertRejected(() -> complete(task, "bob", "submit", Map.of("note", "ok", "amount", 1)),
+                ProcessErrorCode.PROCESS_VARIABLE_NOT_WRITABLE, 400);
+        assertThat(engine.instance(TENANT, instance.id()).variables()).containsEntry("amount", 80_000)
+                .doesNotContainKey("note");
+        assertThat(engine.activeTasks(TENANT, instance.id())).singleElement()
+                .satisfies(active -> assertThat(active.status()).isEqualTo(ProcessTaskStatus.CLAIMED));
+
+        complete(task, "bob", "submit", Map.of("note", "ok"));
+        ProcessInstance routed = engine.instance(TENANT, instance.id());
+        assertThat(routed.variables()).containsEntry("note", "ok").containsEntry("amount", 80_000);
+        assertThat(engine.activeTasks(TENANT, instance.id())).extracting(ProcessTask::nodeKey)
+                .containsExactly("cfoApprove");
+    }
+
+    @Test
+    void emptyWhitelistShouldRejectAnyVariableWhileAllowingPlainCompletion() {
+        engine.register(reviewThenRouteByAmount(Set.of()));
+        ProcessInstance instance = start("guarded-expense", "G-2", Map.of("amount", 500), "alice");
+        ProcessTask task = claimFirst(instance, "bob");
+
+        assertRejected(() -> complete(task, "bob", "submit", Map.of("note", "ok")),
+                ProcessErrorCode.PROCESS_VARIABLE_NOT_WRITABLE, 400);
+        complete(task, "bob", "submit", Map.of());
+        assertThat(engine.instance(TENANT, instance.id()).endNodeKey()).isEqualTo("approved");
+    }
+
+    @Test
+    void nodeWithoutWhitelistShouldKeepAcceptingAnyVariableByDefault() {
+        ProcessInstance instance = start("leave", "L-10", Map.of("days", 3), "alice");
+        ProcessTask task = claimFirst(instance, "bob");
+
+        complete(task, "bob", "approve", Map.of("days", 1, "note", "ok"));
+
+        assertThat(engine.instance(TENANT, instance.id()).variables()).containsEntry("days", 1)
+                .containsEntry("note", "ok");
+    }
+
+    @Test
+    void strictModeShouldRejectWritesToUndeclaredNodesAndKeepTimeoutAutoCompletion() {
+        DefaultProcessEngine strict = new DefaultProcessEngine(newStore(), clock, null, List.of(), List.of(), true);
+        strict.register(linearApproval());
+        strict.register(reviewThenRouteByAmount(Set.of("note")));
+        strict.register(new ProcessDefinition("strict-auto-complete", 1,
+                List.of(ProcessNode.start("start"),
+                        ProcessNode.userTask("step1", Set.of("bob"), Set.of())
+                                .withDueIn(Duration.ofHours(1))
+                                .withTimeoutPolicy(ProcessTimeoutPolicy.autoComplete("ok", "超时自动通过")),
+                        ProcessNode.end("done")),
+                List.of(new ProcessTransition("start", "START", "step1"),
+                        new ProcessTransition("step1", "ok", "done"))));
+
+        ProcessInstance leave = strict.start(new ProcessInstanceCommand(TENANT, "leave", "DOC", "S-1", null,
+                Map.of(), "strict-start-1", "alice"));
+        ProcessTask leaveTask = claim(strict, leave, "bob");
+        assertRejected(() -> strict.complete(new ProcessTaskCompletionCommand(TENANT, leaveTask.id(), "approve", "bob",
+                null, leaveTask.version(), "strict-done-1", Map.of("note", "ok"))),
+                ProcessErrorCode.PROCESS_VARIABLE_NOT_WRITABLE, 400);
+        strict.complete(new ProcessTaskCompletionCommand(TENANT, leaveTask.id(), "approve", "bob", null,
+                leaveTask.version(), "strict-done-2"));
+        assertThat(strict.instance(TENANT, leave.id()).endNodeKey()).isEqualTo("approved");
+
+        ProcessInstance guarded = strict.start(new ProcessInstanceCommand(TENANT, "guarded-expense", "DOC", "S-2", null,
+                Map.of("amount", 500), "strict-start-2", "alice"));
+        ProcessTask guardedTask = claim(strict, guarded, "bob");
+        strict.complete(new ProcessTaskCompletionCommand(TENANT, guardedTask.id(), "submit", "bob", null,
+                guardedTask.version(), "strict-done-3", Map.of("note", "ok")));
+        assertThat(strict.instance(TENANT, guarded.id()).variables()).containsEntry("note", "ok");
+
+        ProcessInstance timed = strict.start(new ProcessInstanceCommand(TENANT, "strict-auto-complete", "DOC", "S-3",
+                null, Map.of(), "strict-start-3", "alice"));
+        claim(strict, timed, "bob");
+        assertThat(strict.markOverdueTasks(clock.instant().plus(Duration.ofHours(2)), 10)).isEqualTo(1);
+        assertThat(strict.instance(TENANT, timed.id()).endNodeKey()).isEqualTo("done");
+    }
+
+    @Test
+    void registrationShouldTreatWritableVariablesAsDefinitionContent() {
+        engine.register(reviewThenRouteByAmount(Set.of("note", "attachment")));
+        engine.register(reviewThenRouteByAmount(Set.of("attachment", "note")));
+
+        assertRejected(() -> engine.register(reviewThenRouteByAmount(Set.of("note", "amount"))),
+                ProcessErrorCode.PROCESS_DEFINITION_CONFLICT, 409);
+        assertRejected(() -> engine.register(reviewThenRouteByAmount(Set.of())),
+                ProcessErrorCode.PROCESS_DEFINITION_CONFLICT, 409);
+        assertRejected(() -> engine.register(reviewThenRouteByAmount(null)),
+                ProcessErrorCode.PROCESS_DEFINITION_CONFLICT, 409);
+    }
+
     private ProcessInstance start(String processCode, String businessId, Map<String, Object> variables, String operator) {
         return engine.start(new ProcessInstanceCommand(TENANT, processCode, "DOC", businessId, null, variables,
                 UUID.randomUUID().toString(), operator));
@@ -374,6 +567,11 @@ abstract class ProcessEngineContractTest {
     private ProcessTask complete(ProcessTask task, String operator, String event, Map<String, Object> variables) {
         return engine.complete(new ProcessTaskCompletionCommand(TENANT, task.id(), event, operator, null,
                 task.version(), UUID.randomUUID().toString(), variables));
+    }
+
+    private static ProcessTask claim(ProcessEngine target, ProcessInstance instance, String operator) {
+        ProcessTask task = target.activeTasks(TENANT, instance.id()).get(0);
+        return target.claim(new ProcessTaskClaimCommand(TENANT, task.id(), operator, Set.of("manager"), task.version()));
     }
 
     private static ProcessTask taskOf(List<ProcessTask> tasks, String assignee) {
@@ -408,6 +606,24 @@ abstract class ProcessEngineContractTest {
                         new ProcessTransition("score", "scored", "byAmount"),
                         new ProcessTransition("byAmount", "high", "cfoApprove", "amount > 10000 && risk == 'HIGH'"),
                         new ProcessTransition("byAmount", "low", "autoApproved"),
+                        new ProcessTransition("cfoApprove", "approve", "approved"),
+                        new ProcessTransition("cfoApprove", "reject", "rejected")));
+    }
+
+    /**
+     * 经办人复核后按金额分流：复核节点声明可写变量，金额由发起时确定，经办人不能改写。
+     */
+    private static ProcessDefinition reviewThenRouteByAmount(Set<String> writableVariables) {
+        return new ProcessDefinition("guarded-expense", 1,
+                List.of(ProcessNode.start("start"),
+                        ProcessNode.userTask("review", Set.of("bob"), Set.of()).withWritableVariables(writableVariables),
+                        ProcessNode.gateway("byAmount"),
+                        ProcessNode.userTask("cfoApprove", Set.of("cfo"), Set.of()),
+                        ProcessNode.end("approved"), ProcessNode.end("rejected")),
+                List.of(new ProcessTransition("start", "START", "review"),
+                        new ProcessTransition("review", "submit", "byAmount"),
+                        new ProcessTransition("byAmount", "high", "cfoApprove", "amount > 10000"),
+                        new ProcessTransition("byAmount", "low", "approved"),
                         new ProcessTransition("cfoApprove", "approve", "approved"),
                         new ProcessTransition("cfoApprove", "reject", "rejected")));
     }
