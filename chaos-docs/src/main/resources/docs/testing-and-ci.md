@@ -31,7 +31,6 @@
 .github/workflows/ci.yml       结构扫描、单测与覆盖率、发布治理、集成测试、生成工程验证、Python、示例冒烟
 .github/workflows/codeql.yml   CodeQL 安全扫描（Java、Python）
 .github/workflows/release.yml  示例服务镜像构建推送、Kubernetes 部署与回滚（见 deployment.md）
-.github/dependabot.yml         Maven / GitHub Actions / pip 依赖更新
 ```
 
 `ci.yml` 在 pull request 与 `main`、`master`、`develop` 分支 push 时执行，同一分支的新提交取消旧流水线。

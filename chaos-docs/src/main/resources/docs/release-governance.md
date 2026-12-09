@@ -12,7 +12,7 @@
 
 说明：
 
-- Spring Cloud `2025.0.x` 与 Spring Boot `3.5.x` 对齐。补丁版本（含安全修复）应及时跟进，Dependabot 会每周提醒。
+- Spring Cloud `2025.0.x` 与 Spring Boot `3.5.x` 对齐。补丁版本（含安全修复）应及时跟进，由维护者在规划版本时检查。
 - Spring Boot 4 / Spring Cloud `2025.1.x` / Spring Cloud Alibaba `2025.1.x` 属于大版本迁移，需要独立分支评估。
 - 如果业务系统必须固定在 Spring Boot `3.4.x`，应切换到 Spring Cloud `2024.0.x`，并在独立兼容分支验证。
 - JDK 范围由 Maven Enforcer 固定为 `[21,22)`，避免编译产物误用更高版本 API。
