@@ -6,11 +6,11 @@
 
 | 能力 | 位置 |
 | --- | --- |
-| `IdempotentRepository`（`acquire` / `release(key, ownerToken)` 及兼容 `saveIfAbsent` / `remove`） | `chaos-core` |
+| `IdempotentRepository`（`acquire` / `release(key, ownerToken)`、带载荷指纹的原子占位 `acquire(key, ttl, fingerprint)` → `IdempotentAcquisition`，及兼容 `saveIfAbsent` / `remove`） | `chaos-core` |
 | `IdempotentRecordStore`、`IdempotentRecord`、`IdempotentRecordCodec`（首次响应快照，支持多值响应头） | `chaos-core` |
 | `@Idempotent` 注解、`IdempotentKeyGenerator`（按租户/用户/方法/路径隔离，可选包含查询串与请求体摘要） | `chaos-web`（`com.chaos.web.idempotent`） |
 | HTTP 幂等拦截器 `IdempotentInterceptor` 与有界流式采集回放过滤器 `IdempotentResponseReplayFilter`（`BoundedBodyCaptureResponseWrapper`） | `chaos-web` |
-| WebFlux 响应式非阻塞幂等过滤器 `ReactiveIdempotentWebFilter`（支持 ReactiveRedis 与 Redisson 桥接） | `chaos-web-reactive` |
+| WebFlux 响应式非阻塞幂等过滤器 `ReactiveIdempotentWebFilter`（支持 ReactiveRedis 与 Redisson 桥接，可选载荷指纹） | `chaos-web-reactive` |
 | MQ 两段式（PROCESSING / DONE）幂等消费 `IdempotentMessageConsumer` | `chaos-mq` |
 | Redis 存储 `RedissonIdempotentRepository`（Lua 比较后删除）、`RedissonIdempotentRecordStore` | `chaos-redis` |
 | 内存存储 `InMemoryIdempotentRepository`、`InMemoryIdempotentRecordStore`（仅开发/测试，生产阻断） | `chaos-core` `core.idempotent.support` |
@@ -56,7 +56,7 @@ chaos:
   web:
     idempotent:
       ttl: 5m
-      # 可选：将查询参数与请求体 SHA-256 摘要并入幂等键，防止不同请求体误复用同一 Idempotency-Key
+      # 可选：校验查询参数与请求体的 SHA-256 指纹，同一 Idempotency-Key 换了请求内容返回 422
       include-payload-digest: false
       replay:
         enabled: true          # 默认 false
@@ -79,6 +79,8 @@ chaos:
 
 - **有界流式旁路缓冲（`BoundedBodyCaptureResponseWrapper`）**：替代会将完整响应体攒在内存里的 `ContentCachingResponseWrapper`。响应写出时直接透传底层 Servlet 输出流，仅在 `max-body-size`（默认 `64KB`）上限内旁路拷贝字节；一旦超出上限立即停止拷贝并计入 `chaos.idempotent.record.skipped{reason="too-large"}`，**绝不会在大文件下载或流式导出接口上引发 OOM**。
 - **完整支持异步控制器响应**：返回 `CompletableFuture`、`DeferredResult` 或 `Callable` 的异步接口，过滤器会挂载 `AsyncListener` 在异步派发全部写完后准确采集最终状态码与响应体并写入 `IdempotentRecordStore`（异步超时或报错时同样安全释放占位）。
-- **可选请求体指纹（`include-payload-digest`）**：默认 `false` 仅按方法、路径、租户、用户与 `Idempotency-Key` 隔离；设为 `true` 时框架在可读请求体包装层计算查询串与请求体的 SHA-256 摘要拼入幂等键。
+- **可选请求体指纹（`include-payload-digest`）**：默认 `false` 仅按方法、路径、租户、用户与 `Idempotency-Key` 隔离；设为 `true` 时框架在可读请求体包装层计算查询串与请求体的 SHA-256 指纹，与占位一起保存在 `IdempotentRepository`（`<幂等键>:fp=<sha256>`）。按 IETF Idempotency-Key 草案语义，同一个 key 携带不同载荷再次提交返回 `422`（`COMMON_IDEMPOTENT_PAYLOAD_MISMATCH`），既不执行业务也不回放另一份载荷的响应；载荷相同时仍按既有规则返回 409 或回放。指纹不再拼入幂等键本身（此前不同载荷会被当作新请求再执行一次）。
+- **占位与指纹原子写入**：占位时调用 `IdempotentRepository#acquire(key, ttl, fingerprint)`，指纹随占位值一起原子写入（Redis 实现的占位值为 `<ownerToken>|fp=<sha256>`，单 key Lua 脚本完成"不存在则占位，否则比较指纹"，兼容 Redis Cluster），并发到达的同载荷重复请求不会落在"已占位、指纹尚未写入"的窗口里被误判为 422。独立的 `<幂等键>:fp=<sha256>` 标记仍会写入，只用于占位过期后、响应快照仍在时的回放校验。自定义仓储未覆盖该方法时退化为先占位后写标记的旧行为（存在上述窗口），集中式实现应覆盖它。
+- **WebFlux 同样支持**：`chaos.web.reactive.idempotent.include-payload-digest=true` 语义与 Servlet 相同：JSON / XML / `text/*` 请求体最多预读 64KB 参与摘要（预读的数据块与剩余请求体按原顺序交给下游，大请求体不会被整体缓存），`application/x-www-form-urlencoded` 按表单参数摘要，`multipart/` 只摘要查询串；`ReactiveIdempotentRepository` 同步新增 `acquire(key, ttl, fingerprint)`、`exists`、`save`（内存、ReactiveRedis 与 Redisson 桥接实现均为原子实现）。
 - **集群必须使用 Redis**：内存快照仅存于单机，生产模式下 `InMemoryIdempotentRecordStore` 会被 `ProductionSafetyEnforcer` 拦截阻断启动。
 - **独立快照键与版本化线格式**：响应快照使用 `<idempotentKey>:response` 独立键存储，编码由无序列化框架依赖的 `IdempotentRecordCodec` 统一管理，滚动升级安全。

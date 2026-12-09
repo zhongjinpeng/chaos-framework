@@ -197,7 +197,7 @@ chaos:
 - JWT claim 默认读取 `userId`、`username`、`tenantId`、`roles`、`permissions`；`userId` 缺失时用标准 `sub` 兜底，`roles` 与 `permissions` 支持集合或逗号分隔字符串。
 - opaque token introspection 默认读取同一组 claim，并转换为统一 `LoginUser`。
 - `SecurityContextRequestFilter` 会把登录用户和租户写入 `RequestContext`，供日志、审计和 MyBatis 使用；请求结束后恢复进入前的上下文，避免线程复用时串号。
-- `JwtRevocationFilter` 默认开启，发现 JWT 黑名单命中时返回 401 和统一 JSON 错误体（带 `WWW-Authenticate: Bearer error="invalid_token"`）；撤销服务异常时按 `revocation-fail-open` 决定放行或返回 503。
+- `JwtRevocationFilter` 默认开启，JWT 与 opaque token 都会检查撤销黑名单（opaque 取 introspection 结果中的 `jti`，缺失时取 token 摘要），命中的 opaque token 同时从本地 introspection 缓存剔除，退出登录/互踢不再需要等缓存（默认 30s）过期；发现黑名单命中时返回 401 和统一 JSON 错误体（带 `WWW-Authenticate: Bearer error="invalid_token"`）；撤销服务异常时按 `revocation-fail-open` 决定放行或返回 503。
 - `SecurityUtils.hasPermission` 在 Spring 环境中委托 `PermissionAuthorizationService`，与 `@Permission` 使用同一套 RBAC/ABAC 决策（含 admin 角色与 DENY 策略）；非 Spring 环境退化为只检查用户权限列表。
 - `DataScopeContext.set` 只替换栈顶，不会清空外层嵌套作用域；嵌套场景优先使用 `push`/`pop`。
 
@@ -253,7 +253,11 @@ chaos:
       require-operator: true
       callers:
         mall-service:
-          allowed-tenants: ["*"]
+          name: mall
+          path-prefixes: ["/internal/orders"]   # 必填，为空时启动失败；放行全部路径需显式写 ["/"]
 ```
+
+- 服务令牌判定与 `ServiceTokenGuard` 一致：JWT 必须声明 `grantType=client_credentials` 且不含 `userId`，缺少 grant type 的 JWT 一律拒绝。
+- `paths: []` 表示过滤器作用于全部路径（所有请求都必须是服务委托请求），一般保持默认 `/internal/**`。
 
 异常分类、审计事务与安全诊断的当前约定见 [异常可靠性](../exception-reliability.md)。

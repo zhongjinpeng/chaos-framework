@@ -134,7 +134,7 @@ chaos:
 | `IN` / `NOT_IN` | 属于固定值集合；左侧是集合时表示交集非空 |
 | `EXISTS` / `NOT_EXISTS` | 属性是否存在，不需要比较值 |
 | `GT` / `GTE` / `LT` / `LTE` | 按数值或时间比较，只支持一个比较值 |
-| `BETWEEN` | 闭区间，`values` 必须是两个值，与先后顺序无关 |
+| `BETWEEN` | 闭区间，`values` 必须是两个值：`[下界, 上界]`。两个值都是当天时刻（`HH:mm[:ss]`）且下界大于上界时表示跨越午夜，例如 `["22:00", "06:00"]`；其他类型下界大于上界在启动期报错 |
 | `REGEX` | 完整匹配（不是 find），非法正则在启动期报错 |
 | `CONTAINS` | 集合包含全部指定值；字符串包含全部子串 |
 
@@ -169,7 +169,7 @@ chaos:
 ```
 
 被校验的情况：策略缺 ID、ID 重复、既无 actions 又无 conditions（会对所有请求生效）、
-操作符与比较值不匹配、`right` 与 `values` 同时配置、`BETWEEN` 边界值不是两个、正则非法、属性引用为空。
+操作符与比较值不匹配、`right` 与 `values` 同时配置、`BETWEEN` 边界值不是两个或（非时刻类型）下界大于上界、正则非法、属性引用为空。
 
 ## 可观测性
 
@@ -192,6 +192,7 @@ chaos:
       policy-source: redis                                # 默认 config
       policy-redis-key: chaos:security:access:policies     # 默认值
       policy-cache-ttl: 30s                                # 也是策略生效的最大延迟
+      policy-snapshot-path: /var/lib/order-service/access-policies.json  # 可选，默认不配置
 ```
 
 Redis 中存的是与 `policies` 结构一致的 JSON 数组，可以直接用 redis-cli 查看和修改：
@@ -206,6 +207,13 @@ redis-cli set chaos:security:access:policies '[
 - 枚举支持 `NOT_EQ`、`not-eq`、`notEq` 三种写法，与 YAML 保持一致；`enabled` 不写视为启用。
 - 配置里的策略与 Redis 里的策略同时生效，互不覆盖。
 - **TTL 内复用本地快照，TTL 到期拉取失败时按 fail-closed 向上传播异常**并打告警日志：拒绝延长已过期快照寿命，防止因 Redis 故障遗漏新增的 `DENY` 策略。
+- **key 缺失不等于没有策略**：实例曾读到过策略后 key 被淘汰、误删或 `FLUSHDB`，会继续使用最后一次加载的策略并打 ERROR 日志
+  （`RedisAuthorizationPolicySource#isServingLastKnownGood()` / `missingKeyCount()` 可接入告警），不会静默清空 `DENY` 规则；
+  要清空策略必须显式写入 `[]`。从未读到过 key（新部署尚未发布策略）时按空策略处理；last-known-good 默认只保存在进程内存中。
+- **重启后的持久兜底（可选）**：配置 `chaos.security.access.policy-snapshot-path`（网关为 `chaos.gateway.access.policy-snapshot-path`）
+  后，每次从 Redis 成功加载且内容变化时，原始 JSON 以"临时文件 + 原子 rename"写入该文件；实例重启后若 key 缺失，
+  从快照恢复策略并打 ERROR 日志，而不是按空策略放行。快照写入失败只告警；快照文件损坏时按 fail-closed 拒绝请求。
+  路径应位于持久卷（容器内用 PVC/hostPath，否则重启即丢失）。
 - 网关侧同样支持配置 `chaos.gateway.access.policy-source: redis` 共享同一套 Redis 动态策略源。
 - 想换成数据库或配置中心：实现 `AuthorizationPolicySource` 并注册为 Bean，用 `AccessPolicyFactory`
   把记录转成策略即可，其余装配不用动。持有 `CachingAuthorizationPolicySource` Bean 可以调用 `refresh()` 立即失效缓存。

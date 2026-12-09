@@ -97,6 +97,29 @@ ProcessDefinition expenseApproval() {
 运算符 `== != > >= < <=`、`&& || !` 与括号。数字按数值比较（`1 == 1.0`），不存在的变量为 `null`。不支持方法调用，
 定义来自配置或数据库也不会执行任意代码。
 
+### 办理人可写变量（`withWritableVariables`）
+
+`complete` 可以随办理写入流程变量。网关条件（如 `amount > 10000`）或会签审批人列表（如 `directors`）依赖的变量如果能被办理人改写，
+办理人就能绕过审批分支。**网关或会签依赖用户提交数据的定义应在每个用户任务上声明可写变量白名单**：
+
+```java
+ProcessNode.userTask("managerReview", Set.of(), Set.of("manager"))
+        .withWritableVariables(Set.of("reviewNote", "attachmentIds"));   // 不包含 amount、directors
+```
+
+| 声明 | 办理命令携带变量时 |
+| --- | --- |
+| `withWritableVariables(Set.of("a", "b"))` | 只能写 `a`、`b`；含其他变量时整个办理被拒绝（`PROCESS_VARIABLE_NOT_WRITABLE`，400），不做部分写入 |
+| `withWritableVariables(Set.of())` | 不能写任何变量，只能提交事件与意见 |
+| 未声明（默认） | 兼容模式：允许写入任意变量；严格模式：不能写任何变量 |
+
+- 白名单只约束办理人通过 `complete` 写入的变量（含委派处理）；发起时的变量、服务任务写入的变量、超时自动完成不受影响。
+- 引擎没有保留的系统变量，变量全部由定义使用；需要保护的变量只能通过白名单排除。
+- 白名单是定义内容的一部分：给已注册的版本新增或修改白名单需要提升版本号，否则注册冲突（`PROCESS_DEFINITION_CONFLICT`）。
+  JDBC 存储中升级前保存的定义读出后视为未声明，原样重复注册不冲突。
+- 严格模式：`new DefaultProcessEngine(store, clock, metrics, listeners, serviceTasks, true)`，未声明白名单的节点不允许写入任何变量。
+  新项目建议使用严格模式；自动装配的引擎目前为兼容模式。
+
 ### 会签
 
 ```java
@@ -138,7 +161,7 @@ ProcessNode.userTask("managerReview", Set.of(), Set.of("manager"))
 | --- | --- |
 | `start` | 发起；同一业务对象同一流程只能有一个未结束的实例（409），`requestId` 幂等 |
 | `claim` | 候选人领取单人任务；租约过期后其他候选人可重新领取 |
-| `complete` | 办理人办理并推进流程，可同时写入流程变量（供后续网关使用）；`requestId` 幂等 |
+| `complete` | 办理人办理并推进流程，可同时写入节点白名单允许的流程变量（见 [办理人可写变量](#办理人可写变量withwritablevariables)）；`requestId` 幂等 |
 | `transfer` | 转办：任务交给他人办理，原办理人退出 |
 | `delegate` | 委派：任务交给他人处理，对方“办理”后任务回到委派人，由委派人继续办理 |
 | `withdraw` | 发起人撤回（非发起人 403） |
@@ -153,7 +176,7 @@ ProcessNode.userTask("managerReview", Set.of(), Set.of("manager"))
 任务操作还校验调用方传入的任务版本，防止基于过期页面操作。
 
 **错误码**（`ProcessErrorCode`，均为业务拒绝）：`*_NOT_FOUND` 404、`*_FORBIDDEN` 403、`*_CONFLICT` 409，
-`PROCESS_EVENT_INVALID`、`PROCESS_BRANCH_UNMATCHED`、`PROCESS_ASSIGNEE_MISSING` 400。
+`PROCESS_EVENT_INVALID`、`PROCESS_BRANCH_UNMATCHED`、`PROCESS_ASSIGNEE_MISSING`、`PROCESS_VARIABLE_NOT_WRITABLE` 400。
 
 ## 流程事件与业务回写
 
@@ -216,7 +239,10 @@ public void onCompleted(ProcessCompletedEvent event) {
 
 ## Saga 编排与崩溃恢复
 
-`SagaCoordinator` 按顺序执行步骤，任一步失败时按已完成步骤的逆序补偿。有两种用法：
+`SagaCoordinator` 按顺序执行步骤，任一步失败时先补偿失败的那一步本身，再按已完成步骤的逆序补偿。
+失败步骤可能已经部分生效（远程调用超时、响应丢失），这与崩溃恢复补偿“正在执行的那一步”的语义一致；
+正向失败时确定没有任何副作用（例如单个本地事务）且补偿无法容忍“正向未发生”的步骤，可覆盖
+`SagaStep#compensateOnFailure()` 返回 `false` 跳过自身补偿。有两种用法：
 
 | 用法 | 进度保存 | 进程在两步之间崩溃 |
 | --- | --- | --- |
