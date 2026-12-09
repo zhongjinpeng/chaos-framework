@@ -2,6 +2,7 @@ package com.chaos.http.client.feign;
 
 import com.chaos.core.resilience.ResilienceExecutor;
 import com.chaos.core.resilience.ResilienceRegistry;
+import com.chaos.http.client.LateResultCloser;
 import feign.Client;
 import feign.Request;
 import feign.Response;
@@ -34,20 +35,33 @@ public class ChaosResilientFeignClient implements Client {
     @Override
     public Response execute(Request request, Request.Options options) throws IOException {
         String resource = resolveResourceName(request);
+        // 超时后后台线程可能仍会拿到响应；调用方未取走的响应由交接点负责关闭，避免池化连接泄漏
+        LateResultCloser<Response> handoff = new LateResultCloser<>();
+        boolean handedOver = false;
         try {
-            return executor.execute(resource, () -> {
+            Response result = executor.execute(resource, () -> {
                 Response response = delegate.execute(request, options);
+                if (!handoff.deliver(response)) {
+                    return null;
+                }
                 if (response != null && response.status() >= 500) {
                     throw new ServerStatusFailureSignal(response);
                 }
                 return response;
             }, ex -> ex instanceof ServerStatusFailureSignal || ex instanceof IOException);
+            handedOver = true;
+            return result;
         } catch (ServerStatusFailureSignal signal) {
+            handedOver = true;
             return signal.response;
         } catch (IOException | RuntimeException ex) {
             throw ex;
         } catch (Exception ex) {
             throw new IOException("Resilient Feign invocation failed", ex);
+        } finally {
+            if (!handedOver) {
+                handoff.abandon();
+            }
         }
     }
 

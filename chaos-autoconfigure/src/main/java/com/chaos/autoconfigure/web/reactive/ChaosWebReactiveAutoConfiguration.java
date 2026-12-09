@@ -46,6 +46,7 @@ import com.chaos.web.reactive.dict.DictJackson2JsonEncoder;
 import com.chaos.web.reactive.dict.ReactiveDictionaryController;
 import com.chaos.web.reactive.exception.ReactiveGlobalExceptionHandler;
 import com.chaos.web.reactive.filter.ReactiveAccessLogWebFilter;
+import com.chaos.web.reactive.filter.ReactiveMdcContextPropagation;
 import com.chaos.web.reactive.filter.ReactiveTraceWebFilter;
 import com.chaos.web.reactive.idempotent.IdempotentRepositoryReactiveAdapter;
 import com.chaos.web.reactive.idempotent.InMemoryReactiveIdempotentRepository;
@@ -83,6 +84,7 @@ import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.customizers.OperationCustomizer;
 import org.springdoc.core.customizers.PropertyCustomizer;
 import org.springdoc.core.properties.SwaggerUiOAuthProperties;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -321,6 +323,32 @@ public class ChaosWebReactiveAutoConfiguration {
     }
 
     /**
+     * 跨线程 MDC 传播：存在 Micrometer Context Propagation 时注册 MDC {@code ThreadLocalAccessor}，
+     * 并在应用未显式设置 {@code spring.reactor.context-propagation} 时开启 Reactor 自动上下文传播，
+     * 使 {@code Mono.fromFuture}、第三方客户端回调等非 Reactor 线程上的日志同样带有 trace/租户/用户字段。
+     * 应用设置为 {@code limited} 时尊重其选择，只注册访问器；设置为 {@code auto} 时由 Spring Boot 开启。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "io.micrometer.context.ContextRegistry")
+    @ConditionalOnProperty(prefix = "chaos.web.reactive", name = "trace-enabled", havingValue = "true", matchIfMissing = true)
+    static class ReactiveMdcContextPropagationConfiguration {
+
+        static final String REACTOR_CONTEXT_PROPAGATION_PROPERTY = "spring.reactor.context-propagation";
+
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosReactiveMdcContextPropagation")
+        InitializingBean chaosReactiveMdcContextPropagation(Environment environment) {
+            return () -> {
+                if (environment.containsProperty(REACTOR_CONTEXT_PROPAGATION_PROPERTY)) {
+                    ReactiveMdcContextPropagation.registerAccessor();
+                } else {
+                    ReactiveMdcContextPropagation.install();
+                }
+            };
+        }
+    }
+
+    /**
      * 注册响应式结构化访问与耗时日志过滤器。
      */
     @Bean
@@ -338,8 +366,8 @@ public class ChaosWebReactiveAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "chaos.web.reactive", name = "xss-enabled", havingValue = "true", matchIfMissing = true)
-    public ReactiveSecurityWebFilter reactiveSecurityWebFilter() {
-        return new ReactiveSecurityWebFilter();
+    public ReactiveSecurityWebFilter reactiveSecurityWebFilter(ChaosWebReactiveProperties properties) {
+        return new ReactiveSecurityWebFilter(properties.getXssMode());
     }
 
     /**
@@ -643,10 +671,12 @@ public class ChaosWebReactiveAutoConfiguration {
         @Bean(destroyMethod = "close")
         @ConditionalOnMissingBean
         ReactiveSseConnectionRegistry reactiveSseConnectionRegistry(
-                PushRelay pushRelay, ChaosWebReactiveProperties properties) {
+                PushRelay pushRelay, ChaosWebReactiveProperties properties,
+                ObjectProvider<ChaosMetrics> metricsProvider) {
             ChaosWebReactiveProperties.Push push = properties.getPush();
             return new ReactiveSseConnectionRegistry(pushRelay, push.getConnectionTimeout(),
-                    push.getHeartbeatInterval(), push.getMaxConnectionsPerUser(), push.getMaxTotalConnections());
+                    push.getHeartbeatInterval(), push.getMaxConnectionsPerUser(), push.getMaxTotalConnections(),
+                    metricsProvider.getIfAvailable());
         }
 
         /**

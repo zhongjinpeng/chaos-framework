@@ -46,6 +46,21 @@ class RateLimitInterceptorTest {
         mockMvc.perform(get("/limited")).andExpect(status().isTooManyRequests());
     }
 
+    /**
+     * 回归：异步接口在 ASYNC 再派发时会再次进入 preHandle，曾被重复计数：限额减半，
+     * 且业务已执行成功后仍可能返回 429。
+     */
+    @Test
+    void shouldCountAsyncEndpointOncePerRequest() throws Exception {
+        var result = mockMvc.perform(get("/limited-async"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted())
+                .andReturn();
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(result))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/limited-async")).andExpect(status().isTooManyRequests());
+    }
+
     @Test
     void shouldNotBypassLimitWithForgedForwardedFor() throws Exception {
         mockMvc.perform(get("/limited").header("X-Forwarded-For", "1.1.1.1")).andExpect(status().isOk());

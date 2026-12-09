@@ -147,7 +147,7 @@ class IdempotentResponseReplayTest {
     }
 
     @Test
-    void shouldIsolateByPayloadDigestWhenEnabled() throws Exception {
+    void shouldRejectSameKeyWithDifferentPayloadWhenFingerprintEnabled() throws Exception {
         properties.getIdempotent().setIncludePayloadDigest(true);
 
         mockMvc.perform(post("/orders/json")
@@ -166,16 +166,16 @@ class IdempotentResponseReplayTest {
                 .andExpect(header().string(ChaosHeaders.IDEMPOTENCY_REPLAYED, "true"))
                 .andExpect(jsonPath("$.data.item").value("SKU-A"));
 
-        // 相同 Idempotency-Key + 不同载荷：摘要不同，作为新请求正常执行不串单
+        // 相同 Idempotency-Key + 不同载荷：按 IETF Idempotency-Key 草案返回 422，既不执行也不回放另一份载荷的响应
         mockMvc.perform(post("/orders/json")
                         .header(ChaosHeaders.IDEMPOTENCY_KEY, "same-key")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"item\":\"SKU-B\"}"))
-                .andExpect(status().isOk())
+                .andExpect(status().isUnprocessableEntity())
                 .andExpect(header().doesNotExist(ChaosHeaders.IDEMPOTENCY_REPLAYED))
-                .andExpect(jsonPath("$.data.item").value("SKU-B"));
+                .andExpect(jsonPath("$.code").value("COMMON_IDEMPOTENT_PAYLOAD_MISMATCH"));
 
-        assertThat(controller.created).hasValue(2);
+        assertThat(controller.created).hasValue(1);
     }
 
     @Test

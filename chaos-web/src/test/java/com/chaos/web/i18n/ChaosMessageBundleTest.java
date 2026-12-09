@@ -75,6 +75,7 @@ class ChaosMessageBundleTest {
             "chaos.error.PROCESS_TASK_NOT_FOUND",
             "chaos.error.PROCESS_INSTANCE_CONFLICT",
             "chaos.error.PROCESS_TASK_CONFLICT",
+            "chaos.error.PROCESS_VARIABLE_NOT_WRITABLE",
             "chaos.error.PROCESS_TASK_FORBIDDEN",
             "chaos.error.PROCESS_INSTANCE_FORBIDDEN",
             "chaos.error.PROCESS_REQUEST_CONFLICT",

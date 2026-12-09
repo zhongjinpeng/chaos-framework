@@ -11,12 +11,15 @@ import com.chaos.core.idempotent.IdempotentRecord;
 import com.chaos.core.idempotent.IdempotentRecordStore;
 import com.chaos.web.reactive.filter.ReactiveErrorResponseWriter;
 import com.chaos.web.reactive.filter.ReactiveRequestContext;
+import com.chaos.core.idempotent.IdempotentAcquisition;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
@@ -41,12 +44,17 @@ import reactor.core.scheduler.Schedulers;
  * <p>关键语义（与 Servlet 栈 {@code IdempotentInterceptor} 对齐）：</p>
  * <ul>
  *     <li><strong>失败释放：</strong>下游抛出异常，或响应状态码 {@code >= 400}（异常已被全局异常处理器转换为错误响应）时
- *     释放占位，客户端可以用同一个 key 重试；只有成功响应才在 TTL 内阻止重复提交。</li>
+ *     释放占位，客户端可以用同一个 key 重试；只有成功响应才在 TTL 内阻止重复提交。请求在业务确认成功前被取消
+ *     （客户端断开、超时）同样释放占位。</li>
  *     <li><strong>作用域隔离：</strong>占位键包含租户、用户、方法与路径，不同用户使用相同 key 不会互相阻塞。
  *     租户与用户取自 {@code ReactiveTraceWebFilter} 建立的可信上下文。</li>
  *     <li><strong>响应回放：</strong>开启 {@code chaos.web.reactive.idempotent.replay.enabled} 后，成功响应保存为快照，
  *     重复请求直接返回首次的状态码、响应体与指定响应头；流式或超限响应不保存，重复请求仍返回 409。</li>
  *     <li><strong>输入校验：</strong>key 必须是 1~128 位可打印 ASCII，非法 key 返回 {@code 400}，不会直接写入存储。</li>
+ *     <li><strong>载荷指纹：</strong>开启 {@code chaos.web.reactive.idempotent.include-payload-digest} 后，
+ *     查询串、表单与请求体前缀（最多 64 KiB）的 SHA-256 作为指纹随占位原子写入；同一个 key 携带不同载荷再次提交返回
+ *     {@code 422}（{@code COMMON_IDEMPOTENT_PAYLOAD_MISMATCH}），相同载荷仍返回 {@code 409} 或回放。
+ *     另以 {@code <key>:fp=<sha256>} 标记保存指纹，供占位过期后的快照回放校验。</li>
  * </ul>
  *
  * @author Michael
@@ -65,6 +73,16 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
      * 同名多值响应头的拼接分隔符，与 Servlet 栈快照格式一致。
      */
     private static final String MULTI_HEADER_DELIMITER = "\n";
+
+    /**
+     * 指纹标记 key 的分隔段：{@code <占位 key>:fp=<sha256>}，与 Servlet 栈一致。
+     */
+    static final String FINGERPRINT_SEGMENT = ":fp=";
+
+    /**
+     * 指纹标记比占位多保留的时长，保证在占位与响应快照有效期内指纹始终可查。
+     */
+    private static final Duration FINGERPRINT_TTL_MARGIN = Duration.ofMinutes(1);
 
     private static final Logger log = LoggerFactory.getLogger(ReactiveIdempotentWebFilter.class);
 
@@ -137,8 +155,21 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
                     exchange, HttpStatus.BAD_REQUEST, CommonErrorCode.BAD_REQUEST, messageSource);
         }
         String scopedKey = scopedKey(exchange, method, key);
+        if (!config.isIncludePayloadDigest()) {
+            return proceed(exchange, chain, scopedKey, null);
+        }
+        return ReactivePayloadFingerprinter.fingerprint(exchange,
+                (fingerprinted, fingerprint) -> proceed(fingerprinted, chain, scopedKey, fingerprint));
+    }
+
+    /**
+     * 查快照（开启回放时）后抢占位执行；{@code fingerprint} 为空表示未开启载荷指纹。
+     */
+    private Mono<Void> proceed(
+            ServerWebExchange exchange, WebFilterChain chain, String scopedKey, String fingerprint) {
+        ChaosWebReactiveProperties.Idempotent config = properties.getIdempotent();
         if (recordStore == null || !config.getReplay().isEnabled()) {
-            return execute(exchange, chain, scopedKey, null);
+            return execute(exchange, chain, scopedKey, fingerprint, null);
         }
         // 先查快照再抢占位：占位先过期而快照仍在时，不能重新执行业务
         return Mono.fromCallable(() -> recordStore.find(scopedKey))
@@ -150,24 +181,77 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
                 })
                 .flatMap(record -> {
                     if (record.isPresent()) {
-                        metrics.increment(ChaosMeterNames.IDEMPOTENT_REPLAYED,
-                                ChaosMeterNames.TAG_SOURCE, "web-reactive");
-                        return replay(exchange, record.get());
+                        return replayIfPayloadMatches(exchange, scopedKey, fingerprint, record.get());
                     }
                     BodyCapturingResponse response = new BodyCapturingResponse(
                             exchange.getResponse(), config.getReplay().getMaxBodySize().toBytes());
-                    return execute(exchange.mutate().response(response).build(), chain, scopedKey, response);
+                    return execute(exchange.mutate().response(response).build(), chain, scopedKey, fingerprint,
+                            response);
+                });
+    }
+
+    /**
+     * 已有快照时：开启指纹且指纹标记不存在（载荷不同）返回 422，否则回放。
+     */
+    private Mono<Void> replayIfPayloadMatches(
+            ServerWebExchange exchange, String scopedKey, String fingerprint, IdempotentRecord record) {
+        Mono<Boolean> matches = fingerprint == null
+                ? Mono.just(Boolean.TRUE)
+                : repository.exists(scopedKey + FINGERPRINT_SEGMENT + fingerprint);
+        return matches
+                .map(Boolean.TRUE::equals)
+                .onErrorResume(ex -> {
+                    log.warn("Reactive idempotent repository error for key={}: {}", scopedKey, ex.getMessage());
+                    return Mono.empty();
+                })
+                .flatMap(matched -> {
+                    if (!matched) {
+                        return rejectPayloadMismatch(exchange).thenReturn(Boolean.TRUE);
+                    }
+                    metrics.increment(ChaosMeterNames.IDEMPOTENT_REPLAYED, ChaosMeterNames.TAG_SOURCE, "web-reactive");
+                    return replay(exchange, record).thenReturn(Boolean.TRUE);
+                })
+                .switchIfEmpty(Mono.defer(() -> ReactiveErrorResponseWriter.write(exchange,
+                        HttpStatus.SERVICE_UNAVAILABLE, CommonErrorCode.SERVICE_UNAVAILABLE, messageSource)
+                        .thenReturn(Boolean.TRUE)))
+                .then();
+    }
+
+    private Mono<Void> rejectPayloadMismatch(ServerWebExchange exchange) {
+        metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web-reactive");
+        return ReactiveErrorResponseWriter.write(exchange, HttpStatus.UNPROCESSABLE_ENTITY,
+                CommonErrorCode.IDEMPOTENT_PAYLOAD_MISMATCH, messageSource);
+    }
+
+    /**
+     * 抢占位：开启指纹时占位与指纹比较在仓储内原子完成；仓储不支持时回退到指纹标记校验。
+     */
+    private Mono<Acquisition> acquire(String scopedKey, String fingerprint) {
+        Duration ttl = properties.getIdempotent().getTtl();
+        if (fingerprint == null) {
+            return repository.acquire(scopedKey, ttl)
+                    .map(Acquisition::acquired)
+                    .defaultIfEmpty(Acquisition.DUPLICATE);
+        }
+        return repository.acquire(scopedKey, ttl, fingerprint)
+                .defaultIfEmpty(IdempotentAcquisition.duplicate())
+                .flatMap(result -> switch (result.outcome()) {
+                    case ACQUIRED -> Mono.just(Acquisition.acquired(result.ownerToken()));
+                    case PAYLOAD_MISMATCH -> Mono.just(Acquisition.MISMATCH);
+                    case UNVERIFIED -> repository.exists(scopedKey + FINGERPRINT_SEGMENT + fingerprint)
+                            .map(exists -> Boolean.TRUE.equals(exists) ? Acquisition.DUPLICATE : Acquisition.MISMATCH);
+                    case DUPLICATE -> Mono.just(Acquisition.DUPLICATE);
                 });
     }
 
     /**
      * 抢占后执行业务；{@code capture} 不为空时在成功后保存响应快照。
      */
-    private Mono<Void> execute(
-            ServerWebExchange exchange, WebFilterChain chain, String scopedKey, BodyCapturingResponse capture) {
-        return repository.acquire(scopedKey, properties.getIdempotent().getTtl())
-                .map(Acquisition::acquired)
-                .defaultIfEmpty(Acquisition.DUPLICATE)
+    private Mono<Void> execute(ServerWebExchange exchange, WebFilterChain chain, String scopedKey,
+            String fingerprint, BodyCapturingResponse capture) {
+        String fingerprintKey = fingerprint == null ? null : scopedKey + FINGERPRINT_SEGMENT + fingerprint;
+        Duration fingerprintTtl = properties.getIdempotent().getTtl().plus(FINGERPRINT_TTL_MARGIN);
+        return acquire(scopedKey, fingerprint)
                 .onErrorResume(ex -> {
                     log.warn("Reactive idempotent repository error for key={}: {}", scopedKey, ex.getMessage());
                     return Mono.just(Acquisition.FAILED);
@@ -183,18 +267,71 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
                         return ReactiveErrorResponseWriter.write(
                                 exchange, HttpStatus.CONFLICT, CommonErrorCode.IDEMPOTENT_REJECTED, messageSource);
                     }
+                    if (acquisition.state() == State.MISMATCH) {
+                        return rejectPayloadMismatch(exchange);
+                    }
                     String ownerToken = acquisition.ownerToken();
-                    return chain.filter(exchange)
-                            .then(Mono.defer(() -> failed(exchange)
-                                    ? repository.release(scopedKey, ownerToken)
-                                    : saveRecord(scopedKey, capture)))
-                            .onErrorResume(ex -> repository.release(scopedKey, ownerToken)
+                    // succeeded：业务已成功、占位应保留；released：释放已完成，取消时无需重复释放
+                    AtomicBoolean succeeded = new AtomicBoolean();
+                    AtomicBoolean released = new AtomicBoolean();
+                    // 占位本身已携带指纹（并发重复请求据此判定）；独立指纹标记只服务于占位过期后的快照回放校验
+                    Mono<Void> markFingerprint = fingerprintKey == null
+                            ? Mono.empty()
+                            : repository.save(fingerprintKey, fingerprintTtl);
+                    return markFingerprint
+                            .then(chain.filter(exchange))
+                            .then(Mono.defer(() -> {
+                                if (failed(exchange)) {
+                                    return release(scopedKey, ownerToken, fingerprintKey, released);
+                                }
+                                succeeded.set(true);
+                                return refreshFingerprint(fingerprintKey, fingerprintTtl)
+                                        .then(saveRecord(scopedKey, capture));
+                            }))
+                            .onErrorResume(ex -> release(scopedKey, ownerToken, fingerprintKey, released)
                                     .onErrorResume(removeError -> {
                                         ex.addSuppressed(removeError);
                                         return Mono.empty();
                                     })
-                                    .then(Mono.error(ex)));
+                                    .then(Mono.error(ex)))
+                            .doOnCancel(() -> releaseOnCancel(scopedKey, ownerToken, fingerprintKey, succeeded,
+                                    released));
                 });
+    }
+
+    private Mono<Void> release(String scopedKey, String ownerToken, String fingerprintKey, AtomicBoolean released) {
+        Mono<Void> removeFingerprint = fingerprintKey == null ? Mono.empty() : repository.remove(fingerprintKey);
+        return repository.release(scopedKey, ownerToken)
+                .then(removeFingerprint)
+                .doOnSuccess(ignored -> released.set(true));
+    }
+
+    /**
+     * 成功后刷新指纹标记有效期，使其覆盖随后写入的响应快照；失败只影响后续回放校验，不影响本次响应。
+     */
+    private Mono<Void> refreshFingerprint(String fingerprintKey, Duration fingerprintTtl) {
+        if (fingerprintKey == null) {
+            return Mono.empty();
+        }
+        return repository.save(fingerprintKey, fingerprintTtl)
+                .onErrorResume(ex -> {
+                    log.warn("Failed to refresh idempotent payload fingerprint, key={}", fingerprintKey, ex);
+                    return Mono.empty();
+                });
+    }
+
+    /**
+     * 客户端断开等取消信号不会触发完成或错误回调；业务未确认成功时必须另起订阅释放占位，否则 key 在 TTL 内一直被锁住。
+     * 释放以持有者令牌比对删除，与正常路径重复执行也不会误删他人占位。
+     */
+    private void releaseOnCancel(String scopedKey, String ownerToken, String fingerprintKey,
+            AtomicBoolean succeeded, AtomicBoolean released) {
+        if (succeeded.get() || released.get()) {
+            return;
+        }
+        release(scopedKey, ownerToken, fingerprintKey, released)
+                .subscribe(null, ex -> log.warn("Failed to release idempotent key after cancellation, key={}",
+                        scopedKey, ex));
     }
 
     private Mono<Void> saveRecord(String key, BodyCapturingResponse response) {
@@ -299,6 +436,8 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
 
         private static final Acquisition FAILED = new Acquisition(State.FAILED, null);
 
+        private static final Acquisition MISMATCH = new Acquisition(State.MISMATCH, null);
+
         private static Acquisition acquired(String ownerToken) {
             return new Acquisition(State.ACQUIRED, ownerToken);
         }
@@ -307,6 +446,7 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
     private enum State {
         ACQUIRED,
         DUPLICATE,
+        MISMATCH,
         FAILED
     }
 }

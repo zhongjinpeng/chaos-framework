@@ -180,13 +180,20 @@ public final class ServiceRestClients {
                             headers.set(entry.getKey(), entry.getValue());
                         }
                     }
+                    String sentToken = null;
                     if (tokenProvider != null && !headers.containsKey(HttpHeaders.AUTHORIZATION)) {
                         String token = tokenProvider.token();
                         if (token != null && !token.isBlank()) {
                             headers.setBearerAuth(token);
+                            sentToken = token;
                         }
                     }
-                    return execution.execute(request, body);
+                    var response = execution.execute(request, body);
+                    if (sentToken != null && response.getStatusCode().value() == 401) {
+                        // 只使本次携带的旧令牌失效，下一次调用重新申请；并发 401 不会清掉其他线程刚刷新的令牌
+                        tokenProvider.invalidate(sentToken);
+                    }
+                    return response;
                 })
                 .defaultStatusHandler(HttpStatusCode::isError, (request, response) -> {
                     byte[] bodyBytes = readErrorBody(response.getBody());
@@ -357,12 +364,7 @@ public final class ServiceRestClients {
         }
 
         private static boolean isResultEnvelope(JsonNode tree) {
-            if (tree == null || !tree.isObject() || !tree.hasNonNull("code")) {
-                return false;
-            }
-            return tree.has("data")
-                    || tree.has("traceId")
-                    || (tree.has("message") && !SUCCESS_CODES.contains(tree.path("code").asText()));
+            return ResultEnvelopes.isResultEnvelope(tree);
         }
 
         private static boolean isInterfaceApiResult(Type type) {

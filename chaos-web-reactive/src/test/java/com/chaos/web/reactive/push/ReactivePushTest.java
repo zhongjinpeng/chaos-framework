@@ -74,7 +74,7 @@ class ReactivePushTest {
     }
 
     @Test
-    void shouldCloseConnectionOfSlowClient() {
+    void shouldKeepSlowClientConnectedAndReleaseOnCancel() {
         ReactiveSseConnectionRegistry registry = registry(1, 10, Duration.ofMinutes(1));
         StepVerifier.create(registry.connect("t", "slow", Flux.empty()), 1)
                 .expectNextCount(1)
@@ -83,7 +83,8 @@ class ReactivePushTest {
                         relay.publish(new PushMessage("t", "slow", "e", "1"));
                     }
                 })
-                .expectComplete().verify(Duration.ofSeconds(5));
+                .then(() -> assertThat(registry.connectionCount()).isEqualTo(1))
+                .thenCancel().verify(Duration.ofSeconds(5));
         assertThat(registry.connectionCount()).isZero();
     }
 
@@ -125,6 +126,27 @@ class ReactivePushTest {
         connect(client, "").expectStatus().isEqualTo(429);
         client.post().uri("/api/push/tickets").exchange().expectStatus().isOk()
                 .expectBody().jsonPath("$.ticket").isNotEmpty();
+    }
+
+    /**
+     * 补发回调同步抛出异常时请求失败，且不能占用连接槽位（与 Servlet 栈修复的泄漏场景对应）。
+     */
+    @Test
+    void shouldNotLeakSlotWhenReplayHandlerThrows() {
+        ReactiveSseConnectionRegistry registry = registry(1, 1, Duration.ofMinutes(1));
+        WebFilter identity = (exchange, chain) -> chain.filter(exchange)
+                .contextWrite(context -> context.put(RequestContextSnapshot.class, snapshot("u")));
+        WebTestClient client = WebTestClient.bindToController(new ReactivePushController(registry, tickets,
+                        Duration.ofSeconds(30), (tenantId, user, lastEventId) -> {
+                            throw new IllegalStateException("replay store down");
+                        }))
+                .webFilter(identity)
+                .build();
+
+        client.get().uri("/api/push/connect").accept(MediaType.TEXT_EVENT_STREAM).header("Last-Event-ID", "e1")
+                .exchange().expectStatus().is5xxServerError();
+        assertThat(registry.connectionCount()).isZero();
+        assertThat(registry.isFull()).isFalse();
     }
 
     @Test

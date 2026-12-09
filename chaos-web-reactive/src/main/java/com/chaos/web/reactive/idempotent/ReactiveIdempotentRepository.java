@@ -1,5 +1,6 @@
 package com.chaos.web.reactive.idempotent;
 
+import com.chaos.core.idempotent.IdempotentAcquisition;
 import java.time.Duration;
 import reactor.core.publisher.Mono;
 
@@ -48,5 +49,48 @@ public interface ReactiveIdempotentRepository {
      */
     default Mono<Void> release(String key, String ownerToken) {
         return remove(key);
+    }
+
+    /**
+     * 原子占位并把载荷指纹记录在占位上，语义与
+     * {@code IdempotentRepository#acquire(String, Duration, String)} 一致：占位已被持有时在同一次原子操作中比较指纹。
+     *
+     * <p>默认实现委托 {@link #acquire(String, Duration)}，占用时发出 {@link IdempotentAcquisition#unverified()}，
+     * 由调用方回退到非原子的指纹标记校验。</p>
+     *
+     * @param key 幂等键
+     * @param ttl 过期时长
+     * @param fingerprint 载荷指纹
+     * @return 占位结果
+     */
+    default Mono<IdempotentAcquisition> acquire(String key, Duration ttl, String fingerprint) {
+        return acquire(key, ttl)
+                .map(IdempotentAcquisition::acquired)
+                .defaultIfEmpty(IdempotentAcquisition.unverified());
+    }
+
+    /**
+     * 判断幂等键当前是否存在且未过期（用于载荷指纹标记校验）。
+     *
+     * <p>默认实现以"探测占位后立即释放"模拟，实现方应覆盖为只读查询。</p>
+     *
+     * @param key 幂等键
+     * @return 存在时发出 {@code true}
+     */
+    default Mono<Boolean> exists(String key) {
+        return acquire(key, Duration.ofSeconds(5))
+                .flatMap(token -> release(key, token).thenReturn(Boolean.FALSE))
+                .defaultIfEmpty(Boolean.TRUE);
+    }
+
+    /**
+     * 无条件写入或覆盖幂等标记（用于载荷指纹标记）；默认实现先删除再占位。
+     *
+     * @param key 幂等键
+     * @param ttl 过期时长
+     * @return 写入完成信号
+     */
+    default Mono<Void> save(String key, Duration ttl) {
+        return remove(key).then(saveIfAbsent(key, ttl)).then();
     }
 }

@@ -46,7 +46,8 @@ public final class ReactiveForwardedRequests {
         HttpHeaders headers = exchange.getRequest().getHeaders();
         return resolver.resolve(
                 remoteAddress(exchange),
-                headers.getFirst(ChaosHeaders.X_FORWARDED_FOR),
+                // 代理可能追加独立的一行 X-Forwarded-For，必须按顺序合并全部行，不能只取可被客户端伪造的第一行
+                ForwardedClientIpResolver.joinHeaderValues(headers.get(ChaosHeaders.X_FORWARDED_FOR)),
                 headers.getFirst("X-Real-IP"));
     }
 }

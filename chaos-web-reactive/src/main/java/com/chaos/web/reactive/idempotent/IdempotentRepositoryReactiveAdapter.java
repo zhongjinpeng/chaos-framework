@@ -1,5 +1,6 @@
 package com.chaos.web.reactive.idempotent;
 
+import com.chaos.core.idempotent.IdempotentAcquisition;
 import com.chaos.core.idempotent.IdempotentRepository;
 import java.time.Duration;
 import java.util.Objects;
@@ -64,6 +65,24 @@ public class IdempotentRepositoryReactiveAdapter implements ReactiveIdempotentRe
     @Override
     public Mono<Void> release(String key, String ownerToken) {
         return Mono.<Void>fromRunnable(() -> delegate.release(key, ownerToken))
+                .subscribeOn(scheduler);
+    }
+
+    @Override
+    public Mono<IdempotentAcquisition> acquire(String key, Duration ttl, String fingerprint) {
+        return Mono.fromCallable(() -> delegate.acquire(key, ttl, fingerprint))
+                .subscribeOn(scheduler);
+    }
+
+    @Override
+    public Mono<Boolean> exists(String key) {
+        return Mono.fromCallable(() -> delegate.exists(key))
+                .subscribeOn(scheduler);
+    }
+
+    @Override
+    public Mono<Void> save(String key, Duration ttl) {
+        return Mono.<Void>fromRunnable(() -> delegate.save(key, ttl))
                 .subscribeOn(scheduler);
     }
 

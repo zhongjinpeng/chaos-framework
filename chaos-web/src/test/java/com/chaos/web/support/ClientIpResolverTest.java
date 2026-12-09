@@ -52,6 +52,18 @@ class ClientIpResolverTest {
         assertThat(resolver.resolve(request("10.0.0.5", "198.51.100.7, evil-host"))).isEqualTo("10.0.0.5");
     }
 
+    /**
+     * 代理追加独立的 X-Forwarded-For 行时必须合并全部行：客户端自带的第一行不能决定解析结果。
+     */
+    @Test
+    void shouldJoinAllForwardedForHeaderLines() {
+        ClientIpResolver resolver = new ClientIpResolver(List.of("10.0.0.0/8"));
+        MockHttpServletRequest request = request("10.0.0.5", "6.6.6.6");
+        request.addHeader("X-Forwarded-For", "198.51.100.7");
+
+        assertThat(resolver.resolve(request)).isEqualTo("198.51.100.7");
+    }
+
     private static MockHttpServletRequest request(String remoteAddr, String forwardedFor) {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api");
         request.setRemoteAddr(remoteAddr);

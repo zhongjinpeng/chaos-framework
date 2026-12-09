@@ -33,20 +33,33 @@ public class ResilientHttpRequestInterceptor implements ClientHttpRequestInterce
             byte[] body,
             ClientHttpRequestExecution execution) throws IOException {
         String resource = resolveTarget(request.getURI());
+        // 超时后后台线程可能仍会拿到响应；调用方未取走的响应由交接点负责关闭，避免池化连接泄漏
+        LateResultCloser<ClientHttpResponse> handoff = new LateResultCloser<>();
+        boolean handedOver = false;
         try {
-            return executor.execute(resource, () -> {
+            ClientHttpResponse result = executor.execute(resource, () -> {
                 ClientHttpResponse response = execution.execute(request, body);
+                if (!handoff.deliver(response)) {
+                    return null;
+                }
                 if (response.getStatusCode().is5xxServerError()) {
                     throw new ServerStatusSignal(response);
                 }
                 return response;
             }, ex -> ex instanceof ServerStatusSignal || ex instanceof IOException);
+            handedOver = true;
+            return result;
         } catch (ServerStatusSignal signal) {
+            handedOver = true;
             return signal.response;
         } catch (IOException | RuntimeException ex) {
             throw ex;
         } catch (Exception ex) {
             throw new IOException("Resilient HTTP invocation failed", ex);
+        } finally {
+            if (!handedOver) {
+                handoff.abandon();
+            }
         }
     }
 

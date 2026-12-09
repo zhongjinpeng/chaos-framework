@@ -10,7 +10,10 @@ import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.gateway.security.CachingReactiveOpaqueTokenIntrospector;
 import com.chaos.security.api.auth.ChaosJwtClaims;
+import com.chaos.security.api.token.JwtRevocationService;
+import com.chaos.security.api.token.JwtTokenIds;
 import com.chaos.trace.RequestTiming;
 import java.util.Objects;
 import org.slf4j.Logger;
@@ -24,6 +27,7 @@ import org.springframework.security.oauth2.server.resource.introspection.BadOpaq
 import org.springframework.security.oauth2.server.resource.introspection.ReactiveOpaqueTokenIntrospector;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Gateway opaque/reference token 鉴权过滤器。
@@ -33,6 +37,11 @@ import reactor.core.publisher.Mono;
  *
  * <p>错误分级：token 无效（{@link BadOpaqueTokenException}）返回 401；授权服务器超时、宕机等基础设施故障
  * 返回 503，避免把服务端故障伪装成"登录失效"导致客户端清空登录态。</p>
+ *
+ * <p>撤销检查：introspection（含本地缓存命中）成功后，按 {@code jti}（缺失时取 token 摘要）查询
+ * {@link JwtRevocationService} 黑名单，授权服务器退出登录、互踢、撤销端点写入的 token 立即返回 401，并从
+ * {@link CachingReactiveOpaqueTokenIntrospector} 本地缓存中剔除；开关与故障策略复用
+ * {@code chaos.gateway.jwt.revocation-check-enabled} / {@code chaos.gateway.jwt.revocation-fail-open}。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -50,6 +59,8 @@ public class OpaqueTokenAuthenticationGatewayFilter implements GlobalFilter, Ord
     private final ChaosMetrics metrics;
 
     private final boolean opaqueTokenEnabled;
+
+    private final JwtRevocationService revocationService;
 
     /**
      * 创建 opaque token 鉴权过滤器。
@@ -102,6 +113,27 @@ public class OpaqueTokenAuthenticationGatewayFilter implements GlobalFilter, Ord
             AuditEventPublisher auditEventPublisher,
             ChaosMetrics metrics,
             boolean opaqueTokenEnabled) {
+        this(properties, opaqueTokenIntrospector, auditEventPublisher, metrics, opaqueTokenEnabled, null);
+    }
+
+    /**
+     * 创建带撤销黑名单检查的 opaque token 鉴权过滤器。
+     *
+     * @param properties 网关配置属性
+     * @param opaqueTokenIntrospector 响应式令牌自省器
+     * @param auditEventPublisher 审计事件发布器
+     * @param metrics 治理指标端口，可为 {@code null}
+     * @param opaqueTokenEnabled 是否启用 opaque token 鉴权模式
+     * @param revocationService token 撤销服务，可为 {@code null}（不检查黑名单）
+     */
+    public OpaqueTokenAuthenticationGatewayFilter(
+            ChaosGatewayProperties properties,
+            ReactiveOpaqueTokenIntrospector opaqueTokenIntrospector,
+            AuditEventPublisher auditEventPublisher,
+            ChaosMetrics metrics,
+            boolean opaqueTokenEnabled,
+            JwtRevocationService revocationService) {
+        this.revocationService = revocationService;
         this.properties = Objects.requireNonNull(properties);
         this.opaqueTokenIntrospector = opaqueTokenIntrospector;
         this.auditEventPublisher = Objects.requireNonNull(auditEventPublisher);
@@ -138,7 +170,48 @@ public class OpaqueTokenAuthenticationGatewayFilter implements GlobalFilter, Ord
                     LOGGER.warn("Opaque token introspection unavailable: {}", ex.toString());
                     return GatewayErrorResponseWriter.serviceUnavailable(exchange).then(Mono.empty());
                 })
+                .flatMap(principal -> checkRevocation(exchange, token, principal))
                 .flatMap(principal -> forwardAuthenticated(exchange, principal, chain));
+    }
+
+    /**
+     * 查询撤销黑名单：命中返回 401 并剔除本地缓存；黑名单不可用时按 fail-open / fail-closed 处理。
+     */
+    private Mono<OAuth2AuthenticatedPrincipal> checkRevocation(
+            ServerWebExchange exchange,
+            String token,
+            OAuth2AuthenticatedPrincipal principal) {
+        if (revocationService == null || !properties.getJwt().isRevocationCheckEnabled()) {
+            return Mono.just(principal);
+        }
+        String tokenId = JwtTokenIds.resolveFromClaims(principal.getAttributes(), token);
+        return Mono.fromCallable(() -> revocationService.isRevoked(tokenId))
+                .subscribeOn(Schedulers.boundedElastic())
+                .onErrorResume(ex -> {
+                    if (properties.getJwt().isRevocationFailOpen()) {
+                        LOGGER.warn("Gateway opaque token revocation check failed, fail-open enabled: {}", ex.toString());
+                        metrics.increment(ChaosMeterNames.SECURITY_AUTH_FAILED,
+                                ChaosMeterNames.TAG_SOURCE, "gateway",
+                                ChaosMeterNames.TAG_REASON, "revocation-error-fail-open");
+                        return Mono.just(false);
+                    }
+                    LOGGER.warn("Gateway opaque token revocation check failed, rejecting request with 503 (fail-closed): {}",
+                            ex.toString());
+                    metrics.increment(ChaosMeterNames.SECURITY_AUTH_FAILED,
+                            ChaosMeterNames.TAG_SOURCE, "gateway",
+                            ChaosMeterNames.TAG_REASON, "revocation-unavailable");
+                    return GatewayErrorResponseWriter.serviceUnavailable(exchange).then(Mono.empty());
+                })
+                .flatMap(revoked -> {
+                    if (!Boolean.TRUE.equals(revoked)) {
+                        return Mono.just(principal);
+                    }
+                    if (opaqueTokenIntrospector instanceof CachingReactiveOpaqueTokenIntrospector caching) {
+                        caching.evict(token);
+                    }
+                    metrics.increment(ChaosMeterNames.SECURITY_TOKEN_REVOKED, ChaosMeterNames.TAG_SOURCE, "gateway");
+                    return unauthorized(exchange, "access token has been revoked", "token-revoked").then(Mono.empty());
+                });
     }
 
     /**

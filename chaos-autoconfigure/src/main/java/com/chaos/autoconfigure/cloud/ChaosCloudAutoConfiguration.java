@@ -234,13 +234,18 @@ public class ChaosCloudAutoConfiguration {
 
         /**
          * 注册 OpenFeign 错误响应解码器。
+         *
+         * <p>存在 {@link ServiceTokenProvider} 时，下游返回 401 会让本次携带的服务令牌失效，下一次调用重新获取，
+         * 不必等本地缓存过期。</p>
          */
         @Bean
         @ConditionalOnMissingBean
         public ErrorDecoder chaosFeignErrorDecoder(
                 ObjectProvider<ObjectMapper> objectMapperProvider,
-                ServiceErrorTranslator errorTranslator) {
-            return new ChaosFeignErrorDecoder(objectMapperProvider.getIfAvailable(ObjectMapper::new), errorTranslator);
+                ServiceErrorTranslator errorTranslator,
+                ObjectProvider<ServiceTokenProvider> tokenProvider) {
+            return new ChaosFeignErrorDecoder(objectMapperProvider.getIfAvailable(ObjectMapper::new), errorTranslator,
+                    new ErrorDecoder.Default(), tokenProvider.getIfAvailable());
         }
 
         /**

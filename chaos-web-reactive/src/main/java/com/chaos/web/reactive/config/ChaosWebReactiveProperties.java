@@ -1,6 +1,7 @@
 package com.chaos.web.reactive.config;
 
 import com.chaos.core.resilience.ResiliencePolicy;
+import com.chaos.web.reactive.xss.ReactiveXssMode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -53,9 +54,15 @@ public class ChaosWebReactiveProperties {
     private boolean requestTimingEnabled = true;
 
     /**
-     * 是否启用基础安全响应头与查询参数危险片段拦截。
+     * 是否启用基础安全响应头与输入端 XSS 处理（处理策略见 {@code xss-mode}）。
      */
     private boolean xssEnabled = true;
+
+    /**
+     * 输入端 XSS 处理策略：REJECT 检测查询参数中的 HTML 标签、事件属性与脚本伪协议并返回 400（默认）；
+     * ESCAPE 与 Servlet 栈 chaos.web.xss-enabled 一致，对查询参数、表单参数与非协议请求头做 HTML 转义。
+     */
+    private ReactiveXssMode xssMode = ReactiveXssMode.REJECT;
 
     /**
      * 响应式限流配置。
@@ -176,6 +183,14 @@ public class ChaosWebReactiveProperties {
 
     public void setXssEnabled(boolean xssEnabled) {
         this.xssEnabled = xssEnabled;
+    }
+
+    public ReactiveXssMode getXssMode() {
+        return xssMode;
+    }
+
+    public void setXssMode(ReactiveXssMode xssMode) {
+        this.xssMode = xssMode == null ? ReactiveXssMode.REJECT : xssMode;
     }
 
     public RateLimit getRateLimit() {
@@ -422,6 +437,12 @@ public class ChaosWebReactiveProperties {
         private String keyPrefix = "chaos:web-reactive:idempotent:";
 
         /**
+         * 是否校验请求载荷指纹（查询串、表单参数与最多 64 KiB 请求体前缀的 SHA-256），默认关闭。开启后同一幂等键携带
+         * 不同载荷再次提交返回 422（COMMON_IDEMPOTENT_PAYLOAD_MISMATCH），而不是作为重复请求返回 409 或回放。
+         */
+        private boolean includePayloadDigest = false;
+
+        /**
          * 重复请求回放首次响应的配置。
          */
         @Valid
@@ -484,6 +505,14 @@ public class ChaosWebReactiveProperties {
             this.keyPrefix = (keyPrefix == null || keyPrefix.isBlank())
                     ? "chaos:web-reactive:idempotent:"
                     : keyPrefix;
+        }
+
+        public boolean isIncludePayloadDigest() {
+            return includePayloadDigest;
+        }
+
+        public void setIncludePayloadDigest(boolean includePayloadDigest) {
+            this.includePayloadDigest = includePayloadDigest;
         }
     }
 

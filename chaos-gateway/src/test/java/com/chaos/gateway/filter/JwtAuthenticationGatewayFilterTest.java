@@ -18,7 +18,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
@@ -84,6 +86,43 @@ class JwtAuthenticationGatewayFilterTest {
 
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(responseBody(exchange)).contains("\"message\":\"unauthorized\"");
+    }
+
+    /**
+     * 令牌本身无效（签名、过期等 BadJwtException）返回 401。
+     */
+    @Test
+    void shouldReturn401ForInvalidJwt() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        ReactiveJwtDecoder decoder = token -> Mono.error(new BadJwtException("signature invalid"));
+        JwtAuthenticationGatewayFilter filter = new JwtAuthenticationGatewayFilter(properties, decoder, null);
+        MockServerWebExchange exchange = exchangeWithBearer();
+
+        StepVerifier.create(filter.filter(exchange, next -> Mono.empty())).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    /**
+     * JWKS 拉取失败等基础设施故障不是令牌无效，应返回 503 而不是 401。
+     */
+    @Test
+    void shouldReturn503WhenJwksUnavailable() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        ReactiveJwtDecoder decoder = token -> Mono.error(new JwtException(
+                "An error occurred while attempting to decode the Jwt: Couldn't retrieve remote JWK set"));
+        AtomicBoolean forwarded = new AtomicBoolean();
+        JwtAuthenticationGatewayFilter filter = new JwtAuthenticationGatewayFilter(properties, decoder, null);
+        MockServerWebExchange exchange = exchangeWithBearer();
+
+        StepVerifier.create(filter.filter(exchange, next -> {
+            forwarded.set(true);
+            return Mono.empty();
+        })).verifyComplete();
+
+        assertThat(forwarded).isFalse();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(responseBody(exchange)).contains("\"code\":\"COMMON_SERVICE_UNAVAILABLE\"");
     }
 
     /**

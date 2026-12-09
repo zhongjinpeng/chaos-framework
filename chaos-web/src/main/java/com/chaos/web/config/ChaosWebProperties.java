@@ -569,7 +569,8 @@ public class ChaosWebProperties {
         private int maxLocalKeys = 10_000;
 
         /**
-         * 是否将请求查询参数与请求体摘要纳入幂等键计算，默认关闭。
+         * 是否校验请求载荷指纹（查询参数、表单参数与请求体的 SHA-256），默认关闭。开启后同一幂等键携带不同载荷
+         * 再次提交返回 422（COMMON_IDEMPOTENT_PAYLOAD_MISMATCH），而不是作为新请求执行。
          */
         private boolean includePayloadDigest = false;
 

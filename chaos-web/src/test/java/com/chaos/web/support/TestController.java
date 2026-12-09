@@ -112,6 +112,12 @@ public class TestController {
         return "ok";
     }
 
+    @RateLimit(permitsPerSecond = 1)
+    @GetMapping("/limited-async")
+    public CompletableFuture<String> limitedAsync() {
+        return CompletableFuture.completedFuture("ok");
+    }
+
     @RateLimit(permitsPerSecond = 1, dimension = RateLimit.Dimension.TENANT)
     @GetMapping("/limited-tenant")
     public String limitedByTenant() {

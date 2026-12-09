@@ -2,13 +2,18 @@ package com.chaos.web.push;
 
 import com.chaos.core.exception.ChaosException;
 import com.chaos.core.exception.CommonErrorCode;
+import com.chaos.core.metrics.ChaosMeterNames;
+import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.core.push.PushMessage;
 import com.chaos.core.push.PushRelay;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.ListIterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -16,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -29,11 +35,16 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 /**
  * 本实例上的 SSE 长连接登记表：按租户与用户投递消息，定期发送心跳，清理断开的连接。
  *
- * <p>具备三道保护：</p>
+ * <p>具备以下保护：</p>
  * <ul>
  *     <li>单用户最多保留 {@code maxConnectionsPerUser} 个连接（多个浏览器标签页），超过时关闭最早的连接；</li>
  *     <li>单实例全局连接上限 {@code maxTotalConnections}（默认 {@value #DEFAULT_MAX_TOTAL_CONNECTIONS}），超出时以 429 拒绝；</li>
- *     <li>心跳与消息发送均提交至有界异步线程池执行，单连接写出异常或慢客户端立即摘除，避免阻塞心跳调度器或 Redis 监听线程。</li>
+ *     <li>每个连接一个有界待发队列（{@value #PER_CONNECTION_QUEUE_CAPACITY} 条）与单写者串行投递：同一连接的消息
+ *     严格按入队顺序写出，同一时刻最多一个投递线程在写该连接；不同连接在有界异步线程池中并行，
+ *     单连接写出异常或慢客户端立即摘除，避免阻塞心跳调度器或 Redis 监听线程；</li>
+ *     <li>心跳按连接合并：一个连接最多挂起一次心跳，不占用消息队列容量；</li>
+ *     <li>慢客户端队列已满等原因丢弃的消息计入 {@link ChaosMeterNames#PUSH_DROPPED}，标签
+ *     {@link ChaosMeterNames#TAG_REASON}（{@code queue-full} / {@code rejected}）。</li>
  * </ul>
  *
  * @author Michael
@@ -46,11 +57,24 @@ public class SseConnectionRegistry implements AutoCloseable {
      */
     public static final int DEFAULT_MAX_TOTAL_CONNECTIONS = 10_000;
 
+    /**
+     * 单个连接允许挂起的最大待发消息数，超出的消息被丢弃并计数。
+     */
+    public static final int PER_CONNECTION_QUEUE_CAPACITY = 256;
+
     private static final int DELIVERY_QUEUE_CAPACITY = 4_096;
+
+    private static final int MAX_BATCH_PER_DRAIN = 64;
+
+    private static final String REASON_QUEUE_FULL = "queue-full";
+
+    private static final String REASON_REJECTED = "rejected";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SseConnectionRegistry.class);
 
     private final Map<String, Deque<ManagedConnection>> connections = new ConcurrentHashMap<>();
+
+    private final Map<SseEmitter, ManagedConnection> byEmitter = new ConcurrentHashMap<>();
 
     private final AtomicInteger activeConnections = new AtomicInteger();
 
@@ -59,6 +83,8 @@ public class SseConnectionRegistry implements AutoCloseable {
     private final int maxConnectionsPerUser;
 
     private final int maxTotalConnections;
+
+    private final ChaosMetrics metrics;
 
     private final ScheduledExecutorService heartbeat;
 
@@ -95,12 +121,34 @@ public class SseConnectionRegistry implements AutoCloseable {
             Duration heartbeatInterval,
             int maxConnectionsPerUser,
             int maxTotalConnections) {
+        this(pushRelay, connectionTimeout, heartbeatInterval, maxConnectionsPerUser, maxTotalConnections, null);
+    }
+
+    /**
+     * 创建带全局最大连接数保护与丢弃计数的登记表并订阅推送转发。
+     *
+     * @param pushRelay 推送转发
+     * @param connectionTimeout 单个连接的最长时长，到期后由客户端自动重连
+     * @param heartbeatInterval 心跳间隔，应小于代理的空闲超时
+     * @param maxConnectionsPerUser 同一用户的最大连接数
+     * @param maxTotalConnections 本实例允许同时保持的全局最大连接数
+     * @param metrics 治理指标端口，为 {@code null} 时不上报
+     */
+    public SseConnectionRegistry(
+            PushRelay pushRelay,
+            Duration connectionTimeout,
+            Duration heartbeatInterval,
+            int maxConnectionsPerUser,
+            int maxTotalConnections,
+            ChaosMetrics metrics) {
         Objects.requireNonNull(pushRelay, "pushRelay must not be null");
         this.connectionTimeout = Objects.requireNonNull(connectionTimeout, "connectionTimeout must not be null");
         Objects.requireNonNull(heartbeatInterval, "heartbeatInterval must not be null");
         this.maxConnectionsPerUser = Math.max(maxConnectionsPerUser, 1);
         this.maxTotalConnections = Math.max(maxTotalConnections, 1);
+        this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
         int workers = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors()));
+        // 每个连接同一时刻至多一个投递任务在排队，容量按连接上限即可容纳全部连接
         int queueCapacity = Math.max(DELIVERY_QUEUE_CAPACITY, this.maxTotalConnections);
         AtomicInteger workerSeq = new AtomicInteger();
         this.deliveryExecutor = new ThreadPoolExecutor(
@@ -114,8 +162,7 @@ public class SseConnectionRegistry implements AutoCloseable {
                     thread.setDaemon(true);
                     return thread;
                 },
-                (task, executor) -> LOGGER.warn("SSE delivery queue is full (capacity={}), dropping push task",
-                        queueCapacity));
+                new ThreadPoolExecutor.AbortPolicy());
         this.heartbeat = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "chaos-sse-heartbeat");
             thread.setDaemon(true);
@@ -149,7 +196,8 @@ public class SseConnectionRegistry implements AutoCloseable {
             throw new ChaosException(CommonErrorCode.TOO_MANY_REQUESTS, "SSE connection limit exceeded");
         }
         SseEmitter emitter = new SseEmitter(connectionTimeout.toMillis());
-        ManagedConnection entry = new ManagedConnection(emitter, new AtomicBoolean(false));
+        ManagedConnection entry = new ManagedConnection(key, emitter);
+        byEmitter.put(emitter, entry);
         List<ManagedConnection> evicted = new ArrayList<>();
         connections.compute(key, (ignored, current) -> {
             Deque<ManagedConnection> queue = current == null ? new ConcurrentLinkedDeque<>() : current;
@@ -170,6 +218,29 @@ public class SseConnectionRegistry implements AutoCloseable {
         emitter.onTimeout(cleanup);
         emitter.onError(error -> cleanup.run());
         return emitter;
+    }
+
+    /**
+     * 放弃一个由 {@link #connect(String, String)} 创建但未能交给 Spring MVC 的连接（如建连后补发查询抛出异常）。
+     *
+     * <p>此时容器不会初始化该 {@link SseEmitter}，完成/超时/错误回调都不会触发，必须由调用方显式释放，
+     * 否则连接槽位与其挂起消息会一直泄漏。重复调用无副作用。</p>
+     *
+     * @param emitter 由本登记表创建的连接
+     */
+    public void abandon(SseEmitter emitter) {
+        if (emitter == null) {
+            return;
+        }
+        ManagedConnection entry = byEmitter.get(emitter);
+        if (entry != null) {
+            remove(entry.key, entry);
+        }
+        try {
+            emitter.complete();
+        } catch (RuntimeException ignored) {
+            // 未初始化或已关闭的连接重复完成时忽略
+        }
     }
 
     /**
@@ -229,6 +300,8 @@ public class SseConnectionRegistry implements AutoCloseable {
     /**
      * 向单个刚重连的 {@link SseEmitter} 异步补发断线期间遗漏的消息。
      *
+     * <p>补发消息插入该连接待发队列的队首并保持原有顺序，先于建连后到达的实时消息写出；补发不受单连接队列容量限制。</p>
+     *
      * @param emitter 目标连接
      * @param messages 待补发消息列表
      */
@@ -236,12 +309,31 @@ public class SseConnectionRegistry implements AutoCloseable {
         if (emitter == null || messages == null || messages.isEmpty()) {
             return;
         }
-        List<PushMessage> copy = List.copyOf(messages);
-        submitDelivery(() -> {
-            for (PushMessage message : copy) {
-                if (message == null) {
-                    continue;
+        List<PushMessage> events = new ArrayList<>(messages.size());
+        for (PushMessage message : messages) {
+            if (message != null) {
+                events.add(message);
+            }
+        }
+        if (events.isEmpty()) {
+            return;
+        }
+        ManagedConnection entry = byEmitter.get(emitter);
+        if (entry != null) {
+            synchronized (entry) {
+                if (entry.released.get()) {
+                    return;
                 }
+                ListIterator<PushMessage> iterator = events.listIterator(events.size());
+                while (iterator.hasPrevious()) {
+                    entry.pending.addFirst(iterator.previous());
+                }
+            }
+            scheduleDrain(entry);
+            return;
+        }
+        submitDelivery(() -> {
+            for (PushMessage message : events) {
                 try {
                     emitter.send(buildEvent(message));
                 } catch (IOException | RuntimeException ex) {
@@ -263,13 +355,13 @@ public class SseConnectionRegistry implements AutoCloseable {
         }
         if (message.userId() != null) {
             String targetKey = key(message.tenantId(), message.userId());
-            sendAsync(targetKey, connections.get(targetKey), message);
+            enqueueAll(connections.get(targetKey), message);
             return;
         }
         String tenantPrefix = message.tenantId() + "\u0000";
         connections.forEach((entryKey, userConnections) -> {
             if (entryKey.startsWith(tenantPrefix)) {
-                sendAsync(entryKey, userConnections, message);
+                enqueueAll(userConnections, message);
             }
         });
     }
@@ -291,54 +383,136 @@ public class SseConnectionRegistry implements AutoCloseable {
         }
         connections.values().forEach(this::closeAll);
         connections.clear();
+        byEmitter.clear();
         activeConnections.set(0);
     }
 
-    private void sendAsync(String key, Deque<ManagedConnection> userConnections, PushMessage message) {
+    private void enqueueAll(Deque<ManagedConnection> userConnections, PushMessage message) {
         if (userConnections == null || userConnections.isEmpty()) {
             return;
         }
         for (ManagedConnection entry : userConnections) {
-            submitDelivery(() -> {
-                if (entry.released().get()) {
-                    return;
-                }
-                try {
-                    entry.emitter().send(buildEvent(message));
-                } catch (IOException | RuntimeException ex) {
-                    evictBrokenConnection(key, entry, ex);
-                }
-            });
+            enqueue(entry, message);
         }
+    }
+
+    private void enqueue(ManagedConnection entry, PushMessage message) {
+        synchronized (entry) {
+            if (entry.released.get()) {
+                return;
+            }
+            if (entry.pending.size() >= PER_CONNECTION_QUEUE_CAPACITY) {
+                recordDrop(REASON_QUEUE_FULL);
+                if (!entry.overflowWarned) {
+                    // 每次积压只告警一次，丢弃总数看 chaos.push.dropped 指标，避免慢客户端刷屏
+                    entry.overflowWarned = true;
+                    LOGGER.warn("SSE connection queue is full (capacity={}), dropping push messages for a slow client",
+                            PER_CONNECTION_QUEUE_CAPACITY);
+                }
+                return;
+            }
+            entry.pending.addLast(message);
+        }
+        scheduleDrain(entry);
     }
 
     private void sendHeartbeat() {
         connections.forEach((key, userConnections) -> {
             for (ManagedConnection entry : userConnections) {
-                submitDelivery(() -> {
-                    if (entry.released().get()) {
-                        return;
+                synchronized (entry) {
+                    if (entry.released.get() || entry.heartbeatPending) {
+                        // 上一次心跳尚未写出时合并，不重复排队
+                        continue;
                     }
-                    try {
-                        entry.emitter().send(SseEmitter.event().comment("heartbeat"));
-                    } catch (IOException | RuntimeException ex) {
-                        evictBrokenConnection(key, entry, ex);
-                    }
-                });
+                    entry.heartbeatPending = true;
+                }
+                scheduleDrain(entry);
             }
         });
         LOGGER.debug("SSE heartbeat scheduled for {} connection(s)", connectionCount());
     }
 
-    private void submitDelivery(Runnable task) {
+    private void scheduleDrain(ManagedConnection entry) {
+        synchronized (entry) {
+            if (entry.draining || entry.released.get()) {
+                return;
+            }
+            entry.draining = true;
+        }
+        if (!submitDelivery(() -> drain(entry))) {
+            int dropped;
+            synchronized (entry) {
+                entry.draining = false;
+                dropped = entry.pending.size();
+                entry.pending.clear();
+                entry.heartbeatPending = false;
+            }
+            for (int i = 0; i < dropped; i++) {
+                recordDrop(REASON_REJECTED);
+            }
+        }
+    }
+
+    /**
+     * 单写者串行写出一个连接的待发消息；每批最多写 {@value #MAX_BATCH_PER_DRAIN} 条后让出线程以保证连接间公平。
+     */
+    private void drain(ManagedConnection entry) {
+        int written = 0;
+        while (true) {
+            if (written >= MAX_BATCH_PER_DRAIN) {
+                // 保持 draining 标记重新提交，单写者不变；关闭阶段或线程池已满无法提交时在当前线程继续排空
+                if (submitDelivery(() -> drain(entry))) {
+                    return;
+                }
+                written = 0;
+            }
+            written++;
+            PushMessage next;
+            synchronized (entry) {
+                if (entry.released.get()) {
+                    entry.pending.clear();
+                    entry.draining = false;
+                    return;
+                }
+                next = entry.pending.pollFirst();
+                if (entry.pending.isEmpty()) {
+                    entry.overflowWarned = false;
+                }
+                if (next == null) {
+                    if (!entry.heartbeatPending) {
+                        entry.draining = false;
+                        return;
+                    }
+                    entry.heartbeatPending = false;
+                }
+            }
+            try {
+                // SseEventBuilder 有状态且非线程安全，必须按连接、按写出时机单独构建
+                entry.emitter.send(next == null ? SseEmitter.event().comment("heartbeat") : buildEvent(next));
+            } catch (IOException | RuntimeException ex) {
+                evictBrokenConnection(entry, ex);
+                return;
+            }
+        }
+    }
+
+    private boolean submitDelivery(Runnable task) {
         if (deliveryExecutor.isShutdown()) {
-            return;
+            return false;
         }
         try {
             deliveryExecutor.execute(task);
-        } catch (RuntimeException ex) {
-            LOGGER.debug("Skipped SSE delivery task on shutdown: {}", ex.getMessage());
+            return true;
+        } catch (RejectedExecutionException ex) {
+            if (!deliveryExecutor.isShutdown()) {
+                LOGGER.warn("SSE delivery executor rejected task: {}", ex.getMessage());
+            }
+            return false;
         }
+    }
+
+    private void recordDrop(String reason) {
+        metrics.increment(ChaosMeterNames.PUSH_DROPPED, ChaosMeterNames.TAG_REASON, reason);
     }
 
     private static SseEmitter.SseEventBuilder buildEvent(PushMessage message) {
@@ -351,10 +525,10 @@ public class SseConnectionRegistry implements AutoCloseable {
         return builder;
     }
 
-    private void evictBrokenConnection(String key, ManagedConnection entry, Throwable cause) {
-        remove(key, entry);
+    private void evictBrokenConnection(ManagedConnection entry, Throwable cause) {
+        remove(entry.key, entry);
         try {
-            entry.emitter().completeWithError(cause);
+            entry.emitter.completeWithError(cause);
         } catch (RuntimeException ignored) {
             // 底层连接已销毁时忽略重复关闭异常
         }
@@ -385,7 +559,7 @@ public class SseConnectionRegistry implements AutoCloseable {
     private boolean closeConnection(ManagedConnection entry) {
         boolean firstRelease = releaseSlot(entry);
         try {
-            entry.emitter().complete();
+            entry.emitter.complete();
         } catch (RuntimeException ignored) {
             // 连接可能已由客户端关闭
         }
@@ -405,7 +579,8 @@ public class SseConnectionRegistry implements AutoCloseable {
     }
 
     private boolean releaseSlot(ManagedConnection entry) {
-        if (entry.released().compareAndSet(false, true)) {
+        if (entry.released.compareAndSet(false, true)) {
+            byEmitter.remove(entry.emitter, entry);
             activeConnections.updateAndGet(val -> Math.max(0, val - 1));
             return true;
         }
@@ -416,6 +591,28 @@ public class SseConnectionRegistry implements AutoCloseable {
         return (tenantId == null ? "" : tenantId) + "\u0000" + userId;
     }
 
-    private record ManagedConnection(SseEmitter emitter, AtomicBoolean released) {
+    /**
+     * 单个连接及其串行投递状态；待发队列、心跳标记、投递中标记与积压告警标记均由实例锁保护。
+     */
+    private static final class ManagedConnection {
+
+        private final String key;
+
+        private final SseEmitter emitter;
+
+        private final AtomicBoolean released = new AtomicBoolean(false);
+
+        private final Deque<PushMessage> pending = new ArrayDeque<>();
+
+        private boolean heartbeatPending;
+
+        private boolean draining;
+
+        private boolean overflowWarned;
+
+        private ManagedConnection(String key, SseEmitter emitter) {
+            this.key = key;
+            this.emitter = emitter;
+        }
     }
 }

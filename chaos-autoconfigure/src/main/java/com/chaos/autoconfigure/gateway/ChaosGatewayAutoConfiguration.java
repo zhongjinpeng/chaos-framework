@@ -420,6 +420,7 @@ public class ChaosGatewayAutoConfiguration {
             ChaosGatewayProperties properties,
             ChaosResourceServerProperties resourceServerProperties,
             ObjectProvider<ReactiveOpaqueTokenIntrospector> opaqueTokenIntrospectorProvider,
+            ObjectProvider<JwtRevocationService> jwtRevocationServiceProvider,
             ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
             ObjectProvider<ChaosMetrics> metricsProvider) {
         return new OpaqueTokenAuthenticationGatewayFilter(
@@ -427,7 +428,8 @@ public class ChaosGatewayAutoConfiguration {
                 opaqueTokenIntrospectorProvider.getIfAvailable(),
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
                 metricsProvider.getIfAvailable(),
-                usesOpaque(properties, resourceServerProperties)
+                usesOpaque(properties, resourceServerProperties),
+                jwtRevocationServiceProvider.getIfAvailable()
         );
     }
 

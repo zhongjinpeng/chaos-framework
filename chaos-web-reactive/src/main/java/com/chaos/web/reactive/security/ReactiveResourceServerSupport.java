@@ -2,24 +2,16 @@ package com.chaos.web.reactive.security;
 
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
-import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
-import com.chaos.core.metrics.NoopChaosMetrics;
-import com.chaos.security.api.token.TokenIntrospectionCache;
 import com.chaos.web.reactive.config.ChaosWebReactiveProperties;
-import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
-import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
-import org.springframework.security.oauth2.core.OAuth2TokenIntrospectionClaimNames;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
@@ -32,7 +24,6 @@ import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.security.oauth2.server.resource.introspection.NimbusReactiveOpaqueTokenIntrospector;
 import org.springframework.security.oauth2.server.resource.introspection.ReactiveOpaqueTokenIntrospector;
-import reactor.core.publisher.Mono;
 
 /**
  * 响应式资源服务器解码器与内省器构建辅助类。
@@ -125,29 +116,7 @@ public final class ReactiveResourceServerSupport {
             Duration timeout,
             ChaosMetrics metrics) {
         Objects.requireNonNull(delegate, "delegate must not be null");
-        ChaosMetrics effectiveMetrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
-        TokenIntrospectionCache<OAuth2AuthenticatedPrincipal> cache =
-                new TokenIntrospectionCache<>(cacheTtl, maxSize, Clock.systemUTC());
-        return token -> {
-            if (cache.enabled()) {
-                Optional<OAuth2AuthenticatedPrincipal> cached = cache.get(token);
-                if (cached.isPresent()) {
-                    effectiveMetrics.increment(ChaosMeterNames.SECURITY_INTROSPECTION_CACHE,
-                            ChaosMeterNames.TAG_OUTCOME, "hit");
-                    return Mono.just(cached.get());
-                }
-                effectiveMetrics.increment(ChaosMeterNames.SECURITY_INTROSPECTION_CACHE,
-                        ChaosMeterNames.TAG_OUTCOME, "miss");
-            }
-            Mono<OAuth2AuthenticatedPrincipal> call = delegate.introspect(token);
-            if (timeout != null && !timeout.isZero() && !timeout.isNegative()) {
-                call = call.timeout(timeout);
-            }
-            if (!cache.enabled()) {
-                return call;
-            }
-            return call.doOnNext(principal -> cache.put(token, principal, extractExpiresAt(principal)));
-        };
+        return new ReactiveCachingOpaqueTokenIntrospector(delegate, cacheTtl, maxSize, timeout, metrics);
     }
 
     private static OAuth2TokenValidator<Jwt> buildValidator(ChaosWebReactiveProperties.Jwt jwt) {
@@ -171,16 +140,5 @@ public final class ReactiveResourceServerSupport {
                     tokenAud -> tokenAud != null && tokenAud.stream().anyMatch(audiences::contains)));
         }
         return new DelegatingOAuth2TokenValidator<>(validators);
-    }
-
-    private static Instant extractExpiresAt(OAuth2AuthenticatedPrincipal principal) {
-        Object exp = principal.getAttributes().get(OAuth2TokenIntrospectionClaimNames.EXP);
-        if (exp instanceof Instant instant) {
-            return instant;
-        }
-        if (exp instanceof Number number) {
-            return Instant.ofEpochSecond(number.longValue());
-        }
-        return null;
     }
 }

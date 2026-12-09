@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chaos.core.resilience.BulkheadFullException;
+import com.chaos.core.resilience.CallTimeoutExceededException;
 import com.chaos.core.resilience.CircuitBreakerOpenException;
 import com.chaos.core.resilience.CircuitState;
 import com.chaos.core.resilience.ResiliencePolicy;
@@ -14,6 +15,7 @@ import feign.Request;
 import feign.RequestTemplate;
 import feign.Response;
 import feign.Target;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -145,5 +147,119 @@ class ResilienceHttpClientTest {
                 .isInstanceOf(CircuitBreakerOpenException.class);
 
         assertThat(List.of("ok")).hasSize(1);
+    }
+
+    @Test
+    void restTemplateInterceptorShouldCloseResponseArrivingAfterTimeout() throws Exception {
+        ResiliencePolicy policy = new ResiliencePolicy(
+                50, 10, 10, Duration.ofSeconds(10), 1, 0, Duration.ofMillis(100));
+        ResilienceRegistry registry = new ResilienceRegistry("http-client", policy);
+        ResilientHttpRequestInterceptor interceptor = new ResilientHttpRequestInterceptor(registry);
+        MockClientHttpRequest req = new MockClientHttpRequest(HttpMethod.GET, "http://slow-svc:8084/slow");
+
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch closed = new CountDownLatch(1);
+        assertThatThrownBy(() -> interceptor.intercept(req, new byte[0], (r, b) -> {
+            entered.countDown();
+            awaitIgnoringInterrupt(release);
+            return new MockClientHttpResponse(new byte[0], HttpStatus.OK) {
+                @Override
+                public void close() {
+                    closed.countDown();
+                    super.close();
+                }
+            };
+        })).isInstanceOf(CallTimeoutExceededException.class);
+
+        // 调用方已超时放弃，此时下游才返回：迟到的响应必须被关闭
+        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(closed.getCount()).isEqualTo(1);
+        release.countDown();
+        assertThat(closed.await(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void restTemplateInterceptorShouldNotCloseResponseReturnedInTime() throws Exception {
+        ResiliencePolicy policy = new ResiliencePolicy(
+                50, 10, 10, Duration.ofSeconds(10), 1, 0, Duration.ofSeconds(5));
+        ResilienceRegistry registry = new ResilienceRegistry("http-client", policy);
+        ResilientHttpRequestInterceptor interceptor = new ResilientHttpRequestInterceptor(registry);
+        MockClientHttpRequest req = new MockClientHttpRequest(HttpMethod.GET, "http://fast-svc:8085/fast");
+
+        AtomicInteger closeCount = new AtomicInteger();
+        var resp = interceptor.intercept(req, new byte[0], (r, b) -> new MockClientHttpResponse(new byte[0], HttpStatus.OK) {
+            @Override
+            public void close() {
+                closeCount.incrementAndGet();
+                super.close();
+            }
+        });
+        assertThat(resp.getStatusCode().value()).isEqualTo(200);
+        assertThat(closeCount.get()).isZero();
+    }
+
+    @Test
+    void feignClientShouldCloseResponseArrivingAfterTimeout() throws Exception {
+        ResiliencePolicy policy = new ResiliencePolicy(
+                50, 10, 10, Duration.ofSeconds(10), 1, 0, Duration.ofMillis(100));
+        ResilienceRegistry registry = new ResilienceRegistry("feign", policy);
+
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch closed = new CountDownLatch(1);
+        Client delegate = (request, options) -> {
+            entered.countDown();
+            awaitIgnoringInterrupt(release);
+            ByteArrayInputStream stream = new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)) {
+                @Override
+                public void close() throws IOException {
+                    closed.countDown();
+                    super.close();
+                }
+            };
+            return Response.builder()
+                    .status(200)
+                    .reason("ok")
+                    .request(request)
+                    .headers(Map.<String, Collection<String>>of())
+                    .body(stream, 2)
+                    .build();
+        };
+        ChaosResilientFeignClient client = new ChaosResilientFeignClient(delegate, registry);
+        Request request = Request.create(
+                Request.HttpMethod.GET,
+                "http://slow-feign:8086/slow",
+                Map.of(),
+                null,
+                StandardCharsets.UTF_8,
+                null);
+
+        assertThatThrownBy(() -> client.execute(request, new Request.Options()))
+                .isInstanceOf(CallTimeoutExceededException.class);
+        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(closed.getCount()).isEqualTo(1);
+        release.countDown();
+        assertThat(closed.await(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    /**
+     * 模拟不响应中断的阻塞 IO：超时后的 {@code cancel(true)} 无法让它提前返回。
+     */
+    private static void awaitIgnoringInterrupt(CountDownLatch latch) {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                if (latch.await(10, TimeUnit.SECONDS)) {
+                    break;
+                }
+                throw new IllegalStateException("latch not released");
+            } catch (InterruptedException ex) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 }

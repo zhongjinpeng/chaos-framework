@@ -4,10 +4,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.gateway.security.CachingReactiveOpaqueTokenIntrospector;
+import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.trace.RequestTiming;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -118,6 +125,85 @@ class OpaqueTokenAuthenticationGatewayFilterTest {
                 ChaosMeterNames.SECURITY_AUTH_FAILED + ":source,gateway,reason,missing-token",
                 ChaosMeterNames.SECURITY_AUTH_FAILED + ":source,gateway,reason,invalid-token",
                 ChaosMeterNames.SECURITY_AUTH_FAILED + ":source,gateway,reason,no-introspector");
+    }
+
+    /**
+     * 退出登录或被踢下线的 opaque token 在本地 introspection 缓存命中期间也要立即拒绝，并剔除缓存。
+     */
+    @Test
+    void shouldRejectRevokedOpaqueTokenAndEvictCache() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        properties.getToken().setType(ChaosGatewayProperties.TokenType.OPAQUE);
+        AtomicInteger remoteCalls = new AtomicInteger();
+        CachingReactiveOpaqueTokenIntrospector introspector = new CachingReactiveOpaqueTokenIntrospector(
+                token -> {
+                    remoteCalls.incrementAndGet();
+                    return Mono.just(new DefaultOAuth2AuthenticatedPrincipal(
+                            Map.of("sub", "1001", "jti", "jti-1", "exp", Instant.now().plusSeconds(300)), null));
+                },
+                Duration.ofSeconds(30),
+                100,
+                Duration.ofSeconds(1));
+        Set<String> blacklist = ConcurrentHashMap.newKeySet();
+        JwtRevocationService revocationService = new JwtRevocationService() {
+            @Override
+            public boolean isRevoked(String tokenId) {
+                return blacklist.contains(tokenId);
+            }
+
+            @Override
+            public void revoke(String tokenId, Duration ttl) {
+                blacklist.add(tokenId);
+            }
+        };
+        OpaqueTokenAuthenticationGatewayFilter filter = new OpaqueTokenAuthenticationGatewayFilter(
+                properties, introspector, new com.chaos.audit.NoopAuditEventPublisher(), null, true, revocationService);
+
+        MockServerWebExchange first = exchange();
+        StepVerifier.create(filter.filter(first, next -> Mono.empty())).verifyComplete();
+        assertThat(first.getResponse().getStatusCode()).isNull();
+
+        revocationService.revoke("jti-1", Duration.ofMinutes(5));
+        MockServerWebExchange revoked = exchange();
+        StepVerifier.create(filter.filter(revoked, next -> Mono.error(new AssertionError("不应转发")))).verifyComplete();
+        assertThat(revoked.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(remoteCalls).hasValue(1);
+
+        StepVerifier.create(filter.filter(exchange(), next -> Mono.empty())).verifyComplete();
+        assertThat(remoteCalls).as("撤销后缓存已剔除，下一次重新 introspect").hasValue(2);
+    }
+
+    /**
+     * 黑名单不可用且未开启 fail-open 时返回 503。
+     */
+    @Test
+    void shouldFailClosedWhenRevocationServiceUnavailable() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        properties.getToken().setType(ChaosGatewayProperties.TokenType.OPAQUE);
+        JwtRevocationService broken = new JwtRevocationService() {
+            @Override
+            public boolean isRevoked(String tokenId) {
+                throw new IllegalStateException("redis down");
+            }
+
+            @Override
+            public void revoke(String tokenId, Duration ttl) {
+            }
+        };
+        OpaqueTokenAuthenticationGatewayFilter filter = new OpaqueTokenAuthenticationGatewayFilter(
+                properties,
+                token -> Mono.just(new DefaultOAuth2AuthenticatedPrincipal(Map.of("sub", "1001"), null)),
+                new com.chaos.audit.NoopAuditEventPublisher(), null, true, broken);
+        MockServerWebExchange exchange = exchange();
+
+        StepVerifier.create(filter.filter(exchange, next -> Mono.error(new AssertionError("不应转发")))).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    private static MockServerWebExchange exchange() {
+        return MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer access-token"));
     }
 
     private MockServerWebExchange runWith(ReactiveOpaqueTokenIntrospector introspector) {

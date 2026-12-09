@@ -11,6 +11,12 @@ import com.chaos.web.advice.ResultResponseBodyAdvice;
 import com.chaos.web.config.ChaosWebProperties;
 import com.chaos.web.exception.GlobalExceptionHandler;
 import com.chaos.web.support.TestController;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -104,5 +110,178 @@ class IdempotentInterceptorTest {
         mockMvc.perform(post("/orders").header("Idempotency-Key", "same")).andExpect(status().isOk());
 
         assertThat(controller.created).hasValue(2);
+    }
+
+    /**
+     * 开启载荷指纹后，同一个 key 换了请求内容必须返回 422 而不是再执行一次；相同内容仍按重复请求返回 409。
+     */
+    @Test
+    void shouldRejectSameKeyWithDifferentPayloadWith422WhenFingerprintEnabled() throws Exception {
+        ChaosWebProperties properties = new ChaosWebProperties();
+        properties.getIdempotent().setIncludePayloadDigest(true);
+        MockMvc fingerprinted = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler(), new ResultResponseBodyAdvice())
+                .addInterceptors(new IdempotentInterceptor(
+                        repository, new DefaultIdempotentKeyGenerator(), properties))
+                .build();
+
+        fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-1"))
+                .andExpect(status().isOk());
+        fingerprinted.perform(post("/orders").param("sku", "B").header("Idempotency-Key", "fp-1"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("COMMON_IDEMPOTENT_PAYLOAD_MISMATCH"));
+        fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-1"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("COMMON_IDEMPOTENT_REJECTED"));
+
+        assertThat(controller.created).hasValue(1);
+    }
+
+    /**
+     * 首次请求失败时同时清理指纹，客户端修正请求内容后可以用同一个 key 重试。
+     */
+    @Test
+    void shouldAllowRetryWithCorrectedPayloadAfterFailureWhenFingerprintEnabled() throws Exception {
+        ChaosWebProperties properties = new ChaosWebProperties();
+        properties.getIdempotent().setIncludePayloadDigest(true);
+        MockMvc fingerprinted = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler(), new ResultResponseBodyAdvice())
+                .addInterceptors(new IdempotentInterceptor(
+                        repository, new DefaultIdempotentKeyGenerator(), properties))
+                .build();
+
+        fingerprinted.perform(post("/orders").param("fail", "true").header("Idempotency-Key", "fp-2"))
+                .andExpect(status().isBadRequest());
+        fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-2"))
+                .andExpect(status().isOk());
+
+        assertThat(controller.created).hasValue(1);
+    }
+
+    /**
+     * 写指纹标记失败（例如 Redis 抖动）时必须释放占位，同一个 key 重试不能在 TTL 内一直返回 409。
+     */
+    @Test
+    void shouldReleaseLockWhenFingerprintMarkerWriteFails() throws Exception {
+        InMemoryIdempotentRepository flaky = new InMemoryIdempotentRepository() {
+            private final AtomicBoolean first = new AtomicBoolean(true);
+
+            @Override
+            public void save(String key, java.time.Duration ttl) {
+                if (key.contains(IdempotentInterceptor.FINGERPRINT_SEGMENT) && first.compareAndSet(true, false)) {
+                    throw new IllegalStateException("redis unavailable");
+                }
+                super.save(key, ttl);
+            }
+        };
+        ChaosWebProperties properties = new ChaosWebProperties();
+        properties.getIdempotent().setIncludePayloadDigest(true);
+        MockMvc fingerprinted = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler(), new ResultResponseBodyAdvice())
+                .addInterceptors(new IdempotentInterceptor(flaky, new DefaultIdempotentKeyGenerator(), properties))
+                .build();
+
+        fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-flaky"))
+                .andExpect(status().is5xxServerError());
+        fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-flaky"))
+                .andExpect(status().isOk());
+
+        assertThat(controller.created).hasValue(1);
+    }
+
+    /**
+     * 回归：并发重复请求恰好落在"首个请求已占位、指纹尚未写入"的窗口内时，必须返回 409 而不是 422。
+     *
+     * <p>仓储在写入指纹标记前暂停首个请求，确定性地复现该窗口。</p>
+     */
+    @Test
+    void concurrentDuplicateBetweenLockAndFingerprintWriteShouldGet409() throws Exception {
+        CountDownLatch paused = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        InMemoryIdempotentRepository pausing = new InMemoryIdempotentRepository() {
+            private final AtomicBoolean first = new AtomicBoolean(true);
+
+            @Override
+            public void save(String key, java.time.Duration ttl) {
+                if (key.contains(IdempotentInterceptor.FINGERPRINT_SEGMENT) && first.compareAndSet(true, false)) {
+                    paused.countDown();
+                    try {
+                        resume.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                super.save(key, ttl);
+            }
+        };
+        ChaosWebProperties properties = new ChaosWebProperties();
+        properties.getIdempotent().setIncludePayloadDigest(true);
+        MockMvc fingerprinted = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler(), new ResultResponseBodyAdvice())
+                .addInterceptors(new IdempotentInterceptor(
+                        pausing, new DefaultIdempotentKeyGenerator(), properties))
+                .build();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Integer> firstStatus = executor.submit(() -> fingerprinted
+                    .perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-race"))
+                    .andReturn().getResponse().getStatus());
+            assertThat(paused.await(5, TimeUnit.SECONDS)).isTrue();
+
+            fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-race"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("COMMON_IDEMPOTENT_REJECTED"));
+            fingerprinted.perform(post("/orders").param("sku", "B").header("Idempotency-Key", "fp-race"))
+                    .andExpect(status().isUnprocessableEntity());
+
+            resume.countDown();
+            assertThat(firstStatus.get(5, TimeUnit.SECONDS)).isEqualTo(200);
+        } finally {
+            resume.countDown();
+            executor.shutdownNow();
+        }
+        assertThat(controller.created).hasValue(1);
+    }
+
+    /**
+     * 未覆盖带指纹占位方法的自定义仓储回退到指纹标记校验，载荷不一致仍返回 422。
+     */
+    @Test
+    void customRepositoryWithoutAtomicFingerprintFallsBackToMarkerCheck() throws Exception {
+        InMemoryIdempotentRepository backing = new InMemoryIdempotentRepository();
+        com.chaos.core.idempotent.IdempotentRepository legacy = new com.chaos.core.idempotent.IdempotentRepository() {
+            @Override
+            public boolean saveIfAbsent(String key, java.time.Duration ttl) {
+                return backing.saveIfAbsent(key, ttl);
+            }
+
+            @Override
+            public void save(String key, java.time.Duration ttl) {
+                backing.save(key, ttl);
+            }
+
+            @Override
+            public boolean exists(String key) {
+                return backing.exists(key);
+            }
+
+            @Override
+            public void remove(String key) {
+                backing.remove(key);
+            }
+        };
+        ChaosWebProperties properties = new ChaosWebProperties();
+        properties.getIdempotent().setIncludePayloadDigest(true);
+        MockMvc fingerprinted = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler(), new ResultResponseBodyAdvice())
+                .addInterceptors(new IdempotentInterceptor(legacy, new DefaultIdempotentKeyGenerator(), properties))
+                .build();
+
+        fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-legacy"))
+                .andExpect(status().isOk());
+        fingerprinted.perform(post("/orders").param("sku", "B").header("Idempotency-Key", "fp-legacy"))
+                .andExpect(status().isUnprocessableEntity());
+        fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-legacy"))
+                .andExpect(status().isConflict());
     }
 }

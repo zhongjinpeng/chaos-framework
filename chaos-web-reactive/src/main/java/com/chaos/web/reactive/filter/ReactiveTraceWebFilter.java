@@ -12,7 +12,6 @@ import com.chaos.trace.log.MdcSupport;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -23,7 +22,6 @@ import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.CoreSubscriber;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 /**
  * WebFlux 响应式 Trace、灰度标签与 SLF4J MDC 桥接过滤器。
@@ -32,6 +30,12 @@ import reactor.core.scheduler.Schedulers;
  * 回写响应头，将 {@link RequestContextSnapshot} 与 {@link TracePropagationContext} 写入 Reactor {@code Context}
  * 和 {@link ServerWebExchange} 属性，并在响应式信号回调（{@code doFirst} / {@code doOnEach} / {@code doFinally}）
  * 中将 {@code traceId}、{@code spanId}、{@code tenantId}、{@code userId}、{@code grayTag} 同步至 SLF4J {@link MDC}。</p>
+ *
+ * <p>跨线程 MDC：过滤器同时把 {@link ReactiveMdcContext} 写入 Reactor {@code Context}；开启 Reactor 自动上下文传播
+ * （{@code Hooks.enableAutomaticContextPropagation()}）并注册 {@link ReactiveMdcThreadLocalAccessor} 后，
+ * 任何线程切换（含 {@code Mono.fromFuture} 在非 Reactor 线程完成）都会恢复本请求的 MDC。自动配置默认完成这两步
+ * （见 {@link ReactiveMdcContextPropagation}）；应用显式设置 {@code spring.reactor.context-propagation=limited}
+ * 时只在本过滤器的信号回调中同步 MDC。过滤器不再安装作用于整个 JVM 的 {@code Schedulers.onScheduleHook}。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -42,10 +46,6 @@ public class ReactiveTraceWebFilter implements WebFilter, Ordered {
      * 过滤器顺序：在访问日志、限流、认证、租户与幂等过滤器之前执行。
      */
     public static final int FILTER_ORDER = Ordered.HIGHEST_PRECEDENCE + 2;
-
-    private static final String MDC_SCHEDULER_HOOK_KEY = "com.chaos.web.reactive.mdc";
-
-    private static final AtomicBoolean SCHEDULER_HOOK_INSTALLED = new AtomicBoolean(false);
 
     private static final Logger log = LoggerFactory.getLogger(ReactiveTraceWebFilter.class);
 
@@ -97,7 +97,6 @@ public class ReactiveTraceWebFilter implements WebFilter, Ordered {
         this.clientIpResolver = Objects.requireNonNull(clientIpResolver, "clientIpResolver must not be null");
         this.trustIdentityHeaders = trustIdentityHeaders;
         this.trustGrayHeader = trustGrayHeader;
-        installMdcSchedulerHook();
         if (trustIdentityHeaders && !clientIpResolver.hasTrustedProxies()) {
             log.warn("chaos.web.reactive.forwarding.trust-identity-headers=true 但未配置 trusted-proxies，身份请求头仍会被忽略");
         }
@@ -161,7 +160,8 @@ public class ReactiveTraceWebFilter implements WebFilter, Ordered {
                 .doFinally(signalType -> MdcSupport.clearFrameworkKeys())
                 .contextWrite(ctx -> ctx
                         .put(RequestContextSnapshot.class, snapshot)
-                        .put(TracePropagationContext.class, propagationContext));
+                        .put(TracePropagationContext.class, propagationContext)
+                        .put(ReactiveMdcContext.KEY, new ReactiveMdcContext(exchange, snapshot, clientIp)));
 
         return new Mono<>() {
             @Override
@@ -207,26 +207,6 @@ public class ReactiveTraceWebFilter implements WebFilter, Ordered {
             MdcSupport.putIfNotBlank(MdcKeys.URI, exchange.getRequest().getPath().value());
         }
         MdcSupport.putIfNotBlank(MdcKeys.IP, clientIp);
-    }
-
-    private static void installMdcSchedulerHook() {
-        if (SCHEDULER_HOOK_INSTALLED.compareAndSet(false, true)) {
-            Schedulers.onScheduleHook(MDC_SCHEDULER_HOOK_KEY, task -> {
-                Map<String, String> captured = MDC.getCopyOfContextMap();
-                if (captured == null || captured.isEmpty()) {
-                    return task;
-                }
-                return () -> {
-                    Map<String, String> previous = MDC.getCopyOfContextMap();
-                    try {
-                        MDC.setContextMap(captured);
-                        task.run();
-                    } finally {
-                        MdcSupport.restore(previous);
-                    }
-                };
-            });
-        }
     }
 
     private static void syncMdcKey(String key, String value) {

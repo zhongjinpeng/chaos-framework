@@ -18,7 +18,15 @@ import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import io.micrometer.context.ContextRegistry;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Hooks;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
@@ -34,6 +42,74 @@ import reactor.test.StepVerifier;
 class ReactiveTraceAndAccessLogTest {
 
     private static final String TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+    @BeforeAll
+    static void enableContextPropagation() {
+        ReactiveMdcContextPropagation.install();
+    }
+
+    @AfterAll
+    static void disableContextPropagation() {
+        Hooks.disableAutomaticContextPropagation();
+        ContextRegistry.getInstance().removeThreadLocalAccessor(ReactiveMdcContext.KEY);
+    }
+
+    /**
+     * 业务在非 Reactor 线程（如第三方客户端回调线程池）完成 Future 后，后续算子与日志仍能读到本请求的 MDC，
+     * 且执行线程不会遗留请求 MDC。
+     */
+    @Test
+    void shouldRestoreMdcAfterHopOntoNonReactorThread() throws Exception {
+        ReactiveTraceWebFilter filter = new ReactiveTraceWebFilter("reactive-billing");
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/bills").header(ChaosHeaders.TRACEPARENT, TRACEPARENT).build());
+        ExecutorService foreign = Executors.newSingleThreadExecutor();
+        AtomicReference<String> traceAfterHop = new AtomicReference<>();
+        AtomicReference<String> threadAfterHop = new AtomicReference<>();
+        try {
+            filter.filter(exchange, ex -> Mono.fromFuture(CompletableFuture.supplyAsync(() -> {
+                                sleepQuietly();
+                                return "remote";
+                            }, foreign))
+                            .map(value -> {
+                                threadAfterHop.set(Thread.currentThread().getName());
+                                traceAfterHop.set(MDC.get(MdcKeys.TRACE_ID));
+                                return value;
+                            })
+                            .then())
+                    .block(Duration.ofSeconds(5));
+            AtomicReference<String> leaked = new AtomicReference<>("unset");
+            foreign.submit(() -> leaked.set(MDC.get(MdcKeys.TRACE_ID))).get(5, TimeUnit.SECONDS);
+
+            assertThat(threadAfterHop.get()).doesNotStartWith("main");
+            assertThat(traceAfterHop).hasValue("4bf92f3577b34da6a3ce929d0e0e4736");
+            assertThat(leaked.get()).isNull();
+        } finally {
+            foreign.shutdownNow();
+        }
+    }
+
+    private static void sleepQuietly() {
+        try {
+            Thread.sleep(50);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    void shouldJoinAllForwardedForHeaderLinesWhenResolvingClientIp() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/bills")
+                        .remoteAddress(new InetSocketAddress("10.1.2.3", 8080))
+                        .header(ChaosHeaders.X_FORWARDED_FOR, "6.6.6.6")
+                        .header(ChaosHeaders.X_FORWARDED_FOR, "198.51.100.7")
+                        .build());
+
+        // 客户端伪造的第一行不能生效，可信代理追加的第二行才是真实来源
+        assertThat(ReactiveForwardedRequests.clientIp(exchange, new ForwardedClientIpResolver(List.of("10.0.0.0/8"))))
+                .isEqualTo("198.51.100.7");
+    }
 
     @Test
     void shouldBridgeGrayTagW3cHeadersAndMdcAcrossReactiveSignalsAndCleanUp() {

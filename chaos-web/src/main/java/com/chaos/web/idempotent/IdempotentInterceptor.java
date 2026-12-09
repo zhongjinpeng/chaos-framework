@@ -4,6 +4,7 @@ import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.CommonErrorCode;
+import com.chaos.core.idempotent.IdempotentAcquisition;
 import com.chaos.core.idempotent.IdempotentRecord;
 import com.chaos.core.idempotent.IdempotentRecordStore;
 import com.chaos.core.idempotent.IdempotentRejectedException;
@@ -22,6 +23,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Optional;
@@ -45,6 +47,13 @@ import org.springframework.web.util.ContentCachingRequestWrapper;
  *
  * <p>请求失败时释放占位，允许客户端使用同一个 key 重试；请求成功时保留占位直到 TTL 过期。</p>
  *
+ * <p>载荷指纹（{@code chaos.web.idempotent.include-payload-digest=true}）：按 IETF Idempotency-Key 草案语义，
+ * 幂等 key 本身不含载荷摘要，摘要作为指纹随占位一起保存在 {@link IdempotentRepository} 中
+ * （{@code <key>:fp=<sha256>}）。同一个 key 携带不同载荷再次提交时返回 {@code 422}
+ * （{@code COMMON_IDEMPOTENT_PAYLOAD_MISMATCH}），不再作为新请求执行，也不会回放另一份载荷的响应。
+ * 占位时通过 {@link IdempotentRepository#acquire(String, Duration, String)} 把指纹写进占位本身并原子比较，
+ * 并发重复请求不会因"已占位、指纹标记尚未写入"的窗口被误判为 422；独立的指纹标记用于占位过期后的快照回放校验。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
@@ -61,6 +70,21 @@ public class IdempotentInterceptor implements HandlerInterceptor {
      * 请求成功且需要保存响应快照时写入的请求属性，由 {@link IdempotentResponseReplayFilter} 读取。
      */
     static final String REPLAY_CAPTURE_ATTR = IdempotentInterceptor.class.getName() + ".CAPTURE";
+
+    /**
+     * 请求属性：本次请求的载荷指纹标记 key。
+     */
+    private static final String IDEMPOTENT_FINGERPRINT_ATTR = IdempotentInterceptor.class.getName() + ".FINGERPRINT";
+
+    /**
+     * 指纹标记 key 的分隔段：{@code <幂等 key>:fp=<sha256>}。
+     */
+    static final String FINGERPRINT_SEGMENT = ":fp=";
+
+    /**
+     * 指纹标记比占位多保留的时长，保证在占位与响应快照有效期内指纹始终可查。
+     */
+    private static final Duration FINGERPRINT_TTL_MARGIN = Duration.ofMinutes(1);
 
     private static final Logger log = LoggerFactory.getLogger(IdempotentInterceptor.class);
 
@@ -159,24 +183,87 @@ public class IdempotentInterceptor implements HandlerInterceptor {
             return true;
         }
         boolean replayEnabled = isReplayEnabled(annotation);
+        String fingerprint = properties.getIdempotent().isIncludePayloadDigest()
+                ? computeRequestDigest(request)
+                : null;
+        String fingerprintKey = fingerprint != null ? key + FINGERPRINT_SEGMENT + fingerprint : null;
         // 先查快照再抢占位：占位与快照是两次写入，占位先过期时若只看占位就会重新执行业务，
         // 而快照其实还在。先查快照可以让"已完成"这个状态优先于"未开始"，避免重复执行。
         if (replayEnabled) {
             Optional<IdempotentRecord> record = findRecord(key);
             if (record.isPresent()) {
+                rejectIfPayloadMismatch(fingerprintKey);
                 replay(response, record.get());
                 metrics.increment(ChaosMeterNames.IDEMPOTENT_REPLAYED, ChaosMeterNames.TAG_SOURCE, "web");
                 return false;
             }
         }
-        Optional<String> ownerToken = repository.acquire(key, properties.getIdempotent().getTtl());
-        if (ownerToken.isEmpty()) {
+        Duration ttl = properties.getIdempotent().getTtl();
+        String ownerToken = fingerprint == null
+                ? repository.acquire(key, ttl).orElse(null)
+                : acquireWithFingerprint(key, ttl, fingerprint, fingerprintKey);
+        if (ownerToken == null) {
             metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web");
             throw new IdempotentRejectedException();
         }
+        if (fingerprintKey != null) {
+            // 占位本身已携带指纹（并发重复请求据此判定）；独立的指纹标记只服务于占位过期后仍有响应快照的回放路径
+            try {
+                repository.save(fingerprintKey, ttl.plus(FINGERPRINT_TTL_MARGIN));
+            } catch (RuntimeException ex) {
+                // preHandle 异常退出时 Spring 不会调用本拦截器的 afterCompletion，必须在这里释放占位，
+                // 否则同一个幂等键在 TTL 内的重试都会被判为重复请求（409）。
+                releaseQuietly(key, ownerToken, ex);
+                throw ex;
+            }
+            request.setAttribute(IDEMPOTENT_FINGERPRINT_ATTR, fingerprintKey);
+        }
         request.setAttribute(IDEMPOTENT_KEY_ATTR, key);
-        request.setAttribute(IDEMPOTENT_OWNER_ATTR, ownerToken.get());
+        request.setAttribute(IDEMPOTENT_OWNER_ATTR, ownerToken);
         return true;
+    }
+
+    private void releaseQuietly(String key, String ownerToken, RuntimeException cause) {
+        try {
+            repository.release(key, ownerToken);
+        } catch (RuntimeException releaseEx) {
+            cause.addSuppressed(releaseEx);
+        }
+    }
+
+    /**
+     * 原子占位并比较指纹：成功返回持有者令牌；重复请求返回 {@code null}；载荷不一致直接抛出 422。
+     *
+     * <p>仓储未覆盖带指纹占位方法时（{@link IdempotentAcquisition.Outcome#UNVERIFIED}）回退到按指纹标记校验。</p>
+     */
+    private String acquireWithFingerprint(String key, Duration ttl, String fingerprint, String fingerprintKey) {
+        IdempotentAcquisition acquisition = repository.acquire(key, ttl, fingerprint);
+        switch (acquisition.outcome()) {
+            case ACQUIRED -> {
+                return acquisition.ownerToken();
+            }
+            case PAYLOAD_MISMATCH -> {
+                metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web");
+                throw new BizException(CommonErrorCode.IDEMPOTENT_PAYLOAD_MISMATCH);
+            }
+            case UNVERIFIED -> {
+                rejectIfPayloadMismatch(fingerprintKey);
+                return null;
+            }
+            default -> {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * 同一个 key 已被占用（执行中或已完成）而本次载荷指纹不存在时，说明客户端复用了 key 却改了请求内容，返回 422。
+     */
+    private void rejectIfPayloadMismatch(String fingerprintKey) {
+        if (fingerprintKey != null && !repository.exists(fingerprintKey)) {
+            metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web");
+            throw new BizException(CommonErrorCode.IDEMPOTENT_PAYLOAD_MISMATCH);
+        }
     }
 
     /**
@@ -188,10 +275,19 @@ public class IdempotentInterceptor implements HandlerInterceptor {
         if (key == null) {
             return;
         }
+        Object fingerprintKey = request.getAttribute(IDEMPOTENT_FINGERPRINT_ATTR);
         if (isFailed(request, response, ex)) {
             Object ownerToken = request.getAttribute(IDEMPOTENT_OWNER_ATTR);
             repository.release(key, ownerToken == null ? "" : ownerToken.toString());
+            if (fingerprintKey != null) {
+                repository.remove(fingerprintKey.toString());
+            }
             return;
+        }
+        if (fingerprintKey != null) {
+            // 成功后刷新指纹有效期，使其覆盖随后写入的响应快照
+            repository.save(fingerprintKey.toString(),
+                    properties.getIdempotent().getTtl().plus(FINGERPRINT_TTL_MARGIN));
         }
         if (handler instanceof HandlerMethod handlerMethod) {
             Idempotent annotation = handlerMethod.getMethodAnnotation(Idempotent.class);
@@ -253,13 +349,10 @@ public class IdempotentInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 解析幂等 key：注解固定值优先，其次为请求头，并按租户、用户、方法和路径（及可选请求参数/载荷摘要）隔离。
+     * 解析幂等 key：注解固定值优先，其次为请求头，并按租户、用户、方法和路径隔离；载荷摘要不进入 key，作为指纹单独校验。
      */
     private String resolveKey(Idempotent annotation, HttpServletRequest request) {
         String headerKey = request.getHeader(ChaosHeaders.IDEMPOTENCY_KEY);
-        String payloadDigest = properties.getIdempotent().isIncludePayloadDigest()
-                ? computeRequestDigest(request)
-                : "";
         String key = keyGenerator.generate(new IdempotentKeyContext(
                 annotation.key(),
                 headerKey,
@@ -268,7 +361,7 @@ public class IdempotentInterceptor implements HandlerInterceptor {
                 TraceContext.traceId(),
                 RequestContext.tenantId(),
                 RequestContext.userId(),
-                payloadDigest
+                ""
         ));
         return key == null ? "" : key;
     }

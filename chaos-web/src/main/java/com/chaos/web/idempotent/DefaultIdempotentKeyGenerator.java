@@ -16,7 +16,8 @@ import java.util.regex.Pattern;
  *     也避免注解上的固定 key 退化为全局锁。</li>
  *     <li>不再使用 traceId 兜底：traceId 每个请求都会重新生成，拼进 key 等于没有幂等保护。
  *     调用方既未提供固定 key 也未提供请求 key 时返回空字符串，由适配层决定拒绝或放行。</li>
- *     <li>可选请求参数与载荷摘要：防止客户端误复用同一个 {@code Idempotency-Key} 提交不同业务参数时静默串单。</li>
+ *     <li>载荷摘要段：仅当调用方在 {@link IdempotentKeyContext#payloadDigest()} 中传入摘要时追加。
+ *     {@link IdempotentInterceptor} 不再把摘要拼进 key，而是作为指纹单独保存，同 key 不同载荷返回 422。</li>
  * </ul>
  *
  * @author Michael

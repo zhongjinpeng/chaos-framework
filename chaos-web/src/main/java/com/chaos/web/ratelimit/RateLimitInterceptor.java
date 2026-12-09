@@ -8,6 +8,7 @@ import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.core.ratelimit.RateLimitContext;
 import com.chaos.core.ratelimit.RateLimiter;
 import com.chaos.web.config.ChaosWebProperties;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -75,6 +76,10 @@ public class RateLimitInterceptor implements HandlerInterceptor {
      */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        // 异步接口完成后会以 ASYNC 再派发并再次进入 preHandle；此时业务已执行，不能再计数或返回 429。
+        if (DispatcherType.ASYNC.equals(request.getDispatcherType())) {
+            return true;
+        }
         if (!(handler instanceof HandlerMethod handlerMethod)) {
             return true;
         }
