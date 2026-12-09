@@ -104,10 +104,11 @@ class RedisAuthorizationPolicySourceIT {
     }
 
     /**
-     * Redis 里的内容被改坏时，缓存到期后拒绝（fail-closed）而不是当作没有策略放行；内容修复后自动恢复。
+     * Redis 里的内容被改坏时，已加载过策略的实例继续使用 last-known-good（不会当作没有策略放行）；
+     * 从未加载过且没有快照的新实例拒绝（fail-closed）；内容修复后自动恢复。
      */
     @Test
-    void brokenPolicyContentShouldFailClosedUntilRepaired() {
+    void brokenPolicyContentShouldFallBackToLastKnownGoodUntilRepaired() {
         StringRedisTemplate template = new StringRedisTemplate(connectionFactory);
         template.afterPropertiesSet();
         RedisAuthorizationPolicySource source =
@@ -129,9 +130,16 @@ class RedisAuthorizationPolicySourceIT {
         assertThat(caching.policies()).as("缓存未过期时仍用旧策略").hasSize(1);
         clock.addAndGet(31_000L);
 
-        assertThatThrownBy(caching::policies).isInstanceOf(ChaosDiagnosticException.class);
+        assertThat(caching.policies()).as("缓存过期后回退到 last-known-good").hasSize(1);
+        assertThat(source.invalidPolicyCount()).isPositive();
+
+        RedisAuthorizationPolicySource fresh =
+                new RedisAuthorizationPolicySource(template, "chaos:it:access:broken", null);
+        assertThatThrownBy(fresh::policies).as("没有 last-known-good 和快照时拒绝")
+                .isInstanceOf(ChaosDiagnosticException.class);
 
         source.save(List.of());
+        clock.addAndGet(31_000L);
         assertThat(caching.policies()).isEmpty();
     }
 }
