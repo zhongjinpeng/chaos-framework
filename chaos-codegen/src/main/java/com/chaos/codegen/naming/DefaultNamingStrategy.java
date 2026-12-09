@@ -44,7 +44,12 @@ public class DefaultNamingStrategy implements NamingStrategy {
                 break;
             }
         }
-        return toPascalCase(raw);
+        String pascal = toPascalCase(raw);
+        if (pascal.isEmpty()) {
+            throw new IllegalArgumentException("Table name '" + tableName + "' does not contain any letter or digit");
+        }
+        // 类名会作为文件名使用，数字开头时补前缀以保证是合法 Java 标识符
+        return Character.isDigit(pascal.charAt(0)) ? "Table" + pascal : pascal;
     }
 
     @Override
@@ -53,7 +58,14 @@ public class DefaultNamingStrategy implements NamingStrategy {
             throw new IllegalArgumentException("columnName must not be blank");
         }
         String pascal = toPascalCase(unquote(columnName.strip()));
-        return pascal.isEmpty() ? "field" : Character.toLowerCase(pascal.charAt(0)) + pascal.substring(1);
+        if (pascal.isEmpty()) {
+            throw new IllegalArgumentException("Column name '" + columnName + "' does not contain any letter or digit");
+        }
+        if (Character.isDigit(pascal.charAt(0))) {
+            return "column" + pascal;
+        }
+        String field = Character.toLowerCase(pascal.charAt(0)) + pascal.substring(1);
+        return JavaNames.isReserved(field) ? field + "Value" : field;
     }
 
     @Override
@@ -78,15 +90,17 @@ public class DefaultNamingStrategy implements NamingStrategy {
     }
 
     /**
-     * 把下划线、中划线或空白分隔的名称转换为 PascalCase，例如 {@code order_item} 转为 {@code OrderItem}。
+     * 把名称按非字母数字字符切分后转换为 PascalCase，例如 {@code order_item} 转为 {@code OrderItem}。
      *
-     * <p>每个片段先整体转小写再首字母大写，因此 {@code ORDER_ITEM} 同样得到 {@code OrderItem}。</p>
+     * <p>每个片段先整体转小写再首字母大写，因此 {@code ORDER_ITEM} 同样得到 {@code OrderItem}。
+     * 下划线、中划线、空白以及 {@code /}、{@code .}、{@code $} 等所有非字母数字字符都视为分隔符并被丢弃，
+     * 结果只含字母与数字，不会影响生成文件路径。</p>
      *
      * @param input 原始名称，不能为 {@code null}
-     * @return PascalCase 名称；输入只含分隔符时返回空字符串
+     * @return PascalCase 名称；输入不含任何字母数字时返回空字符串
      */
     public static String toPascalCase(String input) {
-        String[] parts = input.split("[_\\-\\s]+");
+        String[] parts = input.split("[^\\p{L}\\p{Nd}]+");
         StringBuilder sb = new StringBuilder();
         for (String part : parts) {
             if (!part.isEmpty()) {

@@ -1,6 +1,7 @@
 package com.chaos.codegen;
 
 import com.chaos.codegen.naming.DefaultNamingStrategy;
+import com.chaos.codegen.naming.JavaNames;
 import com.chaos.codegen.naming.NamingStrategy;
 import com.chaos.codegen.schema.TableModel;
 import java.nio.file.Path;
@@ -12,8 +13,9 @@ import java.util.Set;
  * 代码生成执行请求配置。
  *
  * @param outputDir 输出工程根目录（{@code src/main/java} 的父目录）
- * @param basePackage 业务基础包名（如 {@code com.acme.order}）
- * @param author JavaDoc {@code @author} 署名，默认 {@code Michael}
+ * @param basePackage 业务基础包名（如 {@code com.acme.order}），必须是合法 Java 包名
+ * @param author JavaDoc {@code @author} 署名，为空时取系统属性 {@code user.name}（仍为空则为 {@code chaos}）；
+ *               写入前按 Javadoc 上下文转义
  * @param style 架构风格（{@link ArchitectureStyle#DDD} 或 {@link ArchitectureStyle#LAYERED}）
  * @param artifactKinds 需要生成的产物种类集合（包含 {@link ArtifactKind#ALL} 时生成全套）
  * @param overwritePolicy 已存在文件的保护策略
@@ -46,7 +48,10 @@ public record GenerationRequest(
             throw new IllegalArgumentException("basePackage must not be blank");
         }
         basePackage = basePackage.strip();
-        author = author == null || author.isBlank() ? "Michael" : author.strip();
+        if (!JavaNames.isPackageName(basePackage)) {
+            throw new IllegalArgumentException("basePackage '" + basePackage + "' is not a valid Java package name");
+        }
+        author = SourceText.escapeJavadoc(author == null || author.isBlank() ? defaultAuthor() : author.strip());
         style = style == null ? ArchitectureStyle.DDD : style;
         artifactKinds = artifactKinds == null || artifactKinds.isEmpty()
                 ? Set.of(ArtifactKind.ALL)
@@ -57,6 +62,11 @@ public record GenerationRequest(
         serviceName = serviceName == null || serviceName.isBlank()
                 ? basePackage.substring(basePackage.lastIndexOf('.') + 1) + "-service"
                 : serviceName.strip();
+    }
+
+    private static String defaultAuthor() {
+        String user = System.getProperty("user.name");
+        return user == null || user.isBlank() ? "chaos" : user.strip();
     }
 
     /**

@@ -9,7 +9,8 @@ metadata:
     app.kubernetes.io/component: api-gateway
     app.kubernetes.io/part-of: chaos-framework
 spec:
-  replicas: 2
+  # 不写 replicas：副本数交给下方 HPA（minReplicas: 2）管理。写死的话每次 kubectl apply 都会把
+  # HPA 扩出来的副本打回 2 个，高峰期发版会瞬间缩容。
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate

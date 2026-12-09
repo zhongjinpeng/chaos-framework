@@ -2,6 +2,7 @@ package com.chaos.codegen;
 
 import com.chaos.codegen.merge.GenerationManifest;
 import com.chaos.codegen.merge.PreserveRegionMerger;
+import com.chaos.codegen.naming.JavaNames;
 import com.chaos.codegen.schema.ColumnModel;
 import com.chaos.codegen.schema.TableModel;
 import java.io.IOException;
@@ -47,6 +48,7 @@ public class CodeGenerator {
         List<GeneratedArtifact> output = new ArrayList<>();
         GenerationManifest manifest = GenerationManifest.load(request.outputDir());
         for (TableModel table : request.tables()) {
+            requireJavaIdentifiers(table);
             List<PlannedFile> planned = request.style() == ArchitectureStyle.DDD
                     ? planDddFiles(request, table)
                     : planLayeredFiles(request, table);
@@ -69,7 +71,11 @@ public class CodeGenerator {
 
     private GeneratedArtifact processFile(
             GenerationRequest request, GenerationManifest manifest, String relativePath, String content) {
-        Path target = request.outputDir().resolve(relativePath);
+        Path root = request.outputDir().toAbsolutePath().normalize();
+        Path target = root.resolve(relativePath).normalize();
+        if (!target.startsWith(root)) {
+            throw new IllegalArgumentException("Generated file escapes output directory: " + relativePath);
+        }
         boolean exists = Files.exists(target);
         try {
             String existingContent = exists ? Files.readString(target, StandardCharsets.UTF_8) : "";
@@ -111,6 +117,22 @@ public class CodeGenerator {
             return new GeneratedArtifact(relativePath, merged, action, diff);
         } catch (IOException ex) {
             throw new IllegalStateException("Failed to process generated file " + relativePath, ex);
+        }
+    }
+
+    /**
+     * 实体名与字段名会拼进文件路径和源码，自定义 {@code TableModel}/命名策略也必须产出合法 Java 标识符。
+     */
+    private static void requireJavaIdentifiers(TableModel table) {
+        if (!JavaNames.isIdentifier(table.entityName())) {
+            throw new IllegalArgumentException("Entity name '" + table.entityName() + "' of table "
+                    + table.tableName() + " is not a valid Java identifier");
+        }
+        for (ColumnModel col : table.columns()) {
+            if (!JavaNames.isIdentifier(col.fieldName())) {
+                throw new IllegalArgumentException("Field name '" + col.fieldName() + "' of column "
+                        + table.tableName() + "." + col.columnName() + " is not a valid Java identifier");
+            }
         }
     }
 
@@ -287,10 +309,10 @@ public class CodeGenerator {
         columns.addAll(editableColumns(table));
         StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".api.dto;\n\n");
         appendImports(sb, collectImports(columns));
-        sb.append("/**\n * ").append(table.comment()).append("对外数据传输对象，供其他服务通过 {@code ").append(entity)
+        sb.append("/**\n * ").append(doc(table.comment())).append("对外数据传输对象，供其他服务通过 {@code ").append(entity)
                 .append("ApiClient} 获取。\n *\n");
         for (ColumnModel col : columns) {
-            sb.append(" * @param ").append(col.fieldName()).append(' ').append(col.comment()).append('\n');
+            sb.append(" * @param ").append(col.fieldName()).append(' ').append(doc(col.comment())).append('\n');
         }
         sb.append(" * @author ").append(req.author()).append("\n * @since 1.0.0\n */\n");
         sb.append("public record ").append(entity).append("DTO(\n");
@@ -317,7 +339,7 @@ public class CodeGenerator {
                 + "// @chaos-preserve-start:custom-imports\n"
                 + "// @chaos-preserve-end:custom-imports\n\n"
                 + "/**\n"
-                + " * " + table.comment() + "对外 OpenFeign 客户端契约。\n"
+                + " * " + doc(table.comment()) + "对外 OpenFeign 客户端契约。\n"
                 + " *\n"
                 + " * <p>调用方引入 {@code chaos-cloud-starter} 后由 {@code ChaosFeignResultDecoder} 解包服务端统一响应，\n"
                 + " * 服务端返回业务错误时由 {@code ChaosFeignErrorDecoder} 转换为异常。契约方法必须是抽象方法。</p>\n"
@@ -329,10 +351,10 @@ public class CodeGenerator {
                 + "ApiClient\", path = \"" + restPath + "\")\n"
                 + "public interface " + entity + "ApiClient {\n\n"
                 + "    /**\n"
-                + "     * 查询" + table.comment() + "详情。\n"
+                + "     * 查询" + doc(table.comment()) + "详情。\n"
                 + "     *\n"
                 + "     * @param id 主键\n"
-                + "     * @return " + table.comment() + "\n"
+                + "     * @return " + doc(table.comment()) + "\n"
                 + "     */\n"
                 + "    @GetMapping(\"/detail\")\n"
                 + "    " + entity + "DTO getById(@RequestParam(\"id\") " + pk.javaType() + " id);\n\n"
@@ -346,6 +368,9 @@ public class CodeGenerator {
      *
      * <p>模板按 {@code ddd/}、{@code layered/}、{@code api/} 加产物名组织（如 {@code ddd/Controller.java.tpl}），
      * 每一类产物都可单独覆盖；未提供的产物继续使用内置实现。变量以 {@code {{name}}} 引用。</p>
+     *
+     * <p>来自 DDL/JDBC 的注释与表名不可信：{@code tableComment} 已按 Javadoc 上下文转义，
+     * {@code tableCommentLiteral} 与 {@code tableName} 已按 Java 字符串字面量转义，模板应在对应上下文中使用。</p>
      */
     private static String render(GenerationRequest req, PlannedFile planned, Map<String, String> vars) {
         if (req.customTemplateDir() != null) {
@@ -371,8 +396,9 @@ public class CodeGenerator {
         Map<String, String> vars = new LinkedHashMap<>();
         vars.put("basePackage", req.basePackage());
         vars.put("author", req.author());
-        vars.put("tableName", table.tableName());
-        vars.put("tableComment", table.comment());
+        vars.put("tableName", escapeJava(table.tableName()));
+        vars.put("tableComment", doc(table.comment()));
+        vars.put("tableCommentLiteral", escapeJava(table.comment()));
         vars.put("entityName", entity);
         vars.put("entityVar", lowerFirst(entity));
         vars.put("restPath", req.namingStrategy().entityToRestPath(entity));
@@ -395,7 +421,7 @@ public class CodeGenerator {
         StringBuilder sb = new StringBuilder();
         sb.append("package ").append(req.basePackage()).append(".domain;\n\n");
         appendImportsWithPreserveRegion(sb, imports);
-        sb.append("/**\n * ").append(table.comment()).append("领域聚合根。\n *\n * @author ")
+        sb.append("/**\n * ").append(doc(table.comment())).append("领域聚合根。\n *\n * @author ")
                 .append(req.author()).append("\n * @since 1.0.0\n */\n");
         sb.append("public class ").append(entity).append(" extends AggregateRoot<")
                 .append(pk.javaType()).append("> {\n\n");
@@ -479,11 +505,11 @@ public class CodeGenerator {
 
         StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".domain.event;\n\n");
         appendImports(sb, imports);
-        sb.append("/**\n * ").append(table.comment()).append("已创建领域事件。\n *\n")
+        sb.append("/**\n * ").append(doc(table.comment())).append("已创建领域事件。\n *\n")
                 .append(" * @param eventId 事件唯一标识\n")
                 .append(" * @param aggregateId 聚合根标识\n");
         for (ColumnModel col : bizCols) {
-            sb.append(" * @param ").append(col.fieldName()).append(' ').append(col.comment()).append('\n');
+            sb.append(" * @param ").append(col.fieldName()).append(' ').append(doc(col.comment())).append('\n');
         }
         sb.append(" * @param occurredAt 事件发生时间\n")
                 .append(" * @author ").append(req.author()).append("\n * @since 1.0.0\n */\n")
@@ -522,7 +548,7 @@ public class CodeGenerator {
                 + "import com.chaos.domain.repository.Repository;\n"
                 + "// @chaos-preserve-start:custom-imports\n"
                 + "// @chaos-preserve-end:custom-imports\n\n"
-                + "/**\n * " + table.comment() + "聚合仓储端口。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "/**\n * " + doc(table.comment()) + "聚合仓储端口。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
                 + "public interface " + entity + "Repository extends Repository<" + entity + ", " + pk.javaType() + "> {\n\n"
                 + "    PageResult<" + entity + "> page(PageQuery pageQuery);\n\n"
                 + "    void deleteById(" + pk.javaType() + " id);\n\n"
@@ -560,12 +586,12 @@ public class CodeGenerator {
             }
         }
         String tableAnnotation = hasEncryptedColumn
-                ? "@TableName(value = \"" + table.tableName() + "\", autoResultMap = true)"
-                : "@TableName(\"" + table.tableName() + "\")";
+                ? "@TableName(value = \"" + escapeJava(table.tableName()) + "\", autoResultMap = true)"
+                : "@TableName(\"" + escapeJava(table.tableName()) + "\")";
         StringBuilder sb = new StringBuilder("package ").append(pkg).append(";\n\n");
         appendImports(sb, imports);
-        sb.append("/**\n * ").append(table.comment()).append("数据库持久化对象（对应表 {@code ")
-                .append(table.tableName()).append("}）。\n *\n * @author ").append(author)
+        sb.append("/**\n * ").append(doc(table.comment())).append("数据库持久化对象（对应表 {@code ")
+                .append(doc(table.tableName())).append("}）。\n *\n * @author ").append(author)
                 .append("\n * @since 1.0.0\n */\n").append(tableAnnotation).append('\n')
                 .append("public class ").append(className).append(" {\n\n");
         for (ColumnModel col : table.columns()) {
@@ -619,11 +645,11 @@ public class CodeGenerator {
                 .append("<!DOCTYPE mapper PUBLIC \"-//mybatis.org//DTD Mapper 3.0//EN\" \"https://mybatis.org/dtd/mybatis-3-mapper.dtd\">\n")
                 .append("<mapper namespace=\"").append(mapperFqcn).append("\">\n\n")
                 .append("    <resultMap id=\"BaseResultMap\" type=\"").append(poFqcn).append("\">\n")
-                .append("        <id column=\"").append(pk.columnName())
+                .append("        <id column=\"").append(escapeXml(pk.columnName()))
                 .append("\" property=\"").append(pk.fieldName()).append("\"/>\n");
         for (ColumnModel col : table.columns()) {
             if (!col.primaryKey()) {
-                sb.append("        <result column=\"").append(col.columnName())
+                sb.append("        <result column=\"").append(escapeXml(col.columnName()))
                         .append("\" property=\"").append(col.fieldName()).append("\"");
                 if (col.encrypted()) {
                     sb.append(" typeHandler=\"com.chaos.mybatis.crypto.EncryptedStringTypeHandler\"");
@@ -637,7 +663,7 @@ public class CodeGenerator {
             if (i > 0) {
                 sb.append(", ");
             }
-            sb.append(table.columns().get(i).columnName());
+            sb.append(escapeXml(table.columns().get(i).columnName()));
         }
         sb.append("\n    </sql>\n\n")
                 .append("    <!-- @chaos-preserve-start:custom-sql -->\n")
@@ -664,7 +690,7 @@ public class CodeGenerator {
                 .append("import ").append(req.basePackage()).append(".application.result.").append(entity).append("Result;\n")
                 .append("import ").append(req.basePackage()).append(".domain.").append(entity).append(";\n")
                 .append("import ").append(req.basePackage()).append(".infrastructure.persistence.po.").append(entity).append("PO;\n\n")
-                .append("/**\n * ").append(table.comment()).append("领域模型与持久化对象转换器。\n *\n * @author ")
+                .append("/**\n * ").append(doc(table.comment())).append("领域模型与持久化对象转换器。\n *\n * @author ")
                 .append(req.author()).append("\n * @since 1.0.0\n */\n")
                 .append("public final class ").append(entity).append("Converter {\n\n")
                 .append("    private ").append(entity).append("Converter() {\n    }\n\n")
@@ -726,7 +752,7 @@ public class CodeGenerator {
         StringBuilder sb = new StringBuilder("package ")
                 .append(req.basePackage()).append(".infrastructure.persistence.repository;\n\n");
         appendImports(sb, imports);
-        sb.append("/**\n * ").append(table.comment()).append("仓储 MyBatis-Plus 适配器实现。\n *\n * @author ")
+        sb.append("/**\n * ").append(doc(table.comment())).append("仓储 MyBatis-Plus 适配器实现。\n *\n * @author ")
                 .append(req.author()).append("\n * @since 1.0.0\n */\n")
                 .append("@Repository\n")
                 .append("public class ").append(entity).append("RepositoryImpl implements ").append(entity).append("Repository {\n\n")
@@ -790,7 +816,7 @@ public class CodeGenerator {
         Set<String> imports = collectImports(bizCols);
         StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".application.command;\n\n");
         appendImports(sb, imports);
-        sb.append("/**\n * 创建").append(table.comment()).append("应用层命令。\n *\n * @author ")
+        sb.append("/**\n * 创建").append(doc(table.comment())).append("应用层命令。\n *\n * @author ")
                 .append(req.author()).append("\n * @since 1.0.0\n */\n")
                 .append("public record Create").append(table.entityName()).append("Command(");
         appendParamList(sb, bizCols);
@@ -805,7 +831,7 @@ public class CodeGenerator {
         Set<String> imports = collectImports(allCols);
         StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".application.command;\n\n");
         appendImports(sb, imports);
-        sb.append("/**\n * 更新").append(table.comment()).append("应用层命令。\n *\n * @author ")
+        sb.append("/**\n * 更新").append(doc(table.comment())).append("应用层命令。\n *\n * @author ")
                 .append(req.author()).append("\n * @since 1.0.0\n */\n")
                 .append("public record Update").append(table.entityName()).append("Command(");
         appendParamList(sb, allCols);
@@ -819,11 +845,11 @@ public class CodeGenerator {
         imports.add("com.chaos.core.result.PageQuery");
         StringBuilder sb = new StringBuilder("package ").append(pkg).append(";\n\n");
         appendImports(sb, imports);
-        sb.append("/**\n * ").append(table.comment()).append("分页查询对象。\n *\n")
+        sb.append("/**\n * ").append(doc(table.comment())).append("分页查询对象。\n *\n")
                 .append(" * @param current 当前页码（从 1 开始）\n")
                 .append(" * @param size 每页条数\n");
         for (ColumnModel col : filterCols) {
-            sb.append(" * @param ").append(col.fieldName()).append(' ').append(col.comment()).append("（可选筛选条件）\n");
+            sb.append(" * @param ").append(col.fieldName()).append(' ').append(doc(col.comment())).append("（可选筛选条件）\n");
         }
         sb.append(" * @author ").append(author).append("\n * @since 1.0.0\n */\n");
         if (filterCols.isEmpty()) {
@@ -862,7 +888,7 @@ public class CodeGenerator {
         imports.add(req.basePackage() + ".domain." + table.entityName());
         StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".application.result;\n\n");
         appendImports(sb, imports);
-        sb.append("/**\n * ").append(table.comment()).append("应用层读结果。\n *\n * @author ")
+        sb.append("/**\n * ").append(doc(table.comment())).append("应用层读结果。\n *\n * @author ")
                 .append(req.author()).append("\n * @since 1.0.0\n */\n")
                 .append("public record ").append(table.entityName()).append("Result(");
         appendParamList(sb, all);
@@ -889,7 +915,7 @@ public class CodeGenerator {
         StringBuilder sb = new StringBuilder("package ")
                 .append(req.basePackage()).append(".interfaces.rest.response;\n\n");
         appendImports(sb, imports);
-        sb.append("/**\n * ").append(table.comment()).append("接口响应视图。\n *\n * @author ")
+        sb.append("/**\n * ").append(doc(table.comment())).append("接口响应视图。\n *\n * @author ")
                 .append(req.author()).append("\n * @since 1.0.0\n */\n")
                 .append("@Schema(description = \"").append(escapeJava(table.comment())).append("响应视图\")\n")
                 .append("public record ").append(table.entityName()).append("Response(\n");
@@ -952,7 +978,7 @@ public class CodeGenerator {
         }
         StringBuilder sb = new StringBuilder("package ").append(pkg).append(";\n\n");
         appendImports(sb, imports);
-        sb.append("/**\n * ").append(description).append("。\n *\n * @author ")
+        sb.append("/**\n * ").append(doc(description)).append("。\n *\n * @author ")
                 .append(author).append("\n * @since 1.0.0\n */\n")
                 .append("@Schema(description = \"").append(escapeJava(description)).append("\")\n")
                 .append("public record ").append(recordName).append("(\n");
@@ -1007,7 +1033,7 @@ public class CodeGenerator {
                 + "import org.springframework.stereotype.Service;\n"
                 + "// @chaos-preserve-start:custom-imports\n"
                 + "// @chaos-preserve-end:custom-imports\n\n"
-                + "/**\n * " + table.comment() + "应用服务。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "/**\n * " + doc(table.comment()) + "应用服务。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
                 + "@Service\n"
                 + "public class " + entity + "ApplicationService {\n\n"
                 + "    private final " + entity + "Repository " + repositoryVar + ";\n"
@@ -1021,7 +1047,7 @@ public class CodeGenerator {
                 + "        this.transactionExecutor = transactionExecutor;\n"
                 + "        this.domainEventPublisher = domainEventPublisher;\n"
                 + "    }\n\n"
-                + operationLog(table, "create", "新增" + table.comment() + " #{#result?." + pk.fieldName() + "()}")
+                + operationLog(table, "create", "新增" + spelText(table.comment()) + " #{#result?." + pk.fieldName() + "()}")
                 + "    public " + entity + "Result create(Create" + entity + "Command command) {\n"
                 + "        return transactionExecutor.execute(() -> {\n"
                 + "            " + entity + " aggregate = " + entity + ".create(" + bizArgs + ");\n"
@@ -1030,7 +1056,7 @@ public class CodeGenerator {
                 + "            return " + entity + "Result.from(aggregate);\n"
                 + "        });\n"
                 + "    }\n\n"
-                + operationLog(table, "update", "更新" + table.comment() + " #{#command." + pk.fieldName() + "()}")
+                + operationLog(table, "update", "更新" + spelText(table.comment()) + " #{#command." + pk.fieldName() + "()}")
                 + "    public " + entity + "Result update(Update" + entity + "Command command) {\n"
                 + "        return transactionExecutor.execute(() -> {\n"
                 + "            " + entity + " aggregate = " + repositoryVar + ".findById(command." + pk.fieldName() + "())\n"
@@ -1041,7 +1067,7 @@ public class CodeGenerator {
                 + "            return " + entity + "Result.from(aggregate);\n"
                 + "        });\n"
                 + "    }\n\n"
-                + operationLog(table, "delete", "删除" + table.comment() + " #{#id}")
+                + operationLog(table, "delete", "删除" + spelText(table.comment()) + " #{#id}")
                 + "    public void delete(" + pk.javaType() + " id) {\n"
                 + "        transactionExecutor.execute(() -> {\n"
                 + "            " + entity + " aggregate = " + repositoryVar + ".findById(id)\n"
@@ -1106,7 +1132,7 @@ public class CodeGenerator {
                 + "import org.springframework.web.bind.annotation.RestController;\n"
                 + "// @chaos-preserve-start:custom-imports\n"
                 + "// @chaos-preserve-end:custom-imports\n\n"
-                + "/**\n * " + table.comment() + " REST 接口控制器。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "/**\n * " + doc(table.comment()) + " REST 接口控制器。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
                 + "@Tag(name = \"" + escapeJava(table.comment()) + "管理\")\n"
                 + "@Validated\n"
                 + "@RestController\n"
@@ -1172,7 +1198,7 @@ public class CodeGenerator {
                 .anyMatch(c -> c.dictType().isPresent() || c.sensitiveStrategy().isPresent());
         StringBuilder sb = new StringBuilder("package ").append(req.basePackage()).append(".model.vo;\n\n");
         appendImports(sb, imports);
-        sb.append("/**\n * ").append(table.comment()).append("展示视图对象。\n *\n * @author ")
+        sb.append("/**\n * ").append(doc(table.comment())).append("展示视图对象。\n *\n * @author ")
                 .append(req.author()).append("\n * @since 1.0.0\n */\n")
                 .append("@Schema(description = \"").append(escapeJava(table.comment())).append("视图\")\n")
                 .append("public record ").append(table.entityName()).append("VO(");
@@ -1210,7 +1236,7 @@ public class CodeGenerator {
                 + "import " + req.basePackage() + ".model.dto.Update" + entity + "DTO;\n"
                 + "import " + req.basePackage() + ".model.query." + entity + "PageQuery;\n"
                 + "import " + req.basePackage() + ".model.vo." + entity + "VO;\n\n"
-                + "/**\n * " + table.comment() + "业务服务接口。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "/**\n * " + doc(table.comment()) + "业务服务接口。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
                 + "public interface " + entity + "Service {\n\n"
                 + "    " + entity + "VO create(" + entity + "DTO dto);\n\n"
                 + "    " + entity + "VO update(Update" + entity + "DTO dto);\n\n"
@@ -1281,7 +1307,7 @@ public class CodeGenerator {
                 + "import org.springframework.transaction.annotation.Transactional;\n"
                 + "// @chaos-preserve-start:custom-imports\n"
                 + "// @chaos-preserve-end:custom-imports\n\n"
-                + "/**\n * " + table.comment() + "传统分层业务服务实现。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "/**\n * " + doc(table.comment()) + "传统分层业务服务实现。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
                 + "@Service\n"
                 + "public class " + entity + "ServiceImpl implements " + entity + "Service {\n\n"
                 + "    private final " + entity + "Mapper " + mapperVar + ";\n\n"
@@ -1290,7 +1316,7 @@ public class CodeGenerator {
                 + "    }\n\n"
                 + "    @Override\n"
                 + "    @Transactional(rollbackFor = Exception.class)\n"
-                + operationLog(table, "create", "新增" + table.comment() + " #{#result?." + pk.fieldName() + "()}")
+                + operationLog(table, "create", "新增" + spelText(table.comment()) + " #{#result?." + pk.fieldName() + "()}")
                 + "    public " + entity + "VO create(" + entity + "DTO dto) {\n"
                 + "        " + entity + "Entity " + entityVar + " = new " + entity + "Entity();\n"
                 + setters
@@ -1299,7 +1325,7 @@ public class CodeGenerator {
                 + "    }\n\n"
                 + "    @Override\n"
                 + "    @Transactional(rollbackFor = Exception.class)\n"
-                + operationLog(table, "update", "更新" + table.comment() + " #{#dto." + pk.fieldName() + "()}")
+                + operationLog(table, "update", "更新" + spelText(table.comment()) + " #{#dto." + pk.fieldName() + "()}")
                 + "    public " + entity + "VO update(Update" + entity + "DTO dto) {\n"
                 + "        " + entity + "Entity " + entityVar + " = " + mapperVar + ".selectById(dto." + pk.fieldName() + "());\n"
                 + "        if (" + entityVar + " == null) {\n"
@@ -1333,7 +1359,7 @@ public class CodeGenerator {
                 + "    }\n\n"
                 + "    @Override\n"
                 + "    @Transactional(rollbackFor = Exception.class)\n"
-                + operationLog(table, "delete", "删除" + table.comment() + " #{#id}")
+                + operationLog(table, "delete", "删除" + spelText(table.comment()) + " #{#id}")
                 + "    public void deleteById(" + pk.javaType() + " id) {\n"
                 + "        " + mapperVar + ".deleteById(id);\n"
                 + "    }\n\n"
@@ -1373,7 +1399,7 @@ public class CodeGenerator {
                 + "import org.springframework.web.bind.annotation.RestController;\n"
                 + "// @chaos-preserve-start:custom-imports\n"
                 + "// @chaos-preserve-end:custom-imports\n\n"
-                + "/**\n * " + table.comment() + "分层 CRUD 控制器。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
+                + "/**\n * " + doc(table.comment()) + "分层 CRUD 控制器。\n *\n * @author " + req.author() + "\n * @since 1.0.0\n */\n"
                 + "@Tag(name = \"" + escapeJava(table.comment()) + "管理\")\n"
                 + "@Validated\n"
                 + "@RestController\n"
@@ -1667,8 +1693,30 @@ public class CodeGenerator {
                 + "\", description = \"" + escapeJava(description) + "\")\n";
     }
 
+    /**
+     * 转义写入 Java 字符串字面量的不可信文本：反斜杠先成对转义，使“反斜杠 + u”不再构成 Unicode 转义；
+     * 换行等控制字符改写为转义序列或空格，避免字面量被截断。
+     */
     private static String escapeJava(String s) {
-        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
+        return SourceText.escapeJavaString(s);
+    }
+
+    /**
+     * 转义写入 Javadoc 的不可信文本（表/列注释、表名），防止 {@code *}{@code /} 或 Unicode 转义提前闭合注释注入代码。
+     */
+    private static String doc(String s) {
+        return SourceText.escapeJavadoc(s);
+    }
+
+    /**
+     * 转义写入 {@code @OperationLog} 描述模板的不可信文本，防止注释中的 {@code #}{@code {...}} 被当作 SpEL 表达式求值。
+     */
+    private static String spelText(String s) {
+        return SourceText.escapeSpelTemplateText(s);
+    }
+
+    private static String escapeXml(String s) {
+        return SourceText.escapeXml(s);
     }
 
     /**

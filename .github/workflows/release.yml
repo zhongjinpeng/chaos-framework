@@ -68,12 +68,19 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.image-tag }}
         run: |
+          set -euo pipefail
           if [[ -n "${INPUT_TAG}" ]]; then
             tag="${INPUT_TAG}"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             tag="${GITHUB_REF#refs/tags/v}"
           else
             tag="$(sed -n 's/.*-Drevision=\([^ ]*\).*/\1/p' .mvn/maven.config)-${GITHUB_SHA::7}"
+          fi
+          # tag 来自手动输入或 git 标签，写入 GITHUB_OUTPUT 并传给部署脚本前必须是合法的 Docker tag
+          if [[ ! "${tag}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            # 不回显原值，避免其中的换行伪造 workflow 命令
+            echo "::error::Invalid image tag: must match ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\$" >&2
+            exit 1
           fi
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
@@ -135,7 +142,9 @@ jobs:
       - name: Deploy with automatic rollback
         env:
           IMAGE_REGISTRY: ${{ needs.images.outputs.registry }}
-        run: scripts/deploy-k8s.sh deploy "${{ needs.images.outputs.tag }}"
+          # 经环境变量传递，避免 tag 内容被当作脚本插值执行
+          IMAGE_TAG: ${{ needs.images.outputs.tag }}
+        run: scripts/deploy-k8s.sh deploy "${IMAGE_TAG}"
 
   rollback:
     name: Rollback (${{ inputs.environment }})

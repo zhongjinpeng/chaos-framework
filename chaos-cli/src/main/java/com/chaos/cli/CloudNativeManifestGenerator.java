@@ -37,6 +37,7 @@ public final class CloudNativeManifestGenerator {
      * @return Dockerfile 文本
      */
     public static String renderDockerfile(String appName, int port, int managementPort) {
+        CliInputValidator.requireDnsLabel(appName, "应用名称");
         String exposePorts = port == managementPort ? String.valueOf(port) : port + " " + managementPort;
         String healthcheckCmd = port == managementPort
                 ? "wget -qO- http://127.0.0.1:%d/actuator/health/readiness || exit 1".formatted(managementPort)
@@ -83,6 +84,7 @@ public final class CloudNativeManifestGenerator {
      * @return 非 Web 服务 Dockerfile 文本
      */
     public static String renderWorkerDockerfile(String appName) {
+        CliInputValidator.requireDnsLabel(appName, "应用名称");
         return """
                 # syntax=docker/dockerfile:1
                 # %s 非 Web 后台任务/消费服务多阶段分层构建生产镜像（非特权用户 + 分代 ZGC + 进程存活探针）
@@ -140,6 +142,10 @@ public final class CloudNativeManifestGenerator {
      */
     public static String renderKubernetesManifest(
             String appName, String namespace, String image, int port, int managementPort) {
+        // 三者都原样写入 YAML，未校验时换行或引号可注入任意字段
+        CliInputValidator.requireDnsLabel(appName, "应用名称");
+        CliInputValidator.requireDnsLabel(namespace, "命名空间");
+        CliInputValidator.requireImageReference(image);
         return """
                 # Chaos Framework 云原生标准部署清单（%s）
                 apiVersion: apps/v1
@@ -151,7 +157,7 @@ public final class CloudNativeManifestGenerator {
                     app.kubernetes.io/name: %s
                     app.kubernetes.io/part-of: chaos-platform
                 spec:
-                  replicas: 2
+                  # 副本数交给下方 HPA（minReplicas: 2）管理，写死的话每次 kubectl apply 都会把扩出来的副本打回去。
                   revisionHistoryLimit: 5
                   selector:
                     matchLabels:
