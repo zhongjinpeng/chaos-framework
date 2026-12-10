@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import inspect
 import logging
-import time
 import threading
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
