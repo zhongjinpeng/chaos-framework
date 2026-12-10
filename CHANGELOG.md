@@ -2,9 +2,11 @@
 
 所有重要变更都记录在这里。版本格式遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
-## 未发布
+## 3.0.0 — 2026-12-10
 
-### 配置合并（不兼容，下一版本须为 3.0.0）
+不兼容版本：配置键合并与多项默认行为收紧。升级前请阅读 `docs/upgrade.md`「2.0.x → 3.0.0 配置迁移」一节，其中「需要确认的行为变化」列出了逐项影响和需手工执行的索引 DDL。
+
+### 配置合并（不兼容）
 
 - **授权服务器 JWK 存储只保留 `chaos.authorization.jwk.*`**：删除与之同义的 `chaos.authorization.jwt.{store-type,redis-key,cache-ttl}`。此前两组键同时存在、`jwt.*` 优先，而加密密钥和迁移开关只在 `jwk.*` 下，文档模板与示例用的前缀也不一致。
   - 旧键在启动时报错并给出新键（映射表 `renamed-properties.properties` 新增 4 条），`scripts/migrate-config.py` 可直接改写；迁移说明见 `docs/upgrade.md`「2.0.x → 3.0.0 配置迁移」。

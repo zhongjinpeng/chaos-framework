@@ -51,7 +51,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: gateway
-          image: ghcr.io/zhongjinpeng/chaos-example-gateway:2.0.0
+          image: ghcr.io/zhongjinpeng/chaos-example-gateway:3.0.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

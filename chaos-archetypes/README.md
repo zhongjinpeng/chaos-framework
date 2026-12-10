@@ -17,7 +17,7 @@
 mvn archetype:generate -B \
   -DarchetypeGroupId=com.chaos \
   -DarchetypeArtifactId=chaos-archetype-web-service \
-  -DarchetypeVersion=2.0.0 \
+  -DarchetypeVersion=3.0.0 \
   -DgroupId=com.acme -DartifactId=order-service -Dpackage=com.acme.order
 
 # 仓库内一键生成并验证全部 3 套 Archetype 与 11 套 CLI 模板
