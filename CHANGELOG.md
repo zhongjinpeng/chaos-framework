@@ -11,6 +11,13 @@
   Xinference 等私有化部署。统一错误码 `AI_*`（区分可重试的限流、超时、不可用），内容审核拦截映射为 `AI_CONTENT_FORBIDDEN`。
   配置 `chaos.ai.providers.*` / `chaos.ai.models.*`，业务代码按逻辑名称取模型，换厂商只改配置。
   生产模式下拒绝通过明文 HTTP 向公网地址发送 API Key。
+- `chaos-ai` 接入 Claude（`type: anthropic`，基于官方 `anthropic-java`，可选依赖）：推理块通过 `ChatResponse.toMessage()`
+  携带的 `ProviderPayload` 在工具调用循环中原样回放；拒答映射为 `FinishReason.CONTENT_FILTER`。
+- `chaos-ai` 治理能力：`chaos.ai.models.*.fallbacks` 在限流、超时、不可用时回退到备用模型（流式仅在尚未输出时回退）；
+  `chaos.ai.quota.*` 按租户、用户的每日 token 配额（有 Redisson 时 Redis 计数，进程内计数在生产模式下拒绝启动），
+  超出时抛出新错误码 `AI_QUOTA_RATE_LIMITED`（429）；`mask-input` 发送前脱敏手机号、身份证号、银行卡号、邮箱及自定义规则；
+  调用指标 `chaos.ai.calls` / `chaos.ai.call.duration` / `chaos.ai.tokens` 与告警 `ChaosAiCallsFailing`；
+  `chaos.ai.audit.enabled` 写入 `ai.chat` 审计（不含提示词与回复）；`AiCallListener` 扩展点。
 
 ## 4.0.0 — 2026-12-10
 

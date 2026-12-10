@@ -23,6 +23,8 @@ public enum AiErrorCode implements ErrorCode {
     AI_CONTENT_FORBIDDEN("content was rejected by the model service safety policy"),
     /** 模型不支持请求用到的能力（工具调用、流式输出等）。 */
     AI_CAPABILITY_UNSUPPORTED("the configured model does not support this capability"),
+    /** 超出本系统为租户或用户设置的 token 配额（不是厂商限流），配额周期结束前重试没有意义。 */
+    AI_QUOTA_RATE_LIMITED("AI usage quota exceeded"),
     /** 鉴权失败、请求被拒绝或响应无法解析等其它错误，通常是配置问题。 */
     AI_PROVIDER_ERROR("model service call failed");
 

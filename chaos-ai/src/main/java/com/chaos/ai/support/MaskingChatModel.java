@@ -1,0 +1,61 @@
+package com.chaos.ai.support;
+
+import com.chaos.ai.ChatMessage;
+import com.chaos.ai.ChatModel;
+import com.chaos.ai.ChatRequest;
+import com.chaos.ai.ChatResponse;
+import com.chaos.ai.ChatStreamHandle;
+import com.chaos.ai.ChatStreamListener;
+import com.chaos.ai.ModelInfo;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * 发送前对用户消息与工具结果做脱敏。系统提示词由开发者编写、助手消息来自模型，不处理。
+ *
+ * <p>包装在具体厂商模型外层：同一个逻辑模型回退到私有化部署时可以不脱敏，回退到公有云时脱敏。
+ * 注意脱敏后模型看不到原始值，需要模型原样回填这些值的工具调用（例如按手机号查询）会拿到脱敏后的值。</p>
+ *
+ * @author Michael
+ * @since 4.1.0
+ */
+public final class MaskingChatModel implements ChatModel {
+
+    private final ChatModel delegate;
+    private final TextMasker masker;
+
+    public MaskingChatModel(ChatModel delegate, TextMasker masker) {
+        this.delegate = Objects.requireNonNull(delegate, "delegate");
+        this.masker = Objects.requireNonNull(masker, "masker");
+    }
+
+    @Override
+    public ModelInfo info() {
+        return delegate.info();
+    }
+
+    @Override
+    public ChatResponse chat(ChatRequest request) {
+        return delegate.chat(mask(request));
+    }
+
+    @Override
+    public ChatStreamHandle stream(ChatRequest request, ChatStreamListener listener) {
+        return delegate.stream(mask(request), listener);
+    }
+
+    ChatRequest mask(ChatRequest request) {
+        List<ChatMessage> messages = new ArrayList<>(request.messages().size());
+        for (ChatMessage message : request.messages()) {
+            messages.add(switch (message.role()) {
+                case USER -> ChatMessage.user(masker.mask(message.content()));
+                case TOOL -> ChatMessage.toolResult(message.toolCallId(), masker.mask(message.content()));
+                default -> message;
+            });
+        }
+        return new ChatRequest(request.system(), messages, request.tools(), request.maxTokens(),
+                request.providerOptions());
+    }
+}

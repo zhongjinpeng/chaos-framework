@@ -1,5 +1,8 @@
 package com.chaos.ai.openai;
 
+import com.chaos.ai.testing.FakeModelServer;
+import com.chaos.ai.testing.RecordingListener;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
@@ -23,12 +26,12 @@ import tools.jackson.databind.JsonNode;
 
 class OpenAiCompatibleStreamTest {
 
-    private FakeOpenAiServer server;
+    private FakeModelServer server;
     private OpenAiCompatibleChatModel model;
 
     @BeforeEach
     void setUp() throws Exception {
-        server = new FakeOpenAiServer();
+        server = new FakeModelServer();
         model = new OpenAiCompatibleChatModel(new OpenAiCompatibleOptions("qwen", server.baseUrl(), "k", Map.of(),
                 "assistant", "qwen-max", ModelCapabilities.DEFAULT, null, Duration.ofSeconds(2),
                 Duration.ofSeconds(5), Duration.ofMillis(400), 1024 * 1024, true, null));
@@ -42,7 +45,7 @@ class OpenAiCompatibleStreamTest {
 
     @Test
     void shouldStreamDeltasAndAggregateResult() throws Exception {
-        server.respond(exchange -> FakeOpenAiServer.sse(exchange, 0,
+        server.respond(exchange -> FakeModelServer.sse(exchange, 0,
                 ": keep-alive",
                 "data: {\"model\":\"qwen-max-latest\",\"choices\":[{\"delta\":{\"reasoning_content\":\"想\"}}]}",
                 "data: {\"choices\":[{\"delta\":{\"content\":\"你\"}}]}",
@@ -73,7 +76,7 @@ class OpenAiCompatibleStreamTest {
 
     @Test
     void shouldAssembleFragmentedToolCalls() throws Exception {
-        server.respond(exchange -> FakeOpenAiServer.sse(exchange, 0,
+        server.respond(exchange -> FakeModelServer.sse(exchange, 0,
                 "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"type\":\"function\","
                         + "\"function\":{\"name\":\"get_weather\",\"arguments\":\"\"}}]}}]}",
                 "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\":\"}}]}}]}",
@@ -93,7 +96,7 @@ class OpenAiCompatibleStreamTest {
 
     @Test
     void shouldCompleteWhenStreamEndsAfterFinishReasonWithoutDone() throws Exception {
-        server.respond(exchange -> FakeOpenAiServer.sse(exchange, 0,
+        server.respond(exchange -> FakeModelServer.sse(exchange, 0,
                 "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"length\"}]}"));
 
         ChatResponse response = model.stream(ChatRequest.of("hi"), new RecordingListener())
@@ -104,7 +107,7 @@ class OpenAiCompatibleStreamTest {
 
     @Test
     void shouldFailWhenStreamIsTruncated() {
-        server.respond(exchange -> FakeOpenAiServer.sse(exchange, 0,
+        server.respond(exchange -> FakeModelServer.sse(exchange, 0,
                 "data: {\"choices\":[{\"delta\":{\"content\":\"半句\"}}]}"));
         RecordingListener listener = new RecordingListener();
 
@@ -118,7 +121,7 @@ class OpenAiCompatibleStreamTest {
 
     @Test
     void shouldReportHttpErrorsThroughListener() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 429, "{\"error\":{\"message\":\"busy\"}}"));
+        server.respond(exchange -> FakeModelServer.json(exchange, 429, "{\"error\":{\"message\":\"busy\"}}"));
         RecordingListener listener = new RecordingListener();
 
         ChatStreamHandle handle = model.stream(ChatRequest.of("hi"), listener);
@@ -130,7 +133,7 @@ class OpenAiCompatibleStreamTest {
 
     @Test
     void shouldReportJsonErrorReturnedInsteadOfStream() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 200,
+        server.respond(exchange -> FakeModelServer.json(exchange, 200,
                 "{\"error\":{\"code\":\"data_inspection_failed\",\"message\":\"blocked\"}}"));
 
         assertFailure(model.stream(ChatRequest.of("hi"), new RecordingListener()), AiErrorCode.AI_CONTENT_FORBIDDEN);
@@ -138,7 +141,7 @@ class OpenAiCompatibleStreamTest {
 
     @Test
     void shouldReportErrorEventInsideStream() {
-        server.respond(exchange -> FakeOpenAiServer.sse(exchange, 0,
+        server.respond(exchange -> FakeModelServer.sse(exchange, 0,
                 "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}",
                 "data: {\"error\":{\"message\":\"overloaded\",\"code\":\"server_error\"}}"));
 
@@ -147,7 +150,7 @@ class OpenAiCompatibleStreamTest {
 
     @Test
     void shouldTimeOutIdleStream() {
-        server.respond(exchange -> FakeOpenAiServer.sse(exchange, 3_000,
+        server.respond(exchange -> FakeModelServer.sse(exchange, 3_000,
                 "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}",
                 "data: [DONE]"));
         RecordingListener listener = new RecordingListener();
@@ -160,7 +163,7 @@ class OpenAiCompatibleStreamTest {
 
     @Test
     void shouldStopCallbacksAfterCancel() {
-        server.respond(exchange -> FakeOpenAiServer.sse(exchange, 200,
+        server.respond(exchange -> FakeModelServer.sse(exchange, 200,
                 "data: {\"choices\":[{\"delta\":{\"content\":\"1\"}}]}",
                 "data: {\"choices\":[{\"delta\":{\"content\":\"2\"}}]}",
                 "data: {\"choices\":[{\"delta\":{\"content\":\"3\"}}]}",
@@ -172,7 +175,7 @@ class OpenAiCompatibleStreamTest {
         await().atMost(Duration.ofSeconds(2)).until(() -> !listener.text.isEmpty());
         handle.cancel();
         int received = listener.text.size();
-        FakeOpenAiServer.sleep(1_200);
+        FakeModelServer.sleep(1_200);
 
         assertThat(listener.text).hasSize(received);
         assertThat(listener.terminalCalls.get()).isZero();
@@ -185,7 +188,7 @@ class OpenAiCompatibleStreamTest {
         model.close();
         model = new OpenAiCompatibleChatModel(new OpenAiCompatibleOptions("ollama", server.baseUrl(), null, Map.of(),
                 "local", "qwen3:8b", ModelCapabilities.DEFAULT, null, null, null, null, 1024, false, null));
-        server.respond(exchange -> FakeOpenAiServer.sse(exchange, 0,
+        server.respond(exchange -> FakeModelServer.sse(exchange, 0,
                 "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}", "data: [DONE]"));
 
         model.stream(ChatRequest.of("hi"), new RecordingListener()).completion().get(5, TimeUnit.SECONDS);

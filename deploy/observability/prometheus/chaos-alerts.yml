@@ -265,3 +265,14 @@ groups:
         annotations:
           summary: "{{ $labels.job }} 网关鉴权前 IP 限流持续拒绝请求"
           description: "chaos.gateway.rate-limit.pre-auth-permits-per-second 触发，常见于撞库或伪造 token 洪泛；结合访问日志确认来源 IP，必要时在 WAF 层封禁。"
+
+      - alert: ChaosAiCallsFailing
+        expr: |
+          sum by (job, model, provider) (rate(chaos_ai_calls_total{outcome="failure"}[10m]))
+            / sum by (job, model, provider) (rate(chaos_ai_calls_total[10m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 模型 {{ $labels.model }}（{{ $labels.provider }}）调用失败率超过 20%"
+          description: "按 error 标签区分：AI_RATE_LIMITED / AI_UNAVAILABLE / AI_TIMEOUT 是厂商侧问题，可配置 chaos.ai.models.*.fallbacks 回退；AI_PROVIDER_ERROR 多为 API Key 失效或配额用尽。"

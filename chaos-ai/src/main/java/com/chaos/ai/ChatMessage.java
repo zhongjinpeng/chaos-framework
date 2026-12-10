@@ -10,10 +10,12 @@ import java.util.Objects;
  * @param content    文本内容；助手消息只包含工具调用时可以为 {@code null}
  * @param toolCalls  助手消息发起的工具调用，其它角色为空列表
  * @param toolCallId 工具结果消息对应的调用 ID，其它角色为 {@code null}
+ * @param providerPayload 厂商原始内容，仅助手消息可能携带，见 {@link ProviderPayload}
  * @author Michael
  * @since 4.1.0
  */
-public record ChatMessage(Role role, String content, List<ToolCall> toolCalls, String toolCallId) {
+public record ChatMessage(Role role, String content, List<ToolCall> toolCalls, String toolCallId,
+                          ProviderPayload providerPayload) {
 
     public ChatMessage {
         Objects.requireNonNull(role, "role");
@@ -40,6 +42,13 @@ public record ChatMessage(Role role, String content, List<ToolCall> toolCalls, S
             }
             default -> throw new IllegalArgumentException("unsupported role " + role);
         }
+        if (providerPayload != null && role != Role.ASSISTANT) {
+            throw new IllegalArgumentException(role + " message must not carry provider payload");
+        }
+    }
+
+    public ChatMessage(Role role, String content, List<ToolCall> toolCalls, String toolCallId) {
+        this(role, content, toolCalls, toolCallId, null);
     }
 
     /**
@@ -61,6 +70,13 @@ public record ChatMessage(Role role, String content, List<ToolCall> toolCalls, S
      */
     public static ChatMessage assistant(String content, List<ToolCall> toolCalls) {
         return new ChatMessage(Role.ASSISTANT, content, toolCalls, null);
+    }
+
+    /**
+     * 助手消息，带工具调用和厂商原始内容；{@link ChatResponse#toMessage()} 使用。
+     */
+    public static ChatMessage assistant(String content, List<ToolCall> toolCalls, ProviderPayload providerPayload) {
+        return new ChatMessage(Role.ASSISTANT, content, toolCalls, null, providerPayload);
     }
 
     /**

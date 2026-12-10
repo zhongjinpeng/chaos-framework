@@ -1,79 +1,176 @@
 package com.chaos.autoconfigure.ai;
 
-import com.chaos.ai.ChatModel;
 import com.chaos.ai.ChatModels;
-import com.chaos.ai.ModelCapabilities;
-import com.chaos.ai.openai.OpenAiCompatibleChatModel;
-import com.chaos.ai.openai.OpenAiCompatibleOptions;
+import com.chaos.ai.audit.AuditAiCallListener;
+import com.chaos.ai.micrometer.MicrometerAiCallListener;
+import com.chaos.ai.redis.RedisTokenUsageStore;
+import com.chaos.ai.support.AiCallListener;
+import com.chaos.ai.support.InMemoryTokenUsageStore;
+import com.chaos.ai.support.TokenQuota;
+import com.chaos.ai.support.TokenUsageStore;
+import com.chaos.audit.AuditEventPublisher;
 import com.chaos.autoconfigure.support.ProductionSafety;
-import com.chaos.core.diagnostic.ChaosDiagnostic;
-import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.time.Clock;
+import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
 /**
  * 对话模型自动装配：按 {@code chaos.ai.providers} 与 {@code chaos.ai.models} 注册 {@link ChatModels}。
  *
  * <p>业务代码注入 {@link ChatModels}，按逻辑名称取模型（{@code chatModels.get("assistant")}），
- * 不直接依赖厂商。配置错误（引用了不存在的连接、缺少地址或模型 ID）在启动时失败。</p>
+ * 不直接依赖厂商。配置错误（引用了不存在的连接或模型、缺少地址或模型 ID）在启动时失败。</p>
+ *
+ * <ul>
+ *     <li>存在 {@code MeterRegistry} 时记录调用次数、耗时与 token 用量指标。</li>
+ *     <li>{@code chaos.ai.audit.enabled=true} 且存在 {@code AuditEventPublisher} 时写入调用审计。</li>
+ *     <li>{@code chaos.ai.quota.enabled=true} 时按租户、用户限制每日 token；存在 {@code RedissonClient} 时用 Redis 计数。</li>
+ * </ul>
  *
  * @author Michael
  * @since 4.1.0
  */
-@AutoConfiguration
+@AutoConfiguration(afterName = {
+        "org.springframework.boot.micrometer.metrics.autoconfigure.MetricsAutoConfiguration",
+        "org.springframework.boot.micrometer.metrics.autoconfigure.CompositeMeterRegistryAutoConfiguration",
+        "org.springframework.boot.micrometer.metrics.autoconfigure.export.simple.SimpleMetricsExportAutoConfiguration",
+        "org.redisson.spring.starter.RedissonAutoConfigurationV4",
+        "com.chaos.autoconfigure.redis.ChaosRedisAutoConfiguration",
+        "com.chaos.autoconfigure.audit.ChaosAuditAutoConfiguration"
+})
 @EnableConfigurationProperties(ChaosAiProperties.class)
 @ConditionalOnClass(name = {"com.chaos.ai.ChatModels", "tools.jackson.databind.json.JsonMapper"})
 public class ChaosAiAutoConfiguration {
+
+    private static final String QUOTA_PREFIX = "chaos.ai.quota";
 
     /**
      * 注册全部逻辑模型。容器关闭时由 {@link ChatModels#close()} 释放连接池。
      */
     @Bean
     @ConditionalOnMissingBean
-    public ChatModels chaosChatModels(ChaosAiProperties properties) {
-        Map<String, ChatModel> models = new LinkedHashMap<>();
-        try {
-            for (Map.Entry<String, ChaosAiProperties.Model> entry : properties.getModels().entrySet()) {
-                models.put(entry.getKey(), createModel(entry.getKey(), entry.getValue(), properties));
-            }
-            if (properties.getDefaultModel() != null && !models.containsKey(properties.getDefaultModel())) {
-                throw invalid("chaos.ai.default-model=" + properties.getDefaultModel() + " 没有对应的模型",
-                        "default-model 必须是 chaos.ai.models 下的 key，当前已配置：" + models.keySet(),
-                        "修改 chaos.ai.default-model，或在 chaos.ai.models 下补充该模型");
-            }
-            return new ChatModels(models, properties.getDefaultModel());
-        } catch (RuntimeException e) {
-            new ChatModels(models, null).close();
-            throw e;
-        }
+    public ChatModels chaosChatModels(ChaosAiProperties properties, ObjectProvider<AiCallListener> listeners,
+                                      ObjectProvider<TokenQuota> quota) {
+        return ChaosChatModelsFactory.create(properties, listeners.orderedStream().toList(), quota.getIfAvailable());
     }
 
     /**
-     * 生产环境禁止通过明文 HTTP 把 API Key 发往公网地址。
+     * 每日 token 配额。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = QUOTA_PREFIX, name = "enabled", havingValue = "true")
+    public TokenQuota chaosAiTokenQuota(ChaosAiProperties properties, TokenUsageStore store,
+                                        ObjectProvider<Clock> clock) {
+        ChaosAiProperties.Quota quota = properties.getQuota();
+        if (quota.getTenantDailyTokens() == null && quota.getUserDailyTokens() == null) {
+            throw ChaosChatModelsFactory.invalid("chaos.ai.quota.enabled=true 但没有设置任何上限",
+                    "tenant-daily-tokens 与 user-daily-tokens 都为空，配额不会生效",
+                    "设置 chaos.ai.quota.tenant-daily-tokens 或 chaos.ai.quota.user-daily-tokens，或关闭 chaos.ai.quota.enabled");
+        }
+        return new TokenQuota(store, quota.getTenantDailyTokens(), quota.getUserDailyTokens(), quota.getKeyPrefix(),
+                clock.getIfAvailable(Clock::systemUTC), quota.getZone() == null ? ZoneId.systemDefault()
+                        : quota.getZone());
+    }
+
+    /**
+     * 生产环境禁止通过明文 HTTP 把 API Key 发往公网地址，也禁止用进程内计数做配额。
      */
     @Bean
     @ConditionalOnMissingBean(name = "chaosAiProductionSafetyVerifier")
     public SmartInitializingSingleton chaosAiProductionSafetyVerifier(ChaosAiProperties properties,
-                                                                       Environment environment) {
+                                                                       Environment environment,
+                                                                       ConfigurableListableBeanFactory beanFactory) {
         return () -> {
             if (!ProductionSafety.isProductionEnvironment(environment)) {
                 return;
             }
             ProductionSafety.report(environment, plaintextKeyViolations(properties));
+            ProductionSafety.checkUnsafeDefaultBeans(environment, beanFactory, Map.of(
+                    InMemoryTokenUsageStore.class.getName(),
+                    "chaos-ai: token 配额使用进程内计数，多实例时配额会被放大、重启后清零；"
+                            + "请引入 chaos-redis-starter 以使用 Redis 计数"));
         };
+    }
+
+    /**
+     * 存在 {@code RedissonClient} 时用 Redis 共享配额计数。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.redisson.api.RedissonClient")
+    @ConditionalOnBean(type = "org.redisson.api.RedissonClient")
+    @ConditionalOnProperty(prefix = QUOTA_PREFIX, name = "enabled", havingValue = "true")
+    static class RedisQuotaStoreConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        TokenUsageStore chaosAiTokenUsageStore(RedissonClient redissonClient) {
+            return new RedisTokenUsageStore(redissonClient);
+        }
+    }
+
+    /**
+     * 没有 Redis 时的进程内计数，只适用于单实例开发环境。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(prefix = QUOTA_PREFIX, name = "enabled", havingValue = "true")
+    static class InMemoryQuotaStoreConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        TokenUsageStore chaosAiTokenUsageStore(ObjectProvider<Clock> clock) {
+            return new InMemoryTokenUsageStore(clock.getIfAvailable(Clock::systemUTC));
+        }
+    }
+
+    /**
+     * 调用指标。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "io.micrometer.core.instrument.MeterRegistry")
+    @ConditionalOnBean(type = "io.micrometer.core.instrument.MeterRegistry")
+    static class MetricsConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        MicrometerAiCallListener chaosAiMetricsListener(MeterRegistry registry) {
+            return new MicrometerAiCallListener(registry);
+        }
+    }
+
+    /**
+     * 调用审计。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "com.chaos.audit.AuditEventPublisher")
+    @ConditionalOnBean(type = "com.chaos.audit.AuditEventPublisher")
+    @ConditionalOnProperty(prefix = "chaos.ai.audit", name = "enabled", havingValue = "true")
+    static class AuditConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        AuditAiCallListener chaosAiAuditListener(AuditEventPublisher publisher) {
+            return new AuditAiCallListener(publisher);
+        }
     }
 
     static List<String> plaintextKeyViolations(ChaosAiProperties properties) {
@@ -118,44 +215,5 @@ public class ChaosAiAutoConfiguration {
         } catch (UnknownHostException e) {
             return false;
         }
-    }
-
-    private static ChatModel createModel(String name, ChaosAiProperties.Model model, ChaosAiProperties properties) {
-        if (model.getProvider() == null || model.getProvider().isBlank()) {
-            throw invalid("chaos.ai.models." + name + ".provider 未配置",
-                    "每个模型都要指定使用哪个厂商连接",
-                    "设置 chaos.ai.models." + name + ".provider 为 chaos.ai.providers 下的某个 key");
-        }
-        ChaosAiProperties.Provider provider = properties.getProviders().get(model.getProvider());
-        if (provider == null) {
-            throw invalid("chaos.ai.models." + name + ".provider=" + model.getProvider() + " 没有对应的厂商连接",
-                    "已配置的连接：" + properties.getProviders().keySet(),
-                    "在 chaos.ai.providers." + model.getProvider() + " 下配置 base-url，或修改模型引用的连接名称");
-        }
-        if (provider.getBaseUrl() == null) {
-            throw invalid("chaos.ai.providers." + model.getProvider() + ".base-url 未配置",
-                    "OpenAI 兼容接口需要根地址，例如 https://api.deepseek.com/v1",
-                    "设置 chaos.ai.providers." + model.getProvider() + ".base-url");
-        }
-        if (model.getModel() == null || model.getModel().isBlank()) {
-            throw invalid("chaos.ai.models." + name + ".model 未配置",
-                    "需要厂商侧的模型 ID，例如 qwen-max、deepseek-chat",
-                    "设置 chaos.ai.models." + name + ".model");
-        }
-        ModelCapabilities capabilities = new ModelCapabilities(model.isTools(), model.isStreaming(), model.isVision(),
-                model.getContextWindow());
-        long maxBytes = provider.getMaxResponseSize() == null ? 8L * 1024 * 1024
-                : provider.getMaxResponseSize().toBytes();
-        return switch (provider.getType()) {
-            case OPENAI_COMPATIBLE -> new OpenAiCompatibleChatModel(new OpenAiCompatibleOptions(model.getProvider(),
-                    provider.getBaseUrl(), provider.getApiKey(), provider.getHeaders(), name, model.getModel(),
-                    capabilities, model.getMaxTokens(), provider.getConnectTimeout(), provider.getReadTimeout(),
-                    provider.getStreamIdleTimeout(), maxBytes, provider.isStreamUsage(),
-                    provider.getContentFilterCodes()));
-        };
-    }
-
-    private static ChaosDiagnosticException invalid(String problem, String cause, String fix) {
-        return new ChaosDiagnosticException(ChaosDiagnostic.of(problem, cause, fix));
     }
 }

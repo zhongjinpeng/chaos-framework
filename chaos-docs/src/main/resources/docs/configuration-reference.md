@@ -14,7 +14,7 @@ python3 scripts/generate-configuration-reference.py
 
 ## 目录
 
-- [`chaos.ai`](#chaosai)（3 项）
+- [`chaos.ai`](#chaosai)（10 项）
 - [`chaos.audit`](#chaosaudit)（14 项）
 - [`chaos.authorization`](#chaosauthorization)（72 项）
 - [`chaos.cloud`](#chaoscloud)（9 项）
@@ -43,9 +43,16 @@ python3 scripts/generate-configuration-reference.py
 
 | 配置项 | 类型 | 默认值 | 说明 | 可选值 | 所属 artifact |
 | --- | --- | --- | --- | --- | --- |
+| `chaos.ai.audit.enabled` | `Boolean` | `false` | 是否把每次模型调用写入审计（动作 `ai.chat`，含模型、用量与结果，不含提示词与回复内容）。 |  | `chaos-autoconfigure` |
 | `chaos.ai.default-model` | `String` |  | 默认模型名称（`models` 下的 key），`ChatModels.getDefault()` 返回它；只配置了一个模型时可以不填。 |  | `chaos-autoconfigure` |
+| `chaos.ai.masking.rules` | `List<Rule>` |  | 自定义规则，按顺序在内置规则之后应用。 |  | `chaos-autoconfigure` |
 | `chaos.ai.models` | `Map<String,Model>` |  | 逻辑模型，key 为业务代码使用的名称（例如 `assistant`）。 |  | `chaos-autoconfigure` |
 | `chaos.ai.providers` | `Map<String,Provider>` |  | 厂商连接，key 为连接名称，被 `models.*.provider` 引用。 |  | `chaos-autoconfigure` |
+| `chaos.ai.quota.enabled` | `Boolean` | `false` | 是否启用配额。 |  | `chaos-autoconfigure` |
+| `chaos.ai.quota.key-prefix` | `String` | `chaos:ai:quota:` | 计数 key 前缀。 |  | `chaos-autoconfigure` |
+| `chaos.ai.quota.tenant-daily-tokens` | `Long` |  | 每个租户每天可用的 token 数，不填表示不限。 |  | `chaos-autoconfigure` |
+| `chaos.ai.quota.user-daily-tokens` | `Long` |  | 每个用户每天可用的 token 数，不填表示不限。 |  | `chaos-autoconfigure` |
+| `chaos.ai.quota.zone` | `ZoneId` |  | 划分自然日的时区，默认取系统时区。 |  | `chaos-autoconfigure` |
 
 ## chaos.audit
 

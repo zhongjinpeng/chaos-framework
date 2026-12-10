@@ -12,11 +12,12 @@ import java.util.Objects;
  * @param finishReason 停止原因
  * @param usage        token 用量
  * @param modelId      厂商实际使用的模型 ID
+ * @param providerPayload 厂商原始内容，需要回放时由适配器填充，见 {@link ProviderPayload}
  * @author Michael
  * @since 4.1.0
  */
 public record ChatResponse(String text, String reasoning, List<ToolCall> toolCalls, FinishReason finishReason,
-                           TokenUsage usage, String modelId) {
+                           TokenUsage usage, String modelId, ProviderPayload providerPayload) {
 
     public ChatResponse {
         text = text == null ? "" : text;
@@ -27,6 +28,11 @@ public record ChatResponse(String text, String reasoning, List<ToolCall> toolCal
         Objects.requireNonNull(modelId, "modelId");
     }
 
+    public ChatResponse(String text, String reasoning, List<ToolCall> toolCalls, FinishReason finishReason,
+                        TokenUsage usage, String modelId) {
+        this(text, reasoning, toolCalls, finishReason, usage, modelId, null);
+    }
+
     /**
      * 是否需要调用方执行工具后继续对话。
      */
@@ -35,9 +41,9 @@ public record ChatResponse(String text, String reasoning, List<ToolCall> toolCal
     }
 
     /**
-     * 转成可追加回对话历史的助手消息。
+     * 转成可追加回对话历史的助手消息，厂商原始内容一并带上。
      */
     public ChatMessage toMessage() {
-        return ChatMessage.assistant(text.isEmpty() ? null : text, toolCalls);
+        return ChatMessage.assistant(text.isEmpty() ? null : text, toolCalls, providerPayload);
     }
 }

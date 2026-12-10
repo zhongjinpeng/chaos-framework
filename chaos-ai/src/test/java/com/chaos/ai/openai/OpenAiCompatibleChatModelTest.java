@@ -1,5 +1,8 @@
 package com.chaos.ai.openai;
 
+import com.chaos.ai.testing.FakeModelServer;
+import com.chaos.ai.testing.RecordingListener;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -26,12 +29,12 @@ class OpenAiCompatibleChatModelTest {
     private static final ToolSpec WEATHER = new ToolSpec("get_weather", "查询城市天气",
             "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]}");
 
-    private FakeOpenAiServer server;
+    private FakeModelServer server;
     private OpenAiCompatibleChatModel model;
 
     @BeforeEach
     void setUp() throws Exception {
-        server = new FakeOpenAiServer();
+        server = new FakeModelServer();
         model = new OpenAiCompatibleChatModel(options(ModelCapabilities.DEFAULT, Duration.ofSeconds(5), 1024 * 1024));
     }
 
@@ -49,7 +52,7 @@ class OpenAiCompatibleChatModelTest {
 
     @Test
     void shouldEncodeRequestAndDecodeResponse() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 200, """
+        server.respond(exchange -> FakeModelServer.json(exchange, 200, """
                 {"id":"x","model":"deepseek-chat-v3","choices":[{"index":0,"finish_reason":"stop",
                  "message":{"role":"assistant","content":"你好","reasoning_content":"先想一想"}}],
                  "usage":{"prompt_tokens":12,"completion_tokens":5,"prompt_cache_hit_tokens":8}}
@@ -69,7 +72,7 @@ class OpenAiCompatibleChatModelTest {
         assertThat(response.usage().outputTokens()).isEqualTo(5);
         assertThat(response.usage().cacheReadTokens()).isEqualTo(8);
 
-        FakeOpenAiServer.Recorded request = server.lastRequest();
+        FakeModelServer.Recorded request = server.lastRequest();
         assertThat(request.path()).isEqualTo("/v1/chat/completions");
         assertThat(request.authorization()).isEqualTo("Bearer sk-test");
         assertThat(request.extraHeader()).isEqualTo("1");
@@ -84,7 +87,7 @@ class OpenAiCompatibleChatModelTest {
 
     @Test
     void shouldRoundTripToolCalls() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 200, """
+        server.respond(exchange -> FakeModelServer.json(exchange, 200, """
                 {"model":"m","choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,
                  "tool_calls":[{"id":"call_1","type":"function",
                    "function":{"name":"get_weather","arguments":"{\\"city\\":\\"杭州\\"}"}}]}}]}
@@ -99,7 +102,7 @@ class OpenAiCompatibleChatModelTest {
         assertThat(tools.get(0).path("function").path("parameters").path("required").get(0).asString())
                 .isEqualTo("city");
 
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 200,
+        server.respond(exchange -> FakeModelServer.json(exchange, 200,
                 "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"晴\"}}]}"));
         ChatResponse second = model.chat(first.toBuilder()
                 .message(response.toMessage())
@@ -118,7 +121,7 @@ class OpenAiCompatibleChatModelTest {
 
     @Test
     void shouldMapRateLimitAsRetryable() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 429,
+        server.respond(exchange -> FakeModelServer.json(exchange, 429,
                 "{\"error\":{\"message\":\"slow down\",\"type\":\"rate_limit\"}}"));
 
         assertThatThrownBy(() -> model.chat(ChatRequest.of("hi")))
@@ -134,7 +137,7 @@ class OpenAiCompatibleChatModelTest {
 
     @Test
     void shouldMapQuotaExhaustionAsNonRetryable() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 429,
+        server.respond(exchange -> FakeModelServer.json(exchange, 429,
                 "{\"error\":{\"message\":\"quota\",\"code\":\"insufficient_quota\"}}"));
 
         assertThatThrownBy(() -> model.chat(ChatRequest.of("hi")))
@@ -146,7 +149,7 @@ class OpenAiCompatibleChatModelTest {
 
     @Test
     void shouldMapContentInspectionFailure() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 400,
+        server.respond(exchange -> FakeModelServer.json(exchange, 400,
                 "{\"error\":{\"code\":\"data_inspection_failed\",\"message\":\"Input data may contain inappropriate content.\"}}"));
 
         assertThatThrownBy(() -> model.chat(ChatRequest.of("hi")))
@@ -156,7 +159,7 @@ class OpenAiCompatibleChatModelTest {
 
     @Test
     void shouldMapNumericContentFilterCode() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 400,
+        server.respond(exchange -> FakeModelServer.json(exchange, 400,
                 "{\"error\":{\"code\":1301,\"message\":\"sensitive\"}}"));
 
         assertThatThrownBy(() -> model.chat(ChatRequest.of("hi")))
@@ -166,14 +169,14 @@ class OpenAiCompatibleChatModelTest {
 
     @Test
     void shouldMapServerErrorsAndAuthFailures() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 503, "upstream overloaded"));
+        server.respond(exchange -> FakeModelServer.json(exchange, 503, "upstream overloaded"));
         assertThatThrownBy(() -> model.chat(ChatRequest.of("hi")))
                 .isInstanceOfSatisfying(AiException.class, e -> {
                     assertThat(e.aiErrorCode()).isEqualTo(AiErrorCode.AI_UNAVAILABLE);
                     assertThat(e.providerDetail()).contains("upstream overloaded");
                 });
 
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 401, "{\"error\":{\"message\":\"bad key\"}}"));
+        server.respond(exchange -> FakeModelServer.json(exchange, 401, "{\"error\":{\"message\":\"bad key\"}}"));
         assertThatThrownBy(() -> model.chat(ChatRequest.of("hi")))
                 .isInstanceOfSatisfying(AiException.class, e -> {
                     assertThat(e.aiErrorCode()).isEqualTo(AiErrorCode.AI_PROVIDER_ERROR);
@@ -183,7 +186,7 @@ class OpenAiCompatibleChatModelTest {
 
     @Test
     void shouldTreatErrorBodyWithOkStatusAsFailure() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 200, "{\"error\":{\"message\":\"model not found\"}}"));
+        server.respond(exchange -> FakeModelServer.json(exchange, 200, "{\"error\":{\"message\":\"model not found\"}}"));
 
         assertThatThrownBy(() -> model.chat(ChatRequest.of("hi")))
                 .isInstanceOfSatisfying(AiException.class, e -> {
@@ -207,7 +210,7 @@ class OpenAiCompatibleChatModelTest {
     void shouldRejectOversizedResponse() {
         model.close();
         model = new OpenAiCompatibleChatModel(options(ModelCapabilities.DEFAULT, Duration.ofSeconds(5), 100));
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 200,
+        server.respond(exchange -> FakeModelServer.json(exchange, 200,
                 "{\"choices\":[{\"message\":{\"content\":\"" + "x".repeat(1000) + "\"}}]}"));
 
         assertThatThrownBy(() -> model.chat(ChatRequest.of("hi")))
@@ -222,8 +225,8 @@ class OpenAiCompatibleChatModelTest {
         model.close();
         model = new OpenAiCompatibleChatModel(options(ModelCapabilities.DEFAULT, Duration.ofMillis(300), 1024));
         server.respond(exchange -> {
-            FakeOpenAiServer.sleep(2_000);
-            FakeOpenAiServer.json(exchange, 200, "{}");
+            FakeModelServer.sleep(2_000);
+            FakeModelServer.json(exchange, 200, "{}");
         });
 
         assertThatThrownBy(() -> model.chat(ChatRequest.of("hi")))
@@ -251,7 +254,7 @@ class OpenAiCompatibleChatModelTest {
 
     @Test
     void shouldOmitAuthorizationWithoutApiKey() {
-        server.respond(exchange -> FakeOpenAiServer.json(exchange, 200,
+        server.respond(exchange -> FakeModelServer.json(exchange, 200,
                 "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}]}"));
         try (OpenAiCompatibleChatModel local = new OpenAiCompatibleChatModel(
                 OpenAiCompatibleOptions.of("vllm", server.baseUrl(), " ", "assistant", "qwen3-32b"))) {

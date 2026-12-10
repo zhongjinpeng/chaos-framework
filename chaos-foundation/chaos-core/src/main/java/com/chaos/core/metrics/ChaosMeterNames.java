@@ -164,6 +164,22 @@ public final class ChaosMeterNames {
     public static final String MYBATIS_SLOW_SQL = "chaos.mybatis.slow.sql";
 
     /**
+     * 模型调用次数（每次实际发往厂商的调用，回退时每次尝试各计一次）。标签：{@code model}（逻辑名称）、
+     * {@code provider}、{@code outcome}（success / failure / cancelled）、{@code error}（错误码，成功时为 none）。
+     */
+    public static final String AI_CALLS = "chaos.ai.calls";
+
+    /**
+     * 模型调用耗时（timer）。标签：{@code model}、{@code provider}、{@code outcome}。
+     */
+    public static final String AI_CALL_DURATION = "chaos.ai.call.duration";
+
+    /**
+     * 模型 token 用量。标签：{@code model}、{@code provider}、{@code type}（input / output / cache_read）。
+     */
+    public static final String AI_TOKENS = "chaos.ai.tokens";
+
+    /**
      * HTTP 服务端请求指标名（Spring Boot 内置，列在这里便于统一引用）。
      */
     public static final String HTTP_SERVER_REQUESTS = "http.server.requests";

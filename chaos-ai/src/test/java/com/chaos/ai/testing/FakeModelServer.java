@@ -1,4 +1,4 @@
-package com.chaos.ai.openai;
+package com.chaos.ai.testing;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -12,15 +12,15 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 
 /**
- * 本地假 OpenAI 兼容服务，记录收到的请求。
+ * 本地假模型服务，记录收到的请求。
  */
-final class FakeOpenAiServer implements AutoCloseable {
+public final class FakeModelServer implements AutoCloseable {
 
     private final HttpServer server;
     private final List<Recorded> requests = new CopyOnWriteArrayList<>();
     private volatile Handler handler = exchange -> json(exchange, 200, "{}");
 
-    FakeOpenAiServer() throws IOException {
+    public FakeModelServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.setExecutor(Executors.newCachedThreadPool());
         server.createContext("/", exchange -> {
@@ -28,6 +28,7 @@ final class FakeOpenAiServer implements AutoCloseable {
             requests.add(new Recorded(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
                     exchange.getRequestHeaders().getFirst("Authorization"),
                     exchange.getRequestHeaders().getFirst("X-Extra"),
+                    exchange.getRequestHeaders().getFirst("x-api-key"),
                     new String(body, StandardCharsets.UTF_8)));
             try {
                 handler.handle(exchange);
@@ -40,23 +41,30 @@ final class FakeOpenAiServer implements AutoCloseable {
         server.start();
     }
 
-    URI baseUrl() {
-        return URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/");
+    public URI baseUrl() {
+        return URI.create(root() + "/v1/");
     }
 
-    void respond(Handler handler) {
+    /**
+     * 不带版本号的根地址，Anthropic SDK 使用。
+     */
+    public URI root() {
+        return URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+    }
+
+    public void respond(Handler handler) {
         this.handler = handler;
     }
 
-    List<Recorded> requests() {
+    public List<Recorded> requests() {
         return requests;
     }
 
-    Recorded lastRequest() {
+    public Recorded lastRequest() {
         return requests.getLast();
     }
 
-    static void json(HttpExchange exchange, int status, String body) throws IOException {
+    public static void json(HttpExchange exchange, int status, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json");
         exchange.sendResponseHeaders(status, bytes.length);
@@ -68,7 +76,7 @@ final class FakeOpenAiServer implements AutoCloseable {
     /**
      * 按给定的间隔逐行写出 SSE 数据。
      */
-    static void sse(HttpExchange exchange, long delayMillis, String... events) throws IOException {
+    public static void sse(HttpExchange exchange, long delayMillis, String... events) throws IOException {
         exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
         exchange.sendResponseHeaders(200, 0);
         OutputStream out = exchange.getResponseBody();
@@ -80,7 +88,7 @@ final class FakeOpenAiServer implements AutoCloseable {
         out.close();
     }
 
-    static void sleep(long millis) {
+    public static void sleep(long millis) {
         if (millis <= 0) {
             return;
         }
@@ -97,10 +105,11 @@ final class FakeOpenAiServer implements AutoCloseable {
     }
 
     @FunctionalInterface
-    interface Handler {
+    public interface Handler {
         void handle(HttpExchange exchange) throws IOException;
     }
 
-    record Recorded(String method, String path, String authorization, String extraHeader, String body) {
+    public record Recorded(String method, String path, String authorization, String extraHeader, String apiKey,
+                           String body) {
     }
 }

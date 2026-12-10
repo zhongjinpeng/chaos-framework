@@ -1,4 +1,4 @@
-package com.chaos.ai.openai;
+package com.chaos.ai.testing;
 
 import com.chaos.ai.AiException;
 import com.chaos.ai.ChatResponse;
@@ -10,13 +10,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 记录流式回调的监听器。
  */
-final class RecordingListener implements ChatStreamListener {
+public final class RecordingListener implements ChatStreamListener {
 
-    final List<String> text = new CopyOnWriteArrayList<>();
-    final List<String> reasoning = new CopyOnWriteArrayList<>();
-    final List<ChatResponse> completed = new CopyOnWriteArrayList<>();
-    final List<AiException> errors = new CopyOnWriteArrayList<>();
-    final AtomicInteger terminalCalls = new AtomicInteger();
+    public final List<String> text = new CopyOnWriteArrayList<>();
+    public final List<String> reasoning = new CopyOnWriteArrayList<>();
+    public final List<ChatResponse> completed = new CopyOnWriteArrayList<>();
+    public final List<AiException> errors = new CopyOnWriteArrayList<>();
+    public final AtomicInteger terminalCalls = new AtomicInteger();
 
     @Override
     public void onText(String delta) {

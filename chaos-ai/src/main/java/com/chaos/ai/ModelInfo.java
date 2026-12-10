@@ -20,4 +20,21 @@ public record ModelInfo(String name, String provider, String modelId, ModelCapab
         Objects.requireNonNull(modelId, "modelId");
         Objects.requireNonNull(capabilities, "capabilities");
     }
+
+    /**
+     * 发送前检查请求是否超出模型声明的能力，超出时抛出 {@link AiErrorCode#AI_CAPABILITY_UNSUPPORTED}。
+     *
+     * @param request 请求
+     * @param stream  是否以流式发送
+     */
+    public void requireSupports(ChatRequest request, boolean stream) {
+        if (stream && !capabilities.streaming()) {
+            throw new AiException(AiErrorCode.AI_CAPABILITY_UNSUPPORTED, provider,
+                    "model '" + name + "' does not support streaming");
+        }
+        if (!request.tools().isEmpty() && !capabilities.tools()) {
+            throw new AiException(AiErrorCode.AI_CAPABILITY_UNSUPPORTED, provider,
+                    "model '" + name + "' does not support tool calls");
+        }
+    }
 }

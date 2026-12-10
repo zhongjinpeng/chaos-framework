@@ -1,10 +1,17 @@
 package com.chaos.autoconfigure.ai;
 
 import com.chaos.ai.openai.OpenAiCompatibleOptions;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import java.net.URI;
 import java.time.Duration;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -56,6 +63,49 @@ public class ChaosAiProperties {
      */
     private Map<String, Model> models = new LinkedHashMap<>();
 
+    /**
+     * 按租户、用户的每日 token 配额。
+     */
+    @Valid
+    @NotNull
+    private Quota quota = new Quota();
+
+    /**
+     * 输入脱敏的自定义规则，作用于开启了 {@code mask-input} 的模型。
+     */
+    @Valid
+    @NotNull
+    private Masking masking = new Masking();
+
+    /**
+     * 模型调用审计。
+     */
+    private Audit audit = new Audit();
+
+    public Quota getQuota() {
+        return quota;
+    }
+
+    public void setQuota(Quota quota) {
+        this.quota = quota == null ? new Quota() : quota;
+    }
+
+    public Masking getMasking() {
+        return masking;
+    }
+
+    public void setMasking(Masking masking) {
+        this.masking = masking == null ? new Masking() : masking;
+    }
+
+    public Audit getAudit() {
+        return audit;
+    }
+
+    public void setAudit(Audit audit) {
+        this.audit = audit == null ? new Audit() : audit;
+    }
+
     public String getDefaultModel() {
         return defaultModel;
     }
@@ -88,7 +138,11 @@ public class ChaosAiProperties {
          * OpenAI 兼容的 {@code /chat/completions}：通义千问、DeepSeek、智谱、Kimi、豆包，
          * 以及 vLLM、Ollama、Xinference、SGLang 等私有化部署。
          */
-        OPENAI_COMPATIBLE
+        OPENAI_COMPATIBLE,
+        /**
+         * Claude（Anthropic Messages API），使用官方 SDK，需要额外引入 {@code com.anthropic:anthropic-java}。
+         */
+        ANTHROPIC
     }
 
     /**
@@ -102,7 +156,8 @@ public class ChaosAiProperties {
         private ProviderType type = ProviderType.OPENAI_COMPATIBLE;
 
         /**
-         * 接口根地址，到版本号为止，例如 {@code https://api.deepseek.com/v1}、{@code http://ollama:11434/v1}。
+         * 接口根地址。OpenAI 兼容接口到版本号为止，例如 {@code https://api.deepseek.com/v1}、
+         * {@code http://ollama:11434/v1}；Claude 不含 {@code /v1}，留空表示官方地址。
          */
         private URI baseUrl;
 
@@ -274,6 +329,34 @@ public class ChaosAiProperties {
          */
         private int contextWindow;
 
+        /**
+         * 本模型调用失败（限流、超时、不可用）时依次尝试的备用模型，取值为 {@code models} 下的其它 key。
+         * 备用模型只用自身的连接与能力声明，不再套用它自己的备用列表。
+         */
+        private List<String> fallbacks = new ArrayList<>();
+
+        /**
+         * 发送前是否对用户消息与工具结果脱敏（手机号、身份证号、银行卡号、邮箱及 {@code chaos.ai.masking.rules}）。
+         * 公有云模型建议开启；私有化部署的模型数据不出域，可以关闭。
+         */
+        private boolean maskInput;
+
+        public List<String> getFallbacks() {
+            return fallbacks;
+        }
+
+        public void setFallbacks(List<String> fallbacks) {
+            this.fallbacks = fallbacks == null ? new ArrayList<>() : fallbacks;
+        }
+
+        public boolean isMaskInput() {
+            return maskInput;
+        }
+
+        public void setMaskInput(boolean maskInput) {
+            this.maskInput = maskInput;
+        }
+
         public String getProvider() {
             return provider;
         }
@@ -328,6 +411,167 @@ public class ChaosAiProperties {
 
         public void setContextWindow(int contextWindow) {
             this.contextWindow = contextWindow;
+        }
+    }
+
+    /**
+     * 每日 token 配额（输入加输出）。多实例部署时存在 {@code RedissonClient} 则使用 Redis 计数，否则为进程内计数，
+     * 后者在生产模式下会被拒绝。
+     */
+    public static class Quota {
+
+        /**
+         * 是否启用配额。
+         */
+        private boolean enabled;
+
+        /**
+         * 每个租户每天可用的 token 数，不填表示不限。
+         */
+        @Positive
+        private Long tenantDailyTokens;
+
+        /**
+         * 每个用户每天可用的 token 数，不填表示不限。
+         */
+        @Positive
+        private Long userDailyTokens;
+
+        /**
+         * 划分自然日的时区，默认取系统时区。
+         */
+        private ZoneId zone;
+
+        /**
+         * 计数 key 前缀。
+         */
+        private String keyPrefix = "chaos:ai:quota:";
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Long getTenantDailyTokens() {
+            return tenantDailyTokens;
+        }
+
+        public void setTenantDailyTokens(Long tenantDailyTokens) {
+            this.tenantDailyTokens = tenantDailyTokens;
+        }
+
+        public Long getUserDailyTokens() {
+            return userDailyTokens;
+        }
+
+        public void setUserDailyTokens(Long userDailyTokens) {
+            this.userDailyTokens = userDailyTokens;
+        }
+
+        public ZoneId getZone() {
+            return zone;
+        }
+
+        public void setZone(ZoneId zone) {
+            this.zone = zone;
+        }
+
+        public String getKeyPrefix() {
+            return keyPrefix;
+        }
+
+        public void setKeyPrefix(String keyPrefix) {
+            this.keyPrefix = keyPrefix;
+        }
+    }
+
+    /**
+     * 输入脱敏。内置规则（手机号、身份证号、银行卡号、邮箱）总是生效，这里追加业务自己的规则。
+     */
+    public static class Masking {
+
+        /**
+         * 自定义规则，按顺序在内置规则之后应用。
+         */
+        @Valid
+        @NotNull
+        private List<Rule> rules = new ArrayList<>();
+
+        public List<Rule> getRules() {
+            return rules;
+        }
+
+        public void setRules(List<Rule> rules) {
+            this.rules = rules == null ? new ArrayList<>() : rules;
+        }
+    }
+
+    /**
+     * 自定义脱敏规则。
+     */
+    public static class Rule {
+
+        /**
+         * 规则名称。
+         */
+        @NotBlank
+        private String name;
+
+        /**
+         * 匹配的正则表达式。
+         */
+        @NotBlank
+        private String pattern;
+
+        /**
+         * 替换内容，可引用分组，例如 {@code $1****}。
+         */
+        private String replacement = "***";
+
+        public String getName() {
+            return name;
+        }
+
+        public void setName(String name) {
+            this.name = name;
+        }
+
+        public String getPattern() {
+            return pattern;
+        }
+
+        public void setPattern(String pattern) {
+            this.pattern = pattern;
+        }
+
+        public String getReplacement() {
+            return replacement;
+        }
+
+        public void setReplacement(String replacement) {
+            this.replacement = replacement;
+        }
+    }
+
+    /**
+     * 模型调用审计，需要 chaos-audit（{@code AuditEventPublisher}）。
+     */
+    public static class Audit {
+
+        /**
+         * 是否把每次模型调用写入审计（动作 {@code ai.chat}，含模型、用量与结果，不含提示词与回复内容）。
+         */
+        private boolean enabled;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
     }
 }

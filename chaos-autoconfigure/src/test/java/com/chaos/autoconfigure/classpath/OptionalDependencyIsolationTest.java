@@ -122,6 +122,7 @@ class OptionalDependencyIsolationTest {
         THIRD_PARTY_GROUPS.put("openfeign", "feign-.*|spring-cloud-openfeign.*|spring-cloud-starter-openfeign");
         THIRD_PARTY_GROUPS.put("minio", "minio.*");
         THIRD_PARTY_GROUPS.put("aliyun-oss", "aliyun-sdk-oss");
+        THIRD_PARTY_GROUPS.put("anthropic", "anthropic-java.*");
         THIRD_PARTY_GROUPS.put("spring-retry", "spring-retry");
         THIRD_PARTY_GROUPS.put("actuator", "spring-boot-actuator.*");
         THIRD_PARTY_GROUPS.put("micrometer-tracing", "micrometer-tracing.*");

@@ -28,6 +28,30 @@
             <artifactId>jackson-databind</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- Claude 适配器（com.chaos.ai.anthropic）使用官方 SDK；SDK 自带 Jackson 2、Kotlin 与 OkHttp，不用 Claude 时不会引入 -->
+        <dependency>
+            <groupId>com.anthropic</groupId>
+            <artifactId>anthropic-java</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- 分布式 token 配额（com.chaos.ai.redis） -->
+        <dependency>
+            <groupId>org.redisson</groupId>
+            <artifactId>redisson</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- 调用指标（com.chaos.ai.micrometer） -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- 调用审计（com.chaos.ai.audit） -->
+        <dependency>
+            <groupId>com.chaos</groupId>
+            <artifactId>chaos-audit</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

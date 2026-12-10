@@ -1,7 +1,11 @@
 package com.chaos.ai;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -19,12 +23,26 @@ public final class ChatModels implements AutoCloseable {
 
     private final Map<String, ChatModel> models;
     private final String defaultName;
+    private final List<AutoCloseable> resources;
 
     /**
      * @param models      逻辑名称到模型的映射
      * @param defaultName 默认模型名称，可以为 {@code null}（此时只有一个模型时以它为默认）
      */
     public ChatModels(Map<String, ChatModel> models, String defaultName) {
+        this(models, defaultName, closeables(models.values()));
+    }
+
+    /**
+     * 模型经过装饰（回退、配额、观测等）后，多个名称可能共享同一个底层客户端；此时由调用方给出需要关闭的底层资源，
+     * {@link #close()} 只关闭它们，每个资源关闭一次。
+     *
+     * @param models      逻辑名称到模型
+     * @param defaultName 默认模型名称，{@code null} 时只有一个模型则取它
+     * @param resources   {@link #close()} 时需要关闭的资源
+     */
+    public ChatModels(Map<String, ChatModel> models, String defaultName,
+                      Collection<? extends AutoCloseable> resources) {
         this.models = Collections.unmodifiableMap(new LinkedHashMap<>(models));
         if (defaultName != null && !this.models.containsKey(defaultName)) {
             throw new IllegalArgumentException("default model '" + defaultName + "' is not configured, available: "
@@ -32,6 +50,21 @@ public final class ChatModels implements AutoCloseable {
         }
         this.defaultName = defaultName != null ? defaultName
                 : this.models.size() == 1 ? this.models.keySet().iterator().next() : null;
+        this.resources = List.copyOf(resources);
+    }
+
+    private static String describe(AutoCloseable resource) {
+        return resource instanceof ChatModel model ? "chat model " + model.info().name() : resource.toString();
+    }
+
+    private static List<AutoCloseable> closeables(Collection<ChatModel> models) {
+        Set<AutoCloseable> unique = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (ChatModel model : models) {
+            if (model instanceof AutoCloseable closeable) {
+                unique.add(closeable);
+            }
+        }
+        return new ArrayList<>(unique);
     }
 
     /**
@@ -81,18 +114,16 @@ public final class ChatModels implements AutoCloseable {
     @Override
     public void close() {
         RuntimeException failure = null;
-        for (ChatModel model : models.values()) {
-            if (model instanceof AutoCloseable closeable) {
-                try {
-                    closeable.close();
-                } catch (Exception e) {
-                    RuntimeException wrapped = e instanceof RuntimeException runtime ? runtime
-                            : new IllegalStateException("failed to close chat model " + model.info().name(), e);
-                    if (failure == null) {
-                        failure = wrapped;
-                    } else {
-                        failure.addSuppressed(wrapped);
-                    }
+        for (AutoCloseable resource : resources) {
+            try {
+                resource.close();
+            } catch (Exception e) {
+                RuntimeException wrapped = e instanceof RuntimeException runtime ? runtime
+                        : new IllegalStateException("failed to close " + describe(resource), e);
+                if (failure == null) {
+                    failure = wrapped;
+                } else {
+                    failure.addSuppressed(wrapped);
                 }
             }
         }

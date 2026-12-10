@@ -84,7 +84,7 @@ public class OpenAiCompatibleChatModel implements ChatModel, AutoCloseable {
     @Override
     public ChatResponse chat(ChatRequest request) {
         Objects.requireNonNull(request, "request");
-        checkCapabilities(request, false);
+        info.requireSupports(request, false);
         HttpRequest httpRequest = newRequest(codec.encode(request, false), "application/json");
         CompletableFuture<HttpResponse<byte[]>> future = httpClient.sendAsync(httpRequest,
                 response -> new BoundedBodySubscriber(
@@ -114,7 +114,7 @@ public class OpenAiCompatibleChatModel implements ChatModel, AutoCloseable {
     public ChatStreamHandle stream(ChatRequest request, ChatStreamListener listener) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(listener, "listener");
-        checkCapabilities(request, true);
+        info.requireSupports(request, true);
         OpenAiStreamSubscriber subscriber = new OpenAiStreamSubscriber(options, codec, listener);
         HttpRequest httpRequest = newRequest(codec.encode(request, true), "text/event-stream");
         CompletableFuture<HttpResponse<Void>> future = httpClient.sendAsync(httpRequest, response -> {
@@ -185,17 +185,6 @@ public class OpenAiCompatibleChatModel implements ChatModel, AutoCloseable {
         }
         return new AiException(AiErrorCode.AI_PROVIDER_ERROR, provider, 0,
                 cause.getClass().getSimpleName() + ": " + cause.getMessage(), cause);
-    }
-
-    private void checkCapabilities(ChatRequest request, boolean stream) {
-        if (stream && !options.capabilities().streaming()) {
-            throw new AiException(AiErrorCode.AI_CAPABILITY_UNSUPPORTED, options.provider(),
-                    "model '" + options.modelName() + "' does not support streaming");
-        }
-        if (!request.tools().isEmpty() && !options.capabilities().tools()) {
-            throw new AiException(AiErrorCode.AI_CAPABILITY_UNSUPPORTED, options.provider(),
-                    "model '" + options.modelName() + "' does not support tool calls");
-        }
     }
 
     private HttpRequest newRequest(byte[] body, String accept) {

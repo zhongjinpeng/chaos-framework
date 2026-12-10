@@ -114,7 +114,9 @@ public final class ChaosFeatureCatalog {
                     "provider", value(context, "chaos.storage.provider", "NONE"))),
             entry("ai", "ai.ChaosAiAutoConfiguration", context -> settings(
                     "default-model", value(context, "chaos.ai.default-model", "（未配置）"),
-                    "registry", beanTypes(context, "com.chaos.ai.ChatModels"))),
+                    "registry", beanTypes(context, "com.chaos.ai.ChatModels"),
+                    "quota-store", beanTypes(context, "com.chaos.ai.support.TokenUsageStore"),
+                    "listeners", beanTypes(context, "com.chaos.ai.support.AiCallListener"))),
             entry("feature", "feature.ChaosFeatureAutoConfiguration", context -> settings(
                     "implementation", beanTypes(context, "com.chaos.core.feature.FeatureFlags"))),
             entry("number", "number.ChaosNumberAutoConfiguration", context -> settings(

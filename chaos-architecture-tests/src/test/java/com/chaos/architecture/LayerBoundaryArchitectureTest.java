@@ -69,7 +69,8 @@ class LayerBoundaryArchitectureTest {
             "chaos-mq/src/main/java/com/chaos/mq/kafka",
             "chaos-mq/src/main/java/com/chaos/mq/rocketmq",
             "chaos-storage/src/main/java/com/chaos/storage/minio",
-            "chaos-storage/src/main/java/com/chaos/storage/oss"
+            "chaos-storage/src/main/java/com/chaos/storage/oss",
+            "chaos-ai/src/main/java/com/chaos/ai/redis"
     );
 
     private static final List<String> FORBIDDEN_IMPORT_PREFIXES = List.of(

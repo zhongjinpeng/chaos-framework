@@ -14,11 +14,17 @@
 | `ChatStreamListener` / `ChatStreamHandle` | 流式回调与控制（取消、完成信号） |
 | `ModelCapabilities` | 能力声明：工具调用、流式、图片、上下文窗口；发送前检查 |
 | `AiException` / `AiErrorCode` | 统一错误：限流、超时、不可用、内容审核未通过、能力不支持、其它；`retryable()` 指示是否值得重试或切换模型 |
+| `ProviderPayload` | 厂商原始的助手消息内容（例如 Claude 的推理块与签名），下一轮原样回放 |
 | `openai.OpenAiCompatibleChatModel` | OpenAI 兼容接口（`/chat/completions`）的实现 |
+| `anthropic.AnthropicChatModel` | Claude 的实现，基于官方 `anthropic-java` SDK |
+| `support.FallbackChatModel` | 按顺序回退的组合模型 |
+| `support.QuotaChatModel` / `TokenQuota` / `TokenUsageStore` | 按租户、用户的每日 token 配额；`redis.RedisTokenUsageStore` 为多实例计数 |
+| `support.MaskingChatModel` / `RegexTextMasker` | 发送前脱敏 |
+| `support.ObservedChatModel` / `AiCallListener` | 调用结束通知；`micrometer.MicrometerAiCallListener` 记录指标，`audit.AuditAiCallListener` 写审计 |
 
 ## 支持的厂商
 
-当前提供 OpenAI 兼容适配器（`type: openai-compatible`，默认值），覆盖：
+`type: openai-compatible`（默认值）覆盖：
 
 | 类别 | 厂商 / 部署方式 | `base-url` 示例 |
 | --- | --- | --- |
@@ -30,7 +36,19 @@
 | 私有化部署 | vLLM / SGLang / Xinference | `http://<host>:<port>/v1` |
 | | Ollama | `http://<host>:11434/v1` |
 
-各家地址以厂商文档为准。Claude 适配器（官方 SDK）在后续版本提供。
+各家地址以厂商文档为准。
+
+`type: anthropic` 接入 Claude，需要在业务应用中额外引入官方 SDK（版本由 `chaos-dependencies` 管理）：
+
+```xml
+<dependency>
+    <groupId>com.anthropic</groupId>
+    <artifactId>anthropic-java</artifactId>
+</dependency>
+```
+
+SDK 会带入 Jackson 2、Kotlin 标准库与 OkHttp，因此没有放进 `chaos-ai-starter`。`base-url` 留空表示官方地址；
+经企业网关转发时填网关地址（不含 `/v1`）。
 
 适配器处理的差异：推理内容字段 `reasoning_content` / `reasoning`、缓存命中字段 `prompt_tokens_details.cached_tokens` / `prompt_cache_hit_tokens`、
 智谱的 `sensitive` 停止原因、出错时仍返回 200 的 JSON 错误体，以及内容审核错误码（默认识别 DashScope `data_inspection_failed`、
@@ -66,6 +84,32 @@ chaos:
 ```
 
 完整属性见[配置参考](../configuration-reference.md)中的 `chaos.ai.*`。
+
+接入 Claude 并在出错时回退到国产模型：
+
+```yaml
+chaos:
+  ai:
+    providers:
+      claude:
+        type: anthropic
+        api-key: ${ANTHROPIC_API_KEY}
+        read-timeout: 300s          # 同步调用等待完整结果；推理模型思考时间较长
+        stream-idle-timeout: 120s
+      qwen:
+        base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+        api-key: ${DASHSCOPE_API_KEY}
+    models:
+      assistant:
+        provider: claude
+        model: claude-opus-5-5
+        max-tokens: 16000           # Claude 必须提供，推理也计入
+        mask-input: true            # 发往境外公有云前脱敏
+        fallbacks: [backup]
+      backup:
+        provider: qwen
+        model: qwen-max
+```
 
 - API Key 通过环境变量或密钥管理注入。生产模式下，带 API Key 的连接如果用明文 `http://` 指向公网地址会拒绝启动；
   回环、内网 IP、单段主机名（Kubernetes Service）与 `.local`、`.internal`、`.svc` 域名不受限制。
@@ -123,6 +167,67 @@ while (response.hasToolCalls()) {
 }
 ```
 
+Claude 的推理（thinking）块在工具调用循环中必须原样带回。`ChatResponse.toMessage()` 会把完整的原始内容放进
+`ChatMessage.providerPayload()`，下一轮由 Claude 适配器原样回放；持久化对话历史时请一并保存该字段。其它厂商的适配器会忽略它，
+所以回退到其它厂商后对话仍能继续，只是带不过去首选模型的推理内容。
+
+推理过程默认不返回文本；需要展示推理摘要时按请求传入 `providerOption("thinking", Map.of("type", "adaptive", "display", "summarized"))`，
+通过 `onReasoning` 回调和 `ChatResponse.reasoning()` 获取。用 `providerOption("output_config", Map.of("effort", "low"))`
+控制推理强度（影响延迟与成本）。
+
+## 回退
+
+`chaos.ai.models.<name>.fallbacks` 列出备用模型（`models` 下的其它 key）。首选模型抛出可重试错误
+（`AI_RATE_LIMITED`、`AI_TIMEOUT`、`AI_UNAVAILABLE`）时依次尝试备用模型；鉴权失败、内容审核未通过等不可重试错误直接抛出。
+
+- 不支持请求所需能力（工具调用、流式）的备用模型会被跳过。
+- 流式调用只在还没有输出任何内容时回退，不会把两个模型的回复拼在一起。
+- 备用模型只用自身的连接和能力声明，不会继续套用它自己的 `fallbacks`。
+
+## 配额
+
+```yaml
+chaos:
+  ai:
+    quota:
+      enabled: true
+      tenant-daily-tokens: 2000000
+      user-daily-tokens: 200000
+      zone: Asia/Shanghai          # 按该时区划分自然日，默认系统时区
+```
+
+- 调用前检查当天已用量（输入加输出 token），达到上限抛出 `AI_QUOTA_RATE_LIMITED`（HTTP 429，不可重试）；调用成功后按实际用量累加，
+  因此最后一次调用可能略超上限。
+- 租户、用户取自发起调用时的请求上下文；后台任务等没有上下文的调用不受对应维度限制。
+- 存在 `RedissonClient`（`chaos-redis-starter`）时使用 Redis 计数，多实例共享；否则为进程内计数，生产模式下拒绝启动
+  （放行名称 `in-memory-token-usage-store`）。计数存储故障时放行并记录告警。
+
+## 脱敏
+
+`mask-input: true` 的模型在发送前对用户消息和工具结果做脱敏，内置手机号、身份证号、银行卡号、邮箱规则（保留首尾），可追加自定义规则：
+
+```yaml
+chaos:
+  ai:
+    masking:
+      rules:
+        - name: plate
+          pattern: "[京沪粤][A-Z][0-9A-Z]{5}"
+          replacement: "***"
+```
+
+脱敏按具体模型生效：同一逻辑模型回退到私有化部署时可以不脱敏。正则只能覆盖格式固定的数据，姓名、地址等无法识别；
+数据不能出域的场景应使用私有化部署。脱敏后模型看不到原始值，需要模型回填这些值的工具调用会拿到脱敏后的值。
+
+## 指标与审计
+
+每次实际发往厂商的调用（回退时每次尝试各算一次）都会通知 `AiCallListener`：
+
+- 存在 `MeterRegistry` 时记录 `chaos.ai.calls`（标签 `model`、`provider`、`outcome`、`error`）、`chaos.ai.call.duration`、
+  `chaos.ai.tokens`（标签 `type`：input / output / cache_read）。`deploy/observability` 中的 `ChaosAiCallsFailing` 告警基于前者。
+- `chaos.ai.audit.enabled=true` 且引入了 chaos-audit 时写入审计，动作为 `ai.chat`，记录用户、租户、模型、用量、耗时与结果，不记录提示词与回复。
+- 自定义计费、日志等：注册 `AiCallListener` Bean 即可，回调同步执行，不要阻塞。
+
 ## 错误处理
 
 | 错误码 | HTTP 状态 | 含义 | `retryable()` |
@@ -132,14 +237,17 @@ while (response.hasToolCalls()) {
 | `AI_UNAVAILABLE` | 503 | 厂商 5xx、网络不可达、流被截断 | 是 |
 | `AI_CONTENT_FORBIDDEN` | 403 | 内容未通过厂商审核 | 否 |
 | `AI_CAPABILITY_UNSUPPORTED` | 500 | 模型未声明支持工具调用或流式（发送前拒绝） | 否 |
+| `AI_QUOTA_RATE_LIMITED` | 429 | 超出本系统设置的每日 token 配额 | 否 |
 | `AI_PROVIDER_ERROR` | 500 | 鉴权失败、配额用尽、请求被拒、响应无法解析等，通常是配置问题 | 否 |
 
 异常消息固定为错误码的默认文案，可以安全返回给终端用户；厂商返回的原始错误在 `providerDetail()` 中，只用于日志。
-框架不自动重试，是否重试或切换备用模型由调用方按 `retryable()` 决定。
+适配器本身不重试（Claude SDK 的内置重试也已关闭），切换备用模型用 `fallbacks`，其余由调用方按 `retryable()` 决定。
+Claude 的拒答（`stop_reason=refusal`）以 `FinishReason.CONTENT_FILTER` 返回，不抛异常。
 
 ## 安全约束
 
-- 不跟随 HTTP 重定向，避免 API Key 被转发到其它主机。
+- OpenAI 兼容适配器不跟随 HTTP 重定向，避免 API Key 被转发到其它主机；Claude 适配器的 HTTP 行为由官方 SDK 决定，
+  `base-url` 只配置可信地址。
 - 非流式响应体默认上限 8 MiB（`max-response-size`），错误响应最多读取 64 KiB。
 - 非流式请求整体受 `read-timeout` 约束；流式请求两次数据间隔受 `stream-idle-timeout` 约束，卡住的连接会被主动断开。
 - 模型生成的工具参数不可信，执行前必须解析并校验，执行时按当前用户做权限判断。
