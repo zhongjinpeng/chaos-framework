@@ -87,7 +87,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
      */
     @Test
     void startupReportCanBeDisabledOrLowered(CapturedOutput output) {
-        contextRunner.withPropertyValues("chaos.diagnostics.startup-report.enabled=false")
+        contextRunner.withPropertyValues("chaos.diagnostics.enabled=false")
                 .run(context -> assertThat(context).doesNotHaveBean(ChaosStartupReportLogger.class));
         contextRunner.withPropertyValues("chaos.diagnostics.startup-report.level=debug")
                 .run(context -> assertThat(context).hasSingleBean(ChaosStartupReportLogger.class));
@@ -155,7 +155,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
     void startupReportShouldNotLeakSecrets(CapturedOutput output) {
         contextRunner.withUserConfiguration(SecretSettingRuleConfiguration.class)
                 .withPropertyValues(
-                        "chaos.gateway.opaque-token.client-secret=super-secret-value",
+                        "spring.security.oauth2.resourceserver.opaquetoken.client-secret=super-secret-value",
                         "spring.datasource.password=db-password-value")
                 .run(context -> assertThat(context).hasNotFailed());
 
@@ -194,7 +194,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
                         .hasMessageStartingWith("问题：当前是 Servlet 应用，但类路径中存在只能运行在 WebFlux 上的 chaos-web-reactive"));
         servletRunner.withClassLoader(new FilteredClassLoader(ChaosGatewayProperties.class, ReactiveTraceWebFilter.class))
                 .run(context -> assertThat(context).hasNotFailed());
-        servletRunner.withPropertyValues("chaos.diagnostics.web-stack-check.enabled=false")
+        servletRunner.withPropertyValues("chaos.diagnostics.enabled=false")
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
@@ -212,7 +212,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
                 .hasMessageStartingWith("问题：当前是响应式（WebFlux）应用，但类路径中存在只能运行在 Servlet 上的 chaos-web"));
         reactiveRunner.withClassLoader(new FilteredClassLoader(TraceFilter.class))
                 .run(context -> assertThat(context).hasNotFailed().hasSingleBean(ChaosFeatureReporter.class));
-        reactiveRunner.withPropertyValues("chaos.diagnostics.web-stack-check.enabled=false")
+        reactiveRunner.withPropertyValues("chaos.diagnostics.enabled=false")
                 .run(context -> assertThat(context).hasNotFailed().hasSingleBean(ChaosFeatureReporter.class));
         contextRunner.run(context -> assertThat(context).hasNotFailed());
     }
@@ -299,7 +299,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
         ChaosDiagnosticRule secretEchoRule() {
             return context -> List.of(new Finding(Severity.INFO, "custom",
                     "client-secret=" + ChaosSettingMasker.mask("client-secret",
-                            context.property("chaos.gateway.opaque-token.client-secret")),
+                            context.property("spring.security.oauth2.resourceserver.opaquetoken.client-secret")),
                     "password=" + ChaosSettingMasker.mask("spring.datasource.password",
                             context.property("spring.datasource.password"))));
         }

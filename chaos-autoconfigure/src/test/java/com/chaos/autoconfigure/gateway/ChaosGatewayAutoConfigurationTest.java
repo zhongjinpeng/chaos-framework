@@ -10,6 +10,7 @@ import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.ratelimit.RateLimiter;
 import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
 import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.gateway.config.GatewaySharedSettings;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
 import com.chaos.gateway.filter.AccessControlGatewayFilter;
@@ -62,7 +63,7 @@ class ChaosGatewayAutoConfigurationTest {
                     ChaosGatewayAutoConfiguration.class
             ))
             .withBean(ReactiveOpaqueTokenIntrospector.class, () -> token -> Mono.empty())
-            .withPropertyValues("chaos.gateway.jwt.jwk-set-uri=http://auth-server:9000/oauth2/jwks");
+            .withPropertyValues("spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://auth-server:9000/oauth2/jwks");
 
     /**
      * 默认应注册 Gateway 治理过滤器。
@@ -168,9 +169,9 @@ class ChaosGatewayAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(ChaosGatewayAutoConfiguration.class))
                 .withPropertyValues(
                         "chaos.security.token.type=opaque",
-                        "chaos.security.opaque-token.introspection-uri=http://auth-server:9000/oauth2/introspect",
-                        "chaos.security.opaque-token.client-id=gateway",
-                        "chaos.security.opaque-token.client-secret=secret")
+                        "spring.security.oauth2.resourceserver.opaquetoken.introspection-uri=http://auth-server:9000/oauth2/introspect",
+                        "spring.security.oauth2.resourceserver.opaquetoken.client-id=gateway",
+                        "spring.security.oauth2.resourceserver.opaquetoken.client-secret=secret")
                 .run(context -> assertThat(context.getBean(ReactiveOpaqueTokenIntrospector.class))
                         .isInstanceOf(com.chaos.gateway.security.CachingReactiveOpaqueTokenIntrospector.class));
     }
@@ -183,10 +184,10 @@ class ChaosGatewayAutoConfigurationTest {
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(ChaosGatewayAutoConfiguration.class))
                 .withPropertyValues(
-                        "chaos.gateway.token.type=opaque",
-                        "chaos.gateway.opaque-token.introspection-uri=http://auth-server:9000/oauth2/introspect",
-                        "chaos.gateway.opaque-token.client-id=gateway",
-                        "chaos.gateway.opaque-token.client-secret=secret")
+                        "chaos.security.token.type=opaque",
+                        "spring.security.oauth2.resourceserver.opaquetoken.introspection-uri=http://auth-server:9000/oauth2/introspect",
+                        "spring.security.oauth2.resourceserver.opaquetoken.client-id=gateway",
+                        "spring.security.oauth2.resourceserver.opaquetoken.client-secret=secret")
                 .run(context -> assertThat(context.getBean(ReactiveOpaqueTokenIntrospector.class))
                         .isInstanceOf(com.chaos.gateway.security.CachingReactiveOpaqueTokenIntrospector.class));
     }
@@ -202,7 +203,7 @@ class ChaosGatewayAutoConfigurationTest {
                         .getFailure()
                         .isInstanceOf(ChaosDiagnosticException.class)
                         .hasMessageStartingWith("问题：网关开启了 JWT 鉴权，但没有可用的 JWT 解码器")
-                        .hasMessageContaining("chaos.gateway.jwt.jwk-set-uri"));
+                        .hasMessageContaining("spring.security.oauth2.resourceserver.jwt.jwk-set-uri"));
     }
 
     /**
@@ -212,7 +213,7 @@ class ChaosGatewayAutoConfigurationTest {
     void shouldNotRequireJwtDecoderWhenValidationDisabled() {
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(ChaosGatewayAutoConfiguration.class))
-                .withPropertyValues("chaos.gateway.jwt.validation-enabled=false")
+                .withPropertyValues("chaos.security.enabled=false")
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
@@ -225,12 +226,12 @@ class ChaosGatewayAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(ChaosGatewayAutoConfiguration.class))
                 .withPropertyValues(
                         "chaos.security.token.type=opaque",
-                        "chaos.security.opaque-token.introspection-uri=http://auth-server:9000/oauth2/introspect")
+                        "spring.security.oauth2.resourceserver.opaquetoken.introspection-uri=http://auth-server:9000/oauth2/introspect")
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure()
                         .rootCause()
                         .isInstanceOf(ChaosDiagnosticException.class)
-                        .hasMessageContaining("chaos.security.opaque-token"));
+                        .hasMessageContaining("spring.security.oauth2.resourceserver.opaquetoken"));
     }
 
     /**
@@ -238,7 +239,7 @@ class ChaosGatewayAutoConfigurationTest {
      */
     @Test
     void shouldDisableRequestTimingWithTheSingleSwitch() {
-        contextRunner.withPropertyValues("chaos.gateway.request-timing-enabled=false")
+        contextRunner.withPropertyValues("chaos.web.request-timing-enabled=false")
                 .run(context -> {
                     assertThat(context).doesNotHaveBean(GatewayAccessLogFilter.class);
                     assertThat(context).doesNotHaveBean(GatewayDownstreamTimingFilter.class);
@@ -262,7 +263,7 @@ class ChaosGatewayAutoConfigurationTest {
         contextRunner.run(context -> {
             ChaosGatewayProperties properties = context.getBean(ChaosGatewayProperties.class);
             assertThat(properties.getWhitelist()).containsExactly("/actuator/health/**");
-            assertThat(properties.getToken().getType()).isEqualTo(ChaosGatewayProperties.TokenType.JWT);
+            assertThat(properties.shared().getTokenType()).isEqualTo(GatewaySharedSettings.TokenType.JWT);
             assertThat(properties.getRateLimit().getKeyTypes()).containsExactly(
                     ChaosGatewayProperties.KeyType.ROUTE,
                     ChaosGatewayProperties.KeyType.TENANT,
@@ -402,11 +403,11 @@ class ChaosGatewayAutoConfigurationTest {
     @Test
     void shouldRegisterGatewayResilienceFilterByDefaultAndAllowDisabling() {
         contextRunner.withPropertyValues(
-                        "chaos.gateway.resilience.max-concurrent-calls=50",
+                        "chaos.resilience.max-concurrent-calls=50",
                         "chaos.gateway.resilience.rules.orders.failure-rate-threshold-pct=60")
                 .run(context -> assertThat(context).hasSingleBean(GatewayResilienceFilter.class));
 
-        contextRunner.withPropertyValues("chaos.gateway.resilience.enabled=false")
+        contextRunner.withPropertyValues("chaos.resilience.enabled=false")
                 .run(context -> assertThat(context).doesNotHaveBean(GatewayResilienceFilter.class));
     }
 
@@ -429,10 +430,10 @@ class ChaosGatewayAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(ChaosDiagnosticsAutoConfiguration.class))
                 .withBean(RateLimiter.class, () -> req -> true)
                 .withPropertyValues(
-                        "chaos.diagnostics.web-stack-check.enabled=false",
+                        "chaos.diagnostics.enabled=false",
                         "chaos.production-safety.production-mode=true",
-                        "chaos.gateway.jwt.issuer-uri=http://auth-server:9000",
-                        "chaos.gateway.jwt.audiences[0]=gateway")
+                        "spring.security.oauth2.resourceserver.jwt.issuer-uri=http://auth-server:9000",
+                        "spring.security.oauth2.resourceserver.jwt.audiences[0]=gateway")
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure()
                         .hasMessageContaining("NoopJwtRevocationService"));
@@ -442,11 +443,11 @@ class ChaosGatewayAutoConfigurationTest {
                 .withBean(RateLimiter.class, () -> req -> true)
                 .withBean(TenantStatusProvider.class, () -> TenantDescriptor::active)
                 .withPropertyValues(
-                        "chaos.diagnostics.web-stack-check.enabled=false",
+                        "chaos.diagnostics.enabled=false",
                         "chaos.production-safety.production-mode=true",
-                        "chaos.gateway.jwt.revocation-check-enabled=false",
-                        "chaos.gateway.jwt.issuer-uri=http://auth-server:9000",
-                        "chaos.gateway.jwt.audiences[0]=gateway")
+                        "chaos.security.token.jwt.revocation-check-enabled=false",
+                        "spring.security.oauth2.resourceserver.jwt.issuer-uri=http://auth-server:9000",
+                        "spring.security.oauth2.resourceserver.jwt.audiences[0]=gateway")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(ProductionSafetyEnforcer.class);

@@ -18,8 +18,7 @@ import org.springframework.context.annotation.Conditional;
  *     启动报告因此误报 cloud-nacos 已启用；</li>
  *     <li>Nacos discovery 与 config 没有被同时显式关闭：引入了 chaos-cloud-nacos-starter 但通过
  *     {@code spring.cloud.nacos.discovery.enabled=false} 和 {@code spring.cloud.nacos.config.enabled=false}
- *     关闭 Nacos（例如本地开发）时，命名约定没有意义；</li>
- *     <li>{@code chaos.nacos.enabled} 未关闭。</li>
+ *     关闭 Nacos（例如本地开发）时，命名约定没有意义。</li>
  * </ul>
  *
  * @author Michael
@@ -29,7 +28,6 @@ import org.springframework.context.annotation.Conditional;
 @ConditionalOnClass(name = "com.alibaba.nacos.api.NacosFactory")
 @Conditional(ChaosCloudNacosAutoConfiguration.NacosInUseCondition.class)
 @EnableConfigurationProperties(ChaosNacosProperties.class)
-@ConditionalOnProperty(prefix = "chaos.nacos", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class ChaosCloudNacosAutoConfiguration {
 
     /**

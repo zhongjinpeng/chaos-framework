@@ -145,7 +145,6 @@ chaos:
 chaos:
   audit:
     enabled: true
-    operation-log-enabled: true
     async:
       enabled: true
     jdbc:

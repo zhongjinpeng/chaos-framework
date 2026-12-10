@@ -86,6 +86,67 @@ class LayeredArchitectureAssertionsTest {
                 .hasMessageContaining("customer.mapper.CustomerMapper");
     }
 
+    @Test
+    void configurationOutsideConfigPackageAndQueryNamingShouldBeReported() throws IOException {
+        write(BASE + "/config/TicketProcessConfiguration.java",
+                "@org.springframework.context.annotation.Configuration public class TicketProcessConfiguration {}");
+        write(BASE + "/model/query/TicketPageQuery.java", "public record TicketPageQuery(long current) {}");
+        write(BASE + "/service/impl/TicketServiceImpl.java",
+                "@ConfigurationProperties(prefix = \"crm\") public class TicketServiceImpl {}");
+
+        assertThatCode(() -> LayeredArchitectureAssertions.assertFourTierStructure(sourceRoot, "com.acme.crm.ticket"))
+                .doesNotThrowAnyException();
+
+        write(BASE + "/service/TicketWiringService.java", "@Configuration(proxyBeanMethods = false) class TicketWiringService {}");
+        write(BASE + "/model/query/TicketFilter.java", "");
+
+        assertThatThrownBy(() -> LayeredArchitectureAssertions.assertFourTierStructure(sourceRoot, "com.acme.crm.ticket"))
+                .isInstanceOf(AssertionFailedError.class)
+                .hasMessageContaining("TicketWiringService.java Spring @Configuration")
+                .hasMessageContaining("TicketFilter.java 必须严格以 Query 结尾");
+    }
+
+    @Test
+    void externalApiTypesShouldStayInsideClientImplementations() throws IOException {
+        write(BASE + "/client/OrderRemoteClient.java", "import com.acme.crm.ticket.model.dto.RemoteOrderDTO;");
+        write(BASE + "/client/impl/FeignOrderRemoteClientImpl.java",
+                "import com.acme.order.api.client.OrderApiClient;\nimport com.acme.order.api.dto.OrderDTO;");
+        write(BASE + "/listener/OrderCreatedListener.java", "import com.acme.order.api.event.OrderCreatedIntegrationEvent;");
+        write(BASE + "/service/impl/TicketServiceImpl.java", "import com.acme.crm.ticket.client.OrderRemoteClient;");
+
+        assertThatCode(() -> LayeredArchitectureAssertions.assertExternalApiConfinedToClientImplementations(
+                sourceRoot, "com.acme.crm.ticket", List.of("com.acme.order.api")))
+                .doesNotThrowAnyException();
+
+        write(BASE + "/client/LeakyRemoteClient.java", "import com.acme.order.api.dto.OrderDTO;");
+        write(BASE + "/service/impl/LeakyServiceImpl.java", "import com.acme.order.api.dto.OrderDTO;");
+
+        assertThatThrownBy(() -> LayeredArchitectureAssertions.assertExternalApiConfinedToClientImplementations(
+                sourceRoot, "com.acme.crm.ticket", List.of("com.acme.order.api")))
+                .isInstanceOf(AssertionFailedError.class)
+                .hasMessageContaining("LeakyRemoteClient.java")
+                .hasMessageContaining("LeakyServiceImpl.java")
+                .message().doesNotContain("FeignOrderRemoteClientImpl.java");
+    }
+
+    @Test
+    void remoteClientsShouldNotUsePrimary() throws IOException {
+        write(BASE + "/client/impl/RestOrderRemoteClientImpl.java",
+                "// @Primary is forbidden here\n@ConditionalOnProperty(name = \"crm.order-client\", havingValue = \"rest\")\n"
+                        + "public class RestOrderRemoteClientImpl {}");
+
+        assertThatCode(() -> LayeredArchitectureAssertions.assertRemoteClientsSelectedByProperty(
+                sourceRoot, "com.acme.crm.ticket"))
+                .doesNotThrowAnyException();
+
+        write(BASE + "/client/impl/FeignOrderRemoteClientImpl.java", "@Primary @Component public class FeignOrderRemoteClientImpl {}");
+
+        assertThatThrownBy(() -> LayeredArchitectureAssertions.assertRemoteClientsSelectedByProperty(
+                sourceRoot, "com.acme.crm.ticket"))
+                .isInstanceOf(AssertionFailedError.class)
+                .hasMessageContaining("FeignOrderRemoteClientImpl.java");
+    }
+
     private void write(String relativePath, String body) throws IOException {
         Path file = sourceRoot.resolve(relativePath);
         Files.createDirectories(file.getParent());

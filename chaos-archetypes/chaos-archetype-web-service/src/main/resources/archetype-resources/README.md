@@ -7,10 +7,18 @@
 ```text
 src/main/java/.../
 ├── Application.java
-├── interfaces/rest        HTTP 接口：参数校验、DTO 转换（TodoController）
-├── application            用例编排、权限声明、事件发布（TodoApplicationService）
-├── domain/todo            聚合、领域事件、仓储接口，不依赖 Spring（Todo、TodoRepository）
-└── infrastructure         仓储实现与外部系统适配（InMemoryTodoRepository）
+├── interfaces/rest        HTTP 接口：参数校验、Request/Response 转换（TodoController）
+├── application
+│   ├── service            用例编排、权限声明、事件发布（TodoApplicationService）
+│   ├── port               读侧查询端口，返回 Result（TodoQueryRepository）
+│   ├── command            写用例入参（CreateTodoCommand）
+│   └── result             应用层读结果（TodoResult）
+├── domain                 不依赖 Spring：model/todo（聚合根 Todo 及其枚举、值对象）、
+│                          repository（聚合写仓储 TodoRepository）、event（TodoCreatedEvent）
+└── infrastructure
+    ├── config             本服务的 Spring @Configuration 装配（按需新增）
+    └── persistence        InMemoryTodoStore；repository/TodoRepositoryImpl（写）、
+                           repository/TodoQueryRepositoryImpl（读）
 ```
 
 ## 本地运行
@@ -33,5 +41,5 @@ curl -X POST -H "Authorization: Bearer <access_token>" -H "Idempotency-Key: $(uu
 
 1. 追加 `chaos-redis-starter`（生产环境不允许内存限流、幂等和 Noop token 黑名单，否则启动失败）。
 2. 按 `application-prod.yml` 注入环境变量，并以 `prod` profile 启动。
-3. 如果需要数据库，追加 `chaos-mybatis-starter`，用 MyBatis 实现替换 `InMemoryTodoRepository`。
+3. 如果需要数据库，追加 `chaos-mybatis-starter`，在 `infrastructure/persistence/{po,mapper,converter}` 下实现持久化映射，替换 `InMemoryTodoStore` 与两个仓储实现。
 4. 对照 Chaos 文档中的“业务服务生产检查清单”逐项确认。

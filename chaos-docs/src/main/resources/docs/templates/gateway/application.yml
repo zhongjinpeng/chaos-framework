@@ -17,14 +17,17 @@ spring:
               uri: http://localhost:8081
               predicates:
                 - Path=/api/**
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:9000/oauth2/jwks
+          # 与授权服务器 chaos.authorization.issuer 一致；aud 默认是签发 token 的 client_id。
+          issuer-uri: http://localhost:9000
+          audiences:
+            - chaos-client
 
 chaos:
   gateway:
     whitelist:
       - /actuator/health/**
-    jwt:
-      jwk-set-uri: http://localhost:9000/oauth2/jwks
-      # 与授权服务器 chaos.authorization.issuer 一致；aud 默认是签发 token 的 client_id。
-      issuer-uri: http://localhost:9000
-      audiences:
-        - chaos-client

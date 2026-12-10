@@ -1,7 +1,7 @@
 package ${package}.interfaces.rest;
 
-import ${package}.application.TodoApplicationService;
 import ${package}.application.command.CreateTodoCommand;
+import ${package}.application.service.TodoApplicationService;
 import ${package}.interfaces.rest.request.CreateTodoRequest;
 import ${package}.interfaces.rest.response.TodoResponse;
 import com.chaos.core.request.IdRequest;

@@ -131,7 +131,7 @@ class JwtAuthenticationGatewayFilterTest {
     @Test
     void shouldRecordOnlyAuthenticationBeforeForwardingCompletes() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getJwt().setRevocationCheckEnabled(false);
+        properties.shared().getJwt().setRevocationCheckEnabled(false);
         ReactiveJwtDecoder decoder = token -> Mono.just(jwt());
         JwtAuthenticationGatewayFilter filter = new JwtAuthenticationGatewayFilter(properties, decoder, null);
         MockServerWebExchange exchange = exchangeWithBearer();
@@ -150,7 +150,7 @@ class JwtAuthenticationGatewayFilterTest {
     @Test
     void shouldNotForwardSpoofedIdentityHeadersWhenClaimsMissing() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getJwt().setRevocationCheckEnabled(false);
+        properties.shared().getJwt().setRevocationCheckEnabled(false);
         ReactiveJwtDecoder decoder = token -> Mono.just(jwt());
         JwtAuthenticationGatewayFilter filter = new JwtAuthenticationGatewayFilter(properties, decoder, null);
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
@@ -171,7 +171,7 @@ class JwtAuthenticationGatewayFilterTest {
     @Test
     void shouldOverrideIdentityHeadersWithClaims() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getJwt().setRevocationCheckEnabled(false);
+        properties.shared().getJwt().setRevocationCheckEnabled(false);
         ReactiveJwtDecoder decoder = token -> Mono.just(new Jwt(
                 "access-token",
                 Instant.now(),
@@ -188,24 +188,6 @@ class JwtAuthenticationGatewayFilterTest {
             assertThat(next.getRequest().getHeaders().get("X-User-Id")).containsExactly("1001");
             assertThat(next.getRequest().getHeaders().getFirst("X-Tenant-Id")).isEqualTo("tenant-a");
             assertThat(GatewayExchangeAttributes.authenticatedTenantId(next)).isEqualTo("tenant-a");
-            return Mono.empty();
-        })).verifyComplete();
-    }
-
-    /**
-     * 关闭网关验签时不能透传任何客户端身份请求头。
-     */
-    @Test
-    void shouldStripIdentityHeadersWhenValidationDisabled() {
-        ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getJwt().setValidationEnabled(false);
-        JwtAuthenticationGatewayFilter filter = new JwtAuthenticationGatewayFilter(properties, null, null);
-        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer access-token")
-                .header("X-User-Id", "1"));
-
-        StepVerifier.create(filter.filter(exchange, next -> {
-            assertThat(next.getRequest().getHeaders().containsKey("X-User-Id")).isFalse();
             return Mono.empty();
         })).verifyComplete();
     }
@@ -255,7 +237,7 @@ class JwtAuthenticationGatewayFilterTest {
     @Test
     void shouldAllowAndRecordMetricWhenRevocationServiceFailsAndFailOpenEnabled() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getJwt().setRevocationFailOpen(true);
+        properties.shared().getJwt().setRevocationFailOpen(true);
         ReactiveJwtDecoder decoder = token -> Mono.just(jwt());
         JwtRevocationService brokenRevocation = new JwtRevocationService() {
             @Override
@@ -293,7 +275,7 @@ class JwtAuthenticationGatewayFilterTest {
     @Test
     void shouldSkipRevocationCheckWhenDisabled() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getJwt().setRevocationCheckEnabled(false);
+        properties.shared().getJwt().setRevocationCheckEnabled(false);
         ReactiveJwtDecoder decoder = token -> Mono.just(jwt());
         AtomicBoolean revocationCalled = new AtomicBoolean();
         JwtRevocationService revocationService = new JwtRevocationService() {

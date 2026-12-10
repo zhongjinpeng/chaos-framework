@@ -94,13 +94,6 @@ public class TenantGatewayFilter implements GlobalFilter, Ordered {
         if (!properties.getTenant().isEnabled() || GatewayWhitelistMatcher.isWhitelisted(exchange, properties)) {
             return chain.filter(exchange);
         }
-        if (Boolean.TRUE.equals(exchange.getAttribute(GatewayExchangeAttributes.UNVERIFIED_BEARER))) {
-            // 网关未验签时不能信任客户端请求头中的租户 ID，剔除后交由下游资源服务器按 token 验签结果处理。
-            ServerHttpRequest stripped = exchange.getRequest().mutate()
-                    .headers(headers -> headers.remove(ChaosHeaders.TENANT_ID))
-                    .build();
-            return chain.filter(exchange.mutate().request(stripped).build());
-        }
         String authenticatedTenantId = GatewayExchangeAttributes.authenticatedTenantId(exchange);
         String requestedTenantId = resolveRequestedTenantId(exchange);
         if (!authenticatedTenantId.isBlank()

@@ -3,7 +3,7 @@ package com.chaos.gateway.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.gateway.config.GatewaySharedSettings;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +21,7 @@ class GatewayJwtDecodersTest {
      */
     @Test
     void shouldRejectUnexpectedIssuer() {
-        ChaosGatewayProperties.Jwt properties = new ChaosGatewayProperties.Jwt();
+        GatewaySharedSettings.Jwt properties = new GatewaySharedSettings.Jwt();
         properties.setIssuerUri("https://auth.example.com");
         OAuth2TokenValidator<Jwt> validator = GatewayJwtDecoders.validator(properties);
 
@@ -34,7 +34,7 @@ class GatewayJwtDecodersTest {
      */
     @Test
     void shouldRejectUnexpectedAudience() {
-        ChaosGatewayProperties.Jwt properties = new ChaosGatewayProperties.Jwt();
+        GatewaySharedSettings.Jwt properties = new GatewaySharedSettings.Jwt();
         properties.setAudiences(List.of("gateway"));
         OAuth2TokenValidator<Jwt> validator = GatewayJwtDecoders.validator(properties);
 
@@ -47,7 +47,7 @@ class GatewayJwtDecodersTest {
      */
     @Test
     void shouldRejectExpiredToken() {
-        OAuth2TokenValidator<Jwt> validator = GatewayJwtDecoders.validator(new ChaosGatewayProperties.Jwt());
+        OAuth2TokenValidator<Jwt> validator = GatewayJwtDecoders.validator(new GatewaySharedSettings.Jwt());
         Jwt expired = new Jwt("t", Instant.now().minusSeconds(3600), Instant.now().minusSeconds(600),
                 Map.of("alg", "RS256"), Map.of("sub", "1001"));
 
@@ -59,7 +59,7 @@ class GatewayJwtDecodersTest {
      */
     @Test
     void shouldRejectTokenWithoutExpiration() {
-        OAuth2TokenValidator<Jwt> validator = GatewayJwtDecoders.validator(new ChaosGatewayProperties.Jwt());
+        OAuth2TokenValidator<Jwt> validator = GatewayJwtDecoders.validator(new GatewaySharedSettings.Jwt());
         Jwt neverExpires = new Jwt("t", Instant.now(), null, Map.of("alg", "RS256"), Map.of("sub", "1001"));
 
         assertThat(validator.validate(neverExpires).hasErrors()).isTrue();

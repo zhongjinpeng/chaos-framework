@@ -111,8 +111,8 @@ class ChaosBuiltInDiagnosticRulesTest {
     void gatewayJwtIssuerAndAudienceRule() {
         assertThat(ChaosBuiltInDiagnosticRules.gatewayJwtIssuerAndAudience(context(false, "gateway"))).hasSize(1);
 
-        environment.setProperty("chaos.gateway.jwt.issuer-uri", "https://auth.example.com");
-        environment.setProperty("chaos.gateway.jwt.audiences[0]", "gateway");
+        environment.setProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri", "https://auth.example.com");
+        environment.setProperty("spring.security.oauth2.resourceserver.jwt.audiences[0]", "gateway");
         assertThat(ChaosBuiltInDiagnosticRules.gatewayJwtIssuerAndAudience(context(false, "gateway"))).isEmpty();
 
         MockEnvironment opaque = new MockEnvironment().withProperty("chaos.security.token.type", "opaque");
@@ -131,7 +131,7 @@ class ChaosBuiltInDiagnosticRulesTest {
 
         MockEnvironment identity = new MockEnvironment()
                 .withProperty("chaos.web.forwarding.trust-identity-headers", "true")
-                .withProperty("chaos.web.reactive.forwarding.trust-identity-headers", "true");
+                .withProperty("chaos.web.forwarding.trust-identity-headers", "true");
         assertThat(ChaosBuiltInDiagnosticRules.trustedProxies(
                 new ChaosDiagnosticContext(identity, beanFactory, false, Set.of("web", "web-reactive"))))
                 .hasSize(2)
@@ -140,7 +140,7 @@ class ChaosBuiltInDiagnosticRulesTest {
         MockEnvironment configured = new MockEnvironment()
                 .withProperty("server.forward-headers-strategy", "native")
                 .withProperty("chaos.web.forwarding.trusted-proxies", "10.0.0.0/8")
-                .withProperty("chaos.web.reactive.forwarding.trusted-proxies", "10.0.0.0/8");
+                .withProperty("chaos.web.forwarding.trusted-proxies", "10.0.0.0/8");
         assertThat(ChaosBuiltInDiagnosticRules.trustedProxies(
                 new ChaosDiagnosticContext(configured, beanFactory, false, Set.of("web", "web-reactive")))).isEmpty();
     }
@@ -164,7 +164,7 @@ class ChaosBuiltInDiagnosticRulesTest {
         assertThat(ChaosBuiltInDiagnosticRules.trustedProxies(
                 new ChaosDiagnosticContext(proxied, beanFactory, false, Set.of("authorization")))).hasSize(1);
         MockEnvironment configured = new MockEnvironment()
-                .withProperty("chaos.authorization.trusted-proxies[0]", "10.0.0.0/8");
+                .withProperty("chaos.web.forwarding.trusted-proxies[0]", "10.0.0.0/8");
         assertThat(ChaosBuiltInDiagnosticRules.trustedProxies(
                 new ChaosDiagnosticContext(configured, beanFactory, true, Set.of("authorization")))).isEmpty();
     }
@@ -205,7 +205,7 @@ class ChaosBuiltInDiagnosticRulesTest {
      */
     @Test
     void maskerShouldHideCredentials() {
-        assertThat(ChaosSettingMasker.mask("chaos.gateway.opaque-token.client-secret", "s3cr3t")).isEqualTo("******");
+        assertThat(ChaosSettingMasker.mask("spring.security.oauth2.resourceserver.opaquetoken.client-secret", "s3cr3t")).isEqualTo("******");
         assertThat(ChaosSettingMasker.mask("spring.datasource.password", "p")).isEqualTo("******");
         assertThat(ChaosSettingMasker.mask("access-token", "abc")).isEqualTo("******");
         assertThat(ChaosSettingMasker.mask("token.type", "JWT")).isEqualTo("JWT");

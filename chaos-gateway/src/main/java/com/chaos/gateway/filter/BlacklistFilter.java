@@ -46,7 +46,7 @@ public class BlacklistFilter implements GlobalFilter, Ordered {
     /**
      * 命中精确 IP 或 CIDR 黑名单时直接返回 403。
      *
-     * <p>客户端 IP 按 {@code chaos.gateway.trusted-proxies} 解析，未配置可信代理时只认直连地址，
+     * <p>客户端 IP 按 {@code chaos.web.forwarding.trusted-proxies} 解析，未配置可信代理时只认直连地址，
      * 防止攻击者通过伪造 {@code X-Forwarded-For} 绕过黑名单。</p>
      */
     @Override
@@ -55,7 +55,7 @@ public class BlacklistFilter implements GlobalFilter, Ordered {
         if (rules == null || rules.isEmpty()) {
             return chain.filter(exchange);
         }
-        String clientIp = ClientIpResolver.resolve(exchange, properties.getTrustedProxies());
+        String clientIp = ClientIpResolver.resolve(exchange, properties.shared().getTrustedProxies());
         String matchedRule = resolveCompiled(rules).match(clientIp);
         if (!matchedRule.isBlank()) {
             auditEventPublisher.publish(AuditSupport.event(AuditAction.GATEWAY_BLACKLIST_DENIED, AuditOutcome.DENIED)

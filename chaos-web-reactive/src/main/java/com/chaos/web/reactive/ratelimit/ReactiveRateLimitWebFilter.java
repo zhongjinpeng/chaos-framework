@@ -25,7 +25,7 @@ import reactor.core.publisher.Mono;
  * WebFlux 响应式全局限流过滤器。
  *
  * <p>执行顺序位于响应式认证（+12）与租户准入（+15）之后、幂等（+20）之前。
- * 按"客户端 IP + 请求路径"计数。客户端 IP 通过 {@code chaos.web.reactive.forwarding.trusted-proxies}
+ * 按"客户端 IP + 请求路径"计数。客户端 IP 通过 {@code chaos.web.forwarding.trusted-proxies}
  * 解析：部署在网关或负载均衡之后时，必须配置可信代理，否则所有请求都会落到代理 IP 的同一个桶里。
  * 客户端自带的 {@code X-Forwarded-For} 只有在直连地址属于可信代理时才会被采信，无法用来伪造或稀释限流。</p>
  *
@@ -110,7 +110,7 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
             ServerWebExchange exchange,
             ChaosWebReactiveProperties.RateLimit config,
             String path) {
-        if (config.getSkipPaths().isEmpty()) {
+        if (config.getExcludePaths().isEmpty()) {
             return false;
         }
         String rawUri = exchange.getRequest().getURI().getRawPath();
@@ -128,7 +128,7 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
                 return false;
             }
         }
-        for (String skip : config.getSkipPaths()) {
+        for (String skip : config.getExcludePaths()) {
             if (skip != null && !skip.isBlank() && PATH_MATCHER.match(skip, path)) {
                 return true;
             }

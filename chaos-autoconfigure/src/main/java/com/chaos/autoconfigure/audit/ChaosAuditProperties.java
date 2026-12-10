@@ -23,19 +23,6 @@ public class ChaosAuditProperties {
     @NotNull(message = "chaos.audit.async must not be null")
     private Async async = new Async();
 
-    /**
-     * 是否拦截 @OperationLog 方法记录操作日志。
-     */
-    private boolean operationLogEnabled = true;
-
-    public boolean isOperationLogEnabled() {
-        return operationLogEnabled;
-    }
-
-    public void setOperationLogEnabled(boolean operationLogEnabled) {
-        this.operationLogEnabled = operationLogEnabled;
-    }
-
     public Async getAsync() {
         return async;
     }

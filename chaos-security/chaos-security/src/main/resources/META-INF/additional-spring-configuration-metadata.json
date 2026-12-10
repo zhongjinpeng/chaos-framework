@@ -1,19 +1,6 @@
 {
   "hints": [
     {
-      "name": "chaos.security.token.type",
-      "values": [
-        {
-          "value": "jwt",
-          "description": "JWT 自包含 token：本地验签，需要 spring.security.oauth2.resourceserver.jwt.jwk-set-uri 或 issuer-uri。"
-        },
-        {
-          "value": "opaque",
-          "description": "OAuth2 opaque/reference token：每次通过 chaos.security.opaque-token.introspection-uri 远程校验（带短期缓存）。"
-        }
-      ]
-    },
-    {
       "name": "chaos.security.permit-all",
       "values": [
         {

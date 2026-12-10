@@ -1,7 +1,6 @@
 package com.chaos.examples.order.interfaces.rest.response;
 
 import com.chaos.examples.order.application.result.OrderResult;
-import com.chaos.examples.order.domain.model.OrderStatus;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
@@ -13,7 +12,7 @@ import java.time.LocalDateTime;
  * @param tenantId 租户 ID
  * @param buyerId 买家 ID
  * @param amount 订单金额
- * @param status 订单状态
+ * @param status 订单状态编码，取值与 order-api {@code OrderDTO.STATUS_*} 常量一致
  * @param createdAt 创建时间
  * @author Michael
  * @since 1.0.0
@@ -24,7 +23,7 @@ public record OrderResponse(
         String tenantId,
         String buyerId,
         BigDecimal amount,
-        OrderStatus status,
+        String status,
         LocalDateTime createdAt
 ) {
 

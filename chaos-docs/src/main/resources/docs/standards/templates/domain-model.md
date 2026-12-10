@@ -25,7 +25,8 @@
 | 包含 | <实体、值对象> |
 | 不变量 | <金额必须大于 0；只有 CREATED 可支付；已支付不可取消> |
 | 并发控制 | <乐观锁 `version`，冲突返回 `ORDER_CONCURRENT_MODIFICATION`> |
-| 仓储 | `<OrderRepository>`：`save`、`findById` |
+| 写仓储 | `<OrderRepository>`（`domain/repository`）：`save`、`findById`、`remove`，不含分页和读视图 |
+| 读侧查询 | `<OrderQueryRepository>`（`application/port`）：`page`、`findResultById`，返回 `<OrderResult>` |
 
 不变量全部在聚合根方法内校验，违反时抛 `DomainException`，由应用层转换为错误码。
 

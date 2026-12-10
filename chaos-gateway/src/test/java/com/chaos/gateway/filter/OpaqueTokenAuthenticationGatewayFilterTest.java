@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.gateway.config.GatewaySharedSettings;
 import com.chaos.gateway.security.CachingReactiveOpaqueTokenIntrospector;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.trace.RequestTiming;
@@ -35,7 +36,7 @@ class OpaqueTokenAuthenticationGatewayFilterTest {
     @Test
     void shouldRecordOnlyIntrospectionBeforeForwardingCompletes() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getToken().setType(ChaosGatewayProperties.TokenType.OPAQUE);
+        properties.shared().setTokenType(GatewaySharedSettings.TokenType.OPAQUE);
         ReactiveOpaqueTokenIntrospector introspector = token -> Mono.just(
                 new DefaultOAuth2AuthenticatedPrincipal(Map.of("sub", "1001"), null));
         OpaqueTokenAuthenticationGatewayFilter filter =
@@ -77,7 +78,7 @@ class OpaqueTokenAuthenticationGatewayFilterTest {
     @Test
     void shouldNotForwardSpoofedIdentityHeaders() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getToken().setType(ChaosGatewayProperties.TokenType.OPAQUE);
+        properties.shared().setTokenType(GatewaySharedSettings.TokenType.OPAQUE);
         OpaqueTokenAuthenticationGatewayFilter filter = new OpaqueTokenAuthenticationGatewayFilter(
                 properties, token -> Mono.just(new DefaultOAuth2AuthenticatedPrincipal(Map.of("sub", "1001"), null)));
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
@@ -94,7 +95,7 @@ class OpaqueTokenAuthenticationGatewayFilterTest {
     void shouldReportSecurityAuthFailedMetricsOnOpaqueFailures() {
         List<String> recorded = new ArrayList<>();
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getToken().setType(ChaosGatewayProperties.TokenType.OPAQUE);
+        properties.shared().setTokenType(GatewaySharedSettings.TokenType.OPAQUE);
 
         // missing-token & invalid-token
         OpaqueTokenAuthenticationGatewayFilter filter = new OpaqueTokenAuthenticationGatewayFilter(
@@ -133,7 +134,7 @@ class OpaqueTokenAuthenticationGatewayFilterTest {
     @Test
     void shouldRejectRevokedOpaqueTokenAndEvictCache() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getToken().setType(ChaosGatewayProperties.TokenType.OPAQUE);
+        properties.shared().setTokenType(GatewaySharedSettings.TokenType.OPAQUE);
         AtomicInteger remoteCalls = new AtomicInteger();
         CachingReactiveOpaqueTokenIntrospector introspector = new CachingReactiveOpaqueTokenIntrospector(
                 token -> {
@@ -179,7 +180,7 @@ class OpaqueTokenAuthenticationGatewayFilterTest {
     @Test
     void shouldFailClosedWhenRevocationServiceUnavailable() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getToken().setType(ChaosGatewayProperties.TokenType.OPAQUE);
+        properties.shared().setTokenType(GatewaySharedSettings.TokenType.OPAQUE);
         JwtRevocationService broken = new JwtRevocationService() {
             @Override
             public boolean isRevoked(String tokenId) {
@@ -208,7 +209,7 @@ class OpaqueTokenAuthenticationGatewayFilterTest {
 
     private MockServerWebExchange runWith(ReactiveOpaqueTokenIntrospector introspector) {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.getToken().setType(ChaosGatewayProperties.TokenType.OPAQUE);
+        properties.shared().setTokenType(GatewaySharedSettings.TokenType.OPAQUE);
         OpaqueTokenAuthenticationGatewayFilter filter =
                 new OpaqueTokenAuthenticationGatewayFilter(properties, introspector);
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")

@@ -1,5 +1,6 @@
 package com.chaos.authorization.core;
 
+import com.chaos.authorization.ratelimit.RateQuota;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -22,11 +23,6 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties(prefix = "chaos.authorization")
 public class ChaosAuthorizationProperties {
-
-    /**
-     * 是否启用授权服务器自动装配。
-     */
-    private boolean enabled = true;
 
     /**
      * OAuth2 issuer 地址。
@@ -59,15 +55,6 @@ public class ChaosAuthorizationProperties {
      */
     @NotNull(message = "chaos.authorization.permit-all-paths must not be null")
     private List<String> permitAllPaths = new ArrayList<>();
-
-    /**
-     * 可信反向代理 IP 或 CIDR 列表，只有直连对端命中时才从 {@code X-Forwarded-For} / {@code X-Real-IP} 解析登录 IP。
-     *
-     * <p>默认空列表：不信任任何代理，登录审计、会话记录中的 IP 取直连地址。授权服务器部署在网关、Ingress 或负载均衡
-     * 之后时，配置这些代理所在网段，例如 {@code 10.0.0.0/8}。未配置时回退读取 {@code chaos.web.forwarding.trusted-proxies}。</p>
-     */
-    @NotNull(message = "chaos.authorization.trusted-proxies must not be null")
-    private List<String> trustedProxies = new ArrayList<>();
 
     /**
      * token 存储与格式配置。
@@ -119,13 +106,6 @@ public class ChaosAuthorizationProperties {
     private Consent consent = new Consent();
 
     /**
-     * 生产安全检查配置。
-     */
-    @Valid
-    @NotNull(message = "chaos.authorization.production-safety must not be null")
-    private ProductionSafety productionSafety = new ProductionSafety();
-
-    /**
      * 退出登录端点配置。
      */
     @Valid
@@ -173,22 +153,6 @@ public class ChaosAuthorizationProperties {
     @Valid
     @NotNull(message = "chaos.authorization.rate-limit must not be null")
     private RateLimit rateLimit = new RateLimit();
-
-    public boolean isEnabled() {
-        return enabled;
-    }
-
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
-    }
-
-    public List<String> getTrustedProxies() {
-        return trustedProxies;
-    }
-
-    public void setTrustedProxies(List<String> trustedProxies) {
-        this.trustedProxies = trustedProxies == null ? new ArrayList<>() : trustedProxies;
-    }
 
     public String getIssuer() {
         return issuer;
@@ -284,14 +248,6 @@ public class ChaosAuthorizationProperties {
 
     public void setConsent(Consent consent) {
         this.consent = consent == null ? new Consent() : consent;
-    }
-
-    public ProductionSafety getProductionSafety() {
-        return productionSafety;
-    }
-
-    public void setProductionSafety(ProductionSafety productionSafety) {
-        this.productionSafety = productionSafety == null ? new ProductionSafety() : productionSafety;
     }
 
     public Logout getLogout() {
@@ -1153,188 +1109,6 @@ public class ChaosAuthorizationProperties {
     }
 
     /**
-     * 生产安全检查配置。
-     */
-    public static class ProductionSafety {
-
-        /**
-         * 是否按生产模式执行安全检查；为空时根据 profiles 自动判断。
-         */
-        private Boolean productionMode;
-
-        /**
-         * 是否启用生产安全检查。
-         */
-        private boolean enabled = true;
-
-        /**
-         * 发现违规项时是否阻止启动。
-         *
-         * <p>默认 {@code true}：默认 client secret、临时 JWK、localhost issuer、Noop 撤销服务等问题上线后
-         * 分别意味着公开凭据、重启全员掉线、注销不生效，必须在启动阶段暴露而不是淹没在 WARN 日志里。
-         * 迁移期可以用各项 {@code allow-*} 开关逐项放宽，或临时设置为 {@code false} 只告警。</p>
-         */
-        private boolean failFast = true;
-
-        public boolean isFailFast() {
-            return failFast;
-        }
-
-        public void setFailFast(boolean failFast) {
-            this.failFast = failFast;
-        }
-
-        /**
-         * 识别为生产环境的 Spring profile 名称，默认 {@code prod,production,prd}。
-         *
-         * <p>必须与全局 {@code chaos.production-safety.profiles} 的默认值（{@code ProductionProfiles.DEFAULTS}）保持一致：
-         * 这里保留字面量是为了让 configuration processor 能生成默认值元数据，一致性由单元测试保证。</p>
-         */
-        private String[] profiles = {"prod", "production", "prd"};
-
-        /**
-         * 是否允许生产环境使用内存客户端仓储。
-         */
-        private boolean allowMemoryClientStore = false;
-
-        /**
-         * 是否允许生产环境使用内存授权和授权同意仓储。
-         */
-        private boolean allowMemoryAuthorizationStore = false;
-
-        /**
-         * 是否允许生产环境在启用互踢时使用本地内存会话索引。
-         */
-        private boolean allowMemorySessionRegistry = false;
-
-        /**
-         * 是否允许生产环境使用启动期临时生成的 JWK。
-         */
-        private boolean allowGeneratedJwk = false;
-
-        /**
-         * 是否允许生产环境使用 `{noop}` 客户端密钥。
-         */
-        private boolean allowNoopClientSecret = false;
-
-        /**
-         * 是否允许生产环境使用 localhost issuer。
-         */
-        private boolean allowLocalhostIssuer = false;
-
-        /**
-         * 是否允许生产环境使用空 JWT 撤销服务。
-         */
-        private boolean allowNoopJwtRevocationService = false;
-
-        /**
-         * 是否允许生产环境在启用互踢时使用空互踢服务。
-         */
-        private boolean allowNoopKickoutService = false;
-
-        /**
-         * 是否允许生产环境使用空审计发布器或不提供审计发布器。
-         */
-        private boolean allowNoopAuditPublisher = false;
-
-        public boolean isEnabled() {
-            return enabled;
-        }
-
-        public void setEnabled(boolean enabled) {
-            this.enabled = enabled;
-        }
-
-        public String[] getProfiles() {
-            return profiles.clone();
-        }
-
-        public void setProfiles(String[] profiles) {
-            this.profiles = profiles == null ? new String[0] : profiles.clone();
-        }
-
-        public Boolean getProductionMode() {
-            return productionMode;
-        }
-
-        public void setProductionMode(Boolean productionMode) {
-            this.productionMode = productionMode;
-        }
-
-        public boolean isAllowMemoryClientStore() {
-            return allowMemoryClientStore;
-        }
-
-        public void setAllowMemoryClientStore(boolean allowMemoryClientStore) {
-            this.allowMemoryClientStore = allowMemoryClientStore;
-        }
-
-        public boolean isAllowMemoryAuthorizationStore() {
-            return allowMemoryAuthorizationStore;
-        }
-
-        public void setAllowMemoryAuthorizationStore(boolean allowMemoryAuthorizationStore) {
-            this.allowMemoryAuthorizationStore = allowMemoryAuthorizationStore;
-        }
-
-        public boolean isAllowMemorySessionRegistry() {
-            return allowMemorySessionRegistry;
-        }
-
-        public void setAllowMemorySessionRegistry(boolean allowMemorySessionRegistry) {
-            this.allowMemorySessionRegistry = allowMemorySessionRegistry;
-        }
-
-        public boolean isAllowGeneratedJwk() {
-            return allowGeneratedJwk;
-        }
-
-        public void setAllowGeneratedJwk(boolean allowGeneratedJwk) {
-            this.allowGeneratedJwk = allowGeneratedJwk;
-        }
-
-        public boolean isAllowNoopClientSecret() {
-            return allowNoopClientSecret;
-        }
-
-        public void setAllowNoopClientSecret(boolean allowNoopClientSecret) {
-            this.allowNoopClientSecret = allowNoopClientSecret;
-        }
-
-        public boolean isAllowLocalhostIssuer() {
-            return allowLocalhostIssuer;
-        }
-
-        public void setAllowLocalhostIssuer(boolean allowLocalhostIssuer) {
-            this.allowLocalhostIssuer = allowLocalhostIssuer;
-        }
-
-        public boolean isAllowNoopJwtRevocationService() {
-            return allowNoopJwtRevocationService;
-        }
-
-        public void setAllowNoopJwtRevocationService(boolean allowNoopJwtRevocationService) {
-            this.allowNoopJwtRevocationService = allowNoopJwtRevocationService;
-        }
-
-        public boolean isAllowNoopKickoutService() {
-            return allowNoopKickoutService;
-        }
-
-        public void setAllowNoopKickoutService(boolean allowNoopKickoutService) {
-            this.allowNoopKickoutService = allowNoopKickoutService;
-        }
-
-        public boolean isAllowNoopAuditPublisher() {
-            return allowNoopAuditPublisher;
-        }
-
-        public void setAllowNoopAuditPublisher(boolean allowNoopAuditPublisher) {
-            this.allowNoopAuditPublisher = allowNoopAuditPublisher;
-        }
-    }
-
-    /**
      * token 模式。
      */
     public enum TokenType {
@@ -1634,9 +1408,8 @@ public class ChaosAuthorizationProperties {
     /**
      * 认证端点配额配置。
      *
-     * <p>客户端 IP 按 {@code chaos.authorization.trusted-proxies}（未配置时 {@code chaos.web.forwarding.trusted-proxies}）
-     * 解析；部署在负载均衡后却没有配置可信代理时，所有请求的 IP 都是代理地址，按 IP 的配额会退化为全站共享配额。
-     * 每个维度的 {@code limit <= 0} 表示关闭该维度。</p>
+     * <p>客户端 IP 按 {@code chaos.web.forwarding.trusted-proxies} 解析；部署在负载均衡后却没有配置可信代理时，所有请求的 IP 都是代理地址，按 IP 的配额会退化为全站共享配额。
+     * 每个维度写成一行 {@code <次数>/<窗口>}（例如 {@code 10/1m}），{@code 0} 表示关闭该维度。</p>
      */
     public static class RateLimit {
 
@@ -1741,110 +1514,50 @@ public class ChaosAuthorizationProperties {
     }
 
     /**
-     * 单个限流维度：窗口内最多 {@code limit} 次，{@code limit <= 0} 表示关闭。
-     */
-    public static class Quota {
-
-        /**
-         * 窗口内允许的次数，小于等于 0 表示关闭该维度。
-         */
-        private int limit;
-
-        /**
-         * 统计窗口。
-         */
-        @NotNull(message = "chaos.authorization.rate-limit.*.window must not be null")
-        private Duration window = Duration.ofMinutes(1);
-
-        /**
-         * 创建关闭状态的配额。
-         */
-        public Quota() {
-        }
-
-        /**
-         * 创建指定次数与窗口的配额。
-         *
-         * @param limit 窗口内次数
-         * @param window 统计窗口
-         */
-        public Quota(int limit, Duration window) {
-            this.limit = limit;
-            this.window = window;
-        }
-
-        /**
-         * 是否启用该维度。
-         */
-        public boolean isActive() {
-            return limit > 0 && window != null && !window.isZero() && !window.isNegative();
-        }
-
-        public int getLimit() {
-            return limit;
-        }
-
-        public void setLimit(int limit) {
-            this.limit = limit;
-        }
-
-        public Duration getWindow() {
-            return window;
-        }
-
-        public void setWindow(Duration window) {
-            this.window = window;
-        }
-    }
-
-    /**
      * 短信验证码发送配额。
      */
     public static class SmsSendRateLimit {
 
         /**
-         * 单个客户端 IP 的发送次数，默认每分钟 10 次。
+         * 单个客户端 IP 的发送配额，格式 {@code <次数>/<窗口>}，默认 {@code 10/1m}；{@code 0} 关闭。
          */
-        @Valid
         @NotNull(message = "chaos.authorization.rate-limit.sms-send.per-ip must not be null")
-        private Quota perIp = new Quota(10, Duration.ofMinutes(1));
+        private RateQuota perIp = new RateQuota(10, Duration.ofMinutes(1));
 
         /**
-         * 单个手机号的发送次数，默认每小时 10 次（另有 {@code chaos.authorization.sms.send-cooldown} 重发冷却）。
+         * 单个手机号的发送配额，默认 {@code 10/1h}（另有 {@code chaos.authorization.sms.send-cooldown} 重发冷却）；{@code 0} 关闭。
          */
-        @Valid
         @NotNull(message = "chaos.authorization.rate-limit.sms-send.per-mobile must not be null")
-        private Quota perMobile = new Quota(10, Duration.ofHours(1));
+        private RateQuota perMobile = new RateQuota(10, Duration.ofHours(1));
 
         /**
-         * 全站发送总量，默认每分钟 1000 条，防止短信费用被刷爆；按业务量调整或设为 0 关闭。
+         * 全站发送配额，默认 {@code 1000/1m}，防止短信费用被刷爆；按业务量调整或设为 {@code 0} 关闭。
          */
-        @Valid
         @NotNull(message = "chaos.authorization.rate-limit.sms-send.global must not be null")
-        private Quota global = new Quota(1000, Duration.ofMinutes(1));
+        private RateQuota global = new RateQuota(1000, Duration.ofMinutes(1));
 
-        public Quota getPerIp() {
+        public RateQuota getPerIp() {
             return perIp;
         }
 
-        public void setPerIp(Quota perIp) {
-            this.perIp = perIp == null ? new Quota() : perIp;
+        public void setPerIp(RateQuota perIp) {
+            this.perIp = perIp == null ? RateQuota.UNLIMITED : perIp;
         }
 
-        public Quota getPerMobile() {
+        public RateQuota getPerMobile() {
             return perMobile;
         }
 
-        public void setPerMobile(Quota perMobile) {
-            this.perMobile = perMobile == null ? new Quota() : perMobile;
+        public void setPerMobile(RateQuota perMobile) {
+            this.perMobile = perMobile == null ? RateQuota.UNLIMITED : perMobile;
         }
 
-        public Quota getGlobal() {
+        public RateQuota getGlobal() {
             return global;
         }
 
-        public void setGlobal(Quota global) {
-            this.global = global == null ? new Quota() : global;
+        public void setGlobal(RateQuota global) {
+            this.global = global == null ? RateQuota.UNLIMITED : global;
         }
     }
 
@@ -1859,18 +1572,16 @@ public class ChaosAuthorizationProperties {
         private List<String> grantTypes = new ArrayList<>(List.of("password", "sms_code"));
 
         /**
-         * 单个客户端 IP 的登录请求次数，默认每分钟 60 次。
+         * 单个客户端 IP 的登录请求配额，格式 {@code <次数>/<窗口>}，默认 {@code 60/1m}；{@code 0} 关闭。
          */
-        @Valid
         @NotNull(message = "chaos.authorization.rate-limit.login.per-ip must not be null")
-        private Quota perIp = new Quota(60, Duration.ofMinutes(1));
+        private RateQuota perIp = new RateQuota(60, Duration.ofMinutes(1));
 
         /**
-         * 全站登录请求总量，默认关闭：全局登录配额本身可被攻击者耗尽而拒绝所有正常用户，按容量规划谨慎开启。
+         * 全站登录请求配额（如 {@code 5000/1m}），默认 {@code 0} 关闭：全局登录配额本身可被攻击者耗尽而拒绝所有正常用户，按容量规划谨慎开启。
          */
-        @Valid
         @NotNull(message = "chaos.authorization.rate-limit.login.global must not be null")
-        private Quota global = new Quota(0, Duration.ofMinutes(1));
+        private RateQuota global = new RateQuota(0, Duration.ofMinutes(1));
 
         public List<String> getGrantTypes() {
             return grantTypes;
@@ -1880,20 +1591,20 @@ public class ChaosAuthorizationProperties {
             this.grantTypes = grantTypes == null ? new ArrayList<>() : new ArrayList<>(grantTypes);
         }
 
-        public Quota getPerIp() {
+        public RateQuota getPerIp() {
             return perIp;
         }
 
-        public void setPerIp(Quota perIp) {
-            this.perIp = perIp == null ? new Quota() : perIp;
+        public void setPerIp(RateQuota perIp) {
+            this.perIp = perIp == null ? RateQuota.UNLIMITED : perIp;
         }
 
-        public Quota getGlobal() {
+        public RateQuota getGlobal() {
             return global;
         }
 
-        public void setGlobal(Quota global) {
-            this.global = global == null ? new Quota() : global;
+        public void setGlobal(RateQuota global) {
+            this.global = global == null ? RateQuota.UNLIMITED : global;
         }
     }
 
@@ -1903,33 +1614,31 @@ public class ChaosAuthorizationProperties {
     public static class CaptchaRateLimit {
 
         /**
-         * 单个客户端 IP 的创建次数，默认每分钟 30 次。
+         * 单个客户端 IP 的创建配额，格式 {@code <次数>/<窗口>}，默认 {@code 30/1m}；{@code 0} 关闭。
          */
-        @Valid
         @NotNull(message = "chaos.authorization.rate-limit.captcha.per-ip must not be null")
-        private Quota perIp = new Quota(30, Duration.ofMinutes(1));
+        private RateQuota perIp = new RateQuota(30, Duration.ofMinutes(1));
 
         /**
-         * 全站创建总量，默认关闭。
+         * 全站创建配额（如 {@code 2000/1m}），默认 {@code 0} 关闭。
          */
-        @Valid
         @NotNull(message = "chaos.authorization.rate-limit.captcha.global must not be null")
-        private Quota global = new Quota(0, Duration.ofMinutes(1));
+        private RateQuota global = new RateQuota(0, Duration.ofMinutes(1));
 
-        public Quota getPerIp() {
+        public RateQuota getPerIp() {
             return perIp;
         }
 
-        public void setPerIp(Quota perIp) {
-            this.perIp = perIp == null ? new Quota() : perIp;
+        public void setPerIp(RateQuota perIp) {
+            this.perIp = perIp == null ? RateQuota.UNLIMITED : perIp;
         }
 
-        public Quota getGlobal() {
+        public RateQuota getGlobal() {
             return global;
         }
 
-        public void setGlobal(Quota global) {
-            this.global = global == null ? new Quota() : global;
+        public void setGlobal(RateQuota global) {
+            this.global = global == null ? RateQuota.UNLIMITED : global;
         }
     }
 }

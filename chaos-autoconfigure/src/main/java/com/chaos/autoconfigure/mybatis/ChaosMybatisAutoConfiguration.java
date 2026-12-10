@@ -464,9 +464,8 @@ public class ChaosMybatisAutoConfiguration {
         }
         pagination.setOverflow(properties.getPagination().isOverflow());
         interceptor.addInnerInterceptor(pagination);
-        if (properties.getOptimisticLock().isEnabled()) {
-            interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
-        }
+        // 乐观锁插件始终注册：只对带 @Version 字段的实体生效，没有关闭的必要。
+        interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
         return interceptor;
     }
 

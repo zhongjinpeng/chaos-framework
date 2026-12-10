@@ -11,6 +11,8 @@ import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.json.AbstractJackson2HttpMessageConverter;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
+import org.springframework.http.server.ServletServerHttpRequest;
+import org.springframework.util.AntPathMatcher;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -46,6 +48,29 @@ public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
     );
 
     private static final String ERROR_CONTROLLER_CLASS = "org.springframework.boot.web.servlet.error.ErrorController";
+
+    private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
+
+    private final List<String> excludePaths;
+
+    /**
+     * 创建不按路径排除的统一响应包装增强。
+     */
+    public ResultResponseBodyAdvice() {
+        this(List.of());
+    }
+
+    /**
+     * 创建统一响应包装增强。
+     *
+     * @param excludePaths 跳过包装的请求路径模式（Ant 风格，对应 {@code chaos.web.response-wrap-exclude-paths}）
+     */
+    public ResultResponseBodyAdvice(List<String> excludePaths) {
+        this.excludePaths = excludePaths == null ? List.of() : excludePaths.stream()
+                .filter(path -> path != null && !path.isBlank())
+                .map(String::trim)
+                .toList();
+    }
 
     /**
      * 判断当前响应是否需要统一包装。
@@ -83,7 +108,26 @@ public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
         if (body instanceof ApiResult || body instanceof Result || body instanceof CharSequence || body instanceof byte[]) {
             return body;
         }
+        if (isExcludedPath(request)) {
+            return body;
+        }
         return Result.success(body);
+    }
+
+    private boolean isExcludedPath(ServerHttpRequest request) {
+        if (excludePaths.isEmpty() || request == null) {
+            return false;
+        }
+        String path = request.getURI().getPath();
+        if (request instanceof ServletServerHttpRequest servletRequest) {
+            String contextPath = servletRequest.getServletRequest().getContextPath();
+            String requestUri = servletRequest.getServletRequest().getRequestURI();
+            path = contextPath != null && !contextPath.isEmpty() && requestUri.startsWith(contextPath)
+                    ? requestUri.substring(contextPath.length())
+                    : requestUri;
+        }
+        String candidate = path == null ? "" : path;
+        return excludePaths.stream().anyMatch(pattern -> PATH_MATCHER.match(pattern, candidate));
     }
 
     private static boolean isExcludedFrameworkController(Class<?> containingClass) {

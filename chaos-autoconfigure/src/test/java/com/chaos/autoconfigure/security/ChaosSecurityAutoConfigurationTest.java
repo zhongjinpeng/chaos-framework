@@ -59,7 +59,8 @@ class ChaosSecurityAutoConfigurationTest {
             ChaosSecurityProperties properties = context.getBean(ChaosSecurityProperties.class);
             assertThat(properties.isHttpBasicEnabled()).isFalse();
             assertThat(properties.getPermitAll()).containsExactly("/actuator/health/**");
-            assertThat(properties.getToken().getType()).isEqualTo(ChaosSecurityProperties.TokenType.JWT);
+            assertThat(context.getBean(ChaosResourceServerProperties.class).getType())
+                    .isEqualTo(ChaosResourceServerProperties.TokenType.JWT);
             assertThat(context).doesNotHaveBean(SecurityFilterChain.class);
             assertThat(context).hasSingleBean(RbacAuthorizationPolicy.class);
             assertThat(context).hasSingleBean(AuthorizationManager.class);
@@ -128,13 +129,13 @@ class ChaosSecurityAutoConfigurationTest {
      */
     @Test
     void shouldExplainMissingOpaqueCredentials() {
-        contextRunner.withPropertyValues("chaos.security.opaque-token.introspection-uri=http://auth:9000/oauth2/introspect")
+        contextRunner.withPropertyValues("spring.security.oauth2.resourceserver.opaquetoken.introspection-uri=http://auth:9000/oauth2/introspect")
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure()
                         .rootCause()
                         .isInstanceOf(ChaosDiagnosticException.class)
                         .hasMessageStartingWith("问题：资源服务 opaque token introspection 缺少客户端凭据")
-                        .hasMessageContaining("chaos.security.opaque-token.client-secret"));
+                        .hasMessageContaining("spring.security.oauth2.resourceserver.opaquetoken.client-secret"));
     }
 
     /**
@@ -378,7 +379,7 @@ class ChaosSecurityAutoConfigurationTest {
          contextRunner
                  .withConfiguration(AutoConfigurations.of(
                          org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration.class))
-                 .withPropertyValues("chaos.security.opaque-token.cache-max-size=0")
+                 .withPropertyValues("chaos.security.token.opaque.cache-max-size=0")
                  .run(context -> assertThat(context).hasFailed());
      }
  }

@@ -18,11 +18,6 @@ import org.springframework.validation.annotation.Validated;
 public class ChaosProcessProperties {
 
     /**
-     * 是否启用流程引擎自动装配。
-     */
-    private boolean enabled = true;
-
-    /**
      * 流程存储：memory（默认，仅开发和测试）、jdbc（生产）或 none（不注册引擎，由应用提供 ProcessEngine）。
      */
     private EngineType engine = EngineType.MEMORY;
@@ -128,14 +123,6 @@ public class ChaosProcessProperties {
         public void setBatchSize(int batchSize) {
             this.batchSize = batchSize;
         }
-    }
-
-    public boolean isEnabled() {
-        return enabled;
-    }
-
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
     }
 
     public EngineType getEngine() {

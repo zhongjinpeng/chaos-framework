@@ -17,15 +17,15 @@
 
 ## 3. 鉴权
 
-- [ ] `chaos.gateway.auth-enabled=true`（默认）。
-- [ ] JWT 模式（CLI 默认生产体制）：已配置 `chaos.gateway.jwt.jwk-set-uri`、`chaos.gateway.jwt.issuer-uri` 与 `audiences`，且接入共享 Redis JWT 黑名单（缺失 **[启动拦截]**，防止同一 JWKS 签发给其他受众的 token 越权通过或注销/互踢失效）。
-- [ ] opaque 模式（集中式引用令牌备选）：`chaos.gateway.opaque-token.introspection-uri`、`chaos.gateway.opaque-token.client-id` 与 `chaos.gateway.opaque-token.client-secret` 已配置（缺失 **[启动拦截]**），评估 `cache-ttl`（撤销生效的最大延迟）与 `timeout`。
+- [ ] `chaos.security.enabled=true`（默认）。
+- [ ] JWT 模式（CLI 默认生产体制）：已配置 `spring.security.oauth2.resourceserver.jwt.jwk-set-uri`、`spring.security.oauth2.resourceserver.jwt.issuer-uri` 与 `audiences`，且接入共享 Redis JWT 黑名单（缺失 **[启动拦截]**，防止同一 JWKS 签发给其他受众的 token 越权通过或注销/互踢失效）。
+- [ ] opaque 模式（集中式引用令牌备选）：`spring.security.oauth2.resourceserver.opaquetoken.introspection-uri`、`spring.security.oauth2.resourceserver.opaquetoken.client-id` 与 `spring.security.oauth2.resourceserver.opaquetoken.client-secret` 已配置（缺失 **[启动拦截]**），评估 `cache-ttl`（撤销生效的最大延迟）与 `timeout`。
 - [ ] 代理前端登录路由（`OAuth2ClientAuthentication`）仅开放必要的 `chaos.gateway.oauth2-clients.<name>.allowed-grant-types`（默认不含 `client_credentials`）。
 - [ ] `chaos.gateway.whitelist` 只包含真正公开的路径（默认仅 `/actuator/health/**`）；登录、验证码等接口虽然在白名单中，仍参与限流。
 
 ## 4. 网络、灰度与代理
 
-- [ ] `chaos.gateway.trusted-proxies` 配置为 SLB / Ingress 地址段，否则黑名单、按 IP 限流看到的都是代理 IP（未配置时启动报告会提示）。
+- [ ] `chaos.web.forwarding.trusted-proxies` 配置为 SLB / Ingress 地址段，否则黑名单、按 IP 限流看到的都是代理 IP（未配置时启动报告会提示）。
 - [ ] 保持 `chaos.gateway.reject-ambiguous-path=true`，确认业务 URL 不依赖 `..`、`;`、`%2f`；开启粗粒度鉴权（`chaos.gateway.access.enabled=true`）且存在访问规则时，歧义路径直接拒绝。
 - [ ] `chaos.gateway.internal-headers` 包含所有下游信任的内部身份与治理头（默认 `X-User-Id`、`X-Tenant-Id`、`X-Gray-Tag`），且保持 `chaos.gateway.gray.allow-external-gray-tag=false` 剥离外部伪造灰度头。
 

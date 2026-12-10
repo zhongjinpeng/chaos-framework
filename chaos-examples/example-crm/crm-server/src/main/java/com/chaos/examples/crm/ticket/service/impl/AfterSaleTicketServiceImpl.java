@@ -8,12 +8,12 @@ import com.chaos.examples.crm.points.model.dto.GrantPointsDTO;
 import com.chaos.examples.crm.points.model.vo.PointsBalanceVO;
 import com.chaos.examples.crm.points.service.PointsService;
 import com.chaos.examples.crm.ticket.client.OrderRemoteClient;
+import com.chaos.examples.crm.ticket.client.dto.RemoteOrderDTO;
 import com.chaos.examples.crm.ticket.entity.AfterSaleTicketEntity;
 import com.chaos.examples.crm.ticket.mapper.AfterSaleTicketMapper;
 import com.chaos.examples.crm.ticket.model.dto.CreateTicketDTO;
 import com.chaos.examples.crm.ticket.model.vo.AfterSaleTicketVO;
 import com.chaos.examples.crm.ticket.service.AfterSaleTicketService;
-import com.chaos.examples.order.api.dto.OrderDTO;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.security.api.auth.LoginUserProvider;
 import java.time.LocalDateTime;
@@ -80,7 +80,7 @@ public class AfterSaleTicketServiceImpl implements AfterSaleTicketService {
         LoginUser operator = requireLoginUser();
 
         // 第一步（本地数据库事务外）：跨微服务调用外部 example-order 核验原订单，不占用本地数据库连接！
-        OrderDTO verifiedOrder = orderRemoteClient.getVerifiedOrder(dto.orderNo());
+        RemoteOrderDTO verifiedOrder = orderRemoteClient.getVerifiedOrder(dto.orderNo());
         // 业务规则留在服务层：远程客户端只负责调用与防腐转换，不同实现（Feign / RestClient）共享同一判定
         if (verifiedOrder.canceled()) {
             throw new BizException(CommonErrorCode.CONFLICT, "已取消订单不支持创建售后工单: " + dto.orderNo());

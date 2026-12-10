@@ -103,7 +103,7 @@ class ChaosTenantAutoConfigurationTest {
         WebApplicationContextRunner webRunner = new WebApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class));
         webRunner.run(context -> assertThat(context).doesNotHaveBean("tenantAccessServletFilter"));
-        webRunner.withPropertyValues("chaos.tenant.servlet-filter.enabled=true")
+        webRunner.withPropertyValues("chaos.tenant.filter.enabled=true")
                 .run(context -> assertThat(context).hasBean("tenantAccessServletFilter"));
     }
 
@@ -114,13 +114,13 @@ class ChaosTenantAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class));
 
         reactiveRunner.run(context -> assertThat(context).doesNotHaveBean(ReactiveTenantAccessWebFilter.class));
-        reactiveRunner.withPropertyValues("chaos.tenant.reactive-filter.enabled=true")
+        reactiveRunner.withPropertyValues("chaos.tenant.filter.enabled=true")
                 .run(context -> assertThat(context).hasSingleBean(ReactiveTenantAccessWebFilter.class));
 
         // 存在网关 GlobalFilter 时不注册 ReactiveTenantAccessWebFilter
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class))
-                .withPropertyValues("chaos.tenant.reactive-filter.enabled=true")
+                .withPropertyValues("chaos.tenant.filter.enabled=true")
                 .run(context -> assertThat(context).doesNotHaveBean(ReactiveTenantAccessWebFilter.class));
     }
 

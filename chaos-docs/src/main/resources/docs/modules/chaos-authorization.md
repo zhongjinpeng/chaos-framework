@@ -71,27 +71,18 @@ chaos:
       width: 128
       height: 44
       redis-key-prefix: chaos:authorization:captcha
-    production-safety:
-      enabled: true
-      # 发现违规项时阻止启动；迁移期可临时设为 false 只告警
-      fail-fast: true
-      profiles:
-        - prod
-        - production
-      allow-memory-client-store: false
-      allow-memory-authorization-store: false
-      allow-memory-session-registry: false
-      allow-generated-jwk: false
-      allow-noop-client-secret: false
-      allow-localhost-issuer: false
-      allow-noop-jwt-revocation-service: false
-      allow-noop-kickout-service: false
-      allow-noop-audit-publisher: false
+  production-safety:
+    enabled: true
+    # 发现违规项时阻止启动；迁移期可临时设为 false 只告警
+    fail-fast: true
+    profiles:
+      - prod
+      - production
 ```
 
 `token.type=jwt` 使用自包含 JWT；`token.type=redis` 使用引用 token，授权信息存储在 Redis。
 启用互踢后，JWT 模式会在签发新 token 前撤销旧 access token，并通过 `JwtRevocationService` 写入黑名单。
-资源服务器需要开启 `chaos.security.jwt.revocation-check-enabled=true` 才能立即拒绝旧 JWT。
+资源服务器需要开启 `chaos.security.token.jwt.revocation-check-enabled=true` 才能立即拒绝旧 JWT。
 
 Refresh token 安全增强默认开启（跨实例防重放墓碑 + 家族吊销联动黑名单 + 实时重载用户最新权限）：
 
@@ -278,8 +269,9 @@ spring:
 
 chaos:
   security:
-    jwt:
-      revocation-check-enabled: true
+    token:
+      jwt:
+        revocation-check-enabled: true
 ```
 
 互踢范围：
@@ -347,11 +339,10 @@ chaos:
 
 ```yaml
 chaos:
-  authorization:
-    production-safety:
-      profiles:
-        - prd
-        - online
+  production-safety:
+    profiles:
+      - prd
+      - online
 ```
 
 违规项默认阻止启动。不建议长期放宽 `allow-*` 开关，也不建议长期设置 `fail-fast=false`。
@@ -369,7 +360,7 @@ chaos:
 4. 发布 `auth.token.revoke` 审计事件。
 
 JWT 自包含 token 在资源服务器本地验签，只删除授权记录不会让 token 失效，因此资源服务器必须开启
-`chaos.security.jwt.revocation-check-enabled=true` 并与授权服务器共享同一份 Redis 黑名单。
+`chaos.security.token.jwt.revocation-check-enabled=true` 并与授权服务器共享同一份 Redis 黑名单。
 
 ## 登录失败锁定
 
@@ -394,23 +385,25 @@ JWT 自包含 token 在资源服务器本地验签，只删除授权记录不会
 ```yaml
 chaos:
   authorization:
-    trusted-proxies: [10.0.0.0/8]       # 部署在负载均衡/网关后必须配置，否则所有请求的 IP 都是代理地址
     rate-limit:
       enabled: true
       fail-open: true                   # 限流后端（Redis）故障时放行并告警
       sms-send:
-        per-ip: { limit: 10, window: 1m }
-        per-mobile: { limit: 10, window: 1h }
-        global: { limit: 1000, window: 1m }
+        per-ip: 10/1m
+        per-mobile: 10/1h
+        global: 1000/1m
       login:
         grant-types: [password, sms_code]
-        per-ip: { limit: 60, window: 1m }
-        global: { limit: 0 }            # 0 表示关闭该维度
+        per-ip: 60/1m
+        global: 0
       captcha:
-        per-ip: { limit: 30, window: 1m }
+        per-ip: 30/1m
+  web:
+    forwarding:
+      trusted-proxies: [10.0.0.0/8]       # 部署在负载均衡/网关后必须配置，否则所有请求的 IP 都是代理地址
 ```
 
-- 客户端 IP 与登录审计使用同一套可信代理解析（`chaos.authorization.trusted-proxies`，未配置时沿用 `chaos.web.forwarding.trusted-proxies`），不信任客户端自报的 `X-Forwarded-For`；**部署在代理后却未配置可信代理时，按 IP 的配额会退化为全站共享配额**。
+- 客户端 IP 与登录审计使用同一套可信代理解析（`chaos.web.forwarding.trusted-proxies`，与业务服务、网关共用同一个键），不信任客户端自报的 `X-Forwarded-For`；**部署在代理后却未配置可信代理时，按 IP 的配额会退化为全站共享配额**。
 - 手机号与全局配额在图形验证码和重发冷却通过之后才占用，未通过人机校验的请求无法耗尽他人号码或全站配额；全局登录配额本身可被攻击者耗尽，默认关闭。
 - 计数后端：容器中已有非内存 `RateLimiter` Bean（如 `chaos-redis-starter` 的 Redisson 集群限流）时直接复用；否则存在 `StringRedisTemplate` 时使用 `RedisAuthorizationRateLimiter`（Lua 滑动窗口，key 前缀 `rate-limit.redis-key-prefix`）；都没有时退化为单实例内存计数，生产模式下授权服务器生产安全检查会告警。
 - 任一维度 `limit <= 0` 即关闭该维度，`rate-limit.enabled=false` 整体关闭；注册自定义 `AuthorizationRateLimiter` Bean 可完全接管。
@@ -456,7 +449,7 @@ chaos:
 ## 活跃会话查询与强制下线运维端点（`chaosAuthSessions`）
 
 登录审计与会话索引中的 `ip` 由服务端推导，客户端表单参数 `ip` / `user_agent` 不会生效：直连对端命中
-`chaos.authorization.trusted-proxies`（未配置时沿用 `chaos.web.forwarding.trusted-proxies`）时才从 `X-Forwarded-For` / `X-Real-IP`
+`chaos.web.forwarding.trusted-proxies`（未配置时沿用 `chaos.web.forwarding.trusted-proxies`）时才从 `X-Forwarded-For` / `X-Real-IP`
 解析客户端 IP，否则取直连地址。部署在网关、Ingress 之后时请配置代理网段，例如 `trusted-proxies: [10.0.0.0/8]`。
 互踢在新 token 签发并保存成功之后执行，签发失败不会影响用户原有会话。
 

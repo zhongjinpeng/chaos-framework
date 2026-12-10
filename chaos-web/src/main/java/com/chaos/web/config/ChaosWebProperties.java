@@ -1,7 +1,9 @@
 package com.chaos.web.config;
 
+import com.chaos.web.xss.XssMode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -21,15 +23,26 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties(prefix = "chaos.web")
 public class ChaosWebProperties {
-    /** 是否把超过 JavaScript 安全整数范围的 Long 序列化为字符串；默认关闭以保持现有 JSON 契约。 */
-    private boolean safeLongSerialization = false;
+    /**
+     * 是否把超过 JavaScript 安全整数范围（{@code ±(2^53 - 1)}）的 Long 序列化为字符串，避免前端精度丢失。
+     *
+     * <p>未配置时按运行栈取默认值：Servlet 为 {@code false}（保持既有 JSON 契约），WebFlux 为 {@code true}。</p>
+     */
+    private Boolean safeLongSerialization;
 
-    public boolean isSafeLongSerialization() {
+    public Boolean getSafeLongSerialization() {
         return safeLongSerialization;
     }
 
-    public void setSafeLongSerialization(boolean safeLongSerialization) {
+    public void setSafeLongSerialization(Boolean safeLongSerialization) {
         this.safeLongSerialization = safeLongSerialization;
+    }
+
+    /**
+     * Servlet 栈实际生效的大 Long 序列化开关（未配置时为 {@code false}）。
+     */
+    public boolean safeLongSerializationEnabled() {
+        return Boolean.TRUE.equals(safeLongSerialization);
     }
 
 
@@ -37,6 +50,13 @@ public class ChaosWebProperties {
      * 是否启用统一响应包装。
      */
     private boolean responseWrapEnabled = true;
+
+    /**
+     * 跳过统一响应自动包装的请求路径模式（Ant 风格）。
+     */
+    @NotNull(message = "chaos.web.response-wrap-exclude-paths must not be null")
+    private List<String> responseWrapExcludePaths = new ArrayList<>(
+            List.of("/actuator/**", "/v3/api-docs/**", "/swagger-ui/**"));
 
     /**
      * 是否启用 trace 过滤器。
@@ -49,12 +69,19 @@ public class ChaosWebProperties {
     private boolean requestTimingEnabled = true;
 
     /**
-     * 是否启用基础 XSS 参数转义。
+     * 是否启用输入端 XSS 处理（处理策略见 {@code xss-mode}；WebFlux 栈同时输出基础安全响应头）。
      *
-     * <p>默认关闭：输入端转义会污染入库数据且无法覆盖 JSON 请求体，推荐在输出端按上下文编码。
-     * 仅建议在渲染服务端模板且无法改造输出编码的遗留系统中开启。</p>
+     * <p>未配置时按运行栈取默认值：Servlet 为 {@code false}（输入端转义会污染入库数据且无法覆盖 JSON 请求体，
+     * 推荐在输出端按上下文编码），WebFlux 为 {@code true}（拒绝模式只拦截可疑查询参数，不改写数据）。</p>
      */
-    private boolean xssEnabled = false;
+    private Boolean xssEnabled;
+
+    /**
+     * 输入端 XSS 处理策略：REJECT 检测查询参数中的 HTML 标签、事件属性与脚本伪协议并返回 400；
+     * ESCAPE 对查询参数、表单参数与非协议请求头做 HTML 转义。未配置时 Servlet 为 ESCAPE、WebFlux 为 REJECT；
+     * Servlet 栈只支持 ESCAPE，配置 REJECT 会在启动时报错。
+     */
+    private XssMode xssMode;
 
     /**
      * XSS 过滤排除路径（Ant 风格），匹配的路径不做 XSS 转义。
@@ -224,6 +251,11 @@ public class ChaosWebProperties {
     public static class Dict {
 
         /**
+         * 是否为标注 {@code @Dict} 的响应字段追加 {@code <字段名>Label}。
+         */
+        private boolean enabled = true;
+
+        /**
          * 枚举字典：字典类型 → 实现 DictEnum 的枚举类全名，如 order_status: com.acme.order.OrderStatus。
          */
         private Map<String, String> enums = new LinkedHashMap<>();
@@ -232,6 +264,14 @@ public class ChaosWebProperties {
          * 是否开放字典查询接口 GET /api/dicts/items?type=，供前端渲染选项；需要登录访问。
          */
         private boolean endpointEnabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
 
         public Map<String, String> getEnums() {
             return enums;
@@ -274,12 +314,35 @@ public class ChaosWebProperties {
         this.requestTimingEnabled = requestTimingEnabled;
     }
 
-    public boolean isXssEnabled() {
+    public Boolean getXssEnabled() {
         return xssEnabled;
     }
 
-    public void setXssEnabled(boolean xssEnabled) {
+    public void setXssEnabled(Boolean xssEnabled) {
         this.xssEnabled = xssEnabled;
+    }
+
+    /**
+     * Servlet 栈实际生效的 XSS 开关（未配置时为 {@code false}）。
+     */
+    public boolean xssProcessingEnabled() {
+        return Boolean.TRUE.equals(xssEnabled);
+    }
+
+    public XssMode getXssMode() {
+        return xssMode;
+    }
+
+    public void setXssMode(XssMode xssMode) {
+        this.xssMode = xssMode;
+    }
+
+    public List<String> getResponseWrapExcludePaths() {
+        return responseWrapExcludePaths;
+    }
+
+    public void setResponseWrapExcludePaths(List<String> responseWrapExcludePaths) {
+        this.responseWrapExcludePaths = responseWrapExcludePaths == null ? new ArrayList<>() : responseWrapExcludePaths;
     }
 
     public List<String> getXssExcludePaths() {
@@ -474,7 +537,8 @@ public class ChaosWebProperties {
         private boolean enabled = true;
 
         /**
-         * 限流生效模式：ANNOTATION_ONLY 只对标注 {@code @RateLimit} 的方法/类限流；GLOBAL 对所有未排除路径应用默认阈值。
+         * 限流生效模式（仅 Servlet 栈）：ANNOTATION_ONLY 只对标注 {@code @RateLimit} 的方法/类限流；GLOBAL 对所有未排除路径
+         * 应用默认阈值。WebFlux 栈没有 {@code @RateLimit} 注解，始终按 GLOBAL 方式对未排除路径限流。
          */
         @NotNull(message = "chaos.web.rate-limit.mode must not be null")
         private RateLimitMode mode = RateLimitMode.ANNOTATION_ONLY;
@@ -557,6 +621,23 @@ public class ChaosWebProperties {
     public static class Idempotent {
 
         /**
+         * 是否启用请求幂等校验：Servlet 栈校验标注 {@code @Idempotent} 的接口，WebFlux 栈校验携带幂等请求头的写请求。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 携带客户端幂等请求键的 HTTP 请求头名。
+         */
+        @NotBlank(message = "chaos.web.idempotent.header-name must not be blank")
+        private String headerName = "Idempotency-Key";
+
+        /**
+         * 需要做幂等校验的 HTTP 方法列表，不在列表中的请求直接放行。
+         */
+        @NotNull(message = "chaos.web.idempotent.methods must not be null")
+        private List<String> methods = new ArrayList<>(List.of("POST", "PUT", "PATCH", "DELETE"));
+
+        /**
          * 幂等 key 保留时间。
          */
         @NotNull(message = "chaos.web.idempotent.ttl must not be null")
@@ -580,6 +661,41 @@ public class ChaosWebProperties {
         @Valid
         @NotNull(message = "chaos.web.idempotent.replay must not be null")
         private Replay replay = new Replay();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getHeaderName() {
+            return headerName;
+        }
+
+        public void setHeaderName(String headerName) {
+            this.headerName = (headerName == null || headerName.isBlank()) ? "Idempotency-Key" : headerName.trim();
+        }
+
+        public List<String> getMethods() {
+            return methods;
+        }
+
+        public void setMethods(List<String> methods) {
+            this.methods = methods == null ? new ArrayList<>() : methods;
+        }
+
+        /**
+         * 判断 HTTP 方法是否需要幂等校验。
+         *
+         * @param method HTTP 方法名
+         * @return 在 {@code methods} 中（忽略大小写）时返回 {@code true}
+         */
+        public boolean appliesTo(String method) {
+            return method != null && methods.stream().anyMatch(candidate -> candidate != null
+                    && candidate.trim().equalsIgnoreCase(method));
+        }
 
         public Duration getTtl() {
             return ttl;

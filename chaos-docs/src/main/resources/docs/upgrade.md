@@ -1,11 +1,262 @@
-# 升级指南：1.0.0 → 1.0.1
+# 升级指南
 
-本文集中列出升级时需要动手的地方：表结构、自定义 SPI 实现和需要确认的配置。行为变化的完整列表见仓库根目录
-`CHANGELOG.md`「未发布 / 行为变更」。
+本文集中列出升级时需要动手的地方。行为变化的完整列表见仓库根目录 `CHANGELOG.md`。
 
-## 1. 表结构
+## 1.0.x → 2.0.0 配置迁移
 
-### 1.1 Outbox 表增加 `ordering_key`（可选）
+2.0.0 精简了配置：同一件事只保留一个键，Spring Boot 已有标准键的直接使用标准键（`spring.security.oauth2.resourceserver.*`），
+Servlet、WebFlux 与网关共用同名键。**旧键不再兼容**：启动时只要 Environment 中还有下表中的旧键（含 `audiences[0]` 这类
+列表 / Map 子键与 `CHAOS_..._...` 环境变量写法），就抛出 `ChaosDiagnosticException` 并逐条列出“旧键 → 新键”或删除说明。
+
+### 迁移步骤
+
+1. 用脚本改写配置文件（先 `--dry-run` 看改动；支持 `application*.yml` / `*.yaml` / `*.properties`，传目录时递归查找，跳过 `target`）：
+
+   ```bash
+   python3 scripts/migrate-config.py --dry-run src/main/resources
+   python3 scripts/migrate-config.py src/main/resources
+   ```
+
+   脚本读取与启动检查相同的映射表 `chaos-autoconfigure/src/main/resources/META-INF/chaos/renamed-properties.properties`：
+   改名的键连同注释和子键一起移动，目标键已存在时保留已有值并输出 `WARN`；删除的键输出 `WARN` 和替代方式；
+   授权服务器配额的 `limit` / `window` 合并成一行（只配了一半时另一半取 1.0.x 默认值）；授权服务器的 `allow-*` 放行开关为 `true`
+   时写进 `chaos.production-safety.allowed-unsafe-defaults`。
+2. 配置中心（Nacos 等）、Kubernetes ConfigMap、环境变量、启动参数里的旧键脚本覆盖不到，按下表手工修改。
+3. 启动一次：仍有旧键时启动失败，报错里列出每个旧键的来源（文件或属性源）。
+
+### 需要确认的行为变化
+
+- **WebFlux 资源服务默认开启鉴权**：`chaos.security.enabled` 由 Servlet、WebFlux 与网关共用，默认 `true`。此前
+  `chaos.web.reactive.security.enabled` 默认 `false`，升级后未配置 `spring.security.oauth2.resourceserver.jwt.jwk-set-uri`
+  （或 opaque 的 `introspection-uri`）的响应式服务会启动失败；不需要鉴权的服务显式设置 `chaos.security.enabled=false`。
+- **网关不再有“只检查 Authorization 头、不验签”模式**（原 `chaos.gateway.jwt.validation-enabled=false`）。由下游服务验签的部署改为
+  在网关设置 `chaos.security.enabled=false`：网关不再要求请求携带 token，客户端传入的 `X-Tenant-Id` 按匿名请求的规则处理，
+  下游服务必须按 token 中的租户校验。
+- **熔断参数只有一套**：Feign、`ServiceRestClients`、`@LoadBalanced WebClient` 与网关都读 `chaos.resilience.*`；按服务覆盖用
+  `chaos.resilience.services.<服务名>.*`，网关按路由覆盖用 `chaos.gateway.resilience.rules`（只写需要覆盖的参数）。
+  原来网关和 WebClient 各自配置的默认值请合并到 `chaos.resilience.*` 后再按服务 / 路由覆盖。
+- **生产安全放行统一**：授权服务器的检查也读 `chaos.production-safety.*`；逐项放行写放行名称（违规信息末尾括号中给出，如
+  `generated-jwk`、`in-memory-rate-limiter`）到 `chaos.production-safety.allowed-unsafe-defaults`。
+- **诊断开关合并**：`chaos.diagnostics.enabled=false` 同时关闭启动报告、运行栈混用检查和 outbox 建表检查；旧键检查和
+  `/actuator/health` 的 `chaosRuntime` 组件不受影响。
+- **Servlet 资源服务的 `clock-skew`**：`chaos.security.token.jwt.clock-skew` 只作用于网关和 WebFlux 自建的解码器；Servlet 服务的
+  `JwtDecoder` 由 Spring Boot 创建，使用 Spring Security 默认的 60 秒。
+
+### 对照表（169 条）
+
+“删除”的键没有新键，按说明处理；整组规则（如 `chaos.gateway.jwt`）只匹配表中没有逐条列出的子键。
+
+#### 1. Web 通用能力：Servlet 与 WebFlux 共用 chaos.web.*
+
+| 1.0.x 旧键 | 2.0.0 新键 / 处理方式 |
+| --- | --- |
+| `chaos.web.reactive.enabled` | 删除。引入 chaos-cloud-reactive-starter 即启用 WebFlux 治理；不需要时移除依赖 |
+| `chaos.web.reactive.response-wrap-enabled` | `chaos.web.response-wrap-enabled` |
+| `chaos.web.reactive.response-wrap-exclude-paths` | `chaos.web.response-wrap-exclude-paths` |
+| `chaos.web.reactive.trace-enabled` | `chaos.web.trace-enabled` |
+| `chaos.web.reactive.request-timing-enabled` | `chaos.web.request-timing-enabled` |
+| `chaos.web.reactive.xss-enabled` | `chaos.web.xss-enabled` |
+| `chaos.web.reactive.xss-mode` | `chaos.web.xss-mode` |
+| `chaos.web.reactive.jackson.long-to-string` | `chaos.web.safe-long-serialization` |
+| `chaos.web.reactive.jackson` | 删除。大 Long 序列化开关改为 chaos.web.safe-long-serialization |
+| `chaos.web.reactive.dict.enabled` | `chaos.web.dict.enabled` |
+| `chaos.web.reactive.dict.endpoint-enabled` | `chaos.web.dict.endpoint-enabled` |
+| `chaos.web.reactive.dict.enums` | `chaos.web.dict.enums` |
+| `chaos.web.reactive.forwarding.trusted-proxies` | `chaos.web.forwarding.trusted-proxies` |
+| `chaos.web.reactive.forwarding.trust-identity-headers` | `chaos.web.forwarding.trust-identity-headers` |
+| `chaos.web.reactive.forwarding.trust-gray-header` | `chaos.web.forwarding.trust-gray-header` |
+| `chaos.web.reactive.push.enabled` | `chaos.web.push.enabled` |
+| `chaos.web.reactive.push.connection-timeout` | `chaos.web.push.connection-timeout` |
+| `chaos.web.reactive.push.heartbeat-interval` | `chaos.web.push.heartbeat-interval` |
+| `chaos.web.reactive.push.max-connections-per-user` | `chaos.web.push.max-connections-per-user` |
+| `chaos.web.reactive.push.max-total-connections` | `chaos.web.push.max-total-connections` |
+| `chaos.web.reactive.push.ticket-ttl` | `chaos.web.push.ticket-ttl` |
+| `chaos.web.reactive.rate-limit.enabled` | `chaos.web.rate-limit.enabled` |
+| `chaos.web.reactive.rate-limit.default-permits-per-second` | `chaos.web.rate-limit.default-permits-per-second` |
+| `chaos.web.reactive.rate-limit.fail-open` | `chaos.web.rate-limit.fail-open` |
+| `chaos.web.reactive.rate-limit.max-local-keys` | `chaos.web.rate-limit.max-local-keys` |
+| `chaos.web.reactive.rate-limit.key-prefix` | `chaos.web.rate-limit.key-prefix` |
+| `chaos.web.reactive.rate-limit.skip-paths` | `chaos.web.rate-limit.exclude-paths` |
+| `chaos.web.reactive.idempotent.enabled` | `chaos.web.idempotent.enabled` |
+| `chaos.web.reactive.idempotent.header-name` | `chaos.web.idempotent.header-name` |
+| `chaos.web.reactive.idempotent.ttl` | `chaos.web.idempotent.ttl` |
+| `chaos.web.reactive.idempotent.max-local-keys` | `chaos.web.idempotent.max-local-keys` |
+| `chaos.web.reactive.idempotent.methods` | `chaos.web.idempotent.methods` |
+| `chaos.web.reactive.idempotent.key-prefix` | `chaos.web.idempotent.key-prefix` |
+| `chaos.web.reactive.idempotent.include-payload-digest` | `chaos.web.idempotent.include-payload-digest` |
+| `chaos.web.reactive.idempotent.replay.enabled` | `chaos.web.idempotent.replay.enabled` |
+| `chaos.web.reactive.idempotent.replay.max-body-size` | `chaos.web.idempotent.replay.max-body-size` |
+| `chaos.web.reactive.idempotent.replay.stored-headers` | `chaos.web.idempotent.replay.stored-headers` |
+| `chaos.web.reactive.idempotent.replay.max-local-records` | `chaos.web.idempotent.replay.max-local-records` |
+| `chaos.web.reactive.api-signature.enabled` | `chaos.security.api-signature.enabled` |
+| `chaos.web.reactive.api-signature.paths` | `chaos.security.api-signature.paths` |
+| `chaos.web.reactive.api-signature.window` | `chaos.security.api-signature.window` |
+| `chaos.web.reactive.api-signature.max-body-bytes` | `chaos.security.api-signature.max-body-bytes` |
+| `chaos.web.reactive.api-signature.clients` | `chaos.security.api-signature.clients` |
+| `chaos.web.reactive.client.enabled` | 删除。WebClient 链路透传与熔断过滤器始终装配；需要定制时注册同名 Bean 覆盖 |
+| `chaos.web.reactive.client.load-balanced-enabled` | `chaos.cloud.web-client.load-balanced` |
+| `chaos.web.reactive.client.service-token.mode` | `chaos.cloud.service-token.mode` |
+| `chaos.web.reactive.client.service-token.auth-server-url` | `chaos.cloud.service-token.auth-server-url` |
+| `chaos.web.reactive.client.service-token.client-id` | `chaos.cloud.service-token.client-id` |
+| `chaos.web.reactive.client.service-token.client-secret` | `chaos.cloud.service-token.client-secret` |
+| `chaos.web.reactive.client.service-token.scope` | `chaos.cloud.service-token.scope` |
+| `chaos.gateway.request-timing-enabled` | `chaos.web.request-timing-enabled` |
+| `chaos.gateway.trusted-proxies` | `chaos.web.forwarding.trusted-proxies` |
+| `chaos.authorization.trusted-proxies` | `chaos.web.forwarding.trusted-proxies` |
+| `chaos.tenant.servlet-filter.enabled` | `chaos.tenant.filter.enabled` |
+| `chaos.tenant.servlet-filter.exclude-paths` | `chaos.tenant.filter.exclude-paths` |
+| `chaos.tenant.reactive-filter.enabled` | `chaos.tenant.filter.enabled` |
+| `chaos.tenant.reactive-filter.exclude-paths` | `chaos.tenant.filter.exclude-paths` |
+
+#### 2. 令牌校验：Servlet / WebFlux / 网关统一
+
+| 1.0.x 旧键 | 2.0.0 新键 / 处理方式 |
+| --- | --- |
+| `chaos.web.reactive.security.enabled` | `chaos.security.enabled` |
+| `chaos.gateway.auth-enabled` | `chaos.security.enabled` |
+| `chaos.web.reactive.security.permit-all` | `chaos.security.permit-all` |
+| `chaos.gateway.token.type` | `chaos.security.token.type` |
+| `chaos.web.reactive.security.token-type` | `chaos.security.token.type` |
+| `chaos.security.jwt.revocation-check-enabled` | `chaos.security.token.jwt.revocation-check-enabled` |
+| `chaos.security.jwt.revocation-fail-open` | `chaos.security.token.jwt.revocation-fail-open` |
+| `chaos.gateway.jwt.revocation-check-enabled` | `chaos.security.token.jwt.revocation-check-enabled` |
+| `chaos.gateway.jwt.revocation-fail-open` | `chaos.security.token.jwt.revocation-fail-open` |
+| `chaos.web.reactive.security.jwt.revocation-check-enabled` | `chaos.security.token.jwt.revocation-check-enabled` |
+| `chaos.web.reactive.security.jwt.revocation-fail-open` | `chaos.security.token.jwt.revocation-fail-open` |
+| `chaos.gateway.jwt.clock-skew` | `chaos.security.token.jwt.clock-skew` |
+| `chaos.web.reactive.security.jwt.clock-skew` | `chaos.security.token.jwt.clock-skew` |
+| `chaos.gateway.jwt.issuer-uri` | `spring.security.oauth2.resourceserver.jwt.issuer-uri` |
+| `chaos.gateway.jwt.jwk-set-uri` | `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` |
+| `chaos.gateway.jwt.jws-algorithms` | `spring.security.oauth2.resourceserver.jwt.jws-algorithms` |
+| `chaos.gateway.jwt.audiences` | `spring.security.oauth2.resourceserver.jwt.audiences` |
+| `chaos.web.reactive.security.jwt.issuer-uri` | `spring.security.oauth2.resourceserver.jwt.issuer-uri` |
+| `chaos.web.reactive.security.jwt.jwk-set-uri` | `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` |
+| `chaos.web.reactive.security.jwt.jws-algorithms` | `spring.security.oauth2.resourceserver.jwt.jws-algorithms` |
+| `chaos.web.reactive.security.jwt.audiences` | `spring.security.oauth2.resourceserver.jwt.audiences` |
+| `chaos.gateway.jwt.validation-enabled` | 删除。网关不验签、由下游资源服务验签的部署改为在网关设置 chaos.security.enabled=false |
+| `chaos.security.opaque-token.introspection-uri` | `spring.security.oauth2.resourceserver.opaquetoken.introspection-uri` |
+| `chaos.security.opaque-token.client-id` | `spring.security.oauth2.resourceserver.opaquetoken.client-id` |
+| `chaos.security.opaque-token.client-secret` | `spring.security.oauth2.resourceserver.opaquetoken.client-secret` |
+| `chaos.security.opaque-token.cache-ttl` | `chaos.security.token.opaque.cache-ttl` |
+| `chaos.security.opaque-token.cache-max-size` | `chaos.security.token.opaque.cache-max-size` |
+| `chaos.security.opaque-token.connect-timeout` | `chaos.security.token.opaque.connect-timeout` |
+| `chaos.security.opaque-token.read-timeout` | `chaos.security.token.opaque.read-timeout` |
+| `chaos.gateway.opaque-token.introspection-uri` | `spring.security.oauth2.resourceserver.opaquetoken.introspection-uri` |
+| `chaos.gateway.opaque-token.client-id` | `spring.security.oauth2.resourceserver.opaquetoken.client-id` |
+| `chaos.gateway.opaque-token.client-secret` | `spring.security.oauth2.resourceserver.opaquetoken.client-secret` |
+| `chaos.gateway.opaque-token.cache-ttl` | `chaos.security.token.opaque.cache-ttl` |
+| `chaos.gateway.opaque-token.cache-max-size` | `chaos.security.token.opaque.cache-max-size` |
+| `chaos.gateway.opaque-token.timeout` | `chaos.security.token.opaque.read-timeout` |
+| `chaos.web.reactive.security.opaque-token.introspection-uri` | `spring.security.oauth2.resourceserver.opaquetoken.introspection-uri` |
+| `chaos.web.reactive.security.opaque-token.client-id` | `spring.security.oauth2.resourceserver.opaquetoken.client-id` |
+| `chaos.web.reactive.security.opaque-token.client-secret` | `spring.security.oauth2.resourceserver.opaquetoken.client-secret` |
+| `chaos.web.reactive.security.opaque-token.cache-ttl` | `chaos.security.token.opaque.cache-ttl` |
+| `chaos.web.reactive.security.opaque-token.cache-max-size` | `chaos.security.token.opaque.cache-max-size` |
+| `chaos.web.reactive.security.opaque-token.timeout` | `chaos.security.token.opaque.read-timeout` |
+
+#### 3. 熔断与超时：一套默认值 chaos.resilience.*
+
+| 1.0.x 旧键 | 2.0.0 新键 / 处理方式 |
+| --- | --- |
+| `chaos.cloud.resilience.enabled` | `chaos.resilience.enabled` |
+| `chaos.cloud.resilience.call-timeout` | `chaos.resilience.call-timeout` |
+| `chaos.cloud.resilience.failure-rate-threshold-pct` | `chaos.resilience.failure-rate-threshold-pct` |
+| `chaos.cloud.resilience.max-concurrent-calls` | `chaos.resilience.max-concurrent-calls` |
+| `chaos.cloud.resilience.minimum-number-of-calls` | `chaos.resilience.minimum-number-of-calls` |
+| `chaos.cloud.resilience.permitted-number-of-calls-in-half-open-state` | `chaos.resilience.permitted-number-of-calls-in-half-open-state` |
+| `chaos.cloud.resilience.sliding-window-size` | `chaos.resilience.sliding-window-size` |
+| `chaos.cloud.resilience.wait-duration-in-open-state` | `chaos.resilience.wait-duration-in-open-state` |
+| `chaos.cloud.resilience.services` | `chaos.resilience.services` |
+| `chaos.gateway.resilience.enabled` | `chaos.resilience.enabled` |
+| `chaos.gateway.resilience.call-timeout` | `chaos.resilience.call-timeout` |
+| `chaos.gateway.resilience.failure-rate-threshold-pct` | `chaos.resilience.failure-rate-threshold-pct` |
+| `chaos.gateway.resilience.max-concurrent-calls` | `chaos.resilience.max-concurrent-calls` |
+| `chaos.gateway.resilience.minimum-number-of-calls` | `chaos.resilience.minimum-number-of-calls` |
+| `chaos.gateway.resilience.permitted-number-of-calls-in-half-open-state` | `chaos.resilience.permitted-number-of-calls-in-half-open-state` |
+| `chaos.gateway.resilience.sliding-window-size` | `chaos.resilience.sliding-window-size` |
+| `chaos.gateway.resilience.wait-duration-in-open-state` | `chaos.resilience.wait-duration-in-open-state` |
+| `chaos.web.reactive.client.resilience.enabled` | `chaos.resilience.enabled` |
+| `chaos.web.reactive.client.resilience.call-timeout` | `chaos.resilience.call-timeout` |
+| `chaos.web.reactive.client.resilience.failure-rate-threshold-pct` | `chaos.resilience.failure-rate-threshold-pct` |
+| `chaos.web.reactive.client.resilience.max-concurrent-calls` | `chaos.resilience.max-concurrent-calls` |
+| `chaos.web.reactive.client.resilience.minimum-number-of-calls` | `chaos.resilience.minimum-number-of-calls` |
+| `chaos.web.reactive.client.resilience.permitted-number-of-calls-in-half-open-state` | `chaos.resilience.permitted-number-of-calls-in-half-open-state` |
+| `chaos.web.reactive.client.resilience.sliding-window-size` | `chaos.resilience.sliding-window-size` |
+| `chaos.web.reactive.client.resilience.wait-duration-in-open-state` | `chaos.resilience.wait-duration-in-open-state` |
+
+#### 4. 生产安全检查：统一 chaos.production-safety.*
+
+| 1.0.x 旧键 | 2.0.0 新键 / 处理方式 |
+| --- | --- |
+| `chaos.authorization.production-safety.enabled` | `chaos.production-safety.enabled` |
+| `chaos.authorization.production-safety.fail-fast` | `chaos.production-safety.fail-fast` |
+| `chaos.authorization.production-safety.production-mode` | `chaos.production-safety.production-mode` |
+| `chaos.authorization.production-safety.profiles` | `chaos.production-safety.profiles` |
+| `chaos.authorization.production-safety.allow-generated-jwk` | 值为 `true` 时把 `generated-jwk` 加入 `chaos.production-safety.allowed-unsafe-defaults`；`false` 直接删除 |
+| `chaos.authorization.production-safety.allow-localhost-issuer` | 值为 `true` 时把 `localhost-issuer` 加入 `chaos.production-safety.allowed-unsafe-defaults`；`false` 直接删除 |
+| `chaos.authorization.production-safety.allow-memory-authorization-store` | 值为 `true` 时把 `memory-authorization-store` 加入 `chaos.production-safety.allowed-unsafe-defaults`；`false` 直接删除 |
+| `chaos.authorization.production-safety.allow-memory-client-store` | 值为 `true` 时把 `memory-client-store` 加入 `chaos.production-safety.allowed-unsafe-defaults`；`false` 直接删除 |
+| `chaos.authorization.production-safety.allow-memory-session-registry` | 值为 `true` 时把 `memory-session-registry` 加入 `chaos.production-safety.allowed-unsafe-defaults`；`false` 直接删除 |
+| `chaos.authorization.production-safety.allow-noop-audit-publisher` | 值为 `true` 时把 `noop-audit-publisher` 加入 `chaos.production-safety.allowed-unsafe-defaults`；`false` 直接删除 |
+| `chaos.authorization.production-safety.allow-noop-client-secret` | 值为 `true` 时把 `noop-client-secret` 加入 `chaos.production-safety.allowed-unsafe-defaults`；`false` 直接删除 |
+| `chaos.authorization.production-safety.allow-noop-jwt-revocation-service` | 值为 `true` 时把 `noop-jwt-revocation-service` 加入 `chaos.production-safety.allowed-unsafe-defaults`；`false` 直接删除 |
+| `chaos.authorization.production-safety.allow-noop-kickout-service` | 值为 `true` 时把 `noop-kickout-service` 加入 `chaos.production-safety.allowed-unsafe-defaults`；`false` 直接删除 |
+
+#### 5. 授权服务器认证端点配额写成一行 "<limit>/<window>"
+
+| 1.0.x 旧键 | 2.0.0 新键 / 处理方式 |
+| --- | --- |
+| `chaos.authorization.rate-limit.login.per-ip.limit` | `chaos.authorization.rate-limit.login.per-ip` 的 `<limit>` 部分（与 `.window` 合并为 `<limit>/<window>`，如 `60/1m`） |
+| `chaos.authorization.rate-limit.login.per-ip.window` | `chaos.authorization.rate-limit.login.per-ip` 的 `<window>` 部分 |
+| `chaos.authorization.rate-limit.login.global.limit` | `chaos.authorization.rate-limit.login.global` 的 `<limit>` 部分（与 `.window` 合并为 `<limit>/<window>`，如 `60/1m`） |
+| `chaos.authorization.rate-limit.login.global.window` | `chaos.authorization.rate-limit.login.global` 的 `<window>` 部分 |
+| `chaos.authorization.rate-limit.sms-send.per-ip.limit` | `chaos.authorization.rate-limit.sms-send.per-ip` 的 `<limit>` 部分（与 `.window` 合并为 `<limit>/<window>`，如 `60/1m`） |
+| `chaos.authorization.rate-limit.sms-send.per-ip.window` | `chaos.authorization.rate-limit.sms-send.per-ip` 的 `<window>` 部分 |
+| `chaos.authorization.rate-limit.sms-send.per-mobile.limit` | `chaos.authorization.rate-limit.sms-send.per-mobile` 的 `<limit>` 部分（与 `.window` 合并为 `<limit>/<window>`，如 `60/1m`） |
+| `chaos.authorization.rate-limit.sms-send.per-mobile.window` | `chaos.authorization.rate-limit.sms-send.per-mobile` 的 `<window>` 部分 |
+| `chaos.authorization.rate-limit.sms-send.global.limit` | `chaos.authorization.rate-limit.sms-send.global` 的 `<limit>` 部分（与 `.window` 合并为 `<limit>/<window>`，如 `60/1m`） |
+| `chaos.authorization.rate-limit.sms-send.global.window` | `chaos.authorization.rate-limit.sms-send.global` 的 `<window>` 部分 |
+| `chaos.authorization.rate-limit.captcha.per-ip.limit` | `chaos.authorization.rate-limit.captcha.per-ip` 的 `<limit>` 部分（与 `.window` 合并为 `<limit>/<window>`，如 `60/1m`） |
+| `chaos.authorization.rate-limit.captcha.per-ip.window` | `chaos.authorization.rate-limit.captcha.per-ip` 的 `<window>` 部分 |
+| `chaos.authorization.rate-limit.captcha.global.limit` | `chaos.authorization.rate-limit.captcha.global` 的 `<limit>` 部分（与 `.window` 合并为 `<limit>/<window>`，如 `60/1m`） |
+| `chaos.authorization.rate-limit.captcha.global.window` | `chaos.authorization.rate-limit.captcha.global` 的 `<window>` 部分 |
+
+#### 6. 开关精简
+
+| 1.0.x 旧键 | 2.0.0 新键 / 处理方式 |
+| --- | --- |
+| `chaos.authorization.enabled` | 删除。引入 chaos-authorization-starter 即启用授权服务器 |
+| `chaos.process.enabled` | 删除。引入 chaos-process-starter 即启用流程引擎 |
+| `chaos.nacos.enabled` | 删除。引入 chaos-cloud-nacos-starter 即启用 Nacos 约定；整体关闭 Nacos 用 spring.cloud.nacos.discovery.enabled / spring.cloud.nacos.config.enabled |
+| `chaos.audit.operation-log-enabled` | 删除。@OperationLog 注解驱动，不标注即不记录；整体关闭审计用 chaos.audit.enabled=false |
+| `chaos.mybatis.optimistic-lock.enabled` | 删除。乐观锁拦截器只作用于标注 @Version 的实体字段，不标注即不生效 |
+| `chaos.diagnostics.startup-report.enabled` | `chaos.diagnostics.enabled` |
+| `chaos.diagnostics.web-stack-check.enabled` | 删除。并入整体开关 chaos.diagnostics.enabled |
+| `chaos.diagnostics.outbox-schema-check.enabled` | 删除。并入整体开关 chaos.diagnostics.enabled |
+
+#### 兜底：整组已移除的前缀
+
+| 1.0.x 旧键 | 2.0.0 新键 / 处理方式 |
+| --- | --- |
+| `chaos.web.reactive` | 删除。chaos.web.reactive.* 已全部并入 chaos.web.* / chaos.security.* / chaos.cloud.* / chaos.resilience.* |
+| `chaos.gateway.jwt` | 删除。网关 JWT 配置改用 spring.security.oauth2.resourceserver.jwt.* 与 chaos.security.token.jwt.* |
+| `chaos.gateway.opaque-token` | 删除。网关 opaque token 配置改用 spring.security.oauth2.resourceserver.opaquetoken.* 与 chaos.security.token.opaque.* |
+| `chaos.gateway.token` | 删除。网关令牌模式改用 chaos.security.token.type |
+| `chaos.security.opaque-token` | 删除。opaque token 配置改用 spring.security.oauth2.resourceserver.opaquetoken.* 与 chaos.security.token.opaque.* |
+| `chaos.security.jwt` | 删除。JWT 撤销检查改用 chaos.security.token.jwt.* |
+| `chaos.cloud.resilience` | 删除。熔断与超时改用 chaos.resilience.* |
+| `chaos.authorization.production-safety` | 删除。授权服务器生产安全检查改用 chaos.production-safety.* |
+| `chaos.tenant.servlet-filter` | 删除。改用 chaos.tenant.filter.* |
+| `chaos.tenant.reactive-filter` | 删除。改用 chaos.tenant.filter.* |
+| `chaos.mybatis.optimistic-lock` | 删除。乐观锁拦截器只作用于标注 @Version 的实体字段 |
+
+## 1.0.0 → 1.0.1
+
+需要动手的地方：表结构、自定义 SPI 实现和需要确认的配置。
+
+### 1. 表结构
+
+#### 1.1 Outbox 表增加 `ordering_key`（可选）
 
 新版建表脚本给 `chaos_mq_outbox` 增加了 `ordering_key` 列和索引。**不加这一列时行为与 1.0.0 相同**，只是不支持同键严格顺序。
 需要按顺序键严格有序派发时，在已有表上执行：
@@ -38,12 +289,12 @@ create index if not exists idx_chaos_mq_outbox_ordering on chaos_mq_outbox (orde
   不需要严格顺序时配置 `chaos.mq.outbox.strict-ordering=false`。
 - 加列之前已经入库的消息 `ordering_key` 为空，不受影响。
 
-### 1.2 Redis 延迟队列
+#### 1.2 Redis 延迟队列
 
 `DelayQueueTemplate` 改用 ZSET + Lua 实现，启动时会自动把旧 `RDelayedQueue` 中的数据转移过来，不需要手工迁移。
 滚动升级期间，旧版本实例无法消费新格式的消息，建议先停掉旧实例的消费，或一次性完成发布。
 
-## 2. 自定义 SPI 实现
+### 2. 自定义 SPI 实现
 
 下列接口新增了默认方法，不覆盖也能编译运行，但会退回到较弱的语义：
 
@@ -65,7 +316,7 @@ create index if not exists idx_chaos_mq_outbox_ordering on chaos_mq_outbox (orde
   `SagaStep#compensateOnFailure()` 返回 `false`。
 - 自定义代码生成模板：`tableComment` 现在是 Javadoc 转义后的值，要放进字符串字面量请改用 `tableCommentLiteral`。
 
-## 3. 需要确认的配置
+### 3. 需要确认的配置
 
 - **业务单号 `date-pattern`**：粒度必须不粗于 `reset`、数字字段必须定宽，否则启动失败，见
   [业务单号](capabilities/business-number.md)。
@@ -91,7 +342,7 @@ create index if not exists idx_chaos_mq_outbox_ordering on chaos_mq_outbox (orde
 - **定时任务最短持锁**：`chaos.job.lock.min-hold-time` 默认 `1s`，多实例下秒级或更密的任务可能跳过调度点，需要时调小或设为 `0`。
 - **MQ 消费端租户信任**：外部可投递的 topic 应通过 `chaos.mq.consumer.trusted-topics` 排除在外，否则会从消息头还原租户和用户。
 
-## 4. 数据与审计
+### 4. 数据与审计
 
 - **审计字段**：能取到当前操作人时，插入会用当前操作人覆盖实体上已有的 `createdBy` / `updatedBy`。需要保留原值的数据迁移，
   请在没有登录上下文的线程里执行。
@@ -99,7 +350,7 @@ create index if not exists idx_chaos_mq_outbox_ordering on chaos_mq_outbox (orde
   `findAcrossTenants`。
 - **Excel 导出**：不再在单元格内容前加 `'`，改用"引号前缀"单元格样式防公式注入。依赖导出内容带 `'` 的下游解析需要调整。
 
-## 5. Kubernetes 参考清单
+### 5. Kubernetes 参考清单
 
 `deploy/k8s` 中的 Deployment 去掉了 `replicas`，副本数交给 HPA（`minReplicas: 2`）管理；HPA 只按 CPU 扩缩。
 首次用新清单执行 `kubectl apply` 时，Kubernetes 会因为字段被移除把副本数短暂重置为 1，随后由 HPA 恢复到 2。

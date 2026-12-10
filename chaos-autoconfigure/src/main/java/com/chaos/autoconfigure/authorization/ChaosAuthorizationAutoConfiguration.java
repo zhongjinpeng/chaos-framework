@@ -30,6 +30,7 @@ import com.chaos.authorization.password.LoginFailureLimiter;
 import com.chaos.authorization.password.PasswordGrantAuthenticationHandler;
 import com.chaos.authorization.ratelimit.AuthorizationRateLimiter;
 import com.chaos.authorization.ratelimit.RateLimitAwareTokenErrorResponseHandler;
+import com.chaos.authorization.ratelimit.RateQuota;
 import com.chaos.authorization.sms.DefaultSmsCodeService;
 import com.chaos.authorization.sms.InMemorySmsCodeStore;
 import com.chaos.authorization.sms.RejectingSmsCodeVerifier;
@@ -123,7 +124,6 @@ import org.springframework.security.web.SecurityFilterChain;
         "org.springframework.boot.autoconfigure.security.oauth2.server.servlet.OAuth2AuthorizationServerAutoConfiguration"
 })
 @ConditionalOnClass(value = OAuth2AuthorizationServerConfigurer.class, name = "com.chaos.authorization.core.ChaosAuthorizationProperties")
-@ConditionalOnProperty(prefix = "chaos.authorization", name = "enabled", havingValue = "true", matchIfMissing = true)
 // 授权服务器过滤器链依赖 Servlet 栈的 HttpSecurity；非 Web 或响应式应用中不应装配。
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @EnableConfigurationProperties(ChaosAuthorizationProperties.class)
@@ -296,18 +296,16 @@ public class ChaosAuthorizationAutoConfiguration {
     }
 
     /**
-     * 登录 IP 解析器：优先使用 {@code chaos.authorization.trusted-proxies}，未配置时沿用
-     * {@code chaos.web.forwarding.trusted-proxies}，都没有时不信任任何代理。
+     * 登录 IP 解析器：使用 {@code chaos.web.forwarding.trusted-proxies}，未配置时不信任任何代理。
      */
     static ForwardedClientIpResolver loginClientIpResolver(
             ChaosAuthorizationProperties properties,
             Environment environment) {
-        List<String> trustedProxies = properties.getTrustedProxies();
-        if (trustedProxies.isEmpty() && environment != null) {
-            trustedProxies = Binder.get(environment)
-                    .bind("chaos.web.forwarding.trusted-proxies", Bindable.listOf(String.class))
-                    .orElse(List.of());
-        }
+        List<String> trustedProxies = environment == null
+                ? List.of()
+                : Binder.get(environment)
+                        .bind("chaos.web.forwarding.trusted-proxies", Bindable.listOf(String.class))
+                        .orElse(List.of());
         return new ForwardedClientIpResolver(trustedProxies);
     }
 
@@ -315,7 +313,7 @@ public class ChaosAuthorizationAutoConfiguration {
      * 登录配额超限时 429 响应的 {@code Retry-After}：取按 IP 登录配额的统计窗口（秒）。
      */
     static long loginRetryAfterSeconds(ChaosAuthorizationProperties properties) {
-        ChaosAuthorizationProperties.Quota perIp = properties.getRateLimit().getLogin().getPerIp();
+        RateQuota perIp = properties.getRateLimit().getLogin().getPerIp();
         return perIp.getWindow() == null ? 60L : Math.max(1L, perIp.getWindow().toSeconds());
     }
 

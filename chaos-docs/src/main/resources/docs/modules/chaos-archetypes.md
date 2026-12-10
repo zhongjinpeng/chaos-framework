@@ -24,7 +24,7 @@ archetype 不是运行时依赖，不进入 `chaos-dependencies` BOM。
 mvn archetype:generate -B \
   -DarchetypeGroupId=com.chaos \
   -DarchetypeArtifactId=chaos-archetype-web-service \
-  -DarchetypeVersion=1.0.1 \
+  -DarchetypeVersion=2.0.0 \
   -DgroupId=com.acme -DartifactId=todo-service -Dpackage=com.acme.todo
 ```
 

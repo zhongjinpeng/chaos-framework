@@ -1,6 +1,7 @@
 # DDD 领域驱动与六边形架构开发规范
 
 本文定义基于 `chaos-framework` 构建复杂核心域微服务时的 **DDD（Domain-Driven Design）+ Clean / Hexagonal Architecture（整洁/六边形架构）** 标准研发规范。
+包结构、依赖方向、读写分离、领域枚举、装配位置与协作方式的强制规则以 [业务服务架构规范](../standards/service-architecture-standards.md) 为准，本文侧重讲解与示例。
 
 > [!TIP]
 > 并非所有服务都必须采用 DDD。简单配置管理、字典报表与纯 CRUD 服务请直接采用 [传统分层 CRUD 开发规范](layered-development-guide.md)；核心交易、计费结算、履约调度等高业务复杂度服务推荐使用本规范。
@@ -14,30 +15,36 @@
 ```text
 com.acme.trade
 ├── interfaces                        接口层（Driving Adapters：REST Controller、MQ Consumer、定时任务入口）
-│   └── rest
-│       ├── TradeOrderController.java
-│       ├── request/                  入参校验对象（*Request，使用 Jakarta Validation + @Schema）
-│       └── response/                 出参视图对象（*Response，支持 @Sensitive 脱敏注解）
+│   ├── rest
+│   │   ├── TradeOrderController.java
+│   │   ├── request/                  入参校验对象（*Request，使用 Jakarta Validation + @Schema）
+│   │   └── response/                 出参视图对象（*Response，支持 @Sensitive 脱敏注解）
+│   └── messaging/                    MQ / 集成事件监听器（*Listener，按事件 ID 幂等，先转换为本地 *Command）
 ├── application                       应用层（用例编排、事务边界、数据权限、CQRS、事件中继）
-│   ├── TradeOrderApplicationService.java
-│   ├── command/                      写命令与可选 CommandHandler（*Command）
-│   ├── query/                        读查询与可选 QueryHandler（*Query）
+│   ├── service/                      应用服务（TradeOrderApplicationService，不直接放在 application 根下；可选 *CommandHandler / *QueryHandler 也放这里）
+│   ├── command/                      写命令（*Command）
+│   ├── query/                        读查询（*Query、*PageQuery）
 │   ├── result/                       应用层输出模型（*Result）
-│   └── port/                         出站查询/外部服务端口（*QueryRepository / *Port）
+│   └── port/                         出站端口：读侧查询（TradeOrderQueryRepository，返回 *Result / PageResult<*Result>）、外部服务（*Port）
 ├── domain                            领域层（纯 Java 业务核心，零 Spring/MyBatis/Redis/MQ 依赖）
-│   ├── TradeOrder.java               聚合根（继承 AggregateRoot<ID>）
-│   ├── OrderNo.java                  强类型标识符或值对象（实现 Identifier<String> / ValueObject）
-│   ├── TradeOrderStatus.java         领域状态枚举
-│   ├── TradeOrderCreatedEvent.java   领域事件（实现 DomainEvent）
-│   ├── TradeOrderRepository.java     写模型仓储端口（继承或遵循 Repository<TradeOrder, Long>）
-│   └── spec/                         业务规约（实现 Specification<TradeOrder>）
+│   ├── model/                        领域模型：一个聚合一个子包，只放聚合根和它自己的枚举、值对象、规约
+│   │   ├── tradeorder/
+│   │   │   ├── TradeOrder.java       聚合根（继承 AggregateRoot<ID>）
+│   │   │   ├── OrderNo.java          强类型标识符或值对象（实现 Identifier<String> / ValueObject）
+│   │   │   ├── TradeOrderStatus.java 领域状态枚举
+│   │   │   └── spec/                 业务规约（实现 Specification<TradeOrder>）
+│   │   └── shared/                   多个聚合共用的值对象（如 Money），按需创建
+│   ├── repository/                   聚合写仓储（TradeOrderRepository extends Repository<TradeOrder, Long>，只有 save/findById/remove，不含分页与读视图）
+│   └── event/                        领域事件（TradeOrderCreatedEvent，实现 DomainEvent）
 └── infrastructure                    基础设施层（Driven Adapters：MyBatis-Plus、Redis、Kafka、Feign 实现）
+    ├── config/                       本上下文的 Spring @Configuration 装配
     ├── persistence
     │   ├── po/                       数据库表映射对象（*PO extends BaseEntity，含 @Version 乐观锁）
     │   ├── mapper/                   MyBatis Mapper（*Mapper extends BaseMapper<*PO>）
-    │   ├── converter/                聚合根 <-> PO 双向转换器（*Converter）
-    │   └── repository/               仓储适配器实现（*RepositoryImpl）
-    └── client/                       外部防腐层适配器（ACL Adapter）
+    │   ├── converter/                聚合根 <-> PO 双向转换、PO -> *Result 投影（*Converter）
+    │   └── repository/               TradeOrderRepositoryImpl（写仓储实现）、TradeOrderQueryRepositoryImpl（读端口实现）
+    ├── client/adapter/               外部服务防腐层适配器（*Adapter 实现 application/port/*Port，外部 *-api 类型不出此包）
+    └── messaging/                    消息发布、IntegrationEventConverter
 ```
 
 ```mermaid
@@ -48,10 +55,11 @@ flowchart TB
     Infrastructure --> Domain
 ```
 
-**强约束规则（由 `chaos-test-support` 的 `DddArchitectureAssertions` 自动守护）**：
-1. `domain` 包禁止出现任何 `org.springframework.*`、`com.baomidou.*`、`jakarta.persistence.*`、`jakarta.servlet.*` import，禁止出现 `*PO`、`*DO`、`*DTO`、`*Mapper` 等技术后缀。
-2. `interfaces` 包禁止跨层直接 import `infrastructure` 包中的 `*PO` 或 `*Mapper`。
-3. `Controller` 与 `ApplicationService` 禁止内嵌声明 `record` 形式的 `Request/Response/Command/Query/Result`。
+**强约束规则**（完整列表与守护断言见 [架构规范](../standards/service-architecture-standards.md)，`DddArchitectureAssertions.assertLayeredArchitecture` 默认检查）：
+1. `domain` 禁止依赖 Spring、MyBatis、Servlet、JPA 及本上下文的 `application` / `interfaces` / `infrastructure`，禁止 `*PO`、`*DTO`、`*Mapper` 等技术后缀；`domain/model` 根下不放类型。
+2. `domain/repository` 只放继承 `Repository<A, ID>` 的聚合写仓储，不出现分页与 `*Result`；读查询放 `application/port/*QueryRepository`，写、读实现分属 `*RepositoryImpl` 与 `*QueryRepositoryImpl`。
+3. `application` 禁止依赖 `infrastructure` / `interfaces`；`interfaces` 与 `persistence/po` 禁止依赖 `domain`；`*Result` 字段不使用领域枚举。
+4. `@Configuration` 只放在 `infrastructure/config`；`Controller` 与 `ApplicationService` 禁止内嵌声明 `record`。
 
 ---
 
@@ -87,20 +95,30 @@ public class Order extends AggregateRoot<Long> {
 
 ### 3.1 按需启用轻量 CQRS（`com.chaos.service.cqrs`）
 - **写路径（Command）**：修改业务状态的操作通过 `Command<R>` + `CommandHandler<C, R>`（由 `CommandBus` 路由）或 `ApplicationService` 执行，加载完整聚合根并在同一本地事务内落库。
-- **读路径（Query）**：分页列表与复杂多表投影通过 `Query<R>` + `QueryHandler<Q, R>`（由 `QueryBus` 路由）或独立 `OrderQueryRepository` 直接映射为只读 `*Result`，无需还原聚合根。
+- **读路径（Query）**：分页列表、详情与复杂多表投影通过 `Query<R>` + `QueryHandler<Q, R>`（由 `QueryBus` 路由）或 `application/port` 下的 `OrderQueryRepository` 直接映射为只读 `*Result`，无需还原聚合根；实现 `OrderQueryRepositoryImpl` 放在 `infrastructure/persistence/repository`。领域层 `OrderRepository` 只负责聚合写入，不承载 `page(...)` 等读方法。
 
-### 3.2 领域事件 vs 跨服务集成事件
+### 3.2 领域枚举不要直接暴露到接口层和表映射
+
+聚合里的状态、类型枚举（如 `OrderStatus`）只在领域层和应用层内部使用：
+
+- **接口层**：`*Response` 字段使用 `String` 编码，由 `Response.from(result)` 显式转换；跨服务契约在 `*-api` DTO 中以 `String` 加 `STATUS_*` 常量发布取值；不要把领域枚举直接序列化给调用方。
+- **表映射**：`*PO` 存储稳定的业务编码（如 `String`/`Integer` 的 `code`），由 `*Converter` 在 PO 与领域枚举之间映射；不要用枚举的 `name()`/`ordinal()` 直接落库。
+
+原因：领域枚举会随业务演进重命名或调整顺序。直接暴露时，重命名一个常量就会改变对外 API 的取值，破坏调用方；直接落库时，重命名或调整顺序会让已存储的数据无法解析。
+应用层 `*Result` 同样以 `String` 编码输出状态（如 `order.status().code()`），由架构测试守护（[架构规范第 4 节](../standards/service-architecture-standards.md#4-领域枚举不外泄)）。
+
+### 3.3 领域事件 vs 跨服务集成事件
 - **进程内领域事件（`DomainEvent`）**：同一个限界上下文内部解耦（使用 `DomainEventPublisher`）。
 - **跨服务集成事件（`IntegrationEvent` + Outbox）**：跨微服务最终一致性通信必须经由 `OutboxIntegrationEventRelay` 或 `OutboxPublisher` 在业务数据库同一事务中写入 `chaos_mq_outbox` 表，严禁在事务内同步直发外部 MQ。
 
-### 3.3 分布式长事务 Saga 编排（`com.chaos.process.saga`）
+### 3.4 分布式长事务 Saga 编排（`com.chaos.process.saga`）
 跨多个微服务的正向编排与逆向冲正可使用 `SagaCoordinator` 定义有序 `SagaStep`，任一步骤失败时按逆序幂等执行已完成步骤的补偿动作，并产出结构化 `SagaExecutionResult`。
 
 ---
 
 ## 4. 自动化架构守护单测模板
 
-每个 DDD 业务服务均应在 `src/test/java` 中放置如下 5 行架构门禁测试：
+每个 DDD 业务服务均应在 `src/test/java` 中放置如下架构门禁测试（多业务包服务、按需规则见 [架构规范第 11 节](../standards/service-architecture-standards.md#11-架构测试接入)）：
 
 ```java
 class TradeArchitectureTest {

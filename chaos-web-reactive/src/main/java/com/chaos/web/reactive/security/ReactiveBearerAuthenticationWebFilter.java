@@ -12,7 +12,6 @@ import com.chaos.security.api.token.JwtTokenIds;
 import com.chaos.trace.log.MdcKeys;
 import com.chaos.trace.log.MdcSupport;
 import com.chaos.web.reactive.client.RelayedBearerToken;
-import com.chaos.web.reactive.config.ChaosWebReactiveProperties;
 import com.chaos.web.reactive.filter.ReactiveErrorResponseWriter;
 import com.chaos.web.reactive.filter.ReactiveRequestContext;
 import java.util.Locale;
@@ -76,7 +75,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
 
     private static final Logger log = LoggerFactory.getLogger(ReactiveBearerAuthenticationWebFilter.class);
 
-    private final ChaosWebReactiveProperties properties;
+    private final ReactiveResourceServerSettings properties;
 
     private final ReactiveJwtDecoder jwtDecoder;
 
@@ -91,14 +90,14 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
     /**
      * 创建响应式 Bearer 认证过滤器。
      *
-     * @param properties 响应式 Web 配置属性
+     * @param properties 资源服务器认证参数（由 chaos.security.* 与 spring.security.oauth2.resourceserver.* 组装）
      * @param jwtDecoder 响应式 JWT 解码器（JWT 模式必填）
      * @param jwtRevocationService token 撤销黑名单服务（JWT 与 Opaque 模式共用），可为 {@code null}
      * @param opaqueTokenIntrospector 响应式 Opaque 令牌内省器（OPAQUE 模式必填）
      * @param metrics 治理指标端口，可为 {@code null}
      */
     public ReactiveBearerAuthenticationWebFilter(
-            ChaosWebReactiveProperties properties,
+            ReactiveResourceServerSettings properties,
             ReactiveJwtDecoder jwtDecoder,
             JwtRevocationService jwtRevocationService,
             ReactiveOpaqueTokenIntrospector opaqueTokenIntrospector,
@@ -115,7 +114,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
     /**
      * 创建响应式 Bearer 认证过滤器（支持测试注入自定义调度器）。
      *
-     * @param properties 响应式 Web 配置属性
+     * @param properties 资源服务器认证参数（由 chaos.security.* 与 spring.security.oauth2.resourceserver.* 组装）
      * @param jwtDecoder 响应式 JWT 解码器
      * @param jwtRevocationService JWT 撤销黑名单服务
      * @param opaqueTokenIntrospector 响应式 Opaque 令牌内省器
@@ -123,7 +122,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
      * @param revocationScheduler 执行撤销查询的调度器
      */
     public ReactiveBearerAuthenticationWebFilter(
-            ChaosWebReactiveProperties properties,
+            ReactiveResourceServerSettings properties,
             ReactiveJwtDecoder jwtDecoder,
             JwtRevocationService jwtRevocationService,
             ReactiveOpaqueTokenIntrospector opaqueTokenIntrospector,
@@ -144,7 +143,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
-        ChaosWebReactiveProperties.Security security = properties.getSecurity();
+        ReactiveResourceServerSettings security = properties;
         if (!security.isEnabled() || HttpMethod.OPTIONS.equals(exchange.getRequest().getMethod())) {
             return chain.filter(exchange);
         }
@@ -168,7 +167,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
                     "Bearer error=\"invalid_token\", error_description=\"empty bearer token\"");
             return unauthorized(exchange, "missing-token");
         }
-        if (security.getTokenType() == ChaosWebReactiveProperties.TokenType.OPAQUE) {
+        if (security.getTokenType() == ReactiveResourceServerSettings.TokenType.OPAQUE) {
             return authenticateOpaqueToken(exchange, chain, rawToken);
         }
         return authenticateJwt(exchange, chain, rawToken, security.getJwt());
@@ -178,7 +177,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
             ServerWebExchange exchange,
             WebFilterChain chain,
             String rawToken,
-            ChaosWebReactiveProperties.Jwt jwtConfig) {
+            ReactiveResourceServerSettings.Jwt jwtConfig) {
         if (jwtDecoder == null) {
             return unauthorized(exchange, "no-decoder");
         }
@@ -210,7 +209,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
     private Mono<Jwt> checkRevocation(
             ServerWebExchange exchange,
             Jwt jwt,
-            ChaosWebReactiveProperties.Jwt jwtConfig) {
+            ReactiveResourceServerSettings.Jwt jwtConfig) {
         if (!jwtConfig.isRevocationCheckEnabled() || jwtRevocationService == null) {
             return Mono.just(jwt);
         }
@@ -221,13 +220,13 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
     /**
      * Opaque token 撤销检查：按内省属性 {@code jti}（缺失时取 token 摘要）查询黑名单，命中时剔除本地内省缓存。
      *
-     * <p>与 JWT 模式共用 {@code chaos.web.reactive.security.jwt.revocation-check-enabled} /
+     * <p>与 JWT 模式共用 {@code chaos.security.token.jwt.revocation-check-enabled} /
      * {@code revocation-fail-open} 开关，标识规则与授权服务器写入黑名单、servlet 资源服务器和网关保持一致。</p>
      */
     private Mono<OAuth2AuthenticatedPrincipal> checkOpaqueRevocation(
             String rawToken,
             OAuth2AuthenticatedPrincipal principal) {
-        ChaosWebReactiveProperties.Jwt jwtConfig = properties.getSecurity().getJwt();
+        ReactiveResourceServerSettings.Jwt jwtConfig = properties.getJwt();
         if (!jwtConfig.isRevocationCheckEnabled() || jwtRevocationService == null) {
             return Mono.just(principal);
         }
@@ -244,7 +243,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
      */
     private Mono<Void> revocationCheck(
             String tokenId,
-            ChaosWebReactiveProperties.Jwt jwtConfig,
+            ReactiveResourceServerSettings.Jwt jwtConfig,
             Runnable onRevoked) {
         return Mono.fromCallable(() -> jwtRevocationService.isRevoked(tokenId))
                 .subscribeOn(revocationScheduler)
@@ -396,7 +395,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
 
     private static boolean isPermittedPath(
             ServerWebExchange exchange,
-            ChaosWebReactiveProperties.Security security) {
+            ReactiveResourceServerSettings security) {
         String rawUri = exchange.getRequest().getURI().getRawPath();
         if (rawUri == null || rawUri.indexOf(';') >= 0 || rawUri.indexOf('\\') >= 0) {
             return false;

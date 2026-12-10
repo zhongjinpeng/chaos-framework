@@ -11,7 +11,7 @@ import com.chaos.examples.order.application.command.CreateOrderCommand;
 import com.chaos.examples.order.application.port.OrderQueryRepository;
 import com.chaos.examples.order.application.query.OrderPageQuery;
 import com.chaos.examples.order.application.result.OrderResult;
-import com.chaos.examples.order.domain.model.Order;
+import com.chaos.examples.order.domain.model.order.Order;
 import com.chaos.examples.order.domain.repository.OrderRepository;
 import com.chaos.examples.order.infrastructure.messaging.OrderCreatedIntegrationEventConverter;
 import com.chaos.security.api.auth.LoginUser;
@@ -42,10 +42,9 @@ class OrderApplicationServiceTest {
     private final OrderApplicationService service = new OrderApplicationService(
             new OrderRepository() {
                 @Override
-                public Order save(Order order) {
+                public void save(Order order) {
                     order.markPersisted(100L, LocalDateTime.now());
                     saved.add(order);
-                    return order;
                 }
 
                 @Override

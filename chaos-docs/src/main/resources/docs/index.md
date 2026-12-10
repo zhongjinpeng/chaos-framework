@@ -1,6 +1,6 @@
 # Chaos Framework 文档
 
-新成员从 [5 分钟上手](getting-started.md) 开始；业务项目编码与设计文档统一遵循 [开发规范](standards/development-standards.md) 与 [设计文档规范](standards/design-document-standards.md)。
+新成员从 [5 分钟上手](getting-started.md) 开始；业务项目编码与设计文档统一遵循 [开发规范](standards/development-standards.md)、[服务架构规范](standards/service-architecture-standards.md) 与 [设计文档规范](standards/design-document-standards.md)。
 
 ## 一、按场景选型
 
@@ -22,6 +22,7 @@ CLI 模板通过 `scripts/chaos create project <name> --template <模板>` 使�
 
 ## 二、业务项目规范（`standards/`）
 
+- [业务服务架构规范](standards/service-architecture-standards.md)：DDD / 传统分层包结构、依赖方向、读写分离、领域枚举不外泄、装配位置、同服务门面协作、跨服务契约与防腐层、命名后缀，以及对应的 `chaos-test-support` 架构断言。
 - [业务项目开发规范](standards/development-standards.md)：依赖、架构风格、包结构、命名、接口、错误码、跨服务调用、事件、事务、多租户、日志、配置、测试、注释、数据访问、魔法值与封装。
 - [设计文档规范](standards/design-document-standards.md)：文档类型、存放位置、统一格式、与代码同步及评审要点。
 - 设计文档模板（`chaos create project` 自动写入新工程 `docs/`）：[服务设计](standards/templates/service-design.md) · [领域模型](standards/templates/domain-model.md) · [接口](standards/templates/api-design.md) · [数据库](standards/templates/database-design.md) · [事件](standards/templates/event-design.md) · [ADR](standards/templates/adr.md)

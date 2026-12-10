@@ -500,7 +500,7 @@ class LayerBoundaryArchitectureTest {
     @Test
     void referenceTokenShouldSupportOpaqueIntrospection() throws IOException {
         Path securityProperties = projectRoot().resolve(
-                "chaos-security/chaos-security/src/main/java/com/chaos/security/config/ChaosSecurityProperties.java"
+                "chaos-autoconfigure/src/main/java/com/chaos/autoconfigure/security/ChaosResourceServerProperties.java"
         );
         Path securityAutoConfiguration = projectRoot().resolve(
                 "chaos-autoconfigure/src/main/java/com/chaos/autoconfigure/security/ChaosSecurityAutoConfiguration.java"
@@ -1431,9 +1431,6 @@ class LayerBoundaryArchitectureTest {
         Path checker = projectRoot().resolve(
                 "chaos-security/chaos-authorization/src/main/java/com/chaos/authorization/core/AuthorizationProductionSafetyChecker.java"
         );
-        Path properties = projectRoot().resolve(
-                "chaos-security/chaos-authorization/src/main/java/com/chaos/authorization/core/ChaosAuthorizationProperties.java"
-        );
         Path autoConfiguration = projectRoot().resolve(
                 "chaos-autoconfigure/src/main/java/com/chaos/autoconfigure/authorization/ChaosAuthorizationAutoConfiguration.java"
         );
@@ -1454,15 +1451,16 @@ class LayerBoundaryArchitectureTest {
                         && checkerSource.contains("NoopAuditEventPublisher"),
                 "生产安全检查器必须检查 localhost issuer、noop secret、memory client、临时 JWK、内存授权仓储、Noop JWT 撤销、Noop 互踢和空审计"
         );
-        String propsSource = ProjectModel.codeWithoutComments(properties);
+        // 2.0.0 起授权服务器与业务服务共用 chaos.production-safety.*，逐项放行写入 allowed-unsafe-defaults
         assertTrue(
-                propsSource.contains("ProductionSafety")
-                        && propsSource.contains("allowMemoryAuthorizationStore")
-                        && propsSource.contains("allowMemorySessionRegistry")
-                        && propsSource.contains("allowNoopJwtRevocationService")
-                        && propsSource.contains("allowNoopKickoutService")
-                        && propsSource.contains("allowNoopAuditPublisher"),
-                "授权配置必须暴露 production-safety 配置项"
+                checkerSource.contains("chaos.production-safety")
+                        && checkerSource.contains("allowed-unsafe-defaults")
+                        && checkerSource.contains("memory-authorization-store")
+                        && checkerSource.contains("memory-session-registry")
+                        && checkerSource.contains("noop-jwt-revocation-service")
+                        && checkerSource.contains("noop-kickout-service")
+                        && checkerSource.contains("noop-audit-publisher"),
+                "授权服务器生产安全检查必须读取 chaos.production-safety 配置并支持逐项放行"
         );
         String autoSource = ProjectModel.codeWithoutComments(autoConfiguration);
         assertTrue(

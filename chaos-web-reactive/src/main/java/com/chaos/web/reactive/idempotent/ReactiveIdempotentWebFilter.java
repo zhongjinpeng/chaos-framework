@@ -48,10 +48,10 @@ import reactor.core.scheduler.Schedulers;
  *     （客户端断开、超时）同样释放占位。</li>
  *     <li><strong>作用域隔离：</strong>占位键包含租户、用户、方法与路径，不同用户使用相同 key 不会互相阻塞。
  *     租户与用户取自 {@code ReactiveTraceWebFilter} 建立的可信上下文。</li>
- *     <li><strong>响应回放：</strong>开启 {@code chaos.web.reactive.idempotent.replay.enabled} 后，成功响应保存为快照，
+ *     <li><strong>响应回放：</strong>开启 {@code chaos.web.idempotent.replay.enabled} 后，成功响应保存为快照，
  *     重复请求直接返回首次的状态码、响应体与指定响应头；流式或超限响应不保存，重复请求仍返回 409。</li>
  *     <li><strong>输入校验：</strong>key 必须是 1~128 位可打印 ASCII，非法 key 返回 {@code 400}，不会直接写入存储。</li>
- *     <li><strong>载荷指纹：</strong>开启 {@code chaos.web.reactive.idempotent.include-payload-digest} 后，
+ *     <li><strong>载荷指纹：</strong>开启 {@code chaos.web.idempotent.include-payload-digest} 后，
  *     查询串、表单与请求体前缀（最多 64 KiB）的 SHA-256 作为指纹随占位原子写入；同一个 key 携带不同载荷再次提交返回
  *     {@code 422}（{@code COMMON_IDEMPOTENT_PAYLOAD_MISMATCH}），相同载荷仍返回 {@code 409} 或回放。
  *     另以 {@code <key>:fp=<sha256>} 标记保存指纹，供占位过期后的快照回放校验。</li>

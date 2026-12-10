@@ -1,11 +1,15 @@
 package com.chaos.examples.order.infrastructure.persistence.converter;
 
 import com.chaos.examples.order.application.result.OrderResult;
-import com.chaos.examples.order.domain.model.Order;
+import com.chaos.examples.order.domain.model.order.Order;
+import com.chaos.examples.order.domain.model.order.OrderStatus;
 import com.chaos.examples.order.infrastructure.persistence.po.OrderPO;
 
 /**
  * 订单领域对象与持久化对象转换器。
+ *
+ * <p>状态在此处完成领域枚举与持久化编码之间的映射：写入用 {@link OrderStatus#code()}，
+ * 读取用 {@link OrderStatus#fromCode(String)}；读模型直接透传库内编码，不经过领域枚举。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -25,7 +29,7 @@ public final class OrderConverter {
         orderPO.setTenantId(order.tenantId());
         orderPO.setBuyerId(order.buyerId());
         orderPO.setAmount(order.amount());
-        orderPO.setStatus(order.status());
+        orderPO.setStatus(order.status().code());
         orderPO.setVersion(order.version());
         orderPO.setCreatedAt(order.createdAt());
         return orderPO;
@@ -41,7 +45,7 @@ public final class OrderConverter {
                 orderPO.getTenantId(),
                 orderPO.getBuyerId(),
                 orderPO.getAmount(),
-                orderPO.getStatus(),
+                OrderStatus.fromCode(orderPO.getStatus()),
                 orderPO.getCreatedAt(),
                 orderPO.getVersion()
         );

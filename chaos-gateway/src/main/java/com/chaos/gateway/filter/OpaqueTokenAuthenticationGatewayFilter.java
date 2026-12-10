@@ -10,6 +10,7 @@ import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.gateway.config.GatewaySharedSettings;
 import com.chaos.gateway.security.CachingReactiveOpaqueTokenIntrospector;
 import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.token.JwtRevocationService;
@@ -41,7 +42,7 @@ import reactor.core.scheduler.Schedulers;
  * <p>撤销检查：introspection（含本地缓存命中）成功后，按 {@code jti}（缺失时取 token 摘要）查询
  * {@link JwtRevocationService} 黑名单，授权服务器退出登录、互踢、撤销端点写入的 token 立即返回 401，并从
  * {@link CachingReactiveOpaqueTokenIntrospector} 本地缓存中剔除；开关与故障策略复用
- * {@code chaos.gateway.jwt.revocation-check-enabled} / {@code chaos.gateway.jwt.revocation-fail-open}。</p>
+ * {@code chaos.security.token.jwt.revocation-check-enabled} / {@code chaos.security.token.jwt.revocation-fail-open}。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -83,7 +84,7 @@ public class OpaqueTokenAuthenticationGatewayFilter implements GlobalFilter, Ord
                 opaqueTokenIntrospector,
                 auditEventPublisher,
                 null,
-                properties.getToken().getType() == ChaosGatewayProperties.TokenType.OPAQUE
+                properties.shared().getTokenType() == GatewaySharedSettings.TokenType.OPAQUE
         );
     }
 
@@ -146,7 +147,7 @@ public class OpaqueTokenAuthenticationGatewayFilter implements GlobalFilter, Ord
      */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        if (!properties.isAuthEnabled()
+        if (!properties.shared().isAuthEnabled()
                 || !opaqueTokenEnabled
                 || GatewayWhitelistMatcher.isWhitelisted(exchange, properties)) {
             return chain.filter(exchange);
@@ -181,14 +182,14 @@ public class OpaqueTokenAuthenticationGatewayFilter implements GlobalFilter, Ord
             ServerWebExchange exchange,
             String token,
             OAuth2AuthenticatedPrincipal principal) {
-        if (revocationService == null || !properties.getJwt().isRevocationCheckEnabled()) {
+        if (revocationService == null || !properties.shared().getJwt().isRevocationCheckEnabled()) {
             return Mono.just(principal);
         }
         String tokenId = JwtTokenIds.resolveFromClaims(principal.getAttributes(), token);
         return Mono.fromCallable(() -> revocationService.isRevoked(tokenId))
                 .subscribeOn(Schedulers.boundedElastic())
                 .onErrorResume(ex -> {
-                    if (properties.getJwt().isRevocationFailOpen()) {
+                    if (properties.shared().getJwt().isRevocationFailOpen()) {
                         LOGGER.warn("Gateway opaque token revocation check failed, fail-open enabled: {}", ex.toString());
                         metrics.increment(ChaosMeterNames.SECURITY_AUTH_FAILED,
                                 ChaosMeterNames.TAG_SOURCE, "gateway",

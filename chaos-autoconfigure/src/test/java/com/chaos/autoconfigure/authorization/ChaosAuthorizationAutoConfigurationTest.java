@@ -401,7 +401,7 @@ class ChaosAuthorizationAutoConfigurationTest {
      */
     @Test
     void shouldFailOnUnsafeAuthorizationBeansInProductionMode() {
-        contextRunner.withPropertyValues("chaos.authorization.production-safety.production-mode=true")
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
                 .run(context -> {
                     AuthorizationProductionSafetyChecker checker =
                             context.getBean(AuthorizationProductionSafetyChecker.class);
@@ -417,13 +417,10 @@ class ChaosAuthorizationAutoConfigurationTest {
     @Test
     void shouldAllowUnsafeAuthorizationBeansWhenExplicitlyAllowed() {
         contextRunner.withPropertyValues(
-                        "chaos.authorization.production-safety.production-mode=true",
-                        "chaos.authorization.production-safety.allow-memory-authorization-store=true",
-                        "chaos.authorization.production-safety.allow-noop-jwt-revocation-service=true",
-                        "chaos.authorization.production-safety.allow-noop-audit-publisher=true",
-                        "chaos.authorization.production-safety.allow-localhost-issuer=true",
-                        "chaos.authorization.production-safety.allow-noop-client-secret=true",
-                        "chaos.authorization.production-safety.allow-generated-jwk=true"
+                        "chaos.production-safety.production-mode=true",
+                        "chaos.production-safety.allowed-unsafe-defaults=memory-authorization-store,"
+                                + "noop-jwt-revocation-service,noop-audit-publisher,localhost-issuer,"
+                                + "noop-client-secret,generated-jwk"
                 )
                 .run(context -> {
                     AuthorizationProductionSafetyChecker checker =
@@ -440,11 +437,10 @@ class ChaosAuthorizationAutoConfigurationTest {
     @Test
     void shouldFailOnMemorySessionRegistryWhenKickoutEnabledInProductionMode() {
         contextRunner.withPropertyValues(
-                        "chaos.authorization.production-safety.production-mode=true",
+                        "chaos.production-safety.production-mode=true",
                         "chaos.authorization.kickout.enabled=true",
-                        "chaos.authorization.production-safety.allow-memory-authorization-store=true",
-                        "chaos.authorization.production-safety.allow-noop-jwt-revocation-service=true",
-                        "chaos.authorization.production-safety.allow-noop-audit-publisher=true"
+                        "chaos.production-safety.allowed-unsafe-defaults=memory-authorization-store,"
+                                + "noop-jwt-revocation-service,noop-audit-publisher"
                 )
                 .run(context -> {
                     AuthorizationProductionSafetyChecker checker =
@@ -460,7 +456,7 @@ class ChaosAuthorizationAutoConfigurationTest {
      */
     @Test
     void shouldCreateSafetyCheckerWithActualBeanInstances() {
-        contextRunner.withPropertyValues("chaos.authorization.production-safety.production-mode=true")
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
                 .withUserConfiguration(ProductionModeConfiguration.class)
                 .run(context -> {
                     AuthorizationProductionSafetyChecker checker =

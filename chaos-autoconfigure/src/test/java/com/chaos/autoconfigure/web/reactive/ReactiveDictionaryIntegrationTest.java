@@ -34,6 +34,7 @@ class ReactiveDictionaryIntegrationTest {
             .withClassLoader(new FilteredClassLoader("org.springframework.cloud.gateway"))
             .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class, CodecsAutoConfiguration.class,
                     WebFluxAutoConfiguration.class, ChaosWebReactiveAutoConfiguration.class))
+            .withPropertyValues("chaos.security.enabled=false")
             .withBean(OrderController.class)
             .withBean("tenantFilter", WebFilter.class, () -> (exchange, chain) -> chain.filter(exchange)
                     .contextWrite(context -> context.put(RequestContextSnapshot.class,
@@ -53,7 +54,7 @@ class ReactiveDictionaryIntegrationTest {
 
     @Test
     void shouldTranslateResponseOffEventLoopWithoutTouchingSharedMapper() {
-        runner.withPropertyValues("chaos.web.reactive.dict.endpoint-enabled=true").run(context -> {
+        runner.withPropertyValues("chaos.web.dict.endpoint-enabled=true").run(context -> {
             WebTestClient client = WebTestClient.bindToApplicationContext(context).build();
             client.get().uri("/orders/1").header("Accept-Language", "en").exchange()
                     .expectStatus().isOk()
@@ -73,7 +74,7 @@ class ReactiveDictionaryIntegrationTest {
 
     @Test
     void shouldNotTranslateWhenDisabled() {
-        runner.withPropertyValues("chaos.web.reactive.dict.enabled=false").run(context ->
+        runner.withPropertyValues("chaos.web.dict.enabled=false").run(context ->
                 WebTestClient.bindToApplicationContext(context).build().get().uri("/orders/1").exchange()
                         .expectBody().jsonPath("$.data.statusLabel").doesNotExist());
     }

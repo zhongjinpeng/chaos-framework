@@ -55,6 +55,7 @@ import com.chaos.security.permission.PermissionCheckService;
 import com.chaos.security.service.ServiceDelegationFilter;
 import com.chaos.security.signature.ApiSignatureFilter;
 import com.chaos.security.token.JwtRevocationFilter;
+import com.chaos.security.token.TokenRevocationPolicy;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +71,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.autoconfigure.security.oauth2.resource.OAuth2ResourceServerProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
@@ -106,7 +108,8 @@ import org.springframework.web.client.RestTemplate;
 })
 @ConditionalOnClass(value = HttpSecurity.class, name = "com.chaos.security.config.ChaosSecurityProperties")
 @ConditionalOnProperty(prefix = "chaos.security", name = "enabled", havingValue = "true", matchIfMissing = true)
-@EnableConfigurationProperties(ChaosSecurityProperties.class)
+@EnableConfigurationProperties({ChaosSecurityProperties.class, ChaosResourceServerProperties.class,
+        OAuth2ResourceServerProperties.class})
 public class ChaosSecurityAutoConfiguration {
 
     /**
@@ -159,6 +162,7 @@ public class ChaosSecurityAutoConfiguration {
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             ChaosSecurityProperties properties,
+            ChaosResourceServerProperties tokenProperties,
             LoginUserJwtAuthenticationConverter converter,
             LoginUserOpaqueTokenAuthenticationConverter opaqueTokenConverter,
             ObjectProvider<OpaqueTokenIntrospector> opaqueTokenIntrospectorProvider,
@@ -178,7 +182,7 @@ public class ChaosSecurityAutoConfiguration {
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(resourceServerEntryPoint))
                 .oauth2ResourceServer(resourceServer -> {
                     resourceServer.authenticationEntryPoint(resourceServerEntryPoint);
-                    if (properties.getToken().getType() == ChaosSecurityProperties.TokenType.OPAQUE) {
+                    if (tokenProperties.getType() == ChaosResourceServerProperties.TokenType.OPAQUE) {
                         resourceServer.opaqueToken(opaque -> {
                             opaque.authenticationConverter(opaqueTokenConverter);
                             OpaqueTokenIntrospector introspector = opaqueTokenIntrospectorProvider.getIfAvailable();
@@ -236,16 +240,20 @@ public class ChaosSecurityAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    @ConditionalOnProperty(prefix = "chaos.security.opaque-token", name = "introspection-uri")
-    public OpaqueTokenIntrospector opaqueTokenIntrospector(ChaosSecurityProperties properties) {
-        ChaosSecurityProperties.OpaqueToken opaqueToken = properties.getOpaqueToken();
-        if (opaqueToken.getClientId() == null || opaqueToken.getClientId().isBlank()
-                || opaqueToken.getClientSecret() == null || opaqueToken.getClientSecret().isBlank()) {
+    @ConditionalOnProperty(prefix = "spring.security.oauth2.resourceserver.opaquetoken", name = "introspection-uri")
+    public OpaqueTokenIntrospector opaqueTokenIntrospector(
+            OAuth2ResourceServerProperties resourceServerProperties,
+            ChaosResourceServerProperties tokenProperties) {
+        OAuth2ResourceServerProperties.Opaquetoken standard = resourceServerProperties.getOpaquetoken();
+        ChaosResourceServerProperties.Opaque opaqueToken = tokenProperties.getOpaque();
+        if (standard.getClientId() == null || standard.getClientId().isBlank()
+                || standard.getClientSecret() == null || standard.getClientSecret().isBlank()) {
             throw new ChaosDiagnosticException(ChaosDiagnostic.of(
                     "资源服务 opaque token introspection 缺少客户端凭据",
-                    "已配置 chaos.security.opaque-token.introspection-uri，但 client-id 或 client-secret 为空，无法调用授权服务器校验 token",
-                    "配置 chaos.security.opaque-token.client-id 与 chaos.security.opaque-token.client-secret"
-                            + "（建议通过环境变量注入密钥）；使用 JWT 时改为 chaos.security.token.type=JWT 并删除 opaque-token 配置"));
+                    "已配置 spring.security.oauth2.resourceserver.opaquetoken.introspection-uri，但 client-id 或 client-secret 为空，"
+                            + "无法调用授权服务器校验 token",
+                    "配置 spring.security.oauth2.resourceserver.opaquetoken.client-id 与 spring.security.oauth2.resourceserver.opaquetoken.client-secret"
+                            + "（建议通过环境变量注入密钥）；使用 JWT 时改为 chaos.security.token.type=jwt 并删除 opaquetoken 配置"));
         }
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         if (opaqueToken.getConnectTimeout() != null) {
@@ -256,9 +264,9 @@ public class ChaosSecurityAutoConfiguration {
         }
         RestTemplate restTemplate = new RestTemplate(requestFactory);
         restTemplate.getInterceptors().add(
-                new BasicAuthenticationInterceptor(opaqueToken.getClientId(), opaqueToken.getClientSecret()));
+                new BasicAuthenticationInterceptor(standard.getClientId(), standard.getClientSecret()));
         OpaqueTokenIntrospector remote = new NimbusOpaqueTokenIntrospector(
-                opaqueToken.getIntrospectionUri(),
+                standard.getIntrospectionUri(),
                 restTemplate
         );
         return new CachingOpaqueTokenIntrospector(
@@ -342,10 +350,10 @@ public class ChaosSecurityAutoConfiguration {
     public SmartInitializingSingleton chaosSecurityProductionSafetyChecker(
             Environment environment,
             ConfigurableListableBeanFactory beanFactory,
-            ChaosSecurityProperties properties) {
+            ChaosResourceServerProperties tokenProperties) {
         return () -> {
-            if (properties.getToken().getType() != ChaosSecurityProperties.TokenType.JWT
-                    || !properties.getJwt().isRevocationCheckEnabled()) {
+            if (tokenProperties.getType() != ChaosResourceServerProperties.TokenType.JWT
+                    || !tokenProperties.getJwt().isRevocationCheckEnabled()) {
                 return;
             }
             ProductionSafety.warnUnsafeDefaultBeans(
@@ -367,11 +375,13 @@ public class ChaosSecurityAutoConfiguration {
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     public JwtRevocationFilter jwtRevocationFilter(
             JwtRevocationService revocationService,
-            ChaosSecurityProperties properties,
+            ChaosResourceServerProperties tokenProperties,
             ObjectProvider<OpaqueTokenIntrospector> opaqueTokenIntrospectorProvider) {
         return new JwtRevocationFilter(
                 revocationService,
-                properties,
+                new TokenRevocationPolicy(
+                        tokenProperties.getJwt().isRevocationCheckEnabled(),
+                        tokenProperties.getJwt().isRevocationFailOpen()),
                 resolveAuditEventPublisher(),
                 resolveMetrics(),
                 token -> {

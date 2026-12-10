@@ -4,6 +4,8 @@
 1. **微服务与微服务之间怎么调（跨服务调用）**：对外契约放在哪里最内聚？消费方怎么隔离外部 DTO、透传链路与凭证、避免慢 RPC 拖垮数据库连接池？
 2. **同一个服务内部，不同业务模块之间怎么调（服务内互调）**：怎样既保持工程轻量（避免一个服务拆出五六个零碎 Maven 子模块），又严格锁住包边界、防止跨模块乱调 `Mapper`/`Entity` 形成大泥球？
 
+强制规则（包结构、门面边界、`*-api` 契约、端口/适配器与防腐层、按属性选择实现）以 [业务服务架构规范](../standards/service-architecture-standards.md) 第 7、8 节为准，本指南结合样板讲解用法。
+
 本指南直接对照仓库内三套标准样板展开：
 - **DDD 对外契约服务**：`chaos-examples/example-order`（`order-api` + `order-server`）
 - **DDD 同服务多业务模块 + 跨服务调用**：`chaos-examples/example-mall`（`mall-server` 内按 `inventory` / `promotion` / `checkout` 顶层包隔离 + 调 `order-api`）
@@ -22,13 +24,13 @@ chaos-examples/
 ├── example-auth-server/                # 2. OAuth2 统一认证授权中心
 │
 ├── example-order/                      # 3. 【DDD 对外契约微服务】
-│   ├── order-api/                      #    ├─ 公开二方契约：api.{client, dto, request, error}（OrderApiClient + OrderDTO）
+│   ├── order-api/                      #    ├─ 公开二方契约：api.{client, dto, request, error, event}（OrderHttpApi + 可选 OrderApiClient + OrderDTO）
 │   └── order-server/                   #    └─ 订单 DDD 实现：interfaces.rest / application / domain / infrastructure
 │
 ├── example-mall/                       # 4. 【DDD 同服务多业务包 + 跨服务调用样板】
 │   └── mall-server/                    #    └─ 单运行模块内按顶层业务包隔离：
 │       └── .../examples/mall/
-│           ├── inventory/              #       ├─ 库存模块：facade.{command, dto, event} / application.service / domain.model
+│           ├── inventory/              #       ├─ 库存模块：facade.{command, dto, event} / application.service / domain.model.skuinventory
 │           ├── promotion/              #       ├─ 营销模块：facade.dto / application.service（监听 StockReservedEvent）
 │           └── checkout/               #       └─ 结算模块：同服务调库存/营销 Facade + 跨服务调 order-api + Saga 补偿
 │
@@ -38,7 +40,7 @@ chaos-examples/
         └── .../examples/crm/
             ├── customer/               #       ├─ 客户模块：controller / service(.impl) / mapper / entity / model.{dto, vo, event}
             ├── points/                 #       ├─ 积分模块：controller / service(.impl) / listener / mapper / entity / model.{dto, vo}
-            └── ticket/                 #       └─ 工单模块：controller / service(.impl) / client.{http, impl} / mapper / entity / model.{dto, vo}
+            └── ticket/                 #       └─ 工单模块：controller / service(.impl) / client.{dto, impl} / config / mapper / entity / model.{dto, vo}
 ```
 
 ---
@@ -47,21 +49,22 @@ chaos-examples/
 
 | 架构维度 | DDD 领域驱动架构（`example-mall` + `example-order`） | LAYERED 传统四层架构（`example-crm`） |
 | --- | --- | --- |
-| **单模块内部包分层** | `interfaces.rest.{request,response}` → `application.{service,command,query,result,port}` → `domain.{model,event,repository}` → `infrastructure.{persistence,client,messaging}` | `controller` → `service` + `service.impl` → `mapper` → `entity`，配合 `model.{dto,vo,event}`、`listener`、`client.{http,impl}` |
+| **单模块内部包分层** | `interfaces.{rest,messaging}` → `application.{service,command,query,result,port}` → `domain.{model.<聚合>,repository,event}` ← `infrastructure.{config,persistence,client.adapter,messaging}` | `controller` → `service` + `service.impl` → `mapper` → `entity`，配合 `model.{dto,vo,query,event}`、`listener`、`client.{dto,impl}`、`config` |
 | **同服务跨业务包同步调用** | 调用兄弟业务包的 **`facade` 公开门面接口**（`InventoryFacade`、`PromotionFacade`），入参/出参使用 `facade.command` / `facade.dto` | 调用兄弟业务包的 **`service` 公开业务接口**（`CustomerService`、`PointsService`），入参/出参使用全大写 `*DTO` / `*VO` |
 | **同服务跨业务包禁令** | 严禁跨包 `import` 兄弟的 `domain`、`application`、`infrastructure`，且严禁反向循环依赖 | 严禁跨包 `import` 兄弟的 `service.impl`、`mapper`、`entity`、`controller`，且严禁反向循环依赖 |
 | **同服务事件解耦** | 发布 `facade.event.*Event`（`DomainEvent`），兄弟包 `@EventListener` 订阅 | 发布 `model.event.*Event`（`DomainEvent`），兄弟包独立 `listener/*Listener` 订阅 |
 | **跨微服务远程调用** | 仅引入外部 `order-api`；`application.port.OrderRemotePort` 防腐端口 + `infrastructure.client.adapter.{FeignOrderRemoteAdapter, RestClientOrderRemoteAdapter}`（OpenFeign 或 `ServiceRestClients`） | 仅引入外部 `order-api`；`client.OrderRemoteClient` 接口 + `client.impl.{FeignOrderRemoteClientImpl, RestOrderRemoteClientImpl}`（OpenFeign 或 `ServiceRestClients`） |
 | **跨服务可靠集成事件** | `OutboxIntegrationEventRelay` + `IntegrationEventConverter`（支持同一领域事件 1 对多扇出写入 Outbox） | 直接注入 `IntegrationEventPublisher` 在本地事务内将 `IntegrationEvent` 写入 Outbox |
 | **事务与远程调用一致性** | 跨服务写操作无法共享本地事务：使用 `SagaCoordinator` 编排本地预占与远程下单，失败自动逆向释放库存 | **远程读/核验严禁放进 `@Transactional`**：先在本地事务外调 `orderRemoteClient.getVerifiedOrder`，再在 `TransactionTemplate` 内原子执行多业务包写库 |
-| **自动化架构测试守卫** | `DddArchitectureAssertions` + `MallCheckoutArchitectureTest` | `LayeredArchitectureAssertions` + `LayeredCrmArchitectureTest` |
+| **实现选择** | `example.order-client.type` + `@ConditionalOnProperty` 选择 Feign / HttpExchange 适配器，不用 `@Primary` | 同左，`client.impl` 两个实现按属性装配 |
+| **自动化架构测试守卫** | `DddArchitectureAssertions`（默认 + `assertCrossModuleAccessOnlyViaFacade` / `assertExternalApiConfinedToAdapters` / `assertRemoteAdaptersSelectedByProperty`）+ `MallCheckoutArchitectureTest` | `LayeredArchitectureAssertions`（默认 + `assertExternalApiConfinedToClientImplementations` / `assertRemoteClientsSelectedByProperty`）+ `LayeredCrmArchitectureTest` |
 
 ---
 
 ## 三、DDD 落地要点（`mall-server`）
 
 1. **门面接口同步协作 + 领域事件解耦**：
-   - `mall.inventory` 只通过 `facade` 包对外暴露 `InventoryFacade`、`ReserveStockCommand`、`StockReservationDTO`、`StockReservedEvent`；内部聚合根 `SkuInventory` 封装在 `domain.model`；
+   - `mall.inventory` 只通过 `facade` 包对外暴露 `InventoryFacade`、`ReserveStockCommand`、`StockReservationDTO`、`StockReservedEvent`；内部聚合根 `SkuInventory` 封装在 `domain.model.skuinventory`；
    - `mall.promotion` 单向监听 `StockReservedEvent` 更新商品热销计数，`inventory` 对 `promotion` 零感知；
    - 预占可能被 Saga 补偿释放，因此 `inventory` 在 `release` 时对称发布 `StockReleasedEvent`，`promotion` 订阅后回退计数。
      **凡是订阅“可被补偿的动作”事件并累计状态的模块，必须同时订阅其补偿事件**。
@@ -90,9 +93,9 @@ chaos-examples/
 
 | 规则 | 反例（已修复） | 守卫 |
 | --- | --- | --- |
-| `*-api` 中 `@FeignClient` 接口的 HTTP 方法必须是抽象方法 | `OrderApiClient.getByOrderNo` 写成抛异常的 `default` 方法：Feign 直接执行方法体、不发请求，CRM 建售后工单必然失败；测试桩覆盖了该方法而掩盖问题 | `OrderApiContractTest#feignContractMethodsShouldAllBeRemoteCalls` |
+| `*-api` 以 `@HttpExchange` 接口 `*HttpApi` 为唯一 HTTP 契约；可选的 `@FeignClient` 接口必须与之一致且方法全部是抽象方法 | `OrderApiClient.getByOrderNo` 写成抛异常的 `default` 方法：Feign 直接执行方法体、不发请求，CRM 建售后工单必然失败；测试桩覆盖了该方法而掩盖问题 | `OrderApiContractTest#feignContractMethodsShouldAllBeRemoteCalls` |
 | 契约中的枚举语义字段用 `String` 传输，但必须在 `*-api` 发布合法取值常量，消费方禁止手写字面量 | CRM 判断 `"CANCELLED"`，订单服务实际返回 `CANCELED`，“已取消订单不可建售后”规则永远不触发 | `OrderDTO.STATUS_*` + `OrderApiContractTest#publishedStatusConstantsShouldMatchServerOrderStatus` |
-| 远程客户端适配器只做调用与防腐转换，业务规则放在服务层 | 取消校验在 Feign / RestClient 两个适配器里各写一份 | 代码评审 |
+| 远程客户端适配器只做调用与防腐转换，业务规则放在服务层；外部 `*-api` 类型不离开适配器 | 取消校验在 Feign / RestClient 两个适配器里各写一份 | 代码评审 + `assertExternalApiConfinedToAdapters` / `assertExternalApiConfinedToClientImplementations` |
 | 对外集成事件放在 `*-api`（Published Language），领域事件不含 Topic 等消息概念；应用服务通过 `OutboxIntegrationEventRelay` + `IntegrationEventConverter` 发布 | 应用服务手工拼装 Map 写 outbox，领域事件携带 `TOPIC` | `OrderOutboxWiringTest`（启动完整上下文验证事件写入 outbox 表） |
 | 仓储 / 查询端口不得提供返回空结果的 `default` 实现 | `OrderRepository.findById` 默认返回 `Optional.empty()`，漏实现时静默表现为“订单不存在” | 编译期强制实现 |
 | 多租户写入不得兜底默认租户 | 积分发放在租户为空时写入 `"default"` 租户 | `PointsServiceImpl` 直接拒绝 |

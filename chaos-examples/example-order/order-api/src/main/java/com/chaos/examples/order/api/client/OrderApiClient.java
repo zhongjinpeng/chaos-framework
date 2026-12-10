@@ -18,6 +18,9 @@ import org.springframework.web.bind.annotation.RequestParam;
  * <p>消费方服务引入 {@code chaos-cloud-starter} 与 {@code example-order-api} 后，
  * 配合 {@code ChaosFeignResultDecoder} 可自动解包服务端 {@code Result<T>} 统一响应。</p>
  *
+ * <p>不使用 OpenFeign 的消费方使用同一契约的 {@code @HttpExchange} 版本 {@link OrderHttpApi}；
+ * 新增或修改接口时两份声明必须同步，订单服务的契约测试会逐方法比对并校验服务端控制器。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */

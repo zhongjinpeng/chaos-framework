@@ -67,9 +67,7 @@ class ChaosProcessAutoConfigurationTest {
     }
 
     @Test
-    void shouldAllowDisablingAutoConfigurationOrDefaultEngine() {
-        contextRunner.withPropertyValues("chaos.process.enabled=false")
-                .run(context -> assertThat(context).doesNotHaveBean(ProcessEngine.class));
+    void shouldAllowDisablingDefaultEngine() {
         contextRunner.withPropertyValues("chaos.process.engine=none")
                 .run(context -> assertThat(context).doesNotHaveBean(ProcessEngine.class));
     }

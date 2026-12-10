@@ -1,6 +1,6 @@
 package com.chaos.gateway.security;
 
-import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.gateway.config.GatewaySharedSettings;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -36,7 +36,7 @@ public final class GatewayJwtDecoders {
     /**
      * 按网关配置创建带完整校验链的响应式 JWT 解码器。
      */
-    public static NimbusReactiveJwtDecoder create(ChaosGatewayProperties.Jwt jwt) {
+    public static NimbusReactiveJwtDecoder create(GatewaySharedSettings.Jwt jwt) {
         List<SignatureAlgorithm> algorithms = signatureAlgorithms(jwt.getJwsAlgorithms());
         NimbusReactiveJwtDecoder.JwkSetUriReactiveJwtDecoderBuilder builder =
                 NimbusReactiveJwtDecoder.withJwkSetUri(jwt.getJwkSetUri());
@@ -55,7 +55,7 @@ public final class GatewayJwtDecoders {
         for (String name : names) {
             SignatureAlgorithm algorithm = name == null ? null : SignatureAlgorithm.from(name.trim());
             if (algorithm == null) {
-                throw new IllegalStateException("Unsupported chaos.gateway.jwt.jws-algorithms value: " + name);
+                throw new IllegalStateException("Unsupported spring.security.oauth2.resourceserver.jwt.jws-algorithms value: " + name);
             }
             algorithms.add(algorithm);
         }
@@ -68,7 +68,7 @@ public final class GatewayJwtDecoders {
      * <p>{@link JwtTimestampValidator} 只在 token 带 {@code exp} 时才检查过期，不带 {@code exp} 的 token 会被永久接受，
      * 因此额外要求 {@code exp} 必须存在。</p>
      */
-    public static OAuth2TokenValidator<Jwt> validator(ChaosGatewayProperties.Jwt jwt) {
+    public static OAuth2TokenValidator<Jwt> validator(GatewaySharedSettings.Jwt jwt) {
         List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>();
         Duration clockSkew = jwt.getClockSkew() == null ? Duration.ofSeconds(60) : jwt.getClockSkew();
         validators.add(new JwtTimestampValidator(clockSkew));

@@ -103,7 +103,7 @@ public class ChaosTenantAutoConfiguration {
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     @ConditionalOnClass(name = "jakarta.servlet.Filter")
-    @ConditionalOnProperty(prefix = "chaos.tenant.servlet-filter", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "chaos.tenant.filter", name = "enabled", havingValue = "true")
     static class TenantServletFilterConfiguration {
 
         /**
@@ -115,7 +115,7 @@ public class ChaosTenantAutoConfiguration {
                 ChaosTenantProperties properties,
                 ObjectProvider<ChaosMetrics> metricsProvider) {
             FilterRegistrationBean<TenantAccessServletFilter> registration = new FilterRegistrationBean<>(
-                    new TenantAccessServletFilter(validator, properties.getServletFilter().getExcludePaths(),
+                    new TenantAccessServletFilter(validator, properties.getFilter().getExcludePaths(),
                             metricsProvider.getIfAvailable()));
             registration.setOrder(TENANT_FILTER_ORDER);
             return registration;
@@ -132,7 +132,7 @@ public class ChaosTenantAutoConfiguration {
             "com.chaos.tenant.reactive.ReactiveTenantAccessWebFilter"
     })
     @ConditionalOnMissingClass("org.springframework.cloud.gateway.filter.GlobalFilter")
-    @ConditionalOnProperty(prefix = "chaos.tenant.reactive-filter", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "chaos.tenant.filter", name = "enabled", havingValue = "true")
     static class TenantReactiveFilterConfiguration {
 
         /**
@@ -146,7 +146,7 @@ public class ChaosTenantAutoConfiguration {
                 ObjectProvider<ChaosMetrics> metricsProvider) {
             return new ReactiveTenantAccessWebFilter(
                     validator,
-                    properties.getReactiveFilter().getExcludePaths(),
+                    properties.getFilter().getExcludePaths(),
                     metricsProvider.getIfAvailable());
         }
     }

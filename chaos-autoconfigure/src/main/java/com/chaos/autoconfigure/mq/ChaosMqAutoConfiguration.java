@@ -412,8 +412,7 @@ public class ChaosMqAutoConfiguration {
          */
         @Bean
         @ConditionalOnBean(JdbcOperations.class)
-        @ConditionalOnProperty(prefix = "chaos.diagnostics.outbox-schema-check", name = "enabled", havingValue = "true",
-                matchIfMissing = true)
+        @ConditionalOnProperty(prefix = "chaos.diagnostics", name = "enabled", havingValue = "true", matchIfMissing = true)
         public SmartInitializingSingleton chaosOutboxSchemaVerifier(
                 JdbcOperations jdbcOperations,
                 ObjectProvider<OutboxMessageRepository> repository,

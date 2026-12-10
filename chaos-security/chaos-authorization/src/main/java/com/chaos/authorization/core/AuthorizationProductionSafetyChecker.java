@@ -7,6 +7,7 @@ import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.InMemoryAuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.NoopAuthorizationKickoutService;
 import com.chaos.authorization.ratelimit.AuthorizationRateLimiter;
+import com.chaos.core.constant.ProductionProfiles;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
@@ -14,11 +15,16 @@ import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
 import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationConsentService;
 import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService;
@@ -31,8 +37,12 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * 授权服务器生产安全检查器。
  *
  * <p>该检查器在显式生产模式或命中生产 profile 时生效，用于阻止授权服务器携带本地开发默认值上线。
- * 对于非标准生产 profile，可以通过 `chaos.authorization.production-safety.profiles` 显式声明，
- * 也可以通过 `chaos.authorization.production-safety.production-mode=true` 强制启用。</p>
+ * 与其他模块共用 {@code chaos.production-safety.*}：非标准生产 profile 用 {@code chaos.production-safety.profiles} 声明，
+ * 也可以用 {@code chaos.production-safety.production-mode=true} 强制启用；迁移期逐项放行写入
+ * {@code chaos.production-safety.allowed-unsafe-defaults}（{@code generated-jwk}、{@code localhost-issuer}、
+ * {@code memory-authorization-store}、{@code memory-client-store}、{@code memory-session-registry}、
+ * {@code noop-audit-publisher}、{@code noop-client-secret}、{@code noop-jwt-revocation-service}、
+ * {@code noop-kickout-service}），{@code chaos.production-safety.allow-unsafe-defaults=true} 全部放行。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -40,6 +50,8 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AuthorizationProductionSafetyChecker.class);
+
+    private static final String PREFIX = "chaos.production-safety";
 
     private final ChaosAuthorizationProperties properties;
 
@@ -193,8 +205,8 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
      */
     @Override
     public void run(ApplicationArguments args) {
-        ChaosAuthorizationProperties.ProductionSafety safety = properties.getProductionSafety();
-        if (!safety.isEnabled() || !isProductionMode(safety)) {
+        Safety safety = Safety.from(environment);
+        if (!safety.enabled() || safety.allowAll() || !isProductionMode(safety)) {
             return;
         }
         warnings(safety).forEach(warning -> LOGGER.warn("授权服务器生产安全提示: {}", warning));
@@ -208,21 +220,21 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
                 List.of(
                         "按上面每一项替换为生产实现：客户端与授权记录使用 redis/jdbc 存储（引入 chaos-redis-starter"
                                 + " 或配置 JdbcTemplate），配置持久化 JWK（chaos.authorization.jwk.*）、非默认客户端密钥和正式 issuer",
-                        "迁移期确需临时放行：逐项配置 chaos.authorization.production-safety.allow-*，"
-                                + "或设置 chaos.authorization.production-safety.fail-fast=false（只告警）"));
-        if (safety.isFailFast()) {
+                        "迁移期确需临时放行：把上面每一项括号中的名称加入 chaos.production-safety.allowed-unsafe-defaults，"
+                                + "或设置 chaos.production-safety.fail-fast=false（只告警）"));
+        if (safety.failFast()) {
             throw new ChaosDiagnosticException(diagnostic);
         }
         LOGGER.warn(diagnostic.format());
     }
 
-    private boolean isProductionMode(ChaosAuthorizationProperties.ProductionSafety safety) {
-        Boolean productionMode = safety.getProductionMode();
+    private boolean isProductionMode(Safety safety) {
+        Boolean productionMode = safety.productionMode();
         return productionMode == null ? isProductionProfile(safety) : productionMode;
     }
 
-    private boolean isProductionProfile(ChaosAuthorizationProperties.ProductionSafety safety) {
-        List<String> productionProfiles = Arrays.stream(safety.getProfiles())
+    private boolean isProductionProfile(Safety safety) {
+        List<String> productionProfiles = safety.profiles().stream()
                 .filter(profile -> profile != null && !profile.isBlank())
                 .map(String::trim)
                 .toList();
@@ -233,21 +245,21 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
                 .anyMatch(activeProfile -> productionProfiles.stream().anyMatch(activeProfile::equalsIgnoreCase));
     }
 
-    private List<String> violations(ChaosAuthorizationProperties.ProductionSafety safety) {
+    private List<String> violations(Safety safety) {
         List<String> violations = new ArrayList<>();
-        if (!safety.isAllowLocalhostIssuer() && isLocalhostIssuer(properties.getIssuer())) {
-            violations.add("chaos.authorization.issuer 不能使用 localhost/127.0.0.1");
+        if (!safety.allowed("localhost-issuer") && isLocalhostIssuer(properties.getIssuer())) {
+            violations.add("chaos.authorization.issuer 不能使用 localhost/127.0.0.1（放行名称：localhost-issuer）");
         }
-        if (!safety.isAllowNoopClientSecret() && hasNoopClientSecret()) {
-            violations.add("chaos.authorization.client.secret/registrations.*.secret 不能使用 {noop} 明文密钥");
+        if (!safety.allowed("noop-client-secret") && hasNoopClientSecret()) {
+            violations.add("chaos.authorization.client.secret/registrations.*.secret 不能使用 {noop} 明文密钥（放行名称：noop-client-secret）");
         }
         if (beanTypeChecksEnabled) {
             beanViolations(safety, violations);
         }
         if (properties.getToken().getType() == ChaosAuthorizationProperties.TokenType.JWT
-                && !safety.isAllowGeneratedJwk()
+                && !safety.allowed("generated-jwk")
                 && usesGeneratedJwk(properties.getJwk())) {
-            violations.add("chaos.authorization.jwk.public-key-location/private-key-location 必须配置固定密钥");
+            violations.add("chaos.authorization.jwk.public-key-location/private-key-location 必须配置固定密钥（放行名称：generated-jwk）");
         }
         return violations;
     }
@@ -255,19 +267,19 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
     /**
      * 收集不应阻断启动、但需要在生产日志中显式提示的配置风险。
      */
-    private List<String> warnings(ChaosAuthorizationProperties.ProductionSafety safety) {
+    private List<String> warnings(Safety safety) {
         List<String> warnings = new ArrayList<>();
-        if (!safety.isAllowMemoryClientStore()
+        if (!safety.allowed("memory-client-store")
                 && properties.getClient().getStoreType() == ChaosAuthorizationProperties.ClientStoreType.MEMORY) {
             warnings.add("chaos.authorization.client.store-type 使用 memory，重启后动态注册的客户端会丢失，多实例之间也不共享；持久化客户端请改用 redis 或 jdbc");
         }
         if (beanTypeChecksEnabled
-                && !safety.isAllowMemoryClientStore()
+                && !safety.allowed("memory-client-store")
                 && registeredClientRepository instanceof InMemoryRegisteredClientRepository) {
             warnings.add("RegisteredClientRepository 使用 InMemoryRegisteredClientRepository，实例间不会共享客户端注册信息");
         }
         if (beanTypeChecksEnabled
-                && !safety.isAllowMemoryAuthorizationStore()
+                && !safety.allowed("memory-authorization-store")
                 && authorizationConsentService instanceof InMemoryOAuth2AuthorizationConsentService) {
             warnings.add("OAuth2AuthorizationConsentService 使用 InMemoryOAuth2AuthorizationConsentService，"
                     + "重启或多实例部署时授权同意记录不会保留或共享");
@@ -281,28 +293,28 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
         return warnings;
     }
 
-    private void beanViolations(ChaosAuthorizationProperties.ProductionSafety safety, List<String> violations) {
-        if (!safety.isAllowMemoryAuthorizationStore()
+    private void beanViolations(Safety safety, List<String> violations) {
+        if (!safety.allowed("memory-authorization-store")
                 && authorizationService instanceof InMemoryOAuth2AuthorizationService) {
-            violations.add("OAuth2AuthorizationService 生产环境不能使用 InMemoryOAuth2AuthorizationService");
+            violations.add("OAuth2AuthorizationService 生产环境不能使用 InMemoryOAuth2AuthorizationService（放行名称：memory-authorization-store）");
         }
         if (properties.getKickout().isEnabled()
-                && !safety.isAllowMemorySessionRegistry()
+                && !safety.allowed("memory-session-registry")
                 && sessionRegistry instanceof InMemoryAuthorizationSessionRegistry) {
-            violations.add("chaos.authorization.kickout 启用时生产环境不能使用 InMemoryAuthorizationSessionRegistry");
+            violations.add("chaos.authorization.kickout 启用时生产环境不能使用 InMemoryAuthorizationSessionRegistry（放行名称：memory-session-registry）");
         }
         if (properties.getKickout().isEnabled()
-                && !safety.isAllowNoopKickoutService()
+                && !safety.allowed("noop-kickout-service")
                 && kickoutService instanceof NoopAuthorizationKickoutService) {
-            violations.add("chaos.authorization.kickout 启用时生产环境不能使用 NoopAuthorizationKickoutService");
+            violations.add("chaos.authorization.kickout 启用时生产环境不能使用 NoopAuthorizationKickoutService（放行名称：noop-kickout-service）");
         }
-        if (!safety.isAllowNoopJwtRevocationService()
+        if (!safety.allowed("noop-jwt-revocation-service")
                 && jwtRevocationService instanceof NoopJwtRevocationService) {
-            violations.add("JwtRevocationService 生产环境不能使用 NoopJwtRevocationService");
+            violations.add("JwtRevocationService 生产环境不能使用 NoopJwtRevocationService（放行名称：noop-jwt-revocation-service）");
         }
-        if (!safety.isAllowNoopAuditPublisher()
+        if (!safety.allowed("noop-audit-publisher")
                 && (auditEventPublisher == null || auditEventPublisher instanceof NoopAuditEventPublisher)) {
-            violations.add("授权服务器生产环境必须提供有效 AuditEventPublisher");
+            violations.add("授权服务器生产环境必须提供有效 AuditEventPublisher（放行名称：noop-audit-publisher）");
         }
     }
 
@@ -338,5 +350,40 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
                 || jwk.getPublicKeyLocation().isBlank()
                 || jwk.getPrivateKeyLocation() == null
                 || jwk.getPrivateKeyLocation().isBlank();
+    }
+
+    /**
+     * 从 {@code chaos.production-safety.*} 读取的检查开关。
+     */
+    private record Safety(
+            boolean enabled,
+            Boolean productionMode,
+            List<String> profiles,
+            boolean failFast,
+            boolean allowAll,
+            Set<String> allowedNames) {
+
+        static Safety from(Environment environment) {
+            Binder binder = Binder.get(environment);
+            Set<String> allowed = new LinkedHashSet<>();
+            binder.bind(PREFIX + ".allowed-unsafe-defaults", Bindable.listOf(String.class))
+                    .orElseGet(List::of)
+                    .stream()
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(name -> name.trim().toLowerCase(Locale.ROOT))
+                    .forEach(allowed::add);
+            return new Safety(
+                    binder.bind(PREFIX + ".enabled", Boolean.class).orElse(Boolean.TRUE),
+                    binder.bind(PREFIX + ".production-mode", Boolean.class).orElse(null),
+                    binder.bind(PREFIX + ".profiles", Bindable.listOf(String.class))
+                            .orElse(ProductionProfiles.DEFAULTS),
+                    binder.bind(PREFIX + ".fail-fast", Boolean.class).orElse(Boolean.TRUE),
+                    binder.bind(PREFIX + ".allow-unsafe-defaults", Boolean.class).orElse(Boolean.FALSE),
+                    allowed);
+        }
+
+        boolean allowed(String name) {
+            return allowAll || allowedNames.contains(name);
+        }
     }
 }

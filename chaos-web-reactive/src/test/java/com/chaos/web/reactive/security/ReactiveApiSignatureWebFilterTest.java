@@ -10,7 +10,6 @@ import com.chaos.security.api.signature.ApiSignatures;
 import com.chaos.security.api.signature.InMemoryNonceStore;
 import com.chaos.security.api.signature.NonceStore;
 import com.chaos.security.api.signature.StaticApiCredentialProvider;
-import com.chaos.web.reactive.config.ChaosWebReactiveProperties;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -94,8 +93,8 @@ class ReactiveApiSignatureWebFilterTest {
                 .header(ChaosHeaders.NONCE, nonce)
                 .header(ChaosHeaders.SIGNATURE, signature)
                 .body(sentBody));
-        ChaosWebReactiveProperties properties = new ChaosWebReactiveProperties();
-        properties.getSecurity().setEnabled(true);
+        ReactiveResourceServerSettings properties = new ReactiveResourceServerSettings();
+        properties.setEnabled(true);
         ReactiveBearerAuthenticationWebFilter bearer =
                 new ReactiveBearerAuthenticationWebFilter(properties, null, null, null, null);
         filter.filter(exchange, signed -> bearer.filter(signed, ex -> ReactiveSecurityContext.currentUser()

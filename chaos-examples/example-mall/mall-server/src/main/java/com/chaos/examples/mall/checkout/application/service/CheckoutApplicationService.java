@@ -6,7 +6,7 @@ import com.chaos.examples.mall.checkout.application.command.SubmitCheckoutComman
 import com.chaos.examples.mall.checkout.application.port.OrderRemotePort;
 import com.chaos.examples.mall.checkout.application.port.dto.RemoteOrderDTO;
 import com.chaos.examples.mall.checkout.application.result.CheckoutResult;
-import com.chaos.examples.mall.checkout.domain.model.CheckoutReceipt;
+import com.chaos.examples.mall.checkout.domain.model.checkoutreceipt.CheckoutReceipt;
 import com.chaos.examples.mall.inventory.facade.InventoryFacade;
 import com.chaos.examples.mall.inventory.facade.command.ReserveStockCommand;
 import com.chaos.examples.mall.inventory.facade.dto.StockReservationDTO;

@@ -11,7 +11,6 @@ import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.JwtTokenIds;
-import com.chaos.security.config.ChaosSecurityProperties;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -40,7 +39,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *
  * <p>被撤销的 token 返回 401、上报 {@link ChaosMeterNames#SECURITY_TOKEN_REVOKED} 指标并发布审计事件，
  * 同时输出与 {@code Result} 结构一致的 JSON 错误体；撤销服务自身异常时按
- * {@code chaos.security.jwt.revocation-fail-open} 显式决定放行还是返回 503，
+ * {@code chaos.security.token.jwt.revocation-fail-open} 显式决定放行还是返回 503，
  * 避免异常直接抛出后由容器输出不一致的错误页。</p>
  *
  * @author Michael
@@ -52,7 +51,7 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
 
     private final JwtRevocationService revocationService;
 
-    private final ChaosSecurityProperties properties;
+    private final TokenRevocationPolicy policy;
 
     private final AuditEventPublisher auditEventPublisher;
 
@@ -63,44 +62,44 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
     /**
      * 创建 JWT 撤销检查过滤器。
      */
-    public JwtRevocationFilter(JwtRevocationService revocationService, ChaosSecurityProperties properties) {
-        this(revocationService, properties, null, null);
+    public JwtRevocationFilter(JwtRevocationService revocationService, TokenRevocationPolicy policy) {
+        this(revocationService, policy, null, null);
     }
 
     /**
      * 创建带审计事件与治理指标上报的 JWT 撤销检查过滤器。
      *
      * @param revocationService JWT 撤销服务
-     * @param properties 安全模块配置属性
+     * @param policy 撤销检查策略（{@code chaos.security.token.jwt.*}）
      * @param auditEventPublisher 审计事件发布器，可为 {@code null}
      * @param metrics 治理指标上报器，可为 {@code null}
      */
     public JwtRevocationFilter(
             JwtRevocationService revocationService,
-            ChaosSecurityProperties properties,
+            TokenRevocationPolicy policy,
             AuditEventPublisher auditEventPublisher,
             ChaosMetrics metrics) {
-        this(revocationService, properties, auditEventPublisher, metrics, null);
+        this(revocationService, policy, auditEventPublisher, metrics, null);
     }
 
     /**
      * 创建同时检查 opaque token 并在命中黑名单时剔除本地 introspection 缓存的撤销检查过滤器。
      *
      * @param revocationService token 撤销服务
-     * @param properties 安全模块配置属性
+     * @param policy 撤销检查策略（{@code chaos.security.token.jwt.*}）
      * @param auditEventPublisher 审计事件发布器，可为 {@code null}
      * @param metrics 治理指标上报器，可为 {@code null}
      * @param revokedOpaqueTokenEvictor opaque token 命中黑名单时接收原始 token 并剔除本地缓存，可为 {@code null}
      */
     public JwtRevocationFilter(
             JwtRevocationService revocationService,
-            ChaosSecurityProperties properties,
+            TokenRevocationPolicy policy,
             AuditEventPublisher auditEventPublisher,
             ChaosMetrics metrics,
             Consumer<String> revokedOpaqueTokenEvictor) {
         this.revokedOpaqueTokenEvictor = revokedOpaqueTokenEvictor;
         this.revocationService = revocationService;
-        this.properties = properties;
+        this.policy = policy == null ? TokenRevocationPolicy.defaults() : policy;
         this.auditEventPublisher = auditEventPublisher;
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
     }
@@ -113,7 +112,7 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
-        if (!properties.getJwt().isRevocationCheckEnabled()) {
+        if (!policy.checkEnabled()) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -123,7 +122,7 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
             try {
                 revoked = revocationService.isRevoked(target.tokenId());
             } catch (RuntimeException ex) {
-                if (properties.getJwt().isRevocationFailOpen()) {
+                if (policy.failOpen()) {
                     LOGGER.warn("Token revocation check failed, fail-open enabled: {}", ex.toString());
                     filterChain.doFilter(request, response);
                     return;

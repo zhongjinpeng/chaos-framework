@@ -8,7 +8,7 @@
 - **Spring 6 `RestClient` 与 `@HttpExchange` 声明式代理工厂**：`ServiceRestClients`，复用受治理连接池与弹性拦截器，内置有界流式响应读取（单响应最大 16 MiB 防恶意超大包 OOM）、可选服务间 Bearer 令牌注入、以及与 OpenFeign 完全对齐的 `ApiResult` / `DefaultApiResult` 信封自动拆包和 `ServiceErrorTranslator` 业务异常翻译；
 - **OpenFeign 统一响应解包与错误翻译**：`ChaosFeignResultDecoder` 将下游返回的 `Result<T>` / `DefaultApiResult<T>` 信封解包为接口返回类型；`ChaosFeignErrorDecoder` 与 `ServiceErrorTranslator` 将下游失败编码（含 HTTP 非 2xx 或业务失败码）翻译为 `BizException`（`RemoteServiceErrorCode`）；
 - **内部服务令牌透传**：`ServiceTokenProvider`（内置 `RequestBearerTokenProvider`、`ClientCredentialsTokenProvider`）与 `ServiceTokenFeignInterceptor`，存在 `ServiceTokenProvider` Bean 时由 `ChaosCloudAutoConfiguration` 自动挂载到 Feign 与 `ServiceRestClients`；
-- **服务级熔断、并发舱壁与超时预算**：基于 `chaos-core` `ResilienceRegistry` / `SlidingWindowCircuitBreaker` / `SemaphoreBulkhead` 分别提供独立的 `feign`（`ChaosResilientFeignClient`，按 Feign 服务名隔离）与 `http-client`（`ResilientHttpRequestInterceptor`，按 `host[:port]` 隔离）保护注册表，支持 `chaos.cloud.resilience.services.<name>.*` 按服务覆盖，仅将 `5xx`、传输 `IOException` 与超时计入失败率，不误伤 `4xx` 业务拒绝。
+- **服务级熔断、并发舱壁与超时预算**：基于 `chaos-core` `ResilienceRegistry` / `SlidingWindowCircuitBreaker` / `SemaphoreBulkhead` 分别提供独立的 `feign`（`ChaosResilientFeignClient`，按 Feign 服务名隔离）与 `http-client`（`ResilientHttpRequestInterceptor`，按 `host[:port]` 隔离）保护注册表，支持 `chaos.resilience.services.<name>.*` 按服务覆盖，仅将 `5xx`、传输 `IOException` 与超时计入失败率，不误伤 `4xx` 业务拒绝。
 
 ## 依赖方式
 
@@ -33,19 +33,19 @@ chaos:
     feign:
       # 是否自动解包下游 Result<T> / ApiResult<T> 响应并在非成功码时抛出 BizException
       unwrap-result: true
-    resilience:
-      enabled: true
-      failure-rate-threshold-pct: 50
-      sliding-window-size: 20
-      minimum-number-of-calls: 10
-      wait-duration-in-open-state: 15s
-      permitted-number-of-calls-in-half-open-state: 5
-      max-concurrent-calls: 0
-      # 按目标服务名（Feign 客户端名）或 host[:port] 单独覆盖弹性参数
-      services:
-        order-service:
-          max-concurrent-calls: 100
-          call-timeout: 2s
+  resilience:
+    enabled: true
+    failure-rate-threshold-pct: 50
+    sliding-window-size: 20
+    minimum-number-of-calls: 10
+    wait-duration-in-open-state: 15s
+    permitted-number-of-calls-in-half-open-state: 5
+    max-concurrent-calls: 0
+    # 按目标服务名（Feign 客户端名）或 host[:port] 单独覆盖弹性参数
+    services:
+      order-service:
+        max-concurrent-calls: 100
+        call-timeout: 2s
 ```
 
 ## 示例

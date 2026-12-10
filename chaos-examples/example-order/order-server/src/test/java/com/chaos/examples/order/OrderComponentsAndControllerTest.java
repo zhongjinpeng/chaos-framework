@@ -11,13 +11,14 @@ import com.chaos.examples.order.api.event.OrderCreatedIntegrationEvent;
 import com.chaos.examples.order.application.query.OrderPageQuery;
 import com.chaos.examples.order.application.result.OrderResult;
 import com.chaos.examples.order.application.service.OrderApplicationService;
-import com.chaos.examples.order.config.ExampleOrderConfiguration;
-import com.chaos.examples.order.domain.model.Order;
-import com.chaos.examples.order.domain.model.OrderStatus;
+import com.chaos.examples.order.domain.model.order.Order;
+import com.chaos.examples.order.domain.model.order.OrderStatus;
+import com.chaos.examples.order.infrastructure.config.ExampleOrderConfiguration;
 import com.chaos.examples.order.infrastructure.messaging.LoggingMessagePublisher;
 import com.chaos.examples.order.infrastructure.persistence.converter.OrderConverter;
 import com.chaos.examples.order.infrastructure.persistence.mapper.OrderMapper;
 import com.chaos.examples.order.infrastructure.persistence.po.OrderPO;
+import com.chaos.examples.order.infrastructure.persistence.repository.OrderQueryRepositoryImpl;
 import com.chaos.examples.order.infrastructure.persistence.repository.OrderRepositoryImpl;
 import com.chaos.examples.order.interfaces.rest.OrderController;
 import com.chaos.examples.order.interfaces.rest.request.CreateOrderRequest;
@@ -42,7 +43,7 @@ class OrderComponentsAndControllerTest {
     void shouldCoverOrderControllerAndDtos() {
         OrderApplicationService appService = mock(OrderApplicationService.class);
         OrderResult sample = new OrderResult(1L, "ORD-1", "tenant-a", "u1", new BigDecimal("19.90"),
-                OrderStatus.CREATED, LocalDateTime.now());
+                OrderStatus.CREATED.code(), LocalDateTime.now());
         when(appService.pageOrders(new OrderPageQuery(1, 10)))
                 .thenReturn(new PageResult<>(List.of(sample), 1, 1, 10));
         when(appService.createOrder(any())).thenReturn(sample);
@@ -55,18 +56,20 @@ class OrderComponentsAndControllerTest {
 
         OrderResponse created = controller.createOrder(new CreateOrderRequest("ORD-1", "u1", new BigDecimal("19.90")));
         assertThat(created.id()).isEqualTo(1L);
-        assertThat(created.status()).isEqualTo(OrderStatus.CREATED);
+        assertThat(created.status()).isEqualTo("CREATED");
     }
 
     @Test
     void shouldCoverPersistenceConverterAndRepository() {
         OrderMapper mapper = mock(OrderMapper.class);
         OrderRepositoryImpl repository = new OrderRepositoryImpl(mapper);
+        OrderQueryRepositoryImpl queryRepository = new OrderQueryRepositoryImpl(mapper);
 
         Order domainOrder = Order.create("ORD-2", "tenant-a", "u2", new BigDecimal("88.00"));
         OrderPO converted = OrderConverter.toPO(domainOrder);
         assertThat(converted.getOrderNo()).isEqualTo("ORD-2");
-        assertThat(converted.getStatus()).isEqualTo(OrderStatus.CREATED);
+        assertThat(converted.getStatus()).isEqualTo("CREATED");
+        assertThat(OrderConverter.toDomain(converted).status()).isEqualTo(OrderStatus.CREATED);
 
         when(mapper.insert(any(OrderPO.class))).thenAnswer(inv -> {
             OrderPO arg = inv.getArgument(0);
@@ -75,9 +78,9 @@ class OrderComponentsAndControllerTest {
             return 1;
         });
 
-        Order saved = repository.save(domainOrder);
-        assertThat(saved.id()).isEqualTo(99L);
-        assertThat(saved.createdAt()).isEqualTo(LocalDateTime.of(2026, 1, 1, 12, 0));
+        repository.save(domainOrder);
+        assertThat(domainOrder.id()).isEqualTo(99L);
+        assertThat(domainOrder.createdAt()).isEqualTo(LocalDateTime.of(2026, 1, 1, 12, 0));
 
         Page<OrderPO> mpPage = new Page<>(1, 5);
         mpPage.setTotal(1);
@@ -86,7 +89,7 @@ class OrderComponentsAndControllerTest {
         converted.setCreatedAt(LocalDateTime.of(2026, 1, 1, 12, 0));
         when(mapper.selectPage(any(), any())).thenReturn(mpPage);
 
-        PageResult<OrderResult> page = repository.pageOrders(new OrderPageQuery(1, 5));
+        PageResult<OrderResult> page = queryRepository.pageOrders(new OrderPageQuery(1, 5));
         assertThat(page.records()).singleElement().extracting(OrderResult::id).isEqualTo(99L);
     }
 

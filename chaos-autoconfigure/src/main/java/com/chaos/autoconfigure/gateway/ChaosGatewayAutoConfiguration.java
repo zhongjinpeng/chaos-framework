@@ -5,6 +5,7 @@ import com.chaos.audit.NoopAuditEventPublisher;
 import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
+import com.chaos.autoconfigure.cloud.ChaosResilienceProperties;
 import com.chaos.autoconfigure.security.ChaosResourceServerProperties;
 import com.chaos.autoconfigure.tenant.ChaosTenantAutoConfiguration;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
@@ -12,8 +13,10 @@ import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.ratelimit.RateLimiter;
 import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
+import com.chaos.core.resilience.ResiliencePolicy;
 import com.chaos.core.resilience.ResilienceRegistry;
 import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.gateway.config.GatewaySharedSettings;
 import com.chaos.gateway.filter.AccessControlGatewayFilter;
 import com.chaos.gateway.filter.BlacklistFilter;
 import com.chaos.gateway.filter.GatewayAccessLogFilter;
@@ -46,6 +49,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.AnyNestedCondition;
@@ -85,7 +89,10 @@ import reactor.core.scheduler.Schedulers;
  * @author Michael
  * @since 1.0.0
  */
-@AutoConfiguration(afterName = "com.chaos.autoconfigure.tenant.ChaosTenantAutoConfiguration")
+@AutoConfiguration(
+        afterName = "com.chaos.autoconfigure.tenant.ChaosTenantAutoConfiguration",
+        // 先于 Boot 的响应式资源服务器装配：网关自己的放行过滤器链与 JWT 解码器优先，鉴权由网关过滤器完成。
+        beforeName = "org.springframework.boot.autoconfigure.security.oauth2.resource.reactive.ReactiveOAuth2ResourceServerAutoConfiguration")
 @ConditionalOnClass(value = GlobalFilter.class, name = {
         "com.chaos.gateway.config.ChaosGatewayProperties",
         // 网关鉴权过滤器与安全过滤器链直接依赖 Spring Security 响应式 OAuth2 资源服务器。
@@ -96,7 +103,8 @@ import reactor.core.scheduler.Schedulers;
 @EnableWebFluxSecurity
 // @EnableWebFluxSecurity 与 Servlet 安全配置冲突，网关治理只在响应式应用中装配。
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
-@EnableConfigurationProperties({ChaosGatewayProperties.class, ChaosResourceServerProperties.class})
+@EnableConfigurationProperties({ChaosGatewayProperties.class, ChaosResourceServerProperties.class,
+        ChaosResilienceProperties.class})
 public class ChaosGatewayAutoConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ChaosGatewayAutoConfiguration.class);
@@ -144,6 +152,24 @@ public class ChaosGatewayAutoConfiguration {
             configuration.setMaxAge(cors.getMaxAge().toSeconds());
             return configuration;
         }
+    }
+
+    /**
+     * 把与资源服务共用的配置键（{@code chaos.security.enabled}、{@code chaos.security.token.*}、
+     * {@code spring.security.oauth2.resourceserver.*}、{@code chaos.web.forwarding.trusted-proxies}）
+     * 组装到 {@link ChaosGatewayProperties#shared()}，供网关过滤器读取。
+     */
+    @Bean
+    static BeanPostProcessor chaosGatewaySharedSettingsPostProcessor(Environment environment) {
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                if (bean instanceof ChaosGatewayProperties properties) {
+                    GatewaySharedSettingsBinder.bind(environment, properties.shared());
+                }
+                return bean;
+            }
+        };
     }
 
     /**
@@ -232,7 +258,7 @@ public class ChaosGatewayAutoConfiguration {
     @ConditionalOnMissingBean(JwtRevocationService.class)
     @UnsafeForProduction(
             value = NoopJwtRevocationService.class,
-            message = "chaos-gateway: 生产环境不能使用 NoopJwtRevocationService，请引入 chaos-redis-starter 接入 Redis JWT 黑名单，或显式设置 chaos.gateway.jwt.revocation-check-enabled=false")
+            message = "chaos-gateway: 生产环境不能使用 NoopJwtRevocationService，请引入 chaos-redis-starter 接入 Redis JWT 黑名单，或显式设置 chaos.security.token.jwt.revocation-check-enabled=false")
     public JwtRevocationService gatewayNoopJwtRevocationService() {
         return new NoopJwtRevocationService();
     }
@@ -251,7 +277,7 @@ public class ChaosGatewayAutoConfiguration {
     /**
      * 启动时校验 JWT 鉴权所需的解码器。
      *
-     * <p>开启鉴权、token 类型为 JWT 且开启网关验签时，如果既没有配置 {@code chaos.gateway.jwt.jwk-set-uri}
+     * <p>开启鉴权且 token 类型为 JWT 时，如果既没有配置 {@code spring.security.oauth2.resourceserver.jwt.jwk-set-uri}
      * 也没有自定义 {@link ReactiveJwtDecoder}，网关会对所有需要鉴权的请求返回 401（"jwt decoder is missing"）。
      * 这类问题在启动时就能确定，直接阻断启动并给出修复方式，比上线后全站 401 更容易排查。</p>
      */
@@ -259,12 +285,10 @@ public class ChaosGatewayAutoConfiguration {
     @ConditionalOnMissingBean(name = "chaosGatewayJwtDecoderVerifier")
     public SmartInitializingSingleton chaosGatewayJwtDecoderVerifier(
             ChaosGatewayProperties properties,
-            ChaosResourceServerProperties resourceServerProperties,
             ObjectProvider<ReactiveJwtDecoder> jwtDecoderProvider) {
         return () -> {
-            if (properties.isAuthEnabled()
-                    && usesJwt(properties, resourceServerProperties)
-                    && properties.getJwt().isValidationEnabled()
+            if (properties.shared().isAuthEnabled()
+                    && usesJwt(properties)
                     && jwtDecoderProvider.getIfAvailable() == null) {
                 throw new ChaosDiagnosticException(missingJwtDecoderDiagnostic());
             }
@@ -278,12 +302,14 @@ public class ChaosGatewayAutoConfiguration {
         return new ChaosDiagnostic(
                 "网关开启了 JWT 鉴权，但没有可用的 JWT 解码器",
                 List.of(
-                        "chaos.gateway.auth-enabled=true 且 chaos.security.token.type=JWT（默认值）",
-                        "未配置 chaos.gateway.jwt.jwk-set-uri，也没有自定义 ReactiveJwtDecoder Bean，所有需要鉴权的请求都会返回 401"),
+                        "chaos.security.enabled=true（默认）且 chaos.security.token.type=jwt（默认值）",
+                        "未配置 spring.security.oauth2.resourceserver.jwt.jwk-set-uri，也没有自定义 ReactiveJwtDecoder Bean，"
+                                + "所有需要鉴权的请求都会返回 401"),
                 List.of(
-                        "配置 chaos.gateway.jwt.jwk-set-uri（授权服务器的 /oauth2/jwks 地址），并建议同时配置 issuer-uri 与 audiences",
-                        "使用引用 token 时配置 chaos.security.token.type=OPAQUE 与 chaos.security.opaque-token.*",
-                        "网关不负责验签（由下游资源服务验签）时设置 chaos.gateway.jwt.validation-enabled=false"));
+                        "配置 spring.security.oauth2.resourceserver.jwt.jwk-set-uri（授权服务器的 /oauth2/jwks 地址），"
+                                + "并建议同时配置 issuer-uri 与 audiences",
+                        "使用引用 token 时配置 chaos.security.token.type=opaque 与 spring.security.oauth2.resourceserver.opaquetoken.*",
+                        "网关不负责鉴权（由下游资源服务验签）时设置 chaos.security.enabled=false"));
     }
 
     /**
@@ -292,7 +318,7 @@ public class ChaosGatewayAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public GatewayRateLimitKeyResolver gatewayRateLimitKeyResolver(ChaosGatewayProperties properties) {
-        return new GatewayRateLimitKeyResolver(properties.getTrustedProxies());
+        return new GatewayRateLimitKeyResolver(properties.shared().getTrustedProxies());
     }
 
     /**
@@ -351,7 +377,6 @@ public class ChaosGatewayAutoConfiguration {
     @ConditionalOnMissingBean
     public JwtAuthenticationGatewayFilter jwtAuthenticationGatewayFilter(
             ChaosGatewayProperties properties,
-            ChaosResourceServerProperties resourceServerProperties,
             ObjectProvider<ReactiveJwtDecoder> jwtDecoderProvider,
             ObjectProvider<JwtRevocationService> jwtRevocationServiceProvider,
             ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
@@ -362,7 +387,7 @@ public class ChaosGatewayAutoConfiguration {
                 jwtRevocationServiceProvider.getIfAvailable(),
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
                 metricsProvider.getIfAvailable(),
-                usesJwt(properties, resourceServerProperties)
+                usesJwt(properties)
         );
     }
 
@@ -418,7 +443,6 @@ public class ChaosGatewayAutoConfiguration {
     @ConditionalOnMissingBean
     public OpaqueTokenAuthenticationGatewayFilter opaqueTokenAuthenticationGatewayFilter(
             ChaosGatewayProperties properties,
-            ChaosResourceServerProperties resourceServerProperties,
             ObjectProvider<ReactiveOpaqueTokenIntrospector> opaqueTokenIntrospectorProvider,
             ObjectProvider<JwtRevocationService> jwtRevocationServiceProvider,
             ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
@@ -428,7 +452,7 @@ public class ChaosGatewayAutoConfiguration {
                 opaqueTokenIntrospectorProvider.getIfAvailable(),
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
                 metricsProvider.getIfAvailable(),
-                usesOpaque(properties, resourceServerProperties),
+                !usesJwt(properties),
                 jwtRevocationServiceProvider.getIfAvailable()
         );
     }
@@ -450,20 +474,20 @@ public class ChaosGatewayAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnClass(NimbusReactiveJwtDecoder.class)
-    @ConditionalOnProperty(prefix = "chaos.gateway.jwt", name = "jwk-set-uri")
+    @ConditionalOnProperty(prefix = "spring.security.oauth2.resourceserver.jwt", name = "jwk-set-uri")
     public ReactiveJwtDecoder reactiveJwtDecoder(ChaosGatewayProperties properties, Environment environment) {
-        ChaosGatewayProperties.Jwt jwt = properties.getJwt();
+        GatewaySharedSettings.Jwt jwt = properties.shared().getJwt();
         if (jwt.getIssuerUri() == null || jwt.getIssuerUri().isBlank() || jwt.getAudiences().isEmpty()) {
             if (ProductionSafety.isProductionEnvironment(environment)) {
                 // 生产环境按生产安全策略处理（默认阻断启动，可用 chaos.production-safety.* 降级为告警）。
                 ProductionSafety.report(environment, List.of(
-                        "chaos-gateway: 生产环境必须配置 chaos.gateway.jwt.issuer-uri 与 chaos.gateway.jwt.audiences，"
+                        "chaos-gateway: 生产环境必须配置 spring.security.oauth2.resourceserver.jwt.issuer-uri 与 audiences，"
                                 + "否则同一 JWKS 为其他客户端或受众签发的 token 也能通过网关"));
             } else {
                 LOGGER.warn(ChaosDiagnostic.of(
                         "网关 JWT 校验未限定签发方或受众",
-                        "chaos.gateway.jwt.issuer-uri 或 chaos.gateway.jwt.audiences 未配置，同一 JWKS 为其他客户端签发的 token 也能通过网关",
-                        "配置 chaos.gateway.jwt.issuer-uri（与授权服务器 chaos.authorization.issuer 一致）和 chaos.gateway.jwt.audiences"
+                        "spring.security.oauth2.resourceserver.jwt.issuer-uri 或 audiences 未配置，同一 JWKS 为其他客户端签发的 token 也能通过网关",
+                        "配置 spring.security.oauth2.resourceserver.jwt.issuer-uri（与授权服务器 chaos.authorization.issuer 一致）和 audiences"
                 ).format());
             }
         }
@@ -479,83 +503,34 @@ public class ChaosGatewayAutoConfiguration {
     @Conditional(OpaqueTokenModeCondition.class)
     public ReactiveOpaqueTokenIntrospector reactiveOpaqueTokenIntrospector(
             ChaosGatewayProperties properties,
-            ChaosResourceServerProperties resourceServerProperties,
             ObjectProvider<ChaosMetrics> metricsProvider) {
-        OpaqueTokenSettings opaqueToken = opaqueTokenSettings(properties, resourceServerProperties);
-        if (opaqueToken.introspectionUri() == null || opaqueToken.introspectionUri().isBlank()
-                || opaqueToken.clientId() == null || opaqueToken.clientId().isBlank()
-                || opaqueToken.clientSecret() == null || opaqueToken.clientSecret().isBlank()) {
+        GatewaySharedSettings.OpaqueToken opaqueToken = properties.shared().getOpaqueToken();
+        if (opaqueToken.getIntrospectionUri() == null || opaqueToken.getIntrospectionUri().isBlank()
+                || opaqueToken.getClientId() == null || opaqueToken.getClientId().isBlank()
+                || opaqueToken.getClientSecret() == null || opaqueToken.getClientSecret().isBlank()) {
             throw new ChaosDiagnosticException(ChaosDiagnostic.of(
                     "网关 opaque token introspection 缺少客户端凭据",
-                    "已启用 opaque token，但 " + opaqueToken.configurationPrefix()
+                    "已启用 opaque token（chaos.security.token.type=opaque），但 spring.security.oauth2.resourceserver.opaquetoken"
                             + " 的 introspection-uri、client-id 或 client-secret 为空，无法调用授权服务器校验 token",
-                    "配置 " + opaqueToken.configurationPrefix() + ".introspection-uri/client-id/client-secret"
+                    "配置 spring.security.oauth2.resourceserver.opaquetoken.introspection-uri/client-id/client-secret"
                             + "（建议通过环境变量注入密钥，例如 client-secret: ${GATEWAY_INTROSPECTION_SECRET}）"));
         }
         NimbusReactiveOpaqueTokenIntrospector delegate = new NimbusReactiveOpaqueTokenIntrospector(
-                opaqueToken.introspectionUri(),
-                opaqueToken.clientId(),
-                opaqueToken.clientSecret()
+                opaqueToken.getIntrospectionUri(),
+                opaqueToken.getClientId(),
+                opaqueToken.getClientSecret()
         );
         return new CachingReactiveOpaqueTokenIntrospector(
                 delegate,
-                opaqueToken.cacheTtl(),
-                opaqueToken.cacheMaxSize(),
-                opaqueToken.timeout(),
+                opaqueToken.getCacheTtl(),
+                opaqueToken.getCacheMaxSize(),
+                opaqueToken.getTimeout(),
                 metricsProvider.getIfAvailable()
         );
     }
 
-    private static boolean usesJwt(
-            ChaosGatewayProperties properties,
-            ChaosResourceServerProperties resourceServerProperties) {
-        ChaosResourceServerProperties.TokenType type = resourceServerProperties.getToken().getType();
-        return type == null
-                ? properties.getToken().getType() == ChaosGatewayProperties.TokenType.JWT
-                : type == ChaosResourceServerProperties.TokenType.JWT;
-    }
-
-    private static boolean usesOpaque(
-            ChaosGatewayProperties properties,
-            ChaosResourceServerProperties resourceServerProperties) {
-        return !usesJwt(properties, resourceServerProperties);
-    }
-
-    private static OpaqueTokenSettings opaqueTokenSettings(
-            ChaosGatewayProperties properties,
-            ChaosResourceServerProperties resourceServerProperties) {
-        if (resourceServerProperties.getToken().getType() != null) {
-            ChaosResourceServerProperties.OpaqueToken opaqueToken = resourceServerProperties.getOpaqueToken();
-            return new OpaqueTokenSettings(
-                    opaqueToken.getIntrospectionUri(),
-                    opaqueToken.getClientId(),
-                    opaqueToken.getClientSecret(),
-                    opaqueToken.getCacheTtl(),
-                    opaqueToken.getCacheMaxSize(),
-                    opaqueToken.getReadTimeout(),
-                    "chaos.security.opaque-token"
-            );
-        }
-        ChaosGatewayProperties.OpaqueToken opaqueToken = properties.getOpaqueToken();
-        return new OpaqueTokenSettings(
-                opaqueToken.getIntrospectionUri(),
-                opaqueToken.getClientId(),
-                opaqueToken.getClientSecret(),
-                opaqueToken.getCacheTtl(),
-                opaqueToken.getCacheMaxSize(),
-                opaqueToken.getTimeout(),
-                "chaos.gateway.opaque-token"
-        );
-    }
-
-    private record OpaqueTokenSettings(
-            String introspectionUri,
-            String clientId,
-            String clientSecret,
-            java.time.Duration cacheTtl,
-            int cacheMaxSize,
-            java.time.Duration timeout,
-            String configurationPrefix) {
+    private static boolean usesJwt(ChaosGatewayProperties properties) {
+        return properties.shared().getTokenType() == GatewaySharedSettings.TokenType.JWT;
     }
 
     private static final class OpaqueTokenModeCondition extends AnyNestedCondition {
@@ -567,10 +542,6 @@ public class ChaosGatewayAutoConfiguration {
         @ConditionalOnProperty(prefix = "chaos.security.token", name = "type", havingValue = "opaque")
         static class UnifiedOpaqueToken {
         }
-
-        @ConditionalOnProperty(prefix = "chaos.gateway.token", name = "type", havingValue = "opaque")
-        static class GatewayOpaqueToken {
-        }
     }
 
     private static final class GatewayJwtRevocationFallbackCondition extends SpringBootCondition {
@@ -578,17 +549,11 @@ public class ChaosGatewayAutoConfiguration {
         @Override
         public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
             Environment env = context.getEnvironment();
-            boolean authEnabled = Boolean.parseBoolean(env.getProperty("chaos.gateway.auth-enabled", "true"));
-            boolean validationEnabled = Boolean.parseBoolean(
-                    env.getProperty("chaos.gateway.jwt.validation-enabled", "true"));
+            boolean authEnabled = Boolean.parseBoolean(env.getProperty("chaos.security.enabled", "true"));
             boolean revocationEnabled = Boolean.parseBoolean(
-                    env.getProperty("chaos.gateway.jwt.revocation-check-enabled", "true"));
-            String unifiedType = env.getProperty("chaos.security.token.type");
-            String gatewayType = env.getProperty("chaos.gateway.token.type", "JWT");
-            boolean jwtMode = unifiedType != null
-                    ? "JWT".equalsIgnoreCase(unifiedType.trim())
-                    : "JWT".equalsIgnoreCase(gatewayType.trim());
-            if (authEnabled && jwtMode && validationEnabled && revocationEnabled) {
+                    env.getProperty("chaos.security.token.jwt.revocation-check-enabled", "true"));
+            boolean jwtMode = "JWT".equalsIgnoreCase(env.getProperty("chaos.security.token.type", "JWT").trim());
+            if (authEnabled && jwtMode && revocationEnabled) {
                 return ConditionOutcome.match("Gateway JWT revocation check is active");
             }
             return ConditionOutcome.noMatch("Gateway JWT revocation check is disabled or not using JWT mode");
@@ -600,7 +565,7 @@ public class ChaosGatewayAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    @ConditionalOnProperty(prefix = "chaos.gateway", name = "request-timing-enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "chaos.web", name = "request-timing-enabled", havingValue = "true", matchIfMissing = true)
     public GatewayAccessLogFilter gatewayAccessLogFilter(
             @org.springframework.beans.factory.annotation.Value("${spring.application.name:application}") String appName,
             @org.springframework.beans.factory.annotation.Value("${spring.profiles.active:default}") String environment) {
@@ -621,7 +586,7 @@ public class ChaosGatewayAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    @ConditionalOnProperty(prefix = "chaos.gateway", name = "request-timing-enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "chaos.web", name = "request-timing-enabled", havingValue = "true", matchIfMissing = true)
     public GatewayDownstreamTimingFilter gatewayDownstreamTimingFilter() {
         return new GatewayDownstreamTimingFilter();
     }
@@ -631,15 +596,16 @@ public class ChaosGatewayAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    @ConditionalOnProperty(prefix = "chaos.gateway.resilience", name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "chaos.resilience", name = "enabled", havingValue = "true", matchIfMissing = true)
     public GatewayResilienceFilter gatewayResilienceFilter(
             ChaosGatewayProperties properties,
+            ChaosResilienceProperties resilienceProperties,
             ObjectProvider<ChaosMetrics> metricsProvider) {
-        ChaosGatewayProperties.Resilience resilience = properties.getResilience();
+        ResiliencePolicy defaults = resilienceProperties.toPolicy();
         ResilienceRegistry registry = new ResilienceRegistry(
                 "gateway",
-                resilience.toDefaultPolicy(),
-                resilience.toPolicyOverrides(),
+                defaults,
+                properties.getResilience().toPolicyOverrides(defaults),
                 metricsProvider.getIfAvailable());
         return new GatewayResilienceFilter(registry);
     }

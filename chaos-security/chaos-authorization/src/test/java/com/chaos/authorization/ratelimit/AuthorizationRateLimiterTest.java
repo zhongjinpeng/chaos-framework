@@ -65,9 +65,9 @@ class AuthorizationRateLimiterTest {
     @Test
     void shouldLimitSmsSendPerIpPerMobileAndGlobally() {
         ChaosAuthorizationProperties.RateLimit config = new ChaosAuthorizationProperties.RateLimit();
-        config.getSmsSend().setPerIp(new ChaosAuthorizationProperties.Quota(2, Duration.ofMinutes(1)));
-        config.getSmsSend().setPerMobile(new ChaosAuthorizationProperties.Quota(1, Duration.ofHours(1)));
-        config.getSmsSend().setGlobal(new ChaosAuthorizationProperties.Quota(3, Duration.ofMinutes(1)));
+        config.getSmsSend().setPerIp(new RateQuota(2, Duration.ofMinutes(1)));
+        config.getSmsSend().setPerMobile(new RateQuota(1, Duration.ofHours(1)));
+        config.getSmsSend().setGlobal(new RateQuota(3, Duration.ofMinutes(1)));
         AuthorizationRateLimiter limiter = new AuthorizationRateLimiter(new InMemoryRateLimiter(), config);
         AtomicInteger sent = new AtomicInteger();
         DefaultSmsCodeService service = new DefaultSmsCodeService(
@@ -112,7 +112,7 @@ class AuthorizationRateLimiterTest {
     @SuppressWarnings("unchecked")
     void shouldLimitLoginGrantsPerClientIp() {
         ChaosAuthorizationProperties.RateLimit config = new ChaosAuthorizationProperties.RateLimit();
-        config.getLogin().setPerIp(new ChaosAuthorizationProperties.Quota(1, Duration.ofMinutes(1)));
+        config.getLogin().setPerIp(new RateQuota(1, Duration.ofMinutes(1)));
         AuthorizationRateLimiter limiter = new AuthorizationRateLimiter(new InMemoryRateLimiter(), config);
         AtomicInteger handlerCalls = new AtomicInteger();
         LoginUser user = new LoginUser("1001", "alice", "", Set.of(), Set.of());
@@ -189,7 +189,7 @@ class AuthorizationRateLimiterTest {
     @Test
     void shouldLimitCaptchaCreationPerClientIp() {
         ChaosAuthorizationProperties.RateLimit config = new ChaosAuthorizationProperties.RateLimit();
-        config.getCaptcha().setPerIp(new ChaosAuthorizationProperties.Quota(1, Duration.ofMinutes(1)));
+        config.getCaptcha().setPerIp(new RateQuota(1, Duration.ofMinutes(1)));
         AtomicInteger created = new AtomicInteger();
         CaptchaService captchaService = new CaptchaService() {
             @Override

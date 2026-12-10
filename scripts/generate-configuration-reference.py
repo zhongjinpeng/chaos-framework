@@ -126,7 +126,15 @@ def load_properties(modules):
         for prop in metadata.get("properties", []):
             if not prop["name"].startswith("chaos."):
                 continue
-            properties[prop["name"]] = {**prop, "artifact": owner}
+            existing = properties.get(prop["name"])
+            if existing is None:
+                properties[prop["name"]] = {**prop, "artifact": owner}
+                continue
+            # 同一个键可能由属性类和 Environment-only 的 additional 元数据各声明一次
+            # （如 chaos.security.enabled 同时被 Servlet 属性类与 WebFlux/网关读取），保留先出现的非空说明与默认值。
+            for key, value in prop.items():
+                if existing.get(key) in (None, "") and value not in (None, ""):
+                    existing[key] = value
         for hint in metadata.get("hints", []):
             hints[hint["name"]] = hint
     if missing:

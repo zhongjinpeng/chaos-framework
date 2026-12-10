@@ -98,7 +98,7 @@ public class ReactiveTraceWebFilter implements WebFilter, Ordered {
         this.trustIdentityHeaders = trustIdentityHeaders;
         this.trustGrayHeader = trustGrayHeader;
         if (trustIdentityHeaders && !clientIpResolver.hasTrustedProxies()) {
-            log.warn("chaos.web.reactive.forwarding.trust-identity-headers=true 但未配置 trusted-proxies，身份请求头仍会被忽略");
+            log.warn("chaos.web.forwarding.trust-identity-headers=true 但未配置 trusted-proxies，身份请求头仍会被忽略");
         }
     }
 

@@ -53,7 +53,9 @@ class ChaosWebReactiveAutoConfigurationTest {
             .withClassLoader(new FilteredClassLoader(org.springframework.cloud.gateway.filter.GlobalFilter.class))
             .withConfiguration(AutoConfigurations.of(
                     WebFluxAutoConfiguration.class,
-                    ChaosWebReactiveAutoConfiguration.class));
+                    ChaosWebReactiveAutoConfiguration.class))
+            // 2.0.0 起 chaos.security.enabled 默认开启，未配置 JWK 的用例显式关闭资源服务器鉴权
+            .withPropertyValues("chaos.security.enabled=false");
 
     @Test
     void shouldRegisterAllReactiveWebComponentsWhenNotGateway() {
@@ -81,7 +83,7 @@ class ChaosWebReactiveAutoConfigurationTest {
                 });
 
         contextRunner
-                .withPropertyValues("chaos.web.reactive.request-timing-enabled=false")
+                .withPropertyValues("chaos.web.request-timing-enabled=false")
                 .run(context -> assertThat(context).doesNotHaveBean(ReactiveAccessLogWebFilter.class));
     }
 
@@ -135,8 +137,8 @@ class ChaosWebReactiveAutoConfigurationTest {
         contextRunner
                 .withUserConfiguration(CustomLoadBalancedWebClientConfig.class)
                 .withPropertyValues(
-                        "chaos.web.reactive.security.enabled=true",
-                        "chaos.web.reactive.security.jwt.jwk-set-uri=http://localhost:9000/oauth2/jwks")
+                        "chaos.security.enabled=true",
+                        "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:9000/oauth2/jwks")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(ReactiveBearerAuthenticationWebFilter.class);
@@ -230,17 +232,17 @@ class ChaosWebReactiveAutoConfigurationTest {
     void shouldFailFastWithChaosDiagnosticWhenReactiveSecurityConfigurationIsIncomplete() {
         // 1. JWT 模式缺少 jwk-set-uri 且无自定义 ReactiveJwtDecoder
         contextRunner
-                .withPropertyValues("chaos.web.reactive.security.enabled=true")
+                .withPropertyValues("chaos.security.enabled=true")
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure()
                         .isInstanceOf(ChaosDiagnosticException.class)
-                        .hasMessageContaining("chaos.web.reactive.security.jwt.jwk-set-uri"));
+                        .hasMessageContaining("spring.security.oauth2.resourceserver.jwt.jwk-set-uri"));
 
         // 2. 提供自定义 ReactiveJwtDecoder 时非生产环境允许启动
         contextRunner
                 .withBean(org.springframework.security.oauth2.jwt.ReactiveJwtDecoder.class,
                         () -> token -> Mono.error(new UnsupportedOperationException()))
-                .withPropertyValues("chaos.web.reactive.security.enabled=true")
+                .withPropertyValues("chaos.security.enabled=true")
                 .run(context -> assertThat(context).hasNotFailed());
 
         // 3. 生产模式下 JWT 缺少 issuer-uri 或 audiences 阻断启动
@@ -250,8 +252,8 @@ class ChaosWebReactiveAutoConfigurationTest {
                         () -> mock(com.chaos.security.api.token.JwtRevocationService.class))
                 .withPropertyValues(
                         "chaos.production-safety.production-mode=true",
-                        "chaos.web.reactive.security.enabled=true",
-                        "chaos.web.reactive.security.jwt.jwk-set-uri=https://auth.example.com/oauth2/jwks")
+                        "chaos.security.enabled=true",
+                        "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=https://auth.example.com/oauth2/jwks")
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure()
                         .isInstanceOf(ChaosDiagnosticException.class)
@@ -261,8 +263,8 @@ class ChaosWebReactiveAutoConfigurationTest {
         // 4. OPAQUE 模式缺少 introspection-uri / client-id / client-secret 阻断启动
         contextRunner
                 .withPropertyValues(
-                        "chaos.web.reactive.security.enabled=true",
-                        "chaos.web.reactive.security.token-type=OPAQUE")
+                        "chaos.security.enabled=true",
+                        "chaos.security.token.type=OPAQUE")
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure()
                         .isInstanceOf(ChaosDiagnosticException.class)
@@ -270,9 +272,9 @@ class ChaosWebReactiveAutoConfigurationTest {
 
         contextRunner
                 .withPropertyValues(
-                        "chaos.web.reactive.security.enabled=true",
-                        "chaos.web.reactive.security.token-type=OPAQUE",
-                        "chaos.web.reactive.security.opaque-token.introspection-uri=http://localhost:9000/oauth2/introspect")
+                        "chaos.security.enabled=true",
+                        "chaos.security.token.type=OPAQUE",
+                        "spring.security.oauth2.resourceserver.opaquetoken.introspection-uri=http://localhost:9000/oauth2/introspect")
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure()
                         .isInstanceOf(ChaosDiagnosticException.class)

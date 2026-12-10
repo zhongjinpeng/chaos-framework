@@ -74,8 +74,6 @@ public class ChaosAuditAutoConfiguration {
     @ConditionalOnClass(name = {"org.springframework.aop.support.AbstractPointcutAdvisor",
             "org.springframework.expression.spel.standard.SpelExpressionParser",
             "com.chaos.audit.operation.OperationLogAdvisor", "com.fasterxml.jackson.databind.ObjectMapper"})
-    @ConditionalOnProperty(prefix = "chaos.audit", name = "operation-log-enabled", havingValue = "true",
-            matchIfMissing = true)
     static class OperationLogConfiguration {
 
         @Bean

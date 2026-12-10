@@ -24,13 +24,8 @@ chaos:
   tenant:
     enabled: true
     fail-closed: true        # 推荐的生产默认值：租户状态未知时拒绝，避免租户中心异常导致越权
-    servlet-filter:
+    filter:
       enabled: false         # Servlet 服务端租户状态校验，默认关闭
-      exclude-paths:
-        - /actuator/**
-        - /error
-    reactive-filter:
-      enabled: false         # WebFlux 响应式业务服务租户状态校验，默认关闭
       exclude-paths:
         - /actuator/**
         - /error
@@ -41,7 +36,7 @@ chaos:
 只在网关校验时，绕过网关内网直连的服务不受约束，因此框架同时提供两套入口门禁：
 
 - **Servlet 栈（`TenantAccessServletFilter`，`com.chaos.tenant.servlet`）**：顺序 `-90`（位于 Spring Security `-100` 之后），读取已认证的 `RequestContext` 租户 ID，排除路径按应用内规范化路径匹配并直接拒绝含 `..` / `;` 等歧义路径；
-- **WebFlux 响应式栈（`ReactiveTenantAccessWebFilter`，`com.chaos.tenant.reactive`）**：由 `chaos.tenant.reactive-filter.enabled=true` 开启，在 `ReactiveBearerAuthenticationWebFilter` 之后从 Reactor `Context` 读取租户 ID 并校验状态；
+- **WebFlux 响应式栈（`ReactiveTenantAccessWebFilter`，`com.chaos.tenant.reactive`）**：由 `chaos.tenant.filter.enabled=true` 开启，在 `ReactiveBearerAuthenticationWebFilter` 之后从 Reactor `Context` 读取租户 ID 并校验状态；
 - 两者均**绝不直接读取不可信客户端请求头**，校验拒绝时返回统一 `403 ApiResult` JSON 并计入 `chaos.tenant.denied` 指标。
 
 ### 接口租户访问策略与套餐特性门禁（`@RequireTenantAccess`）

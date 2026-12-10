@@ -18,7 +18,7 @@ class ChaosWebPropertiesTest {
         ChaosWebProperties properties = new ChaosWebProperties();
 
         assertThat(properties.isRequestTimingEnabled()).isTrue();
-        assertThat(properties.isXssEnabled()).isFalse();
+        assertThat(properties.xssProcessingEnabled()).isFalse();
         assertThat(properties.getForwarding().isTrustIdentityHeaders()).isFalse();
         assertThat(properties.getForwarding().isTrustGrayHeader()).isFalse();
         assertThat(properties.getForwarding().getTrustedProxies()).isEmpty();

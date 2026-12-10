@@ -27,10 +27,17 @@ com.acme.catalog
 │   └── ProductMapper.java
 ├── entity                            数据库实体（继承 BaseEntity，自动具备审计填充与逻辑删除；租户列由各实体声明，SQL 条件由多租户插件追加）
 │   └── ProductEntity.java
-└── model
-    ├── dto/                          入参 DTO（CreateProductDTO 等，严禁直接用 Entity 接收前端入参）
-    └── vo/                           出参视图 VO（ProductVO 等，支持 @Sensitive 自动脱敏）
+├── model
+│   ├── dto/                          入参 DTO（CreateProductDTO 等，严禁直接用 Entity 接收前端入参）
+│   ├── vo/                           出参视图 VO（ProductVO 等，支持 @Sensitive 自动脱敏）
+│   ├── query/                        分页 / 查询条件（ProductPageQuery）
+│   └── event/                        进程内事件（*Event）
+├── listener/                         事件监听器（*Listener）
+├── client/                           跨服务调用接口 *Client；client/dto 本地 DTO，client/impl 实现（外部 *-api 类型不出此包）
+└── config/                           本业务包的 Spring @Configuration
 ```
+
+完整规则、命名后缀与守护断言见 [业务服务架构规范第 9 节](../standards/service-architecture-standards.md#9-layered-包结构)。
 
 ---
 

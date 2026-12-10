@@ -41,7 +41,7 @@ public class GatewayRequestSanitizeFilter implements GlobalFilter, Ordered {
         if (properties.isRejectAmbiguousPath() && GatewayWhitelistMatcher.isAmbiguous(exchange.getRequest())) {
             return GatewayErrorResponseWriter.badRequest(exchange);
         }
-        ClientIpResolver.resolve(exchange, properties.getTrustedProxies());
+        ClientIpResolver.resolve(exchange, properties.shared().getTrustedProxies());
         Map<String, String> stripped = new LinkedHashMap<>();
         for (String headerName : properties.getInternalHeaders()) {
             if (headerName == null || headerName.isBlank()) {

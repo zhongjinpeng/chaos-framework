@@ -37,16 +37,59 @@
       "name": "chaos.production-safety.allow-unsafe-defaults",
       "type": "java.lang.Boolean",
       "defaultValue": false,
-      "description": "是否允许在生产模式下使用 InMemory / Noop 等危险默认实现（跳过检查）。"
+      "description": "是否放行全部 InMemory / Noop 等不安全默认实现（跳过检查，含授权服务器专属检查）；只放行个别实现时改用 chaos.production-safety.allowed-unsafe-defaults。"
+    },
+    {
+      "name": "chaos.production-safety.allowed-unsafe-defaults",
+      "type": "java.util.List<java.lang.String>",
+      "description": "生产模式下按名称逐项放行的不安全实现。名称为实现类简单类名的 kebab-case（如 in-memory-rate-limiter、noop-jwt-revocation-service，违规提示中会给出），授权服务器另有 generated-jwk、localhost-issuer、memory-authorization-store、memory-client-store、memory-session-registry、noop-audit-publisher、noop-client-secret、noop-kickout-service。"
     },
     {
       "name": "chaos.audit.enabled",
       "type": "java.lang.Boolean",
       "defaultValue": true,
       "description": "是否启用审计事件发布；关闭后注册 Noop 发布器。"
+    },
+    {
+      "name": "chaos.security.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "是否启用资源服务器鉴权；Servlet 资源服务、WebFlux 资源服务与网关共用，网关上关闭表示由下游服务自行验签。"
+    },
+    {
+      "name": "chaos.security.permit-all",
+      "type": "java.util.List<java.lang.String>",
+      "defaultValue": [
+        "/actuator/health/**"
+      ],
+      "description": "允许匿名访问的路径（Ant 风格），Servlet 与 WebFlux 资源服务共用。"
+    },
+    {
+      "name": "chaos.web.forwarding.trusted-proxies",
+      "type": "java.util.List<java.lang.String>",
+      "description": "可信反向代理地址（精确 IP 或 CIDR），只有直连地址命中时才解析 X-Forwarded-For / X-Real-IP；Servlet、WebFlux、网关与授权服务器共用，默认为空表示不信任任何转发头。"
+    },
+    {
+      "name": "chaos.web.request-timing-enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "是否输出结构化访问与耗时日志；Servlet、WebFlux 与网关共用。"
     }
   ],
   "hints": [
+    {
+      "name": "chaos.security.token.type",
+      "values": [
+        {
+          "value": "jwt",
+          "description": "JWT 自包含 token：本地验签，需要 spring.security.oauth2.resourceserver.jwt.jwk-set-uri。"
+        },
+        {
+          "value": "opaque",
+          "description": "OAuth2 opaque/reference token：通过 spring.security.oauth2.resourceserver.opaquetoken.introspection-uri 远程校验（带短期缓存与超时）。"
+        }
+      ]
+    },
     {
       "name": "chaos.production-safety.profiles",
       "values": [
@@ -103,6 +146,47 @@
         {
           "value": "redis",
           "description": "使用 Redis 持久化流程引擎。"
+        }
+      ]
+    },
+    {
+      "name": "chaos.production-safety.allowed-unsafe-defaults",
+      "values": [
+        {
+          "value": "in-memory-rate-limiter"
+        },
+        {
+          "value": "in-memory-idempotent-repository"
+        },
+        {
+          "value": "noop-jwt-revocation-service"
+        },
+        {
+          "value": "in-memory-nonce-store"
+        },
+        {
+          "value": "generated-jwk"
+        },
+        {
+          "value": "localhost-issuer"
+        },
+        {
+          "value": "memory-authorization-store"
+        },
+        {
+          "value": "memory-client-store"
+        },
+        {
+          "value": "memory-session-registry"
+        },
+        {
+          "value": "noop-audit-publisher"
+        },
+        {
+          "value": "noop-client-secret"
+        },
+        {
+          "value": "noop-kickout-service"
         }
       ]
     }

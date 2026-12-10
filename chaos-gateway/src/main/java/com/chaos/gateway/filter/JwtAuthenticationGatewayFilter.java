@@ -10,6 +10,7 @@ import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.gateway.config.GatewaySharedSettings;
 import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.JwtTokenIds;
@@ -89,7 +90,7 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
                 jwtRevocationService,
                 auditEventPublisher,
                 metrics,
-                properties.getToken().getType() == ChaosGatewayProperties.TokenType.JWT
+                properties.shared().getTokenType() == GatewaySharedSettings.TokenType.JWT
         );
     }
 
@@ -116,7 +117,7 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
      */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        if (!properties.isAuthEnabled()
+        if (!properties.shared().isAuthEnabled()
                 || !jwtTokenEnabled
                 || isWhitelisted(exchange)) {
             return chain.filter(exchange);
@@ -125,10 +126,6 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
         if (authorization == null || !authorization.startsWith("Bearer ")) {
             return unauthorized(exchange, "missing bearer token", "missing-token");
         }
-        if (!properties.getJwt().isValidationEnabled()) {
-            // 关闭网关验签时只做 Bearer 形态检查，资源服务器必须自行完成验签；此时网关不能透传任何身份。
-            return forwardWithoutIdentity(exchange, chain);
-        }
         if (jwtDecoder == null) {
             return unauthorized(exchange, "jwt decoder is missing", "no-decoder");
         }
@@ -136,7 +133,7 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
         RequestTiming timing = exchange.getAttribute(RequestTiming.ATTRIBUTE_NAME);
         Mono<org.springframework.security.oauth2.jwt.Jwt> authentication = jwtDecoder.decode(token)
                 .flatMap(jwt -> {
-                    if (!properties.getJwt().isRevocationCheckEnabled()
+                    if (!properties.shared().getJwt().isRevocationCheckEnabled()
                             || jwtRevocationService == null) {
                         return Mono.just(jwt);
                     }
@@ -144,7 +141,7 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
                                     JwtTokenIds.resolve(jwt.getId(), jwt.getTokenValue())))
                             .subscribeOn(Schedulers.boundedElastic())
                             .onErrorResume(ex -> !(ex instanceof JwtException), ex -> {
-                                if (properties.getJwt().isRevocationFailOpen()) {
+                                if (properties.shared().getJwt().isRevocationFailOpen()) {
                                     LOGGER.warn("Gateway JWT revocation check failed, fail-open enabled: {}",
                                             ex.toString());
                                     metrics.increment(ChaosMeterNames.SECURITY_AUTH_FAILED,
@@ -217,19 +214,6 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
                 }))
                 .build();
         return chain.filter(mutatedExchange);
-    }
-
-    /**
-     * 未完成验签时剔除身份请求头后转发，避免下游把客户端伪造的身份当作已认证身份。
-     */
-    private Mono<Void> forwardWithoutIdentity(ServerWebExchange exchange, GatewayFilterChain chain) {
-        exchange.getAttributes().put(GatewayExchangeAttributes.UNVERIFIED_BEARER, Boolean.TRUE);
-        return chain.filter(exchange.mutate()
-                .request(builder -> builder.headers(headers -> {
-                    headers.remove(ChaosHeaders.USER_ID);
-                    headers.remove(ChaosHeaders.TENANT_ID);
-                }))
-                .build());
     }
 
     private void putAttributeIfNotBlank(ServerWebExchange exchange, String name, String value) {

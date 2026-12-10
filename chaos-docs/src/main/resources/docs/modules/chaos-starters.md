@@ -17,7 +17,7 @@ starter 分两层：
 | --- | --- | --- |
 | Servlet 业务服务 | `chaos-web-service-starter` | 聚合 6 个能力 starter：`chaos-web-starter`（统一响应、全局异常、Trace、OpenAPI、Actuator）、`chaos-security-starter`（JWT / opaque 资源服务器、RBAC/ABAC、`@Permission`、`@RequireAccess`、`@DataScope`）、`chaos-tenant-starter`、`chaos-audit-starter`、`chaos-observability-starter`（JSON 日志编码与 Prometheus）、`chaos-application-starter`（事务、重试、领域事件、上下文传播、定时任务） |
 | API 网关 | `chaos-gateway-starter` | Spring Cloud Gateway、鉴权（只依赖 security-api + security-redis）、租户校验、限流、黑名单、灰度染色、熔断舱壁、访问日志、审计、Trace、Actuator、Prometheus |
-| WebFlux 响应式业务服务 | `chaos-cloud-reactive-starter` | `chaos-web-reactive`（统一 `ApiResult`、全局异常、全信号 MDC 桥接、JWT/Opaque + 黑名单认证、`chaos.tenant.reactive-filter.*` 响应式租户门禁、`@Sensitive`/`SafeLong` Jackson、SpringDoc OpenAPI 包装、Redisson 限流/幂等桥接、受治理 `@LoadBalanced WebClient`）+ LoadBalancer + Actuator |
+| WebFlux 响应式业务服务 | `chaos-cloud-reactive-starter` | `chaos-web-reactive`（统一 `ApiResult`、全局异常、全信号 MDC 桥接、JWT/Opaque + 黑名单认证、`chaos.tenant.filter.*` 响应式租户门禁、`@Sensitive`/`SafeLong` Jackson、SpringDoc OpenAPI 包装、Redisson 限流/幂等桥接、受治理 `@LoadBalanced WebClient`）+ LoadBalancer + Actuator |
 | 写非 Web 服务（MQ 消费者、批处理、定时任务） | `chaos-application-starter` | 事务、重试、领域事件、分布式定时任务、上下文传播、Prometheus；按需再加 `mq` / `mybatis` / `redis` |
 | OAuth2 授权服务器 | `chaos-authorization-starter` | authorization（password / sms grant、登录锁定、JWK 轮换、Redis/JDBC 存储与 JWT 黑名单、Refresh 防重放）、审计、Actuator、Prometheus |
 
@@ -50,7 +50,7 @@ starter 分两层：
 <parent>
     <groupId>com.chaos</groupId>
     <artifactId>chaos-boot-parent</artifactId>
-    <version>1.0.1</version>
+    <version>2.0.0</version>
     <relativePath/>
 </parent>
 

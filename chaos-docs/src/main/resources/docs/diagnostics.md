@@ -40,7 +40,7 @@ Chaos 启动报告 | 应用 example-gateway | profile [default] | 生产模式 �
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `chaos.diagnostics.startup-report.enabled` | `true` | 是否输出启动报告 |
+| `chaos.diagnostics.enabled` | `true` | 诊断总开关：关闭后不输出启动报告，也不做运行栈混用检查与 outbox 建表检查（旧配置键检查与 `chaosRuntime` 健康组件不受影响） |
 | `chaos.diagnostics.startup-report.level` | `info` | `info` 或 `debug`；设为 `debug` 后只在 `logging.level.com.chaos.StartupReport=debug` 时可见 |
 | `chaos.diagnostics.startup-report.identifiers` | 空 | 追加到报告抬头的自定义标识，见下节 |
 
@@ -219,8 +219,8 @@ chaos:
 | --- | --- | --- | --- |
 | Redis key 前缀 | WARN | 启用 redis 且 `chaos.redis.key-prefix` 为空 | `chaos.redis.key-prefix=${spring.application.name}` |
 | 开发用实现提前提示 | INFO | 非生产模式下容器中有 `InMemoryRateLimiter` / `InMemoryIdempotentRepository` / `NoopJwtRevocationService` | 上线前引入 `chaos-redis-starter` |
-| 网关签发方 / 受众 | WARN | 网关开启 JWT 验签但 `chaos.gateway.jwt.issuer-uri` 或 `audiences` 为空 | 配置 issuer-uri 与 audiences |
-| 可信代理 | INFO / WARN | 配置了 `server.forward-headers-strategy` 却没有 `trusted-proxies`（INFO）；开启 `trust-identity-headers` 却没有可信代理（WARN） | 配置 `chaos.gateway.trusted-proxies` / `chaos.web.forwarding.trusted-proxies` |
+| 网关签发方 / 受众 | WARN | 网关开启 JWT 验签但 `spring.security.oauth2.resourceserver.jwt.issuer-uri` 或 `audiences` 为空 | 配置 issuer-uri 与 audiences |
+| 可信代理 | INFO / WARN | 配置了 `server.forward-headers-strategy` 却没有 `trusted-proxies`（INFO）；开启 `trust-identity-headers` 却没有可信代理（WARN） | 配置 `chaos.web.forwarding.trusted-proxies` / `chaos.web.forwarding.trusted-proxies` |
 | 生产安全被放宽 | WARN | 生产模式下 `chaos.production-safety.fail-fast=false` 或 `allow-unsafe-defaults=true` | 迁移完成后删除放宽配置 |
 | 响应式应用混入 chaos-web | WARN | 网关应用类路径中存在 chaos-web | 网关服务移除 `chaos-web-starter` / `chaos-web-service-starter` |
 | 动态授权策略来源缺失 | WARN | `chaos.security.access.policy-source=redis` 但容器中没有 `AuthorizationPolicySource` | 引入 `chaos-redis-starter`，或把 `policy-source` 改回 `config` |
@@ -257,13 +257,14 @@ ChaosDiagnosticRule orderTimeoutRule() {
 
 | 场景 | 何时出现 | 行为 |
 | --- | --- | --- |
-| 生产安全检查未通过 | 生产模式下容器中存在开发用实现 | 阻断启动；列出每个违规实现、替换建议与 **Bean 名称**，以及 `fail-fast` / `allow-unsafe-defaults` 放行开关 |
-| 授权服务器生产安全检查未通过 | 生产模式下授权服务器使用默认密钥、临时 JWK、localhost issuer、内存存储等 | 阻断启动；列出违规项和 `chaos.authorization.production-safety.*` 放行开关 |
-| Servlet 与 WebFlux 运行栈混用 | Servlet 应用的类路径中存在 chaos-gateway（通常是同时引入了网关与业务服务 starter） | 阻断启动；说明网关/业务服务分别应移除哪个 starter；`chaos.diagnostics.web-stack-check.enabled=false` 可关闭 |
-| 网关缺少 JWT 解码器 | `chaos.gateway.auth-enabled=true`、token 类型 JWT、开启验签，但未配置 `chaos.gateway.jwt.jwk-set-uri` 也没有自定义 `ReactiveJwtDecoder` | 阻断启动（此前会在运行期对所有请求返回 401） |
-| 网关未限定签发方、受众或缺少 Redis 黑名单 | 开启网关 JWT 验签但未配置 `chaos.gateway.jwt.issuer-uri` / `audiences`，或仍使用 `NoopJwtRevocationService` | 开发模式启动输出 WARN/INFO 诊断；**生产模式下按 `chaos.production-safety` 默认阻断启动** |
-| opaque introspection 缺少凭据 | `chaos.security.opaque-token.*` 或 `chaos.gateway.opaque-token.*` 配置了 `introspection-uri` 但缺少 `client-id` / `client-secret` | 阻断启动，指出缺少的配置项 |
-| outbox 表不可访问 | 存在 JDBC outbox 仓储，但表不存在或无权限 | 启动 WARN（不阻断），给出按数据库方言选择的建表脚本路径 `classpath:db/chaos-mq-outbox-schema-{mysql,postgresql,h2}.sql`；`chaos.diagnostics.outbox-schema-check.enabled=false` 可关闭 |
+| 生产安全检查未通过 | 生产模式下容器中存在开发用实现 | 阻断启动；列出每个违规实现、替换建议、**Bean 名称**与放行名称，以及 `fail-fast` / `allow-unsafe-defaults` / `allowed-unsafe-defaults` 放行开关 |
+| 使用了 2.0.0 已改名或删除的配置项 | Environment 中存在映射表 `META-INF/chaos/renamed-properties.properties` 里的旧键（含列表/Map 子键与环境变量写法） | 阻断启动，逐条列出“旧键 → 新键”或删除说明及来源；可用 `scripts/migrate-config.py` 批量改写，对照表见 [upgrade.md](upgrade.md) |
+| 授权服务器生产安全检查未通过 | 生产模式下授权服务器使用默认密钥、临时 JWK、localhost issuer、内存存储等 | 阻断启动；列出违规项和对应的放行名称（与业务服务共用 `chaos.production-safety.fail-fast` / `allowed-unsafe-defaults`） |
+| Servlet 与 WebFlux 运行栈混用 | Servlet 应用的类路径中存在 chaos-gateway（通常是同时引入了网关与业务服务 starter） | 阻断启动；说明网关/业务服务分别应移除哪个 starter；`chaos.diagnostics.enabled=false` 可关闭 |
+| 网关缺少 JWT 解码器 | `chaos.security.enabled=true`、token 类型 JWT、开启验签，但未配置 `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` 也没有自定义 `ReactiveJwtDecoder` | 阻断启动（此前会在运行期对所有请求返回 401） |
+| 网关未限定签发方、受众或缺少 Redis 黑名单 | 开启网关 JWT 验签但未配置 `spring.security.oauth2.resourceserver.jwt.issuer-uri` / `audiences`，或仍使用 `NoopJwtRevocationService` | 开发模式启动输出 WARN/INFO 诊断；**生产模式下按 `chaos.production-safety` 默认阻断启动** |
+| opaque introspection 缺少凭据 | `spring.security.oauth2.resourceserver.opaquetoken.introspection-uri` 已配置但缺少 `client-id` / `client-secret` | 阻断启动，指出缺少的配置项 |
+| outbox 表不可访问 | 存在 JDBC outbox 仓储，但表不存在或无权限 | 启动 WARN（不阻断），给出按数据库方言选择的建表脚本路径 `classpath:db/chaos-mq-outbox-schema-{mysql,postgresql,h2}.sql`；`chaos.diagnostics.enabled=false` 可关闭 |
 | 缺少租户上下文 | 多租户 SQL 执行时当前线程没有租户（默认 `missing-tenant-behavior=DENY`） | SQL 执行失败；说明常见来源（未认证、任务/消息线程未建立上下文）与处理方式 |
 | 租户 ID 格式非法 | 租户 ID 不匹配 `chaos.mybatis.tenant.id-pattern` | SQL 执行失败；**不回显租户值本身**（可能是注入载荷），只给出长度与白名单 |
 

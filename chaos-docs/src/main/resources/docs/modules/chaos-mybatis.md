@@ -36,8 +36,6 @@ chaos:
     pagination:
       max-limit: 500          # 单页最大条数，<= 0 表示不限制（不推荐）
       overflow: false
-    optimistic-lock:
-      enabled: true           # 只对带 @Version 字段的实体生效
     tenant:
       enabled: true
       column: tenant_id

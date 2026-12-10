@@ -71,8 +71,8 @@ chaos:
       - /api/orders/ping
     token:
       type: jwt
-    jwt:
-      revocation-check-enabled: false
+      jwt:
+        revocation-check-enabled: false
     access:
       # 演示 ABAC：超过 10 万的订单一律拒绝创建，规则写在配置里，代码只负责把金额作为资源属性交上去。
       policies:
@@ -121,16 +121,19 @@ spring:
   config:
     activate:
       on-profile: redis-token
+  security:
+    oauth2:
+      resourceserver:
+        opaquetoken:
+          introspection-uri: http://localhost:9000/oauth2/introspect
+          # 凭据从环境变量读取，避免示例配置中的明文密钥被照抄到生产。
+          client-id: ${CHAOS_EXAMPLE_OPAQUE_CLIENT_ID:chaos-client}
+          client-secret: ${CHAOS_EXAMPLE_OPAQUE_CLIENT_SECRET}
 
 chaos:
   security:
     token:
       type: opaque
-    opaque-token:
-      introspection-uri: http://localhost:9000/oauth2/introspect
-      # 凭据从环境变量读取，避免示例配置中的明文密钥被照抄到生产。
-      client-id: ${CHAOS_EXAMPLE_OPAQUE_CLIENT_ID:chaos-client}
-      client-secret: ${CHAOS_EXAMPLE_OPAQUE_CLIENT_SECRET}
 
 ---
 # 接入 Nacos：需要本地或远程 Nacos Server，地址可通过 NACOS_SERVER_ADDR 覆盖。

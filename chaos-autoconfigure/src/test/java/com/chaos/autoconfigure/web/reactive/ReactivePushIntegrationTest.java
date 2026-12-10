@@ -48,8 +48,8 @@ class ReactivePushIntegrationTest {
             .withBean(ReactiveJwtDecoder.class, () -> token -> Mono.error(new JwtException("invalid")))
             .withBean(ReactivePushReplayHandler.class, () -> (tenantId, userId, lastEventId) ->
                     Flux.just(new PushMessage("e2", tenantId, userId, "order", "\"missed-after-" + lastEventId + "\"")))
-            .withPropertyValues("chaos.web.reactive.push.enabled=true", "chaos.web.reactive.security.enabled=true",
-                    "chaos.web.reactive.push.max-total-connections=1");
+            .withPropertyValues("chaos.web.push.enabled=true", "chaos.security.enabled=true",
+                    "chaos.web.push.max-total-connections=1");
 
     @Test
     void shouldConnectWithSingleUseTicketReplayThenDeliverLiveMessages() {
@@ -97,7 +97,7 @@ class ReactivePushIntegrationTest {
 
     @Test
     void shouldIssueTicketForAuthenticatedUser() {
-        runner.withPropertyValues("chaos.web.reactive.security.enabled=false")
+        runner.withPropertyValues("chaos.security.enabled=false")
                 .withBean("identity", org.springframework.web.server.WebFilter.class, () -> (exchange, chain) ->
                         chain.filter(exchange).contextWrite(context -> context.put(RequestContextSnapshot.class,
                                 new RequestContextSnapshot("t", "s", "tenant-a", "u9", "app"))))

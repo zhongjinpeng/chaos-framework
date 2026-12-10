@@ -34,14 +34,12 @@ class ChaosMybatisPropertiesAndProvidersTest {
         properties.setDataScope(null);
         properties.setIdGenerator(null);
         properties.setPagination(null);
-        properties.setOptimisticLock(null);
 
         assertThat(properties.getDbType()).isEqualTo(DbType.MYSQL);
         assertThat(properties.getTenant()).isNotNull();
         assertThat(properties.getDataScope()).isNotNull();
         assertThat(properties.getIdGenerator()).isNotNull();
         assertThat(properties.getPagination()).isNotNull();
-        assertThat(properties.getOptimisticLock()).isNotNull();
 
         properties.getTenant().setIgnoreTablePrefixes(null);
         properties.getTenant().setIgnoreTables(null);
@@ -63,14 +61,12 @@ class ChaosMybatisPropertiesAndProvidersTest {
         properties.getDataScope().setIgnoreTables(List.of("audit_log"));
         properties.getPagination().setMaxLimit(200);
         properties.getPagination().setOverflow(true);
-        properties.getOptimisticLock().setEnabled(false);
         properties.getIdGenerator().setWorkerId(1L);
         properties.getIdGenerator().setDatacenterId(2L);
 
         assertThat(properties.getTenant().getIgnoreTables()).containsExactly("audit_log");
         assertThat(properties.getPagination().getMaxLimit()).isEqualTo(200);
         assertThat(properties.getPagination().isOverflow()).isTrue();
-        assertThat(properties.getOptimisticLock().isEnabled()).isFalse();
         assertThat(properties.getIdGenerator().getWorkerId()).isEqualTo(1L);
         assertThat(properties.getIdGenerator().getDatacenterId()).isEqualTo(2L);
     }

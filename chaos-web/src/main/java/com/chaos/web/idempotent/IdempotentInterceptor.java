@@ -191,7 +191,9 @@ public class IdempotentInterceptor implements HandlerInterceptor {
             return true;
         }
         Idempotent annotation = handlerMethod.getMethodAnnotation(Idempotent.class);
-        if (annotation == null) {
+        if (annotation == null
+                || !properties.getIdempotent().isEnabled()
+                || !properties.getIdempotent().appliesTo(request.getMethod())) {
             return true;
         }
         String key = resolveKey(annotation, request);
@@ -199,8 +201,8 @@ public class IdempotentInterceptor implements HandlerInterceptor {
             if (annotation.requireKey()) {
                 throw new BizException(CommonErrorCode.BAD_REQUEST, messageResolver.resolve(
                         ChaosMessageKeys.MISSING_IDEMPOTENCY_KEY,
-                        "Missing or invalid " + ChaosHeaders.IDEMPOTENCY_KEY + " header",
-                        ChaosHeaders.IDEMPOTENCY_KEY));
+                        "Missing or invalid " + headerName() + " header",
+                        headerName()));
             }
             return true;
         }
@@ -373,8 +375,12 @@ public class IdempotentInterceptor implements HandlerInterceptor {
     /**
      * 解析幂等 key：注解固定值优先，其次为请求头，并按租户、用户、方法和路径隔离；载荷摘要不进入 key，作为指纹单独校验。
      */
+    private String headerName() {
+        return properties.getIdempotent().getHeaderName();
+    }
+
     private String resolveKey(Idempotent annotation, HttpServletRequest request) {
-        String headerKey = request.getHeader(ChaosHeaders.IDEMPOTENCY_KEY);
+        String headerKey = request.getHeader(headerName());
         String key = keyGenerator.generate(new IdempotentKeyContext(
                 annotation.key(),
                 headerKey,

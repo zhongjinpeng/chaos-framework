@@ -16,7 +16,9 @@ class ReactiveGovernanceParityTest {
 
     private final ReactiveWebApplicationContextRunner runner = new ReactiveWebApplicationContextRunner()
             .withClassLoader(new FilteredClassLoader("org.springframework.cloud.gateway"))
-            .withConfiguration(AutoConfigurations.of(ChaosWebReactiveAutoConfiguration.class));
+            .withConfiguration(AutoConfigurations.of(ChaosWebReactiveAutoConfiguration.class))
+            // 2.0.0 起 chaos.security.enabled 默认开启，未配置 JWK 的用例显式关闭资源服务器鉴权
+            .withPropertyValues("chaos.security.enabled=false");
 
     @Test
     void shouldStayOffByDefault() {
@@ -27,10 +29,10 @@ class ReactiveGovernanceParityTest {
     @Test
     void shouldEnableByConfigurationAndBlockInMemoryStoresInProduction() {
         ReactiveWebApplicationContextRunner enabled = runner.withPropertyValues(
-                "chaos.web.reactive.idempotent.replay.enabled=true",
-                "chaos.web.reactive.api-signature.enabled=true",
-                "chaos.web.reactive.api-signature.clients[0].app-key=partner",
-                "chaos.web.reactive.api-signature.clients[0].secret=s3cret");
+                "chaos.web.idempotent.replay.enabled=true",
+                "chaos.security.api-signature.enabled=true",
+                "chaos.security.api-signature.clients[0].app-key=partner",
+                "chaos.security.api-signature.clients[0].secret=s3cret");
         enabled.run(context -> assertThat(context).hasSingleBean(IdempotentRecordStore.class)
                 .hasSingleBean(ReactiveApiSignatureWebFilter.class));
         enabled.withPropertyValues("chaos.production-safety.production-mode=true")

@@ -19,6 +19,9 @@ import org.springframework.util.ReflectionUtils;
  * <p>扫描所有配置类中标注了 {@link UnsafeForProduction} 的 {@code @Bean} 方法，
  * 在生产模式下如果容器中存在对应类型的 Bean 实例，默认阻断启动（见 {@link ProductionSafety}）。</p>
  *
+ * <p>列入 {@code chaos.production-safety.allowed-unsafe-defaults} 的实现（简单类名的 kebab-case，
+ * 例如 {@code in-memory-rate-limiter}）按名称放行。</p>
+ *
  * <p>各 autoconfigure 模块只需在 @Bean 方法上标注 {@code @UnsafeForProduction}，
  * 无需手写 {@link SmartInitializingSingleton}。</p>
  *
@@ -67,9 +70,13 @@ public class ProductionSafetyEnforcer implements SmartInitializingSingleton {
                 continue;
             }
             for (Class<?> unsafeType : annotation.value()) {
+                if (ProductionSafety.isAllowed(environment, ProductionSafety.unsafeDefaultName(unsafeType))) {
+                    continue;
+                }
                 String[] beanNames = beanFactory.getBeanNamesForType(unsafeType, true, false);
                 if (beanNames.length > 0) {
-                    violations.add(ProductionSafety.withBeanNames(annotation.message(), beanNames));
+                    violations.add(ProductionSafety.withAllowName(
+                            ProductionSafety.withBeanNames(annotation.message(), beanNames), unsafeType));
                     break;
                 }
             }

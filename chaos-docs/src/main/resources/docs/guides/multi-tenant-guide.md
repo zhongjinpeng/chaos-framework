@@ -13,7 +13,7 @@ chaos:
   tenant:
     enabled: true
     fail-closed: true
-    servlet-filter:
+    filter:
       enabled: true
       exclude-paths:
         - /actuator/**

@@ -196,7 +196,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | 统一响应、异常、Trace（含全信号 MDC）、访问耗时、限流、幂等 | ✅ | ✅ | WebFlux 由 `chaos-web-reactive` 提供非阻塞实现（含 Redisson 限流/幂等桥接与错误文案 i18n） |
 | `@Sensitive` 脱敏、`SafeLong` 序列化、OpenAPI `ApiResult` 包装 | ✅ | ✅ | `ChaosWebReactiveAutoConfiguration` 对齐 Jackson 与 SpringDoc WebFlux 模型包装 |
-| 租户准入过滤器与受治理出站客户端 | ✅ | ✅ | WebFlux 提供 `ReactiveTenantAccessWebFilter`（`chaos.tenant.reactive-filter.*`）与 `@LoadBalanced WebClient` |
+| 租户准入过滤器与受治理出站客户端 | ✅ | ✅ | WebFlux 提供 `ReactiveTenantAccessWebFilter`（`chaos.tenant.filter.*`）与 `@LoadBalanced WebClient` |
 | 字典翻译 `@Dict`、`/api/dicts/items` | ✅ | ❌ | `DictJacksonModule` 在 `chaos-web` 中注册 |
 | SSE 推送 `PushService` | ✅ | ❌ | 基于 `SseEmitter`；WebFlux 可直接返回 `Flux<ServerSentEvent>` |
 | 开放接口签名 `ApiSignatureFilter` | ✅ | ❌ | Servlet Filter；网关场景在网关侧校验或转发至 Servlet 服务 |

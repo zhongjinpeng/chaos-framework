@@ -56,6 +56,16 @@
             <groupId>com.chaos</groupId>
             <artifactId>chaos-process-starter</artifactId>
         </dependency>
+        <!-- 消费订单服务集成事件：可靠消费（上下文还原 + 消息幂等）与 Kafka 监听适配。
+             Kafka 监听器默认不注册（example.order-events.consumer.enabled=false），没有 Broker 也能启动。 -->
+        <dependency>
+            <groupId>com.chaos</groupId>
+            <artifactId>chaos-mq-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>

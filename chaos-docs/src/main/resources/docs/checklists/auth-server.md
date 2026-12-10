@@ -15,7 +15,7 @@
 ## 2. 生产模式识别
 
 - [ ] 以 `prod`、`production` 或 `prd` profile 启动（与全局 `chaos.production-safety.profiles` 默认值一致）。
-- [ ] 没有设置 `chaos.authorization.production-safety.fail-fast=false` 或任何 `allow-*` 放行开关。
+- [ ] 没有设置 `chaos.production-safety.fail-fast=false` 或任何 `allow-*` 放行开关。
 
 ## 3. 签发配置
 
@@ -34,7 +34,7 @@
 ## 5. 暴力破解防护
 
 - [ ] `chaos.authorization.login-lock` 保持启用，`max-failures` / `lock-duration` 已评估。
-- [ ] 已评估 `chaos.authorization.rate-limit.*` 认证端点配额（短信发码、password / sms_code 登录、图形验证码），部署在代理后已配置 `chaos.authorization.trusted-proxies`，且存在 Redis 共享计数。
+- [ ] 已评估 `chaos.authorization.rate-limit.*` 认证端点配额（短信发码、password / sms_code 登录、图形验证码），部署在代理后已配置 `chaos.web.forwarding.trusted-proxies`，且存在 Redis 共享计数。
 - [ ] 网关对 `/oauth2/token` 及 `/api/v1/auth/sms/send` 限流（不要把它们加入 `rate-limit.skip-paths`）。
 
 ## 6. 独立管理端口与可观测性验证

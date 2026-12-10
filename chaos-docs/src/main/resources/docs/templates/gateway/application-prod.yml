@@ -16,20 +16,18 @@ spring:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+  security:
+    oauth2:
+      resourceserver:
+        opaquetoken:
+          introspection-uri: ${CHAOS_AUTH_ISSUER_URI}/oauth2/introspect
+          client-id: ${CHAOS_INTROSPECTION_CLIENT_ID}
+          client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
 
 chaos:
   gateway:
-    # 网关前面的 SLB / Ingress 地址段；不配置时黑名单与按 IP 限流看到的都是代理 IP。
-    trusted-proxies:
-      - 10.0.0.0/8
     whitelist:
       - /actuator/health/**
-    token:
-      type: opaque
-    opaque-token:
-      introspection-uri: ${CHAOS_AUTH_ISSUER_URI}/oauth2/introspect
-      client-id: ${CHAOS_INTROSPECTION_CLIENT_ID}
-      client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
     rate-limit:
       enabled: true
       default-permits-per-second: 200
@@ -46,3 +44,11 @@ chaos:
     enabled: false
   redis:
     key-prefix: ${spring.application.name}
+  web:
+    forwarding:
+      # 网关前面的 SLB / Ingress 地址段；不配置时黑名单与按 IP 限流看到的都是代理 IP。
+      trusted-proxies:
+        - 10.0.0.0/8
+  security:
+    token:
+      type: opaque

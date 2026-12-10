@@ -6,7 +6,6 @@ import com.chaos.audit.AuditAction;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.JwtTokenIds;
-import com.chaos.security.config.ChaosSecurityProperties;
 import com.chaos.test.audit.CapturingAuditEventPublisher;
 import java.time.Duration;
 import java.time.Instant;
@@ -49,7 +48,7 @@ class JwtRevocationFilterTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         new JwtRevocationFilter(
                 service(true, null),
-                new ChaosSecurityProperties(),
+                TokenRevocationPolicy.defaults(),
                 auditPublisher,
                 (name, tags) -> recorded.add(name + ":" + String.join(",", tags)))
                 .doFilter(new MockHttpServletRequest("GET", "/api/orders"), response, new MockFilterChain());
@@ -72,7 +71,7 @@ class JwtRevocationFilterTest {
     void shouldFailClosedWhenRevocationServiceFails() throws Exception {
         AtomicBoolean invoked = new AtomicBoolean();
         MockHttpServletResponse response = run(
-                service(false, new IllegalStateException("redis down")), new ChaosSecurityProperties(), invoked);
+                service(false, new IllegalStateException("redis down")), TokenRevocationPolicy.defaults(), invoked);
 
         assertThat(response.getStatus()).isEqualTo(503);
         assertThat(response.getContentAsString()).contains("\"code\":\"COMMON_SERVICE_UNAVAILABLE\"");
@@ -84,8 +83,7 @@ class JwtRevocationFilterTest {
      */
     @Test
     void shouldFailOpenWhenConfigured() throws Exception {
-        ChaosSecurityProperties properties = new ChaosSecurityProperties();
-        properties.getJwt().setRevocationFailOpen(true);
+        TokenRevocationPolicy properties = new TokenRevocationPolicy(true, true);
         AtomicBoolean invoked = new AtomicBoolean();
 
         run(service(false, new IllegalStateException("redis down")), properties, invoked);
@@ -112,7 +110,7 @@ class JwtRevocationFilterTest {
             }
         };
         JwtRevocationFilter filter = new JwtRevocationFilter(
-                service, new ChaosSecurityProperties(), null, null, evicted::add);
+                service, TokenRevocationPolicy.defaults(), null, null, evicted::add);
 
         SecurityContextHolder.getContext().setAuthentication(opaque("opaque-1", Map.of("jti", "jti-1", "userId", "1001")));
         MockHttpServletResponse revoked = new MockHttpServletResponse();
@@ -144,7 +142,7 @@ class JwtRevocationFilterTest {
 
     private MockHttpServletResponse run(
             JwtRevocationService service,
-            ChaosSecurityProperties properties,
+            TokenRevocationPolicy properties,
             AtomicBoolean invoked) throws Exception {
         Jwt jwt = new Jwt("t", Instant.now(), Instant.now().plusSeconds(60), Map.of("alg", "RS256"), Map.of("sub", "1"));
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));

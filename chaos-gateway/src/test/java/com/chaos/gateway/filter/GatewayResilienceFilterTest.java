@@ -24,17 +24,14 @@ class GatewayResilienceFilterTest {
 
     @Test
     void shouldOpenCircuitOn5xxAndRejectExcessConcurrencyWith429() {
+        ResiliencePolicy defaults = new ResiliencePolicy(50, 2, 2, Duration.ofSeconds(15), 5, 0, null);
         ChaosGatewayProperties.Resilience props = new ChaosGatewayProperties.Resilience();
-        props.setFailureRateThresholdPct(50);
-        props.setSlidingWindowSize(2);
-        props.setMinimumNumberOfCalls(2);
-        props.setWaitDurationInOpenState(Duration.ofSeconds(15));
         ChaosGatewayProperties.RouteResilienceRule slowRule = new ChaosGatewayProperties.RouteResilienceRule();
         slowRule.setCallTimeout(Duration.ofMillis(50));
         props.setRules(Map.of("slow-route", slowRule));
 
         ResilienceRegistry registry = new ResilienceRegistry(
-                "gateway", props.toDefaultPolicy(), props.toPolicyOverrides(), null);
+                "gateway", defaults, props.toPolicyOverrides(defaults), null);
         GatewayResilienceFilter filter = new GatewayResilienceFilter(registry);
         assertThat(filter.getOrder()).isEqualTo(GatewayResilienceFilter.FILTER_ORDER);
 

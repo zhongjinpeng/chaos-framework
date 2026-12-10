@@ -31,30 +31,36 @@ spring:
               uri: ${CRM_SERVICE_URI:http://example-crm-service:8083}
               predicates:
                 - Path=/api/crm/**
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${AUTH_ISSUER_URI}
+          jwk-set-uri: ${AUTH_JWK_SET_URI}
+          audiences:
+            - chaos-client
+        opaquetoken:
+          introspection-uri: ${AUTH_INTROSPECTION_URI:http://example-auth-server.chaos-system.svc.cluster.local:9000/oauth2/introspect}
+          client-id: ${OAUTH2_CLIENT_ID:chaos-client}
+          client-secret: ${OAUTH2_CLIENT_SECRET:}
 
 chaos:
   production-safety:
     fail-fast: true
-  gateway:
-    trusted-proxies:
-      - 10.0.0.0/8
-      - 172.16.0.0/12
-      - 192.168.0.0/16
-    whitelist:
-      - /actuator/health/**
+  security:
     token:
       type: ${GATEWAY_TOKEN_TYPE:jwt}
-    jwt:
-      validation-enabled: true
-      revocation-check-enabled: true
-      issuer-uri: ${AUTH_ISSUER_URI}
-      jwk-set-uri: ${AUTH_JWK_SET_URI}
-      audiences:
-        - chaos-client
-    opaque-token:
-      introspection-uri: ${AUTH_INTROSPECTION_URI:http://example-auth-server.chaos-system.svc.cluster.local:9000/oauth2/introspect}
-      client-id: ${OAUTH2_CLIENT_ID:chaos-client}
-      client-secret: ${OAUTH2_CLIENT_SECRET:}
+      jwt:
+        revocation-check-enabled: true
+  web:
+    forwarding:
+      trusted-proxies:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+  gateway:
+    whitelist:
+      - /actuator/health/**
     rate-limit:
       enabled: true
       default-permits-per-second: 200

@@ -38,7 +38,7 @@ class CodeGeneratorOverwriteProtectionTest {
 
     private static final String PO = "src/main/java/com/acme/invoice/infrastructure/persistence/po/InvoicePO.java";
 
-    private static final String AGGREGATE = "src/main/java/com/acme/invoice/domain/Invoice.java";
+    private static final String AGGREGATE = "src/main/java/com/acme/invoice/domain/model/invoice/Invoice.java";
 
     @TempDir
     Path outputDir;

@@ -3,7 +3,6 @@
 # 前置（engine=jdbc 或 saga.store=jdbc）：按数据库方言执行 chaos-process 中的 db/chaos-process-schema-{mysql,postgresql,h2}.sql 建表。
 chaos:
   process:
-    enabled: true
     # memory 仅用于本地开发和测试；生产改为 jdbc，或提供自己的 ProcessEngine Bean 并设为 none。
     engine: memory
     saga:

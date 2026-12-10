@@ -53,13 +53,12 @@ chaos:
         prefix: PG
         sequence-length: 4
         tenant-scoped: true
-  cloud:
-    resilience:
-      enabled: true
-      failure-rate-threshold-pct: 50
-      sliding-window-size: 20
-      minimum-number-of-calls: 10
-      max-concurrent-calls: 64
+  resilience:
+    enabled: true
+    failure-rate-threshold-pct: 50
+    sliding-window-size: 20
+    minimum-number-of-calls: 10
+    max-concurrent-calls: 64
   web:
     dict:
       enums:
@@ -68,3 +67,40 @@ chaos:
     permit-all:
       - /actuator/health/**
       - /actuator/prometheus
+  mq:
+    # CRM 只消费订单事件、不发布消息，不需要 Outbox 表与派发器
+    outbox:
+      enabled: false
+
+example:
+  # 调用订单服务的方式（售后工单 OrderRemoteClient 的实现选择）：
+  #   feign（默认）  - OpenFeign 契约 OrderApiClient，地址见 spring.cloud.openfeign.client.config.example-order-service
+  #   http-exchange  - order-api 发布的 @HttpExchange 契约 OrderHttpApi + ServiceRestClients，地址见 base-url
+  order-client:
+    type: feign
+    base-url: ${ORDER_SERVICE_URL:http://localhost:8081}
+  # 订单已创建事件（example.order.created）消费：开启后注册 Kafka 监听器，按订单金额给买家发放积分。
+  # 默认关闭，示例无需 Broker 即可启动；连接 Kafka 时使用 kafka profile。
+  order-events:
+    consumer:
+      enabled: false
+
+---
+# 连接 Kafka 消费订单事件：订单服务需同时以 Kafka 发布器替换示例 LoggingMessagePublisher。
+spring:
+  config:
+    activate:
+      on-profile: kafka
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.value.default.type: com.chaos.examples.order.api.event.OrderCreatedIntegrationEvent
+        spring.json.use.type.headers: false
+        spring.json.trusted.packages: com.chaos.examples.order.api.event
+
+example:
+  order-events:
+    consumer:
+      enabled: true

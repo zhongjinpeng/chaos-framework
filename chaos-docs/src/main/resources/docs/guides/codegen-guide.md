@@ -9,25 +9,52 @@
 | 能力维度 | 实现机制 |
 | --- | --- |
 | **双数据源元数据输入** | `JdbcSchemaInspector`（在线连接 MySQL / PostgreSQL / H2 元数据）+ `SqlDdlSchemaParser`（零数据库离线解析 `CREATE TABLE` 脚本） |
-| **双架构风格完整 CRUD** | `ArchitectureStyle.DDD`（Aggregate / CreatedEvent / Repository / PO / Mapper + `Mapper.xml` / Converter / RepositoryImpl / Create&UpdateCommand / PageQuery / Result / ApplicationService / Controller / Request&Response）与 `ArchitectureStyle.LAYERED`（严格对齐 `LayeredArchitectureAssertions`：`entity.*Entity` / `mapper.*Mapper` + `Mapper.xml` / `model.dto.*DTO` / `model.query.*PageQuery` / `model.vo.*VO` / `service.*Service` / `service.impl.*ServiceImpl` / `controller.*Controller`） |
+| **双架构风格完整 CRUD** | `ArchitectureStyle.DDD`（Aggregate / CreatedEvent / 聚合写仓储 Repository / 读端口 QueryRepository / PO / Mapper + `Mapper.xml` / Converter / RepositoryImpl / QueryRepositoryImpl / Create&UpdateCommand / PageQuery / Result / ApplicationService / Controller / Request&Response，产物清单见 1.1 节）与 `ArchitectureStyle.LAYERED`（严格对齐 `LayeredArchitectureAssertions`：`entity.*Entity` / `mapper.*Mapper` + `Mapper.xml` / `model.dto.*DTO` / `model.query.*PageQuery` / `model.vo.*VO` / `service.*Service` / `service.impl.*ServiceImpl` / `controller.*Controller`） |
 | **按需裁剪产物（`ArtifactKind`）** | 支持 `ALL` 或按需组合 `ENTITY`、`MAPPER`、`DTO`、`VO`、`SERVICE`、`CONTROLLER`、`API`（OpenFeign 客户端契约）与 **`TEST`（离线可运行的 JUnit 5 单元测试）** |
 | **语义列注解自动识别** | 自动生成 Jakarta Validation（`@NotBlank`、`@NotNull`、`@Size`）、SpringDoc OpenAPI（`@Tag`、`@Operation`、`@Schema`）、`@RequireAccess`、`@Idempotent`、写操作 `@OperationLog`、PO/Entity 审计自动填充（`@TableField(fill = ...)`）与逻辑删除（`@TableLogic`）；并根据列名/注释语义**自动识别敏感列添加 `@Sensitive` 脱敏、加密列添加 `EncryptedStringTypeHandler` / `@BlindIndex`、字典列绑定 `@Dict`** |
 | **增量重生成防覆盖** | `PreserveRegionMerger` 自动识别并无损保留文件头 `custom-imports` 与类体内 `// @chaos-preserve-start:<id>` … `// @chaos-preserve-end:<id>` 之间的手工扩展代码 |
 | **Dry-Run 与 Diff 预览** | `dryRun=true` 时不触碰磁盘文件，直接输出标准 Unified Diff 变更预览 |
 
+### 1.1 DDD 风格生成的文件
+
+以表 `t_trade_order`、`--package com.acme.trade` 为例（`src/main/java/com/acme/trade/` 下）：
+
+```text
+interfaces/rest/TradeOrderController.java
+interfaces/rest/request/{Create,Update}TradeOrderRequest.java
+interfaces/rest/response/TradeOrderResponse.java
+application/service/TradeOrderApplicationService.java      写走 TradeOrderRepository，详情/分页走 TradeOrderQueryRepository
+application/command/{Create,Update}TradeOrderCommand.java
+application/query/TradeOrderPageQuery.java
+application/result/TradeOrderResult.java
+application/port/TradeOrderQueryRepository.java            读端口：findResultById / page(TradeOrderPageQuery) -> PageResult<TradeOrderResult>
+domain/model/tradeorder/TradeOrder.java                    聚合根
+domain/repository/TradeOrderRepository.java                extends Repository<TradeOrder, Long>，只有 findById / save / remove，无分页
+domain/event/TradeOrderCreatedEvent.java
+infrastructure/persistence/po/TradeOrderPO.java
+infrastructure/persistence/mapper/TradeOrderMapper.java     （另有 src/main/resources/mapper/TradeOrderMapper.xml）
+infrastructure/persistence/converter/TradeOrderConverter.java   PO <-> 聚合、PO -> Result
+infrastructure/persistence/repository/TradeOrderRepositoryImpl.java       写仓储实现
+infrastructure/persistence/repository/TradeOrderQueryRepositoryImpl.java  读端口实现，分页按 PageQuery 的筛选字段拼条件
+```
+
+`TEST` 产物生成 `src/test/java/com/acme/trade/application/service/TradeOrderApplicationServiceTest.java`。
+`ArtifactKind` 与文件的对应：`ENTITY` 生成聚合根、领域事件、写仓储与 PO；`MAPPER` 生成 Mapper、`Mapper.xml`、Converter 与两个仓储实现；
+`SERVICE` 生成应用服务与读端口；`DTO`、`VO`、`CONTROLLER` 分别生成命令/查询/请求、结果/响应与控制器。
+
 ---
 
 ## 2. 防覆盖保护区（Preserve Region）工作机制
 
-生成器的聚合根、PO/Entity、ApplicationService、ServiceImpl 与 Controller 均预置了文件头 **`custom-imports`** 保护区与类体内方法保护区（避免手工业务方法引入的新类型在二次生成时丢失 `import`）：
+生成器的聚合根、写仓储与读端口及其实现、ApplicationService、ServiceImpl 与 Controller 均预置了文件头 **`custom-imports`** 保护区与类体内方法保护区（避免手工业务方法引入的新类型在二次生成时丢失 `import`）：
 
 ```java
-package com.acme.trade.domain;
+package com.acme.trade.domain.model.tradeorder;
 
 import com.chaos.domain.model.AggregateRoot;
 import com.chaos.domain.model.DomainException;
 // @chaos-preserve-start:custom-imports
-import com.acme.trade.domain.policy.VipDiscountPolicy;
+import com.acme.trade.domain.model.tradeorder.VipDiscountPolicy;
 // @chaos-preserve-end:custom-imports
 
 public class TradeOrder extends AggregateRoot<Long> {
@@ -78,8 +105,8 @@ public class TradeOrder extends AggregateRoot<Long> {
 
 | 风格 | 模板文件（相对 `--template-dir`） |
 | --- | --- |
-| DDD（`--style ddd`） | `ddd/Aggregate.java.tpl`、`ddd/Repository.java.tpl`、`ddd/PO.java.tpl`、`ddd/Mapper.java.tpl`、`ddd/Converter.java.tpl`、`ddd/RepositoryImpl.java.tpl`、`ddd/CreateCommand.java.tpl`、`ddd/PageQuery.java.tpl`、`ddd/CreateRequest.java.tpl`、`ddd/Result.java.tpl`、`ddd/Response.java.tpl`、`ddd/ApplicationService.java.tpl`、`ddd/Controller.java.tpl` |
-| 传统分层（`--style layered`） | `layered/Entity.java.tpl`、`layered/DTO.java.tpl`、`layered/VO.java.tpl`、`layered/Mapper.java.tpl`、`layered/Service.java.tpl`、`layered/ServiceImpl.java.tpl`、`layered/Controller.java.tpl` |
+| DDD（`--style ddd`） | `ddd/Aggregate.java.tpl`、`ddd/CreatedEvent.java.tpl`、`ddd/Repository.java.tpl`、`ddd/QueryRepository.java.tpl`、`ddd/PO.java.tpl`、`ddd/Mapper.java.tpl`、`ddd/Mapper.xml.tpl`、`ddd/Converter.java.tpl`、`ddd/RepositoryImpl.java.tpl`、`ddd/QueryRepositoryImpl.java.tpl`、`ddd/CreateCommand.java.tpl`、`ddd/UpdateCommand.java.tpl`、`ddd/PageQuery.java.tpl`、`ddd/CreateRequest.java.tpl`、`ddd/UpdateRequest.java.tpl`、`ddd/Result.java.tpl`、`ddd/Response.java.tpl`、`ddd/ApplicationService.java.tpl`、`ddd/Controller.java.tpl`、`ddd/ApplicationServiceTest.java.tpl` |
+| 传统分层（`--style layered`） | `layered/Entity.java.tpl`、`layered/DTO.java.tpl`、`layered/UpdateDTO.java.tpl`、`layered/PageQuery.java.tpl`、`layered/VO.java.tpl`、`layered/Mapper.java.tpl`、`layered/Mapper.xml.tpl`、`layered/Service.java.tpl`、`layered/ServiceImpl.java.tpl`、`layered/Controller.java.tpl`、`layered/ServiceImplTest.java.tpl` |
 | API 契约（`generate api`） | `api/ApiClient.java.tpl`、`api/DTO.java.tpl` |
 
 模板变量（`{{name}}` 形式）：
@@ -91,6 +118,11 @@ public class TradeOrder extends AggregateRoot<Long> {
 | `{{tableName}}` | 表名 | `t_trade_order` |
 | `{{tableComment}}` | 表注释 | `交易订单` |
 | `{{entityName}}` | 实体名 | `TradeOrder` |
+| `{{domainPackage}}` | 聚合根所在的包（`domain.model` 下一个聚合一个子包） | `com.acme.trade.domain.model.tradeorder` |
+| `{{repositoryPackage}}` | 聚合写仓储接口所在的包 | `com.acme.trade.domain.repository` |
+| `{{eventPackage}}` | 领域事件所在的包 | `com.acme.trade.domain.event` |
+| `{{applicationServicePackage}}` | 应用服务所在的包 | `com.acme.trade.application.service` |
+| `{{portPackage}}` | 应用层端口（读侧 `*QueryRepository`）所在的包 | `com.acme.trade.application.port` |
 | `{{entityVar}}` | 首字母小写的实体名 | `tradeOrder` |
 | `{{restPath}}` | REST 资源路径（不含 `/api/` 前缀） | `trade-orders` |
 | `{{serviceName}}` | `--service-name`，默认包名最后一段加 `-service` | `trade-service` |

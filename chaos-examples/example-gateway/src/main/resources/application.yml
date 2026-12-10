@@ -21,6 +21,15 @@ spring:
               uri: ${CRM_SERVICE_URI:http://localhost:8083}
               predicates:
                 - Path=/api/crm/**
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${AUTH_JWK_SET_URI:http://localhost:9000/oauth2/jwks}
+          # 与授权服务器 issuer 保持一致；aud 默认是签发 token 的 OAuth2 client_id。
+          issuer-uri: ${AUTH_ISSUER_URI:http://localhost:9000}
+          audiences:
+            - chaos-client
 
 server:
   port: 8080
@@ -37,27 +46,24 @@ management:
         enabled: true
 
 chaos:
+  security:
+    enabled: true
+    token:
+      type: jwt
+      jwt:
+        revocation-check-enabled: false
+  web:
+    forwarding:
+      # 网关前面有 Nginx/SLB 时填写其地址段，只有来自这些地址的 X-Forwarded-For 才会被采信。
+      trusted-proxies: []
   gateway:
-    auth-enabled: true
     gray-enabled: true
     # 只放行健康检查；/actuator/** 会把 env、metrics 等端点暴露给未认证请求。
     whitelist:
       - /actuator/health/**
       - /api/orders/ping
-    # 网关前面有 Nginx/SLB 时填写其地址段，只有来自这些地址的 X-Forwarded-For 才会被采信。
-    trusted-proxies: []
     blacklist:
       - 203.0.113.10
-    token:
-      type: jwt
-    jwt:
-      validation-enabled: true
-      revocation-check-enabled: false
-      jwk-set-uri: ${AUTH_JWK_SET_URI:http://localhost:9000/oauth2/jwks}
-      # 与授权服务器 issuer 保持一致；aud 默认是签发 token 的 OAuth2 client_id。
-      issuer-uri: ${AUTH_ISSUER_URI:http://localhost:9000}
-      audiences:
-        - chaos-client
     tenant:
       enabled: true
       fail-closed: true
@@ -90,12 +96,15 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+  security:
+    oauth2:
+      resourceserver:
+        opaquetoken:
+          introspection-uri: http://localhost:9000/oauth2/introspect
+          client-id: chaos-client
+          client-secret: chaos-secret
 
 chaos:
-  gateway:
+  security:
     token:
       type: opaque
-    opaque-token:
-      introspection-uri: http://localhost:9000/oauth2/introspect
-      client-id: chaos-client
-      client-secret: chaos-secret

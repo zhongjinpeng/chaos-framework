@@ -15,7 +15,7 @@ import com.chaos.core.resilience.ResilienceRegistry;
 import com.chaos.core.result.DefaultApiResult;
 import com.chaos.trace.TracePropagationContext;
 import com.chaos.trace.W3cTraceContext;
-import com.chaos.web.reactive.config.ChaosWebReactiveProperties;
+import com.chaos.web.reactive.security.ReactiveResourceServerSettings;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -204,16 +204,13 @@ class ReactiveWebClientGovernanceTest {
                         .isEqualTo("STOCK_SHORTAGE"))
                 .verify();
 
-        ChaosWebReactiveProperties props = new ChaosWebReactiveProperties();
-        props.setSecurity(null);
-        props.setClient(null);
-        props.getSecurity().setJwt(null);
-        props.getSecurity().setOpaqueToken(null);
-        props.getSecurity().setTokenType(null);
-        props.getSecurity().setPermitAll(null);
-        props.getClient().setResilience(null);
-        props.getClient().getResilience().setWaitDurationInOpenState(null);
-        assertThat(props.getSecurity().getTokenType()).isEqualTo(ChaosWebReactiveProperties.TokenType.JWT);
-        assertThat(props.getClient().getResilience().toPolicy()).isNotNull();
+        ReactiveResourceServerSettings settings = new ReactiveResourceServerSettings();
+        settings.setJwt(null);
+        settings.setOpaqueToken(null);
+        settings.setTokenType(null);
+        settings.setPermitAll(null);
+        assertThat(settings.getTokenType()).isEqualTo(ReactiveResourceServerSettings.TokenType.JWT);
+        assertThat(settings.getJwt()).isNotNull();
+        assertThat(settings.getOpaqueToken()).isNotNull();
     }
 }

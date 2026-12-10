@@ -35,7 +35,6 @@
 ```yaml
 chaos:
   process:
-    enabled: true
     engine: memory            # memory（仅开发）| jdbc | none
     table-prefix: chaos_process_
     overdue:

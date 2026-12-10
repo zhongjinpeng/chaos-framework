@@ -276,7 +276,7 @@ public final class ProjectScaffolder {
                     renderDevIdentityConfiguration(basePackage), dryRun, created, prefix);
         }
         if (template == ProjectTemplateType.MULTI_TENANT) {
-            write(moduleRoot, javaDir + "/config/DevTenantConfiguration.java",
+            write(moduleRoot, javaDir + "/infrastructure/config/DevTenantConfiguration.java",
                     renderDevTenantConfiguration(basePackage), dryRun, created, prefix);
         }
         if (template == ProjectTemplateType.JOB_WORKER) {
@@ -601,17 +601,20 @@ public final class ProjectScaffolder {
                                   uri: ${DEMO_SERVICE_URI:http://localhost:8081}
                                   predicates:
                                     - Path=/api/**
+                      security:
+                        oauth2:
+                          resourceserver:
+                            jwt:
+                              jwk-set-uri: ${AUTH_SERVER_URI:http://localhost:9000}/oauth2/jwks
+                              # 与授权服务器 chaos.authorization.issuer 一致；aud 默认是签发 token 的 client_id。
+                              issuer-uri: ${AUTH_SERVER_URI:http://localhost:9000}
+                              audiences:
+                                - chaos-client
 
                     chaos:
                       gateway:
                         whitelist:
                           - /actuator/health/**
-                        jwt:
-                          jwk-set-uri: ${AUTH_SERVER_URI:http://localhost:9000}/oauth2/jwks
-                          # 与授权服务器 chaos.authorization.issuer 一致；aud 默认是签发 token 的 client_id。
-                          issuer-uri: ${AUTH_SERVER_URI:http://localhost:9000}
-                          audiences:
-                            - chaos-client
                     """.formatted(appName);
             case AUTH_SERVER -> """
                     spring:
@@ -635,6 +638,14 @@ public final class ProjectScaffolder {
                         name: %s
                       lifecycle:
                         timeout-per-shutdown-phase: 30s
+                      security:
+                        oauth2:
+                          resourceserver:
+                            jwt:
+                              jwk-set-uri: ${AUTH_SERVER_URI:http://localhost:9000}/oauth2/jwks
+                              issuer-uri: ${AUTH_SERVER_URI:http://localhost:9000}
+                              audiences:
+                                - chaos-client
 
                     management:
                       endpoints:
@@ -648,20 +659,13 @@ public final class ProjectScaffolder {
 
                     chaos:
                       web:
-                        reactive:
-                          enabled: true
-                          trace-enabled: true
-                          security:
-                            enabled: true
-                            permit-all:
-                              - /actuator/health/**
-                              - /v3/api-docs/**
-                              - /swagger-ui/**
-                            jwt:
-                              jwk-set-uri: ${AUTH_SERVER_URI:http://localhost:9000}/oauth2/jwks
-                              issuer-uri: ${AUTH_SERVER_URI:http://localhost:9000}
-                              audiences:
-                                - chaos-client
+                        trace-enabled: true
+                      security:
+                        enabled: true
+                        permit-all:
+                          - /actuator/health/**
+                          - /v3/api-docs/**
+                          - /swagger-ui/**
                     """.formatted(appName);
             default -> """
                     spring:
@@ -711,24 +715,21 @@ public final class ProjectScaffolder {
                           host: ${REDIS_HOST}
                           port: ${REDIS_PORT:6379}
                           password: ${REDIS_PASSWORD:}
+                      security:
+                        oauth2:
+                          resourceserver:
+                            jwt:
+                              issuer-uri: ${CHAOS_AUTH_ISSUER_URI}
+                              jwk-set-uri: ${CHAOS_AUTH_JWK_SET_URI}
+                              audiences:
+                                - chaos-client
 
                     chaos:
                       production-safety:
                         fail-fast: true
                       gateway:
-                        trusted-proxies:
-                          - 10.0.0.0/8
                         whitelist:
                           - /actuator/health/**
-                        token:
-                          type: jwt
-                        jwt:
-                          validation-enabled: true
-                          revocation-check-enabled: true
-                          issuer-uri: ${CHAOS_AUTH_ISSUER_URI}
-                          jwk-set-uri: ${CHAOS_AUTH_JWK_SET_URI}
-                          audiences:
-                            - chaos-client
                         rate-limit:
                           enabled: true
                           default-permits-per-second: 200
@@ -741,6 +742,15 @@ public final class ProjectScaffolder {
                           fail-closed: true
                       redis:
                         key-prefix: ${spring.application.name}
+                      web:
+                        forwarding:
+                          trusted-proxies:
+                            - 10.0.0.0/8
+                      security:
+                        token:
+                          type: jwt
+                          jwt:
+                            revocation-check-enabled: true
                     """;
             case AUTH_SERVER -> """
                     # 生产环境授权服务器配置（JWT 签发 + Redis 集群共享签名密钥与黑名单 + 独立内部管理端口 9090）
@@ -799,32 +809,36 @@ public final class ProjectScaffolder {
                           host: ${REDIS_HOST}
                           port: ${REDIS_PORT:6379}
                           password: ${REDIS_PASSWORD:}
+                      security:
+                        oauth2:
+                          resourceserver:
+                            jwt:
+                              issuer-uri: ${CHAOS_AUTH_ISSUER_URI}
+                              jwk-set-uri: ${CHAOS_AUTH_JWK_SET_URI}
+                              audiences:
+                                - chaos-client
 
                     chaos:
                       production-safety:
                         fail-fast: true
                       web:
-                        reactive:
-                          forwarding:
-                            trusted-proxies:
-                              - 10.0.0.0/8
-                          rate-limit:
-                            key-prefix: "${spring.application.name}:ratelimit:"
-                          idempotent:
-                            key-prefix: "${spring.application.name}:idempotent:"
-                          security:
-                            enabled: true
-                            token-type: jwt
-                            permit-all:
-                              - /actuator/health/**
-                            jwt:
-                              revocation-check-enabled: true
-                              issuer-uri: ${CHAOS_AUTH_ISSUER_URI}
-                              jwk-set-uri: ${CHAOS_AUTH_JWK_SET_URI}
-                              audiences:
-                                - chaos-client
+                        forwarding:
+                          trusted-proxies:
+                            - 10.0.0.0/8
+                        rate-limit:
+                          key-prefix: "${spring.application.name}:ratelimit:"
+                        idempotent:
+                          key-prefix: "${spring.application.name}:idempotent:"
                       redis:
                         key-prefix: ${spring.application.name}
+                      security:
+                        enabled: true
+                        token:
+                          type: jwt
+                          jwt:
+                            revocation-check-enabled: true
+                        permit-all:
+                          - /actuator/health/**
                     """;
             case JOB_WORKER -> """
                     # 生产环境分布式任务执行器配置（基于 Redis 分布式锁保证多副本互斥调度）
@@ -910,8 +924,8 @@ public final class ProjectScaffolder {
                               - /actuator/prometheus
                             token:
                               type: jwt
-                            jwt:
-                              revocation-check-enabled: true
+                              jwt:
+                                revocation-check-enabled: true
                           number:
                             store: redis
                           redis:
@@ -1049,7 +1063,7 @@ public final class ProjectScaffolder {
 
     private static String renderDevTenantConfiguration(String basePackage) {
         return """
-                package %s.config;
+                package %s.infrastructure.config;
 
                 import com.chaos.tenant.TenantDescriptor;
                 import com.chaos.tenant.TenantIsolationMode;

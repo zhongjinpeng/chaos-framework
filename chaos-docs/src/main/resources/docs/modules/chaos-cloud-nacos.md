@@ -30,7 +30,6 @@ Nacos discovery/config 依赖边界和约定。
 - 类路径存在 nacos-client（引入了 `chaos-cloud-nacos-starter`）；未引入时显示为“缺少依赖”。
 - `spring.cloud.nacos.discovery.enabled` 与 `spring.cloud.nacos.config.enabled` 没有被同时设为 `false`：
   本地开发常用这两个开关脱离 Nacos 运行（如 example-order-service 默认配置），此时命名约定没有意义，不注册。
-- `chaos.nacos.enabled` 未关闭（默认开启）。
 
 该自动装配以类路径条件保护，未引入 Nacos 的网关、授权服务器等应用不会被报告为已启用。
 

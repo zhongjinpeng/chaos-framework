@@ -1,6 +1,6 @@
 package ${package}.application.result;
 
-import ${package}.domain.todo.Todo;
+import ${package}.domain.model.todo.Todo;
 
 /**
  * 待办应用层视图。

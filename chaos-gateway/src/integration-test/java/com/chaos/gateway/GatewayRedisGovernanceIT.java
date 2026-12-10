@@ -137,9 +137,8 @@ class GatewayRedisGovernanceIT {
 
         RedisJwtRevocationService revocationService = new RedisJwtRevocationService(stringRedisTemplate);
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
-        properties.setAuthEnabled(true);
-        properties.getJwt().setValidationEnabled(true);
-        properties.getJwt().setRevocationCheckEnabled(true);
+        properties.shared().setAuthEnabled(true);
+        properties.shared().getJwt().setRevocationCheckEnabled(true);
         properties.getRateLimit().setEnabled(true);
         properties.getRateLimit().setDefaultPermitsPerSecond(50);
 

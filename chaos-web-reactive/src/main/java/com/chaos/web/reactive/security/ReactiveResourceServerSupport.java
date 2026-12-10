@@ -3,7 +3,6 @@ package com.chaos.web.reactive.security;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.metrics.ChaosMetrics;
-import com.chaos.web.reactive.config.ChaosWebReactiveProperties;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -42,13 +41,13 @@ public final class ReactiveResourceServerSupport {
      * @param jwt JWT 配置
      * @return 响应式 JWT 解码器
      */
-    public static ReactiveJwtDecoder createJwtDecoder(ChaosWebReactiveProperties.Jwt jwt) {
+    public static ReactiveJwtDecoder createJwtDecoder(ReactiveResourceServerSettings.Jwt jwt) {
         Objects.requireNonNull(jwt, "jwt config must not be null");
         if (jwt.getJwkSetUri() == null || jwt.getJwkSetUri().isBlank()) {
             throw new ChaosDiagnosticException(ChaosDiagnostic.of(
                     "响应式资源服务缺少 JWK Set 地址",
-                    "已启用 chaos.web.reactive.security 且未配置 jwk-set-uri",
-                    "配置 chaos.web.reactive.security.jwt.jwk-set-uri 或自定义 ReactiveJwtDecoder Bean"));
+                    "chaos.security.enabled=true 且令牌模式为 JWT，但未配置 spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
+                    "配置 spring.security.oauth2.resourceserver.jwt.jwk-set-uri 或自定义 ReactiveJwtDecoder Bean"));
         }
         List<String> configuredAlgs = jwt.getJwsAlgorithms() == null || jwt.getJwsAlgorithms().isEmpty()
                 ? List.of("RS256")
@@ -59,7 +58,7 @@ public final class ReactiveResourceServerSupport {
             SignatureAlgorithm algorithm = name == null ? null : SignatureAlgorithm.from(name.trim());
             if (algorithm == null) {
                 throw new IllegalStateException(
-                        "Unsupported chaos.web.reactive.security.jwt.jws-algorithms value: " + name);
+                        "Unsupported spring.security.oauth2.resourceserver.jwt.jws-algorithms value: " + name);
             }
             builder.jwsAlgorithm(algorithm);
         }
@@ -76,7 +75,7 @@ public final class ReactiveResourceServerSupport {
      * @return 带缓存与超时保护的内省器
      */
     public static ReactiveOpaqueTokenIntrospector createOpaqueTokenIntrospector(
-            ChaosWebReactiveProperties.OpaqueToken opaque,
+            ReactiveResourceServerSettings.OpaqueToken opaque,
             ChaosMetrics metrics) {
         Objects.requireNonNull(opaque, "opaque config must not be null");
         if (opaque.getIntrospectionUri() == null || opaque.getIntrospectionUri().isBlank()
@@ -84,8 +83,8 @@ public final class ReactiveResourceServerSupport {
                 || opaque.getClientSecret() == null || opaque.getClientSecret().isBlank()) {
             throw new ChaosDiagnosticException(ChaosDiagnostic.of(
                     "响应式资源服务 opaque token introspection 缺少客户端凭据",
-                    "已配置 chaos.web.reactive.security.opaque-token.introspection-uri，但 client-id 或 client-secret 为空",
-                    "补齐 chaos.web.reactive.security.opaque-token.client-id 与 client-secret"));
+                    "已配置 spring.security.oauth2.resourceserver.opaquetoken.introspection-uri，但 client-id 或 client-secret 为空",
+                    "补齐 spring.security.oauth2.resourceserver.opaquetoken.client-id 与 client-secret"));
         }
         ReactiveOpaqueTokenIntrospector remote = new NimbusReactiveOpaqueTokenIntrospector(
                 opaque.getIntrospectionUri().trim(),
@@ -119,7 +118,7 @@ public final class ReactiveResourceServerSupport {
         return new ReactiveCachingOpaqueTokenIntrospector(delegate, cacheTtl, maxSize, timeout, metrics);
     }
 
-    private static OAuth2TokenValidator<Jwt> buildValidator(ChaosWebReactiveProperties.Jwt jwt) {
+    private static OAuth2TokenValidator<Jwt> buildValidator(ReactiveResourceServerSettings.Jwt jwt) {
         List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>();
         Duration clockSkew = jwt.getClockSkew() == null ? Duration.ofSeconds(60) : jwt.getClockSkew();
         validators.add(new JwtTimestampValidator(clockSkew));

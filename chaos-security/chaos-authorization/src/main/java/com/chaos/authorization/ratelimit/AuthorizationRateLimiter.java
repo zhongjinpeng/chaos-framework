@@ -113,7 +113,7 @@ public class AuthorizationRateLimiter {
                 && acquire("captcha:global", "", captcha.getGlobal());
     }
 
-    private boolean acquire(String dimension, String subject, ChaosAuthorizationProperties.Quota quota) {
+    private boolean acquire(String dimension, String subject, RateQuota quota) {
         if (!config.isEnabled() || quota == null || !quota.isActive() || subject == null) {
             return true;
         }

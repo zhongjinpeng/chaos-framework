@@ -21,7 +21,7 @@
 
 ## 3. 身份与 token
 
-- [ ] token 类型与授权服务器一致：CLI 11 套模板默认生产体制为 `chaos.security.token.type=jwt` + `spring.security.oauth2.resourceserver.jwt.issuer-uri` / `jwk-set-uri` + 共享 Redis 黑名单；集中式引用令牌备选方案为 `chaos.security.token.type=opaque` + `chaos.security.opaque-token.*`。
+- [ ] token 类型与授权服务器一致：CLI 11 套模板默认生产体制为 `chaos.security.token.type=jwt` + `spring.security.oauth2.resourceserver.jwt.issuer-uri` / `jwk-set-uri` + 共享 Redis 黑名单；集中式引用令牌备选方案为 `chaos.security.token.type=opaque` + `spring.security.oauth2.resourceserver.opaquetoken.*`。
 - [ ] opaque 模式已配置 `introspection-uri`、`client-id`、`client-secret`（缺失 **[启动拦截]**），密钥来自 Secret 或配置中心，并评估 `cache-ttl`（默认 30s）。
 - [ ] `chaos.security.permit-all` 只包含真正公开的路径（默认仅 `/actuator/health/**`；生产环境关闭 Swagger UI，不对外开放 `/actuator/prometheus`）。
 - [ ] 业务代码没有从请求头读取用户/租户；`chaos.web.forwarding.trust-identity-headers` 保持 `false`，

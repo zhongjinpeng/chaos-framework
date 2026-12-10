@@ -1,6 +1,6 @@
 # chaos-tracing
 
-Chaos Framework 的 Python 链路上下文与全链路透传包，版本与框架保持 `1.0.1`，内置 PEP 561 `py.typed` 完整内联类型标注（通过 `mypy --strict` 校验）。
+Chaos Framework 的 Python 链路上下文与全链路透传包，版本与框架保持 `2.0.0`，内置 PEP 561 `py.typed` 完整内联类型标注（通过 `mypy --strict` 校验）。
 
 ## 安装
 
@@ -141,4 +141,4 @@ pytest
 
 ## 版本对应
 
-包版本与 Java 框架版本保持一致（当前 `1.0.1`），由 CI 的 `scripts/check-python-version.py` 校验。
+包版本与 Java 框架版本保持一致（当前 `2.0.0`），由 CI 的 `scripts/check-python-version.py` 校验。

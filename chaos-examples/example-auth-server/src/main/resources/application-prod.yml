@@ -16,12 +16,14 @@ spring:
 chaos:
   production-safety:
     fail-fast: true
+  web:
+    forwarding:
+      # Ingress / 网关所在地址段；认证端点按客户端 IP 计配额，不配置时所有用户共用代理 IP 的配额。
+      trusted-proxies:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
   authorization:
-    # Ingress / 网关所在地址段；认证端点按客户端 IP 计配额，不配置时所有用户共用代理 IP 的配额。
-    trusted-proxies:
-      - 10.0.0.0/8
-      - 172.16.0.0/12
-      - 192.168.0.0/16
     # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
     permit-all-paths:
       - /actuator/prometheus

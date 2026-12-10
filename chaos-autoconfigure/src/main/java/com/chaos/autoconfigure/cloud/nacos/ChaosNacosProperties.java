@@ -15,11 +15,6 @@ import org.springframework.validation.annotation.Validated;
 public class ChaosNacosProperties {
 
     /**
-     * 是否启用 chaos 对 Nacos 的约定配置。
-     */
-    private boolean enabled = true;
-
-    /**
      * 配置中心 dataId 前缀。
      */
     @NotBlank(message = "chaos.nacos.data-id-prefix must not be blank")
@@ -36,14 +31,6 @@ public class ChaosNacosProperties {
      */
     @NotBlank(message = "chaos.nacos.metadata-prefix must not be blank")
     private String metadataPrefix = "chaos";
-
-    public boolean isEnabled() {
-        return enabled;
-    }
-
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
-    }
 
     public String getDataIdPrefix() {
         return dataIdPrefix;

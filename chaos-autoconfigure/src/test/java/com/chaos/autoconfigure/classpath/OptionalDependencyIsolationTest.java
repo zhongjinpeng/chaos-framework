@@ -89,7 +89,7 @@ class OptionalDependencyIsolationTest {
     );
 
     private static final String[] PROPERTIES = {
-            "chaos.gateway.jwt.jwk-set-uri=http://localhost:9000/oauth2/jwks",
+            "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:9000/oauth2/jwks",
             // Servlet 资源服务器需要 JwtDecoder；Boot 在配置 jwk-set-uri 后创建（不会在启动时访问该地址）。
             "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:9000/oauth2/jwks",
             "spring.datasource.url=jdbc:h2:mem:chaos-isolation;DB_CLOSE_DELAY=-1",
@@ -100,7 +100,7 @@ class OptionalDependencyIsolationTest {
             "chaos.mq.outbox.cleanup.enabled=false",
             // 测试类路径同时包含 chaos-web 与 chaos-gateway，servlet 场景下运行栈检查会按设计阻断启动；
             // 本测试关注类加载隔离，运行栈检查由 ChaosDiagnosticsAutoConfigurationTest 覆盖。
-            "chaos.diagnostics.web-stack-check.enabled=false",
+            "chaos.diagnostics.enabled=false",
     };
 
     /**

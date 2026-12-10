@@ -30,7 +30,7 @@ import reactor.core.publisher.Flux;
  * WebFlux 响应式栈 OpenAPI 操作定制器：
  * <ol>
  *     <li>为标注 {@code @Idempotent} 的接口自动注入 {@code Idempotency-Key}（或自定义头名）请求头参数；</li>
- *     <li>当开启 {@code chaos.web.reactive.response-wrap-enabled=true} 且控制器/方法未标注 {@link IgnoreReactiveWrap} 时，
+ *     <li>当开启 {@code chaos.web.response-wrap-enabled=true} 且控制器/方法未标注 {@link IgnoreReactiveWrap} 时，
  *     解包 {@code Mono<T>}、{@code Flux<T>} 与 {@code Mono<ResponseEntity<T>>}，将 2xx JSON 响应文档统一包装为
  *     {@code ApiResult<T>} / {@code ApiResult<List<T>>}。</li>
  * </ol>

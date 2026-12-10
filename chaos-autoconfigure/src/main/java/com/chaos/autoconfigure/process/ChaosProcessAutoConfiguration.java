@@ -64,7 +64,6 @@ import org.springframework.util.ClassUtils;
         "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration"
 })
 @ConditionalOnClass(name = "com.chaos.process.ProcessEngine")
-@ConditionalOnProperty(prefix = "chaos.process", name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(ChaosProcessProperties.class)
 public class ChaosProcessAutoConfiguration {
 

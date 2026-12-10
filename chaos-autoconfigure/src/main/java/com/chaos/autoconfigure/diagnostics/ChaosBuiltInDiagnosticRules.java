@@ -243,28 +243,20 @@ public final class ChaosBuiltInDiagnosticRules {
      */
     static List<Finding> gatewayJwtIssuerAndAudience(ChaosDiagnosticContext context) {
         List<Finding> findings = new ArrayList<>();
-        String tokenType = context.property("chaos.security.token.type");
-        if (tokenType.isEmpty()) {
-            tokenType = context.property("chaos.gateway.token.type");
-        }
-        if (context.isEnabled("gateway")
-                && context.booleanProperty("chaos.gateway.auth-enabled", true)
-                && context.booleanProperty("chaos.gateway.jwt.validation-enabled", true)
-                && "JWT".equals(normalize(tokenType, "JWT"))
-                && (context.property("chaos.gateway.jwt.issuer-uri").isEmpty()
-                        || context.listProperty("chaos.gateway.jwt.audiences").isEmpty())) {
+        boolean jwtValidation = context.booleanProperty("chaos.security.enabled", true)
+                && "JWT".equals(normalize(context.property("chaos.security.token.type"), "JWT"))
+                && (context.property("spring.security.oauth2.resourceserver.jwt.issuer-uri").isEmpty()
+                        || context.listProperty("spring.security.oauth2.resourceserver.jwt.audiences").isEmpty());
+        if (jwtValidation && context.isEnabled("gateway")) {
             findings.add(new Finding(Severity.WARN, "gateway",
                     "网关 JWT 校验未限定签发方或受众，同一 JWKS 为其他客户端签发的 token 也能通过网关",
-                    "配置 chaos.gateway.jwt.issuer-uri（与授权服务器 chaos.authorization.issuer 一致）和 chaos.gateway.jwt.audiences"));
+                    "配置 spring.security.oauth2.resourceserver.jwt.issuer-uri（与授权服务器 chaos.authorization.issuer 一致）"
+                            + "和 spring.security.oauth2.resourceserver.jwt.audiences"));
         }
-        if (context.isEnabled("web-reactive")
-                && context.booleanProperty("chaos.web.reactive.security.enabled", false)
-                && "JWT".equals(normalize(context.property("chaos.web.reactive.security.token-type"), "JWT"))
-                && (context.property("chaos.web.reactive.security.jwt.issuer-uri").isEmpty()
-                        || context.listProperty("chaos.web.reactive.security.jwt.audiences").isEmpty())) {
+        if (jwtValidation && context.isEnabled("web-reactive")) {
             findings.add(new Finding(Severity.WARN, "web-reactive",
                     "WebFlux 资源服务器 JWT 校验未限定签发方或受众，生产模式启动会被拦截",
-                    "配置 chaos.web.reactive.security.jwt.issuer-uri 和 chaos.web.reactive.security.jwt.audiences"));
+                    "配置 spring.security.oauth2.resourceserver.jwt.issuer-uri 和 spring.security.oauth2.resourceserver.jwt.audiences"));
         }
         return findings;
     }
@@ -272,50 +264,39 @@ public final class ChaosBuiltInDiagnosticRules {
     /**
      * 部署在代理之后却没有配置可信代理：客户端 IP 取到的是代理地址，黑名单与按 IP 限流失效；
      * 服务开启了信任身份头却没有可信代理时，身份头永远不会被采纳。
+     *
+     * <p>Servlet、WebFlux、网关与授权服务器共用 {@code chaos.web.forwarding.trusted-proxies}。</p>
      */
     static List<Finding> trustedProxies(ChaosDiagnosticContext context) {
         List<Finding> findings = new ArrayList<>();
         String strategy = normalize(context.property("server.forward-headers-strategy"), "NONE");
         boolean behindProxy = !"NONE".equals(strategy);
-        if (behindProxy && context.isEnabled("gateway") && context.listProperty("chaos.gateway.trusted-proxies").isEmpty()) {
-            findings.add(new Finding(Severity.INFO, "gateway",
-                    "已配置 server.forward-headers-strategy，但 chaos.gateway.trusted-proxies 为空，网关不会采信 X-Forwarded-For",
-                    "把负载均衡/Ingress 的网段加入 chaos.gateway.trusted-proxies，例如 10.0.0.0/8"));
+        boolean trustedEmpty = context.listProperty("chaos.web.forwarding.trusted-proxies").isEmpty();
+        for (String feature : List.of("gateway", "web", "web-reactive")) {
+            if (behindProxy && context.isEnabled(feature) && trustedEmpty) {
+                findings.add(new Finding(Severity.INFO, feature,
+                        "已配置 server.forward-headers-strategy，但 chaos.web.forwarding.trusted-proxies 为空，"
+                                + "黑名单、限流与日志中的客户端 IP 为代理地址",
+                        "把网关、负载均衡或 Ingress 的网段加入 chaos.web.forwarding.trusted-proxies，例如 10.0.0.0/8"));
+            }
         }
-        boolean webTrustedEmpty = context.listProperty("chaos.web.forwarding.trusted-proxies").isEmpty();
-        if (behindProxy && context.isEnabled("web") && webTrustedEmpty) {
-            findings.add(new Finding(Severity.INFO, "web",
-                    "已配置 server.forward-headers-strategy，但 chaos.web.forwarding.trusted-proxies 为空，限流与日志中的客户端 IP 为代理地址",
-                    "把网关或负载均衡的网段加入 chaos.web.forwarding.trusted-proxies"));
-        }
-        if (context.isEnabled("web")
-                && context.booleanProperty("chaos.web.forwarding.trust-identity-headers", false)
-                && webTrustedEmpty) {
-            findings.add(new Finding(Severity.WARN, "web",
-                    "开启了 chaos.web.forwarding.trust-identity-headers，但没有配置可信代理，身份头不会被采纳",
-                    "配置 chaos.web.forwarding.trusted-proxies 为网关所在网段；服务可被外部直接访问时不要开启信任身份头"));
-        }
-        boolean reactiveTrustedEmpty = context.listProperty("chaos.web.reactive.forwarding.trusted-proxies").isEmpty();
-        if (behindProxy && context.isEnabled("web-reactive") && reactiveTrustedEmpty) {
-            findings.add(new Finding(Severity.INFO, "web-reactive",
-                    "已配置 server.forward-headers-strategy，但 chaos.web.reactive.forwarding.trusted-proxies 为空，限流与日志中的客户端 IP 为代理地址",
-                    "把网关或负载均衡的网段加入 chaos.web.reactive.forwarding.trusted-proxies"));
-        }
-        if (context.isEnabled("web-reactive")
-                && context.booleanProperty("chaos.web.reactive.forwarding.trust-identity-headers", false)
-                && reactiveTrustedEmpty) {
-            findings.add(new Finding(Severity.WARN, "web-reactive",
-                    "开启了 chaos.web.reactive.forwarding.trust-identity-headers，但没有配置可信代理，身份头不会被采纳",
-                    "配置 chaos.web.reactive.forwarding.trusted-proxies 为网关所在网段；服务可被外部直接访问时不要开启信任身份头"));
+        for (String feature : List.of("web", "web-reactive")) {
+            if (context.isEnabled(feature)
+                    && context.booleanProperty("chaos.web.forwarding.trust-identity-headers", false)
+                    && trustedEmpty) {
+                findings.add(new Finding(Severity.WARN, feature,
+                        "开启了 chaos.web.forwarding.trust-identity-headers，但没有配置可信代理，身份头不会被采纳",
+                        "配置 chaos.web.forwarding.trusted-proxies 为网关所在网段；服务可被外部直接访问时不要开启信任身份头"));
+            }
         }
         // 授权服务器的认证端点配额按客户端 IP 计数；生产上几乎总在网关/Ingress 之后，不配置可信代理时所有用户共用代理 IP 的配额，
         // 一个人刷登录就能让所有人登录被限流
         if (context.isEnabled("authorization")
                 && (behindProxy || context.productionMode())
-                && context.listProperty("chaos.authorization.trusted-proxies").isEmpty()) {
+                && trustedEmpty) {
             findings.add(new Finding(Severity.WARN, "authorization",
-                    "chaos.authorization.trusted-proxies 为空：在代理之后部署时，认证端点配额按代理 IP 计数，所有用户共用一份配额",
-                    "把网关、负载均衡或 Ingress 的网段加入 chaos.authorization.trusted-proxies，例如 10.0.0.0/8；"
+                    "chaos.web.forwarding.trusted-proxies 为空：在代理之后部署时，认证端点配额按代理 IP 计数，所有用户共用一份配额",
+                    "把网关、负载均衡或 Ingress 的网段加入 chaos.web.forwarding.trusted-proxies，例如 10.0.0.0/8；"
                             + "授权服务器直接对外暴露时可忽略"));
         }
         return findings;
@@ -344,12 +325,11 @@ public final class ChaosBuiltInDiagnosticRules {
                     "生产模式下 chaos.production-safety.allow-unsafe-defaults=true，生产安全检查被整体跳过",
                     "迁移完成后删除该配置"));
         }
-        if (context.isEnabled("authorization")
-                && (!context.booleanProperty("chaos.authorization.production-safety.enabled", true)
-                        || !context.booleanProperty("chaos.authorization.production-safety.fail-fast", true))) {
-            findings.add(new Finding(Severity.WARN, "authorization",
-                    "生产模式下授权服务器生产安全检查已被关闭或降级为非 fail-fast",
-                    "恢复 chaos.authorization.production-safety.enabled=true 与 fail-fast=true"));
+        List<String> allowed = context.listProperty("chaos.production-safety.allowed-unsafe-defaults");
+        if (!allowed.isEmpty()) {
+            findings.add(new Finding(Severity.WARN, "production-safety",
+                    "生产模式下 chaos.production-safety.allowed-unsafe-defaults 放行了 " + String.join(", ", allowed),
+                    "迁移完成后逐项删除放行名称"));
         }
         return findings;
     }

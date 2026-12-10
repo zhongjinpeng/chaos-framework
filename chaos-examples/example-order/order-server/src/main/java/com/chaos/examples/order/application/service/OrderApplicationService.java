@@ -7,7 +7,7 @@ import com.chaos.examples.order.application.command.CreateOrderCommand;
 import com.chaos.examples.order.application.port.OrderQueryRepository;
 import com.chaos.examples.order.application.query.OrderPageQuery;
 import com.chaos.examples.order.application.result.OrderResult;
-import com.chaos.examples.order.domain.model.Order;
+import com.chaos.examples.order.domain.model.order.Order;
 import com.chaos.examples.order.domain.repository.OrderRepository;
 import com.chaos.security.annotation.DataScope;
 import com.chaos.security.api.auth.LoginUser;
@@ -98,9 +98,9 @@ public class OrderApplicationService {
         }
         return transactionExecutor.execute(() -> {
             Order order = Order.create(command.orderNo(), user.tenantId(), effectiveBuyerId, command.amount());
-            Order saved = orderRepository.save(order);
-            outboxIntegrationEventRelay.relay(saved);
-            return OrderResult.from(saved);
+            orderRepository.save(order);
+            outboxIntegrationEventRelay.relay(order);
+            return OrderResult.from(order);
         });
     }
 
@@ -112,9 +112,9 @@ public class OrderApplicationService {
         return transactionExecutor.execute(() -> {
             Order order = loadTenantOrder(orderId, user);
             order.pay();
-            Order saved = orderRepository.save(order);
-            outboxIntegrationEventRelay.relay(saved);
-            return OrderResult.from(saved);
+            orderRepository.save(order);
+            outboxIntegrationEventRelay.relay(order);
+            return OrderResult.from(order);
         });
     }
 
@@ -126,9 +126,9 @@ public class OrderApplicationService {
         return transactionExecutor.execute(() -> {
             Order order = loadTenantOrder(orderId, user);
             order.cancel();
-            Order saved = orderRepository.save(order);
-            outboxIntegrationEventRelay.relay(saved);
-            return OrderResult.from(saved);
+            orderRepository.save(order);
+            outboxIntegrationEventRelay.relay(order);
+            return OrderResult.from(order);
         });
     }
 

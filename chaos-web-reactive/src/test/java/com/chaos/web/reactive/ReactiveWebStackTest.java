@@ -283,7 +283,6 @@ class ReactiveWebStackTest {
     @Test
     void shouldCoverPropertiesExceptionStatusesI18nAndIdempotentRollback() throws Exception {
         ChaosWebReactiveProperties props = new ChaosWebReactiveProperties();
-        props.setEnabled(false);
         props.setResponseWrapEnabled(false);
         props.setTraceEnabled(false);
         props.setXssEnabled(false);
@@ -291,21 +290,20 @@ class ReactiveWebStackTest {
         props.setResponseWrapExcludePaths(List.of("/health"));
         props.setRateLimit(null);
         props.setIdempotent(null);
-        assertThat(props.isEnabled()).isFalse();
         assertThat(props.isResponseWrapEnabled()).isFalse();
         assertThat(props.isTraceEnabled()).isFalse();
-        assertThat(props.isXssEnabled()).isFalse();
+        assertThat(props.xssProcessingEnabled()).isFalse();
         assertThat(props.getResponseWrapExcludePaths()).containsExactly("/health");
 
         ChaosWebReactiveProperties.RateLimit rl = props.getRateLimit();
         rl.setEnabled(false);
         rl.setMaxLocalKeys(50);
-        rl.setSkipPaths(null);
+        rl.setExcludePaths(null);
         rl.setKeyPrefix(" ");
         rl.setKeyPrefix("svc:rl:");
         assertThat(rl.isEnabled()).isFalse();
         assertThat(rl.getMaxLocalKeys()).isEqualTo(50);
-        assertThat(rl.getSkipPaths()).isEmpty();
+        assertThat(rl.getExcludePaths()).isEmpty();
         assertThat(rl.getKeyPrefix()).isEqualTo("svc:rl:");
 
         ChaosWebReactiveProperties.Idempotent idem = props.getIdempotent();

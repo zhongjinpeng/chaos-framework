@@ -7,7 +7,7 @@
 
 - **受治理 HTTP / Spring 6 `RestClient` 工厂**：`ServiceHttpClients`（`RestTemplate`）与自动装配的 `ServiceRestClients`（Spring 6 `RestClient` 及 `@HttpExchange` 声明式接口代理），内置 SSRF 地址校验、禁止自动重定向、全链路请求头透传、可选服务间 Bearer 令牌注入，以及与 OpenFeign 一致的 `ApiResult` 自动拆包和 `ServiceErrorTranslator` 异常翻译；
 - **OpenFeign 全链路适配**：`TraceFeignRequestInterceptor` 自动透传 W3C Trace Context（`traceparent`、`tracestate`、`baggage`）、`X-Tenant-Id`、`X-User-Id`、`X-Gray-Tag`；`ChaosFeignResultDecoder` 与 `ChaosFeignErrorDecoder` 自动解包下游统一 `Result<T>` 响应并翻译业务/远端错误码；存在 `ServiceTokenProvider` Bean 时自动注册 `ServiceTokenFeignInterceptor`；
-- **服务级熔断、并发舱壁与超时预算**：分离维护 `feign` 与 `http-client` 两个独立 `ResilienceRegistry`，支持通过 `chaos.cloud.resilience.services.<serviceName>.*` 按目标服务名（或 `host[:port]`）覆盖断路器阈值、并发上限与 `call-timeout`；
+- **服务级熔断、并发舱壁与超时预算**：分离维护 `feign` 与 `http-client` 两个独立 `ResilienceRegistry`，支持通过 `chaos.resilience.services.<serviceName>.*` 按目标服务名（或 `host[:port]`）覆盖断路器阈值、并发上限与 `call-timeout`；
 - **全链路灰度实例优先负载均衡**：`ChaosLoadBalancerAutoConfiguration` 自动为 Spring Cloud LoadBalancer 织入 `GrayTagServiceInstanceListSupplier`（`chaos.cloud.gray.*`），按 Nacos 实例元数据（默认 `chaos.gray`）优先路由灰度节点并在目标服务无灰度节点时平滑回退基线节点。
 
 ## 依赖方式
@@ -36,23 +36,23 @@ chaos:
       enabled: true
       # 留空时默认沿用 NacosConventions#grayMetadataKey()（即 chaos.gray）
       metadata-key: chaos.gray
-    resilience:
-      enabled: true
-      failure-rate-threshold-pct: 50
-      sliding-window-size: 20
-      minimum-number-of-calls: 10
-      wait-duration-in-open-state: 15s
-      permitted-number-of-calls-in-half-open-state: 5
-      max-concurrent-calls: 0
-      # 按目标服务名（Feign 客户端名）或 host[:port] 精细覆盖弹性规则
-      services:
-        order-service:
-          failure-rate-threshold-pct: 40
-          max-concurrent-calls: 150
-          call-timeout: 2s
-        payment-gateway.internal:8443:
-          max-concurrent-calls: 50
-          call-timeout: 5s
+  resilience:
+    enabled: true
+    failure-rate-threshold-pct: 50
+    sliding-window-size: 20
+    minimum-number-of-calls: 10
+    wait-duration-in-open-state: 15s
+    permitted-number-of-calls-in-half-open-state: 5
+    max-concurrent-calls: 0
+    # 按目标服务名（Feign 客户端名）或 host[:port] 精细覆盖弹性规则
+    services:
+      payment-gateway.internal:8443:
+        max-concurrent-calls: 50
+        call-timeout: 5s
+      order-service:
+        failure-rate-threshold-pct: 40
+        max-concurrent-calls: 150
+        call-timeout: 2s
 ```
 
 Nacos 灰度实例注册元数据示例（金丝雀节点配置，基线节点不配该项）：

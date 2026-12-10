@@ -3,7 +3,7 @@ package com.chaos.examples.order;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.examples.order.api.event.OrderCreatedIntegrationEvent;
-import com.chaos.examples.order.domain.model.Order;
+import com.chaos.examples.order.domain.model.order.Order;
 import com.chaos.service.event.OutboxIntegrationEventRelay;
 import com.chaos.service.transaction.TransactionExecutor;
 import java.math.BigDecimal;

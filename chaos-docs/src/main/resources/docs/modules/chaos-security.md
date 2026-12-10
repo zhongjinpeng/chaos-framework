@@ -56,10 +56,10 @@ chaos:
     http-basic-enabled: false
     token:
       type: jwt
-    jwt:
-      revocation-check-enabled: true
-      # 撤销服务（Redis）异常时是否放行；默认 false，返回 503
-      revocation-fail-open: false
+      jwt:
+        revocation-check-enabled: true
+        # 撤销服务（Redis）异常时是否放行；默认 false，返回 503
+        revocation-fail-open: false
     access:
       admin-roles:
         - admin
@@ -74,15 +74,20 @@ chaos:
   security:
     token:
       type: opaque
-    opaque-token:
-      introspection-uri: http://auth-server:9000/oauth2/introspect
-      client-id: chaos-client
-      client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
-      # 以下为默认值
-      cache-ttl: 30s        # 成功结果本地缓存；0 表示关闭
-      cache-max-size: 10000
-      connect-timeout: 1s
-      read-timeout: 3s
+      opaque:
+        # 以下为默认值
+        cache-ttl: 30s        # 成功结果本地缓存；0 表示关闭
+        cache-max-size: 10000
+        connect-timeout: 1s
+        read-timeout: 3s
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        opaquetoken:
+          introspection-uri: http://auth-server:9000/oauth2/introspect
+          client-id: chaos-client
+          client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
 ```
 
 自动装配注册的 `OpaqueTokenIntrospector` 由两层组成：

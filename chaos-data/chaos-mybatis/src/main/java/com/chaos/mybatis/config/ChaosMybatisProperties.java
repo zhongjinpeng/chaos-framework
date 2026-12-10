@@ -79,13 +79,6 @@ public class ChaosMybatisProperties {
     private Pagination pagination = new Pagination();
 
     /**
-     * 乐观锁配置。
-     */
-    @Valid
-    @NotNull(message = "chaos.mybatis.optimistic-lock must not be null")
-    private OptimisticLock optimisticLock = new OptimisticLock();
-
-    /**
      * 慢 SQL 监控与可观测性配置。
      */
     @Valid
@@ -365,14 +358,6 @@ public class ChaosMybatisProperties {
 
     public void setPagination(Pagination pagination) {
         this.pagination = pagination == null ? new Pagination() : pagination;
-    }
-
-    public OptimisticLock getOptimisticLock() {
-        return optimisticLock;
-    }
-
-    public void setOptimisticLock(OptimisticLock optimisticLock) {
-        this.optimisticLock = optimisticLock == null ? new OptimisticLock() : optimisticLock;
     }
 
     public SlowSql getSlowSql() {
@@ -925,25 +910,6 @@ public class ChaosMybatisProperties {
 
         public void setOverflow(boolean overflow) {
             this.overflow = overflow;
-        }
-    }
-
-    /**
-     * 乐观锁配置。
-     */
-    public static class OptimisticLock {
-
-        /**
-         * 是否注册乐观锁插件。
-         */
-        private boolean enabled = true;
-
-        public boolean isEnabled() {
-            return enabled;
-        }
-
-        public void setEnabled(boolean enabled) {
-            this.enabled = enabled;
         }
     }
 

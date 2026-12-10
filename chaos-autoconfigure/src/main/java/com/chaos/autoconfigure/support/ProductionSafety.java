@@ -4,12 +4,16 @@ import com.chaos.core.constant.ProductionProfiles;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
 
 /**
@@ -25,7 +29,10 @@ import org.springframework.core.env.Environment;
  *     <li>{@code production-mode}：显式声明是否为生产模式；未设置时按 profile 判断。</li>
  *     <li>{@code profiles}：视为生产的 profile 列表，默认 {@code prod,production,prd}。</li>
  *     <li>{@code fail-fast}：发现问题时是否阻断启动，默认 {@code true}；设为 {@code false} 时只告警。</li>
- *     <li>{@code allow-unsafe-defaults}：迁移期逃生开关，默认 {@code false}。</li>
+ *     <li>{@code allow-unsafe-defaults}：迁移期逃生开关，默认 {@code false}；为 {@code true} 时放行全部不安全实现。</li>
+ *     <li>{@code allowed-unsafe-defaults}：按名称逐项放行的不安全实现列表，名称为实现类简单类名的 kebab-case
+ *     （如 {@code in-memory-rate-limiter}、{@code noop-jwt-revocation-service}），授权服务器另有
+ *     {@code generated-jwk}、{@code localhost-issuer} 等专属名称。</li>
  * </ul>
  *
  * @author Michael
@@ -40,6 +47,7 @@ public final class ProductionSafety {
     private static final String ALLOW_UNSAFE_DEFAULTS_PROPERTY = "chaos.production-safety.allow-unsafe-defaults";
     private static final String FAIL_FAST_PROPERTY = "chaos.production-safety.fail-fast";
     private static final String PROFILES_PROPERTY = "chaos.production-safety.profiles";
+    private static final String ALLOWED_UNSAFE_DEFAULTS_PROPERTY = "chaos.production-safety.allowed-unsafe-defaults";
 
     private ProductionSafety() {
     }
@@ -135,7 +143,8 @@ public final class ProductionSafety {
                         "确认当前确实是生产环境：生产 profile 由 chaos.production-safety.profiles 决定（默认 prod,production,prd），"
                                 + "也可以用 chaos.production-safety.production-mode 显式声明",
                         "迁移期确需临时放行：chaos.production-safety.fail-fast=false（只告警）"
-                                + "或 chaos.production-safety.allow-unsafe-defaults=true（跳过检查）"));
+                                + "、chaos.production-safety.allowed-unsafe-defaults 按名称逐项放行（名称见每一项提示），"
+                                + "或 chaos.production-safety.allow-unsafe-defaults=true（全部放行）"));
     }
 
     /**
@@ -143,11 +152,11 @@ public final class ProductionSafety {
      */
     static String describeViolation(ConfigurableListableBeanFactory beanFactory, String className, String message) {
         Class<?> type = resolveClass(beanFactory, className);
-        if (type == null) {
+        if (type == null || isAllowed(beanFactory, type)) {
             return null;
         }
         String[] beanNames = beanFactory.getBeanNamesForType(type, true, false);
-        return beanNames.length == 0 ? null : withBeanNames(message, beanNames);
+        return beanNames.length == 0 ? null : withAllowName(withBeanNames(message, beanNames), type);
     }
 
     /**
@@ -155,6 +164,13 @@ public final class ProductionSafety {
      */
     public static String withBeanNames(String message, String[] beanNames) {
         return message + "（Bean：" + String.join(", ", beanNames) + "）";
+    }
+
+    /**
+     * 在违规描述后追加 {@code allowed-unsafe-defaults} 放行名称。
+     */
+    public static String withAllowName(String message, Class<?> type) {
+        return message + "（放行名称：" + unsafeDefaultName(type) + "）";
     }
 
     /**
@@ -170,6 +186,74 @@ public final class ProductionSafety {
      */
     public static boolean isUnsafeDefaultsAllowed(Environment environment) {
         return allowUnsafeDefaults(environment);
+    }
+
+    /**
+     * 不安全实现在 {@code chaos.production-safety.allowed-unsafe-defaults} 中使用的名称：简单类名转 kebab-case，
+     * 例如 {@code InMemoryRateLimiter} → {@code in-memory-rate-limiter}。
+     *
+     * @param type 不安全实现类型
+     * @return 放行名称
+     */
+    public static String unsafeDefaultName(Class<?> type) {
+        String simpleName = type.getSimpleName();
+        StringBuilder name = new StringBuilder(simpleName.length() + 8);
+        for (int i = 0; i < simpleName.length(); i++) {
+            char current = simpleName.charAt(i);
+            if (Character.isUpperCase(current)) {
+                boolean previousLower = i > 0 && !Character.isUpperCase(simpleName.charAt(i - 1));
+                boolean nextLower = i + 1 < simpleName.length() && Character.isLowerCase(simpleName.charAt(i + 1));
+                boolean previousUpper = i > 0 && Character.isUpperCase(simpleName.charAt(i - 1));
+                if (i > 0 && (previousLower || (previousUpper && nextLower))) {
+                    name.append('-');
+                }
+                name.append(Character.toLowerCase(current));
+            } else {
+                name.append(current);
+            }
+        }
+        return name.toString();
+    }
+
+    /**
+     * 名称是否列入 {@code chaos.production-safety.allowed-unsafe-defaults}（或开启了全部放行）。
+     *
+     * @param environment Spring 环境
+     * @param name 放行名称（kebab-case，大小写不敏感）
+     * @return 是否放行
+     */
+    public static boolean isAllowed(Environment environment, String name) {
+        if (allowUnsafeDefaults(environment)) {
+            return true;
+        }
+        String normalized = name.trim().toLowerCase(Locale.ROOT);
+        return allowedUnsafeDefaults(environment).contains(normalized);
+    }
+
+    /**
+     * 当前配置放行的不安全实现名称（已归一化为小写并去空白）。
+     *
+     * @param environment Spring 环境
+     * @return 放行名称集合
+     */
+    public static Set<String> allowedUnsafeDefaults(Environment environment) {
+        List<String> configured = Binder.get(environment)
+                .bind(ALLOWED_UNSAFE_DEFAULTS_PROPERTY, Bindable.listOf(String.class))
+                .orElseGet(List::of);
+        Set<String> result = new LinkedHashSet<>();
+        for (String value : configured) {
+            if (value != null && !value.isBlank()) {
+                result.add(value.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        return result;
+    }
+
+    static boolean isAllowed(ConfigurableListableBeanFactory beanFactory, Class<?> type) {
+        Environment environment = beanFactory.containsBean("environment")
+                ? beanFactory.getBean("environment", Environment.class)
+                : null;
+        return environment != null && isAllowed(environment, unsafeDefaultName(type));
     }
 
     private static boolean isEnabled(Environment environment) {

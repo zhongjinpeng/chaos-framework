@@ -23,6 +23,10 @@ import java.util.stream.Stream;
  *     严禁穿透引用兄弟模块的 {@code service.impl}、{@code mapper}、{@code entity} 或 {@code controller}。</li>
  * </ul>
  *
+ * <p>{@link #assertExternalApiConfinedToClientImplementations(Path, String, List)} 与
+ * {@link #assertRemoteClientsSelectedByProperty(Path, String)} 为按需（opt-in）规则。规则与理由见
+ * {@code docs/standards/service-architecture-standards.md}。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
@@ -30,6 +34,12 @@ public final class LayeredArchitectureAssertions {
 
     private static final Pattern IMPORT_STATEMENT =
             Pattern.compile("\\bimport\\s+(?:static\\s+)?([A-Za-z0-9_.*]+)\\s*;");
+
+    private static final Pattern CONFIGURATION_ANNOTATION = Pattern.compile(
+            "@(?:org\\.springframework\\.context\\.annotation\\.)?Configuration(?![A-Za-z0-9_])");
+
+    private static final Pattern PRIMARY_ANNOTATION = Pattern.compile(
+            "@(?:org\\.springframework\\.context\\.annotation\\.)?Primary(?![A-Za-z0-9_])");
 
     private LayeredArchitectureAssertions() {
     }
@@ -53,7 +63,9 @@ public final class LayeredArchitectureAssertions {
             inspectDirectSuffix(root.resolve("model/dto"), "DTO", violations);
             inspectDirectSuffix(root.resolve("model/vo"), "VO", violations);
             inspectDirectSuffix(root.resolve("model/event"), "Event", violations);
+            inspectDirectSuffix(root.resolve("model/query"), "Query", violations);
             inspectDirectSuffix(root.resolve("listener"), "Listener", violations);
+            inspectConfigurationPlacement(root, violations);
         }
         assertTrue(violations.isEmpty(), () -> "LAYERED 四层架构约束不满足:\n" + String.join("\n", violations));
     }
@@ -90,6 +102,71 @@ public final class LayeredArchitectureAssertions {
             }
         }
         assertTrue(violations.isEmpty(), () -> "LAYERED 跨子模块边界约束不满足:\n" + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：外部服务 {@code *-api} 契约类型只允许出现在远程客户端实现中（防腐层）。
+     *
+     * <p>允许位置：{@code client} 的子包（{@code client/impl}、{@code client/http} 等实现与 HTTP 接口）、
+     * {@code config}（装配客户端）与 {@code listener}（集成事件监听器，收到后先转换为本地 DTO）。
+     * {@code client} 根包下的 {@code *Client} 接口及 {@code service}、{@code controller}、{@code model}
+     * 只使用本模块自己的 {@code model.dto} 类型。</p>
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 业务模块根包，例如 {@code com.example.crm.ticket}
+     * @param externalApiPackages 外部契约包前缀，例如 {@code List.of("com.example.order.api")}
+     * @since 1.0.1
+     */
+    public static void assertExternalApiConfinedToClientImplementations(
+            Path javaSourceRoot, String basePackage, List<String> externalApiPackages) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            violations.add("模块根包目录不存在: " + root);
+        } else {
+            List<Path> allowed = new ArrayList<>();
+            allowed.add(root.resolve("config"));
+            allowed.add(root.resolve("listener"));
+            Path client = root.resolve("client");
+            if (Files.isDirectory(client)) {
+                try (Stream<Path> children = Files.list(client)) {
+                    children.filter(Files::isDirectory).forEach(allowed::add);
+                } catch (IOException ex) {
+                    violations.add("无法扫描目录 " + client + ": " + ex.getMessage());
+                }
+            }
+            DddArchitectureAssertions.inspectExternalApiImports(root, allowed, externalApiPackages, violations);
+        }
+        assertTrue(violations.isEmpty(), () -> "LAYERED 外部契约防腐约束不满足:\n" + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：同一 {@code *Client} 接口的多个实现按配置属性（{@code @ConditionalOnProperty}）选择，
+     * {@code client/**} 下禁止使用 {@code @Primary}。
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 业务模块根包
+     * @since 1.0.1
+     */
+    public static void assertRemoteClientsSelectedByProperty(Path javaSourceRoot, String basePackage) {
+        Path client = javaSourceRoot.resolve(basePackage.replace('.', '/')).resolve("client");
+        List<String> violations = new ArrayList<>();
+        DddArchitectureAssertions.forbidAnnotation(client, PRIMARY_ANNOTATION,
+                "远程客户端实现禁止 @Primary，按配置属性 + @ConditionalOnProperty 选择实现", violations);
+        assertTrue(violations.isEmpty(), () -> "LAYERED 远程客户端选择约束不满足:\n" + String.join("\n", violations));
+    }
+
+    private static void inspectConfigurationPlacement(Path root, List<String> violations) {
+        Path config = root.resolve("config");
+        for (Path file : javaFiles(root, violations)) {
+            if (file.startsWith(config)) {
+                continue;
+            }
+            String codeOnly = DddArchitectureAssertions.stripCommentsAndStrings(read(file, violations));
+            if (CONFIGURATION_ANNOTATION.matcher(codeOnly).find()) {
+                violations.add(file + " Spring @Configuration 应放在模块的 config 包（服务级装配放在服务根 config 包）");
+            }
+        }
     }
 
     private static void inspectControllers(Path controllerDir, List<String> violations) {

@@ -51,6 +51,17 @@ public class ChaosDiagnosticsAutoConfiguration {
     private static final String HEALTH_DEFAULTS_PROPERTY_SOURCE = "chaosHealthDefaults";
 
     /**
+     * 启动最早期检查 2.0.0 已改名或删除的旧配置键（含列表 / Map 子键与环境变量写法），存在即阻断启动。
+     *
+     * <p>2.0.0 不再兼容旧键：旧键静默失效比启动失败更难排查，例如旧的网关 JWT 地址失效后会变成全站 401。
+     * 映射见 {@code META-INF/chaos/renamed-properties.properties}，迁移脚本为 {@code scripts/migrate-config.py}。</p>
+     */
+    @Bean
+    static BeanFactoryPostProcessor chaosRenamedPropertiesCheck(Environment environment) {
+        return beanFactory -> ChaosRenamedProperties.load().check(environment);
+    }
+
+    /**
      * 向 Spring 环境追加低优先级健康检查默认值，业务配置仍可覆盖。
      *
      * <p>安全分级：开发环境下默认展示健康详情便于本地排障；生产模式下默认切换为 {@code when_authorized}
@@ -114,8 +125,7 @@ public class ChaosDiagnosticsAutoConfiguration {
      * 启动完成后输出一次启动报告。
      */
     @Bean
-    @ConditionalOnProperty(prefix = "chaos.diagnostics.startup-report", name = "enabled", havingValue = "true",
-            matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "chaos.diagnostics", name = "enabled", havingValue = "true", matchIfMissing = true)
     public ChaosStartupReportLogger chaosStartupReportLogger(
             ApplicationContext applicationContext,
             ChaosFeatureReporter reporter,
@@ -142,8 +152,7 @@ public class ChaosDiagnosticsAutoConfiguration {
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-    @ConditionalOnProperty(prefix = "chaos.diagnostics.web-stack-check", name = "enabled", havingValue = "true",
-            matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "chaos.diagnostics", name = "enabled", havingValue = "true", matchIfMissing = true)
     static class WebStackCheckConfiguration {
 
         /**
@@ -170,8 +179,7 @@ public class ChaosDiagnosticsAutoConfiguration {
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
-    @ConditionalOnProperty(prefix = "chaos.diagnostics.web-stack-check", name = "enabled", havingValue = "true",
-            matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "chaos.diagnostics", name = "enabled", havingValue = "true", matchIfMissing = true)
     static class ReactiveWebStackCheckConfiguration {
 
         /**
@@ -231,7 +239,7 @@ public class ChaosDiagnosticsAutoConfiguration {
                 List.of(
                         "网关服务：移除 chaos-web-service-starter、chaos-web-starter 和 spring-boot-starter-web，只保留 chaos-gateway-starter",
                         "业务服务：移除 chaos-gateway-starter / chaos-gateway 依赖",
-                        "确实需要两者共存（例如测试）：设置 chaos.diagnostics.web-stack-check.enabled=false"));
+                        "确实需要两者共存（例如测试）：设置 chaos.diagnostics.enabled=false"));
     }
 
     /**
@@ -246,7 +254,7 @@ public class ChaosDiagnosticsAutoConfiguration {
                 List.of(
                         "响应式服务：移除 chaos-web-service-starter、chaos-web-starter 和 spring-boot-starter-web",
                         "Servlet 业务服务：移除 chaos-web-reactive / chaos-cloud-reactive-starter 依赖",
-                        "确实需要两者共存（例如测试）：设置 chaos.diagnostics.web-stack-check.enabled=false"));
+                        "确实需要两者共存（例如测试）：设置 chaos.diagnostics.enabled=false"));
     }
 
     /**
@@ -261,6 +269,6 @@ public class ChaosDiagnosticsAutoConfiguration {
                 List.of(
                         "网关服务：移除 chaos-web-starter / chaos-web-service-starter，只保留 chaos-gateway-starter",
                         "响应式业务服务：移除 chaos-web-starter / chaos-web-service-starter，使用 chaos-web-reactive",
-                        "确实需要两者共存（例如测试）：设置 chaos.diagnostics.web-stack-check.enabled=false"));
+                        "确实需要两者共存（例如测试）：设置 chaos.diagnostics.enabled=false"));
     }
 }

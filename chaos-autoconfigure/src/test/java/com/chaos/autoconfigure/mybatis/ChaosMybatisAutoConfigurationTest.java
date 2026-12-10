@@ -249,13 +249,11 @@ class ChaosMybatisAutoConfigurationTest {
     }
 
     /**
-     * 分页上限和乐观锁可以通过配置调整。
+     * 分页上限可以通过配置调整，乐观锁插件始终注册（只作用于标注 @Version 的字段）。
      */
     @Test
-    void shouldBindPaginationAndOptimisticLockProperties() {
-        contextRunner.withPropertyValues(
-                        "chaos.mybatis.pagination.max-limit=100",
-                        "chaos.mybatis.optimistic-lock.enabled=false")
+    void shouldBindPaginationPropertiesAndAlwaysRegisterOptimisticLock() {
+        contextRunner.withPropertyValues("chaos.mybatis.pagination.max-limit=100")
                 .run(context -> {
                     MybatisPlusInterceptor interceptor = context.getBean(MybatisPlusInterceptor.class);
                     assertThat(interceptor.getInterceptors())
@@ -264,7 +262,7 @@ class ChaosMybatisAutoConfigurationTest {
                             .extracting(inner -> ((PaginationInnerInterceptor) inner).getMaxLimit())
                             .isEqualTo(100L);
                     assertThat(interceptor.getInterceptors())
-                            .noneMatch(OptimisticLockerInnerInterceptor.class::isInstance);
+                            .hasAtLeastOneElementOfType(OptimisticLockerInnerInterceptor.class);
                 });
     }
 

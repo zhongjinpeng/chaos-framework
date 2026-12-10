@@ -20,7 +20,7 @@ import com.chaos.examples.crm.points.listener.CustomerRegistrationPointsListener
 import com.chaos.examples.crm.points.service.PointsService;
 import com.chaos.examples.crm.points.service.impl.PointsServiceImpl;
 import com.chaos.examples.crm.ticket.client.OrderRemoteClient;
-import com.chaos.examples.crm.ticket.client.http.OrderLookupHttpExchange;
+import com.chaos.examples.crm.ticket.client.dto.RemoteOrderDTO;
 import com.chaos.examples.crm.ticket.client.impl.FeignOrderRemoteClientImpl;
 import com.chaos.examples.crm.ticket.client.impl.RestOrderRemoteClientImpl;
 import com.chaos.examples.crm.ticket.controller.AfterSaleTicketController;
@@ -29,6 +29,7 @@ import com.chaos.examples.crm.ticket.model.dto.CreateTicketDTO;
 import com.chaos.examples.crm.ticket.model.vo.AfterSaleTicketVO;
 import com.chaos.examples.crm.ticket.service.impl.AfterSaleTicketServiceImpl;
 import com.chaos.examples.order.api.client.OrderApiClient;
+import com.chaos.examples.order.api.client.OrderHttpApi;
 import com.chaos.examples.order.api.dto.OrderDTO;
 import com.chaos.examples.order.api.request.CreateOrderApiRequest;
 import com.chaos.http.client.ServiceHttpClients;
@@ -267,8 +268,8 @@ class LayeredCrmCollaborationFlowTest {
                         public void invalidate() {
                         }
                     });
-            OrderLookupHttpExchange proxy = restClients.createProxy(
-                    OrderLookupHttpExchange.class, "http://127.0.0.1:" + port, 1500, 3000);
+            OrderHttpApi proxy = restClients.createProxy(
+                    OrderHttpApi.class, "http://127.0.0.1:" + port, 1500, 3000);
             RestOrderRemoteClientImpl restOrderClient = new RestOrderRemoteClientImpl(proxy);
 
             TraceContext.start(
@@ -278,10 +279,10 @@ class LayeredCrmCollaborationFlowTest {
                     "9001",
                     "example-crm-service");
             try {
-                OrderDTO verified = restOrderClient.getVerifiedOrder("ORD-HTTP-777");
-                assertThat(verified.id()).isEqualTo(777L);
+                RemoteOrderDTO verified = restOrderClient.getVerifiedOrder("ORD-HTTP-777");
+                assertThat(verified.orderNo()).isEqualTo("ORD-HTTP-777");
                 assertThat(verified.amount()).isEqualByComparingTo("520.00");
-                assertThat(verified.status()).isEqualTo("PAID");
+                assertThat(verified.canceled()).isFalse();
             } finally {
                 TraceContext.clear();
             }

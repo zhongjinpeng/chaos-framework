@@ -54,7 +54,7 @@ import org.springframework.core.annotation.Order;
         afterName = "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration",
         beforeName = "org.springframework.cloud.openfeign.FeignAutoConfiguration")
 @ConditionalOnClass(name = "com.chaos.http.client.ServiceHttpClients")
-@EnableConfigurationProperties(ChaosCloudProperties.class)
+@EnableConfigurationProperties({ChaosCloudProperties.class, ChaosResilienceProperties.class})
 public class ChaosCloudAutoConfiguration {
 
     /**
@@ -84,15 +84,15 @@ public class ChaosCloudAutoConfiguration {
          * 注册 OpenFeign 调用专用弹性策略注册中心（{@code source="feign"}）。
          */
         @Bean(name = "chaosCloudResilienceRegistry")
-        @ConditionalOnProperty(prefix = "chaos.cloud.resilience", name = "enabled", havingValue = "true", matchIfMissing = true)
+        @ConditionalOnProperty(prefix = "chaos.resilience", name = "enabled", havingValue = "true", matchIfMissing = true)
         @ConditionalOnMissingBean(name = "chaosCloudResilienceRegistry")
         public ResilienceRegistry chaosCloudResilienceRegistry(
-                ChaosCloudProperties properties,
+                ChaosResilienceProperties properties,
                 ObjectProvider<ChaosMetrics> metricsProvider) {
             return new ResilienceRegistry(
                     "feign",
-                    properties.getResilience().toPolicy(),
-                    properties.getResilience().toPolicyOverrides(),
+                    properties.toPolicy(),
+                    properties.toPolicyOverrides(),
                     metricsProvider.getIfAvailable());
         }
 
@@ -101,15 +101,15 @@ public class ChaosCloudAutoConfiguration {
          * 与 OpenFeign 隔离熔断器、舱壁状态及指标标签。
          */
         @Bean(name = "chaosHttpClientResilienceRegistry")
-        @ConditionalOnProperty(prefix = "chaos.cloud.resilience", name = "enabled", havingValue = "true", matchIfMissing = true)
+        @ConditionalOnProperty(prefix = "chaos.resilience", name = "enabled", havingValue = "true", matchIfMissing = true)
         @ConditionalOnMissingBean(name = "chaosHttpClientResilienceRegistry")
         public ResilienceRegistry chaosHttpClientResilienceRegistry(
-                ChaosCloudProperties properties,
+                ChaosResilienceProperties properties,
                 ObjectProvider<ChaosMetrics> metricsProvider) {
             return new ResilienceRegistry(
                     "http-client",
-                    properties.getResilience().toPolicy(),
-                    properties.getResilience().toPolicyOverrides(),
+                    properties.toPolicy(),
+                    properties.toPolicyOverrides(),
                     metricsProvider.getIfAvailable());
         }
 
@@ -271,7 +271,7 @@ public class ChaosCloudAutoConfiguration {
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass({Client.class, ChaosResilientFeignClient.class, ResilienceRegistry.class})
-    @ConditionalOnProperty(prefix = "chaos.cloud.resilience", name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "chaos.resilience", name = "enabled", havingValue = "true", matchIfMissing = true)
     static class ResilientFeignConfiguration {
 
         @Bean(name = "chaosResilientFeignClientPostProcessor")

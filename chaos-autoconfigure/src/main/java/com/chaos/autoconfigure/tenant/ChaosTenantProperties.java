@@ -28,18 +28,11 @@ public class ChaosTenantProperties {
     private boolean failClosed = true;
 
     /**
-     * Servlet 服务端租户状态校验配置。
+     * 业务服务端（Servlet 或 WebFlux，网关除外）租户状态校验过滤器配置。
      */
     @Valid
-    @NotNull(message = "chaos.tenant.servlet-filter must not be null")
-    private ServletFilter servletFilter = new ServletFilter();
-
-    /**
-     * WebFlux 响应式服务端租户状态校验配置。
-     */
-    @Valid
-    @NotNull(message = "chaos.tenant.reactive-filter must not be null")
-    private ReactiveFilter reactiveFilter = new ReactiveFilter();
+    @NotNull(message = "chaos.tenant.filter must not be null")
+    private Filter filter = new Filter();
 
     public boolean isEnabled() {
         return enabled;
@@ -57,68 +50,29 @@ public class ChaosTenantProperties {
         this.failClosed = failClosed;
     }
 
-    public ServletFilter getServletFilter() {
-        return servletFilter;
+    public Filter getFilter() {
+        return filter;
     }
 
-    public void setServletFilter(ServletFilter servletFilter) {
-        this.servletFilter = servletFilter == null ? new ServletFilter() : servletFilter;
-    }
-
-    public ReactiveFilter getReactiveFilter() {
-        return reactiveFilter;
-    }
-
-    public void setReactiveFilter(ReactiveFilter reactiveFilter) {
-        this.reactiveFilter = reactiveFilter == null ? new ReactiveFilter() : reactiveFilter;
+    public void setFilter(Filter filter) {
+        this.filter = filter == null ? new Filter() : filter;
     }
 
     /**
-     * Servlet 租户状态校验过滤器配置。
+     * 租户状态校验过滤器配置，Servlet 与 WebFlux 业务服务共用（应用只会运行其中一种栈）。
      */
-    public static class ServletFilter {
+    public static class Filter {
 
         /**
-         * 是否在 Servlet 服务中启用租户状态校验过滤器。
+         * 是否在业务服务中启用租户状态校验过滤器（Servlet 注册 {@code TenantAccessServletFilter}，
+         * WebFlux 注册响应式过滤器；网关使用 {@code chaos.gateway.tenant.*}）。
          *
-         * <p>默认关闭以保持兼容；启用前需要接入真实的 TenantStatusProvider，并确认租户 ID 来自认证结果。</p>
+         * <p>默认关闭；启用前需要接入真实的 TenantStatusProvider，并确认租户 ID 来自认证结果。</p>
          */
         private boolean enabled = false;
 
         /**
          * 不校验租户的路径（Ant 风格），例如 {@code /actuator/**}、登录接口。
-         */
-        private List<String> excludePaths = new ArrayList<>(List.of("/actuator/**", "/error"));
-
-        public boolean isEnabled() {
-            return enabled;
-        }
-
-        public void setEnabled(boolean enabled) {
-            this.enabled = enabled;
-        }
-
-        public List<String> getExcludePaths() {
-            return excludePaths;
-        }
-
-        public void setExcludePaths(List<String> excludePaths) {
-            this.excludePaths = excludePaths == null ? new ArrayList<>() : excludePaths;
-        }
-    }
-
-    /**
-     * WebFlux 响应式租户状态校验过滤器配置。
-     */
-    public static class ReactiveFilter {
-
-        /**
-         * 是否在 WebFlux 响应式业务服务中启用租户状态校验过滤器，默认关闭。
-         */
-        private boolean enabled = false;
-
-        /**
-         * 不校验租户的路径（Ant 风格），例如 {@code /actuator/**}、{@code /error}。
          */
         private List<String> excludePaths = new ArrayList<>(List.of("/actuator/**", "/error"));
 

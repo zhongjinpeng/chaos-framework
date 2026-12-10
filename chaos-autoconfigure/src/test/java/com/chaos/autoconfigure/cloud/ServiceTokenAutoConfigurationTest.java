@@ -30,7 +30,9 @@ class ServiceTokenAutoConfigurationTest {
 
     private final ReactiveWebApplicationContextRunner reactive = new ReactiveWebApplicationContextRunner()
             .withClassLoader(new FilteredClassLoader("org.springframework.cloud.gateway"))
-            .withConfiguration(AutoConfigurations.of(ChaosWebReactiveAutoConfiguration.class));
+            .withConfiguration(AutoConfigurations.of(ChaosWebReactiveAutoConfiguration.class))
+            // 2.0.0 起 chaos.security.enabled 默认开启，未配置 JWK 的用例显式关闭资源服务器鉴权
+            .withPropertyValues("chaos.security.enabled=false");
 
     @Test
     void servletShouldSelectProviderByMode() {
@@ -52,7 +54,7 @@ class ServiceTokenAutoConfigurationTest {
     @Test
     void reactiveShouldAttachTokenFilterOnlyToLoadBalancedBuilder() {
         reactive.run(context -> assertThat(context).doesNotHaveBean(ReactiveServiceTokenProvider.class));
-        reactive.withPropertyValues(credentials("chaos.web.reactive.client.service-token", "client_credentials"))
+        reactive.withPropertyValues(credentials("chaos.cloud.service-token", "client_credentials"))
                 .run(context -> {
                     assertThat(context).hasSingleBean(ReactiveClientCredentialsTokenProvider.class);
                     List<ExchangeFilterFunction> filters = new ArrayList<>();
@@ -71,9 +73,9 @@ class ServiceTokenAutoConfigurationTest {
 
     @Test
     void reactiveRelayShouldRequireAuthentication() {
-        reactive.withPropertyValues("chaos.web.reactive.client.service-token.mode=relay")
+        reactive.withPropertyValues("chaos.cloud.service-token.mode=relay")
                 .run(context -> assertThat(context).hasFailed().getFailure().rootCause()
-                        .hasMessageContaining("chaos.web.reactive.security.enabled"));
+                        .hasMessageContaining("chaos.security.enabled"));
     }
 
     private static String[] credentials(String prefix, String mode) {

@@ -31,7 +31,6 @@
 ```yaml
 chaos:
   gateway:
-    auth-enabled: true
     gray-enabled: true
     gray:
       # 默认 false：剥离外部客户端伪造的 X-Gray-Tag，仅按网关规则打标
@@ -46,9 +45,6 @@ chaos:
     blacklist:
       - 10.0.0.10
       - 10.0.1.0/24
-    # 网关前置代理（Nginx/SLB）地址，只有来自这些地址的 X-Forwarded-For/X-Real-IP 才被采信；默认为空
-    trusted-proxies:
-      - 10.0.0.0/8
     # 入站请求中无条件剔除的内部身份与治理请求头，只能由网关在认证与灰度打标后写入
     internal-headers:
       - X-User-Id
@@ -81,13 +77,6 @@ chaos:
       enabled: true
       include-unhandled: true
     resilience:
-      enabled: true
-      failure-rate-threshold-pct: 50
-      sliding-window-size: 20
-      minimum-number-of-calls: 10
-      wait-duration-in-open-state: 15s
-      permitted-number-of-calls-in-half-open-state: 5
-      max-concurrent-calls: 0
       # 按路由 ID 覆盖默认熔断/舱壁/超时预算策略
       rules:
         example-order-service:
@@ -99,37 +88,61 @@ chaos:
       header-name: X-Tenant-Id
       # 已认证但 token 无租户 claim 的请求携带 X-Tenant-Id 默认返回 403；平台用户切租户时显式设为 true
       allow-authenticated-tenant-selection: false
+  security:
+    enabled: true
     token:
       type: jwt
-    jwt:
-      validation-enabled: true
-      revocation-check-enabled: true
-      jwk-set-uri: http://auth-server:9000/oauth2/jwks
-      # 期望的签发方与受众，生产环境必须配置
-      issuer-uri: https://auth.example.com
-      audiences:
-        - chaos-client
-      jws-algorithms:
-        - RS256
-      clock-skew: 60s
+      jwt:
+        revocation-check-enabled: true
+        clock-skew: 60s
+  web:
+    forwarding:
+      # 网关前置代理（Nginx/SLB）地址，只有来自这些地址的 X-Forwarded-For/X-Real-IP 才被采信；默认为空
+      trusted-proxies:
+        - 10.0.0.0/8
+  resilience:
+    enabled: true
+    failure-rate-threshold-pct: 50
+    sliding-window-size: 20
+    minimum-number-of-calls: 10
+    wait-duration-in-open-state: 15s
+    permitted-number-of-calls-in-half-open-state: 5
+    max-concurrent-calls: 0
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://auth-server:9000/oauth2/jwks
+          # 期望的签发方与受众，生产环境必须配置
+          issuer-uri: https://auth.example.com
+          audiences:
+            - chaos-client
+          jws-algorithms:
+            - RS256
 ```
 
 Redis/reference token 网关鉴权使用 opaque introspection：
 
 ```yaml
 chaos:
-  gateway:
+  security:
     token:
       type: opaque
-    opaque-token:
-      introspection-uri: http://auth-server:9000/oauth2/introspect
-      client-id: chaos-client
-      client-secret: chaos-secret
-      # 成功结果本地缓存时长（取与 token exp 的较小值），0 表示不缓存
-      cache-ttl: 30s
-      cache-max-size: 10000
-      # introspection 调用整体超时
-      timeout: 3s
+      opaque:
+        # 成功结果本地缓存时长（取与 token exp 的较小值），0 表示不缓存
+        cache-ttl: 30s
+        cache-max-size: 10000
+        # introspection 调用整体超时
+        read-timeout: 3s
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        opaquetoken:
+          introspection-uri: http://auth-server:9000/oauth2/introspect
+          client-id: chaos-client
+          client-secret: chaos-secret
 ```
 
 Gateway 代理浏览器或其他不应持有客户端密钥的调用方访问 token 端点时，可以按路由注入保密客户端凭据：
@@ -248,9 +261,9 @@ curl -H 'Authorization: Bearer eyJ...' \
 - 网关只依赖 `chaos-security-api`（claim 名称、JWT 撤销 SPI），不再依赖 Servlet 版 chaos-security。
 - 覆盖 `GatewayRateLimitKeyResolver` 可自定义 route、租户、用户、IP、路径等 key 生成策略。
 - 覆盖 `TenantStatusProvider` 可接入租户中心、数据库或配置中心。
-- 设置 `chaos.gateway.jwt.validation-enabled=false` 可只做 Authorization 头存在性校验，适合迁移期。
-- 设置 `chaos.security.token.type=opaque` 可让 Gateway 与普通资源服务使用同一套配置，
-  通过授权服务器 introspection 校验 Redis/reference token。未设置它时，使用网关自己的 `chaos.gateway.token` / `chaos.gateway.opaque-token`。
+- 由下游资源服务验签、网关不验签的部署在网关设置 `chaos.security.enabled=false`（2.0.0 删除了只校验 Authorization 头存在性的 `validation-enabled` 模式）。
+- 网关与业务服务共用令牌配置：`chaos.security.token.type=opaque` 加 `spring.security.oauth2.resourceserver.opaquetoken.*`
+  即通过授权服务器 introspection 校验 Redis/reference token；JWT 模式读 `spring.security.oauth2.resourceserver.jwt.*`。
 - 引入 `chaos-cloud-nacos-starter` 并设置 `chaos.gateway.nacos-routes.enabled=true` 后，Gateway 从 Nacos `dataId` 读取动态路由。
 - `GatewayTraceFilter` 优先解析 W3C `traceparent`，并向下游同时写入 legacy header 和 W3C header。
 
@@ -284,7 +297,7 @@ curl -H 'Authorization: Bearer eyJ...' \
 下游服务信任 `X-User-Id`、`X-Tenant-Id`，因此这些请求头只能由网关写入：
 
 1. `GatewayRequestSanitizeFilter` 无条件删除客户端传入的 `internal-headers`，原始值只保存在 exchange attribute 中，供租户过滤器与灰度过滤器在允许时参考。
-2. 鉴权过滤器验签成功后，先删除再按 token claim 写入身份头；claim 缺失时不写入。关闭 `jwt.validation-enabled` 时不透传任何身份头。
+2. 鉴权过滤器验签成功后，先删除再按 token claim 写入身份头；claim 缺失时不写入。`chaos.security.enabled=false` 时不透传任何身份头。
 3. 白名单路径、`auth-enabled=false` 时下游收到的请求不包含任何身份头。
 
 ### 客户端 IP
@@ -338,7 +351,7 @@ chaos:
 
 ### 路由级熔断与舱壁隔离（含长连接豁免）
 
-`chaos.gateway.resilience.enabled=true`（默认开启）时，注册 `GatewayResilienceFilter`（`order = 10100`，位于路由解析之后、Netty 转发之前）：
+`chaos.resilience.enabled=true`（默认开启）时，注册 `GatewayResilienceFilter`（`order = 10100`，位于路由解析之后、Netty 转发之前）：
 
 - 按路由 ID 维护独立 `SlidingWindowCircuitBreaker` 与无锁 `SemaphoreBulkhead`，支持通过 `chaos.gateway.resilience.rules.<routeId>.*` 覆盖失败率阈值、窗口大小、最小样本数、冷却期、半开探测数、并发上限与 `call-timeout`；
 - **SSE 与 WebSocket 长连接豁免**：`Accept: text/event-stream`（如 `/api/push/connect`）及 `Upgrade: websocket` 请求自动豁免并发信号量舱壁与短调用超时预算，避免少量长连接长时间占满路由并发槽位导致普通 REST 请求 429；
@@ -371,7 +384,7 @@ groups:
 
 ## 注意事项
 
-- JWT 校验错误分级：令牌本身无效（`BadJwtException`：格式、签名、过期、已撤销）返回 401；JWKS 拉取失败等其他 `JwtException` 返回 503，避免授权服务器抖动时客户端被迫清空登录态。opaque 模式在 introspection（含本地缓存命中）后同样检查撤销黑名单（复用 `chaos.gateway.jwt.revocation-check-enabled` / `revocation-fail-open`），命中时返回 401 并剔除本地缓存。
+- JWT 校验错误分级：令牌本身无效（`BadJwtException`：格式、签名、过期、已撤销）返回 401；JWKS 拉取失败等其他 `JwtException` 返回 503，避免授权服务器抖动时客户端被迫清空登录态。opaque 模式在 introspection（含本地缓存命中）后同样检查撤销黑名单（复用 `chaos.security.token.jwt.revocation-check-enabled` / `revocation-fail-open`），命中时返回 401 并剔除本地缓存。
 - 生产环境必须配置 `jwk-set-uri`、`jwt.issuer-uri`、`jwt.audiences` 并提供 Redis JWT 黑名单（配置 `spring.data.redis.*`）：JWT 必须携带 `exp` claim，且在生产模式下未配置 `issuer-uri`/`audiences` 或仍使用 `NoopJwtRevocationService` 时**默认阻断启动**（可通过 `chaos.production-safety.*` 在迁移期临时降级为告警）。
 - opaque token 模式必须配置 introspection URI 和客户端凭证；开启后 Gateway 会通过 introspection claim 透传 `X-User-Id` 与 `X-Tenant-Id`。
 - 引入 Redis JWT 黑名单实现后，网关会检查已撤销 JWT，并在通过后向下游透传 `X-User-Id` 与 `X-Tenant-Id`。

@@ -145,7 +145,7 @@ class ChaosCliTest {
                         .contains("chaos-cloud-reactive-starter")
                         .contains("chaos-redis-starter");
                 assertThat(prodYml)
-                        .contains("token-type: jwt")
+                        .contains("type: jwt")
                         .contains("revocation-check-enabled: true")
                         .contains("port: 9090")
                         .contains("shutdown: graceful");
@@ -157,7 +157,7 @@ class ChaosCliTest {
             }
             if (template == ProjectTemplateType.MULTI_TENANT) {
                 assertThat(createdDir.resolve(
-                        "src/main/java/com/acme/demomultitenant/config/DevTenantConfiguration.java")).exists();
+                        "src/main/java/com/acme/demomultitenant/infrastructure/config/DevTenantConfiguration.java")).exists();
             }
             if (template == ProjectTemplateType.LAYERED) {
                 String archTest = Files.readString(
@@ -333,7 +333,7 @@ class ChaosCliTest {
                 "--diff"
         }, new PrintWriter(out), new PrintWriter(err))).isZero();
         assertThat(out.toString()).contains("Invoice.java");
-        assertThat(outDir.resolve("src/main/java/com/acme/invoice/domain/Invoice.java")).exists();
+        assertThat(outDir.resolve("src/main/java/com/acme/invoice/domain/model/invoice/Invoice.java")).exists();
 
         assertThat(ChaosCli.execute(new String[]{
                 "generate", "api",
@@ -446,7 +446,7 @@ class ChaosCliTest {
         assertThat(ChaosCli.execute(new String[]{
                 "generate", "entity", "--sql", ddl.toString(), "--package", "com.acme.invoice", "--output", outDir.toString()
         }, new PrintWriter(new StringWriter()), new PrintWriter(new StringWriter()))).isZero();
-        assertThat(Files.readString(outDir.resolve("src/main/java/com/acme/invoice/domain/Invoice.java"),
+        assertThat(Files.readString(outDir.resolve("src/main/java/com/acme/invoice/domain/model/invoice/Invoice.java"),
                 StandardCharsets.UTF_8)).doesNotContain("@author Michael");
     }
 }

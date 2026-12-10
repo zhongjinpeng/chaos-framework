@@ -66,7 +66,7 @@ public void cancel(CancelOrderCommand command) { ... }
 - 模板只能读数据和调用实例方法，不能引用类型（`T(...)`）或创建对象；求值失败时记录原始模板，不影响业务。
 - 失败时：业务拒绝（`BizException`）记录其提示，其他异常只记录类型（`errorType`），不把内部信息写进可查询的日志。
 - 拦截器在事务之外：事务提交失败也记为失败。日志发布失败只记 WARN，不影响业务结果。
-- 关闭：`chaos.audit.operation-log-enabled=false`。
+- 关闭：不标注 `@OperationLog` 即不记录；整体关闭审计用 `chaos.audit.enabled=false`（2.0.0 删除了单独的 `operation-log-enabled` 开关）。
 
 ## 数据变更记录
 

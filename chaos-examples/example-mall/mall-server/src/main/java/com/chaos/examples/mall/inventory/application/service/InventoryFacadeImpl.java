@@ -3,7 +3,7 @@ package com.chaos.examples.mall.inventory.application.service;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.domain.model.DomainException;
-import com.chaos.examples.mall.inventory.domain.model.SkuInventory;
+import com.chaos.examples.mall.inventory.domain.model.skuinventory.SkuInventory;
 import com.chaos.examples.mall.inventory.facade.InventoryFacade;
 import com.chaos.examples.mall.inventory.facade.command.ReserveStockCommand;
 import com.chaos.examples.mall.inventory.facade.dto.StockReservationDTO;

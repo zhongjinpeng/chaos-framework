@@ -71,36 +71,63 @@ class CodeGeneratorTest {
         assertThat(result.artifacts()).hasSizeGreaterThanOrEqualTo(16);
 
         // 1. 聚合根包含 create 领域事件注册、update 状态变更与 markPersisted 事件主键回填
-        Path aggregatePath = projectDir.resolve("src/main/java/com/acme/trade/domain/TradeOrder.java");
+        Path aggregatePath = projectDir.resolve("src/main/java/com/acme/trade/domain/model/tradeorder/TradeOrder.java");
         assertThat(aggregatePath).exists();
         String originalAggregate = Files.readString(aggregatePath, StandardCharsets.UTF_8);
         assertThat(originalAggregate)
+                .contains("package com.acme.trade.domain.model.tradeorder;")
                 .contains("@author Michael")
                 .contains("aggregate.registerEvent(TradeOrderCreatedEvent.of(")
                 .contains("public void update(")
                 .contains("createdEvent.withAggregateId(String.valueOf(id))");
 
-        // 2. 领域事件、仓储分页端口、仓储适配器分页/删除/乐观锁更新、应用层与控制器完整 CRUD 闭环
+        // 2. 领域事件、聚合写仓储（无分页）、应用层读端口、读写适配器、应用层与控制器完整 CRUD 闭环
         Path createdEventPath = projectDir.resolve("src/main/java/com/acme/trade/domain/event/TradeOrderCreatedEvent.java");
         assertThat(Files.readString(createdEventPath, StandardCharsets.UTF_8))
                 .contains("implements DomainEvent")
                 .contains("public static TradeOrderCreatedEvent of(");
 
-        Path repoPath = projectDir.resolve("src/main/java/com/acme/trade/domain/TradeOrderRepository.java");
+        Path repoPath = projectDir.resolve("src/main/java/com/acme/trade/domain/repository/TradeOrderRepository.java");
         assertThat(Files.readString(repoPath, StandardCharsets.UTF_8))
-                .contains("PageResult<TradeOrder> page(PageQuery pageQuery);")
-                .contains("void deleteById(Long id);");
+                .contains("package com.acme.trade.domain.repository;")
+                .contains("public interface TradeOrderRepository extends Repository<TradeOrder, Long>")
+                .doesNotContain("PageResult")
+                .doesNotContain("PageQuery")
+                .doesNotContain("deleteById");
 
         Path repoImplPath = projectDir.resolve(
                 "src/main/java/com/acme/trade/infrastructure/persistence/repository/TradeOrderRepositoryImpl.java");
         assertThat(Files.readString(repoImplPath, StandardCharsets.UTF_8))
-                .contains("public PageResult<TradeOrder> page(PageQuery pageQuery)")
                 .contains("public void remove(TradeOrder aggregate)")
-                .contains("CommonErrorCode.CONFLICT");
+                .contains("CommonErrorCode.CONFLICT")
+                .contains("// @chaos-preserve-start:custom-imports")
+                .doesNotContain("PageResult")
+                .doesNotContain("deleteById(Long id)");
+
+        Path queryRepoPath = projectDir.resolve(
+                "src/main/java/com/acme/trade/application/port/TradeOrderQueryRepository.java");
+        assertThat(Files.readString(queryRepoPath, StandardCharsets.UTF_8))
+                .contains("package com.acme.trade.application.port;")
+                .contains("public interface TradeOrderQueryRepository {")
+                .contains("Optional<TradeOrderResult> findResultById(Long id);")
+                .contains("PageResult<TradeOrderResult> page(TradeOrderPageQuery query);")
+                .contains("// @chaos-preserve-start:custom-imports")
+                .contains("// @chaos-preserve-start:query-methods");
+
+        Path queryRepoImplPath = projectDir.resolve(
+                "src/main/java/com/acme/trade/infrastructure/persistence/repository/TradeOrderQueryRepositoryImpl.java");
+        assertThat(Files.readString(queryRepoImplPath, StandardCharsets.UTF_8))
+                .contains("public class TradeOrderQueryRepositoryImpl implements TradeOrderQueryRepository {")
+                .contains("public PageResult<TradeOrderResult> page(TradeOrderPageQuery query)")
+                .contains("PageResults.from(resultPage, TradeOrderConverter::toResult)")
+                .contains("// @chaos-preserve-start:query-methods");
 
         Path appServicePath = projectDir.resolve(
-                "src/main/java/com/acme/trade/application/TradeOrderApplicationService.java");
+                "src/main/java/com/acme/trade/application/service/TradeOrderApplicationService.java");
         assertThat(Files.readString(appServicePath, StandardCharsets.UTF_8))
+                .contains("package com.acme.trade.application.service;")
+                .contains("private final TradeOrderQueryRepository tradeOrderQueryRepository;")
+                .contains("return tradeOrderQueryRepository.page(query);")
                 .contains("public TradeOrderResult create(CreateTradeOrderCommand command)")
                 .contains("public TradeOrderResult update(UpdateTradeOrderCommand command)")
                 .contains("public void delete(Long id)")
@@ -305,7 +332,7 @@ class CodeGeneratorTest {
                 StandardCharsets.UTF_8))
                 .isEqualTo("// custom controller for TradeOrder at /api/trade-orders pk=id:Long\n");
         // 未提供模板的产物仍使用内置渲染
-        assertThat(Files.readString(out.resolve("src/main/java/com/acme/trade/domain/TradeOrder.java"),
+        assertThat(Files.readString(out.resolve("src/main/java/com/acme/trade/domain/model/tradeorder/TradeOrder.java"),
                 StandardCharsets.UTF_8)).contains("class TradeOrder");
     }
 
@@ -371,7 +398,7 @@ class CodeGeneratorTest {
                 .contains("public CustomerProfilePageQuery(long current, long size)");
 
         Path dddTestPath = dddOut.resolve(
-                "src/test/java/com/acme/crm/application/CustomerProfileApplicationServiceTest.java");
+                "src/test/java/com/acme/crm/application/service/CustomerProfileApplicationServiceTest.java");
         assertThat(dddTestPath).exists();
         assertThat(Files.readString(dddTestPath, StandardCharsets.UTF_8))
                 .contains("class CustomerProfileApplicationServiceTest")

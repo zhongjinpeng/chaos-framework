@@ -42,14 +42,21 @@ management:
         enabled: true
 
 chaos:
-  cloud:
-    resilience:
-      enabled: true
-      failure-rate-threshold-pct: 50
-      sliding-window-size: 20
-      minimum-number-of-calls: 10
-      max-concurrent-calls: 64
+  resilience:
+    enabled: true
+    failure-rate-threshold-pct: 50
+    sliding-window-size: 20
+    minimum-number-of-calls: 10
+    max-concurrent-calls: 64
   security:
     permit-all:
       - /actuator/health/**
       - /actuator/prometheus
+
+# 调用订单服务的方式（结算业务包 OrderRemotePort 的实现选择）：
+#   feign（默认）        - OpenFeign 契约 OrderApiClient，地址见 spring.cloud.openfeign.client.config.example-order-service
+#   http-exchange        - order-api 发布的 @HttpExchange 契约 OrderHttpApi + ServiceRestClients，地址见 base-url
+example:
+  order-client:
+    type: feign
+    base-url: ${ORDER_SERVICE_URL:http://localhost:8081}

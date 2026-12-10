@@ -26,7 +26,7 @@ class BlacklistFilterTest {
     void shouldMatchForwardedExactIpFromTrustedProxy() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
         properties.setBlacklist(List.of("10.0.0.10"));
-        properties.setTrustedProxies(List.of("192.168.1.0/24"));
+        properties.shared().setTrustedProxies(List.of("192.168.1.0/24"));
         BlacklistFilter filter = new BlacklistFilter(properties);
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
                 .remoteAddress(address("192.168.1.2"))
@@ -45,7 +45,7 @@ class BlacklistFilterTest {
     void shouldMatchCidrRule() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
         properties.setBlacklist(List.of("10.0.0.0/24"));
-        properties.setTrustedProxies(List.of("127.0.0.1"));
+        properties.shared().setTrustedProxies(List.of("127.0.0.1"));
         CapturingAuditEventPublisher publisher = new CapturingAuditEventPublisher();
         BlacklistFilter filter = new BlacklistFilter(properties, publisher);
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")

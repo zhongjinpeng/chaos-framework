@@ -100,6 +100,10 @@ jobs:
       - name: Configuration reference is up to date
         run: python3 scripts/generate-configuration-reference.py --check
 
+      # 1.0.x → 2.0.0 配置迁移脚本读取 chaos-autoconfigure 的改名映射表，映射表变化后脚本行为必须仍然正确。
+      - name: Configuration migration script tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+
       - name: Release governance validate
         run: ./mvnw -B ${CHAOS_MAVEN_SETTINGS} -Pchaos-release -Dgpg.skip=true -DskipTests validate
 

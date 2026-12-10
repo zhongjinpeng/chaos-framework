@@ -11,7 +11,6 @@ import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.trace.log.MdcKeys;
-import com.chaos.web.reactive.config.ChaosWebReactiveProperties;
 import com.chaos.web.reactive.filter.ReactiveRequestContext;
 import com.chaos.web.reactive.filter.ReactiveTraceWebFilter;
 import java.time.Duration;
@@ -47,8 +46,8 @@ class ReactiveBearerAuthenticationWebFilterTest {
 
     @Test
     void shouldAuthenticateJwtPopulateContextMdcAndEnforceRevocation() {
-        ChaosWebReactiveProperties properties = new ChaosWebReactiveProperties();
-        properties.getSecurity().setEnabled(true);
+        ReactiveResourceServerSettings properties = new ReactiveResourceServerSettings();
+        properties.setEnabled(true);
         RecordingChaosMetrics metrics = new RecordingChaosMetrics();
         Set<String> blacklist = ConcurrentHashMap.newKeySet();
         blacklist.add("jti-revoked");
@@ -171,8 +170,8 @@ class ReactiveBearerAuthenticationWebFilterTest {
 
     @Test
     void shouldHandleRevocationStoreFailureAndOpaqueTokenIntrospectionWithCache() {
-        ChaosWebReactiveProperties props = new ChaosWebReactiveProperties();
-        props.getSecurity().setEnabled(true);
+        ReactiveResourceServerSettings props = new ReactiveResourceServerSettings();
+        props.setEnabled(true);
         ReactiveJwtDecoder decoder = token -> Mono.just(Jwt.withTokenValue(token)
                 .header("alg", "RS256")
                 .subject("u-1")
@@ -200,7 +199,7 @@ class ReactiveBearerAuthenticationWebFilterTest {
         assertThat(closedEx.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
 
         // 开启 revocationFailOpen：降级放行
-        props.getSecurity().getJwt().setRevocationFailOpen(true);
+        props.getJwt().setRevocationFailOpen(true);
         MockServerWebExchange openEx = MockServerWebExchange.from(
                 MockServerHttpRequest.get("/api/orders")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer t1")
@@ -209,7 +208,7 @@ class ReactiveBearerAuthenticationWebFilterTest {
         assertThat(openEx.getResponse().getStatusCode()).isNull();
 
         // Opaque Token 模式：缓存命中、BadOpaqueTokenException 401 与内省服务宕机 503
-        props.getSecurity().setTokenType(ChaosWebReactiveProperties.TokenType.OPAQUE);
+        props.setTokenType(ReactiveResourceServerSettings.TokenType.OPAQUE);
         RecordingChaosMetrics opaqueMetrics = new RecordingChaosMetrics();
         AtomicInteger remoteCalls = new AtomicInteger();
         ReactiveOpaqueTokenIntrospector rawIntrospector = token -> {
@@ -266,7 +265,7 @@ class ReactiveBearerAuthenticationWebFilterTest {
 
     @Test
     void shouldValidateJwtDecoderAndOpaqueIntrospectorFactoryInputs() {
-        ChaosWebReactiveProperties.Jwt jwt = new ChaosWebReactiveProperties.Jwt();
+        ReactiveResourceServerSettings.Jwt jwt = new ReactiveResourceServerSettings.Jwt();
         assertThatThrownBy(() -> ReactiveResourceServerSupport.createJwtDecoder(jwt))
                 .isInstanceOf(ChaosDiagnosticException.class);
 
@@ -279,7 +278,7 @@ class ReactiveBearerAuthenticationWebFilterTest {
         assertThatThrownBy(() -> ReactiveResourceServerSupport.createJwtDecoder(jwt))
                 .isInstanceOf(IllegalStateException.class);
 
-        ChaosWebReactiveProperties.OpaqueToken opaque = new ChaosWebReactiveProperties.OpaqueToken();
+        ReactiveResourceServerSettings.OpaqueToken opaque = new ReactiveResourceServerSettings.OpaqueToken();
         opaque.setIntrospectionUri("http://localhost:9000/oauth2/introspect");
         assertThatThrownBy(() -> ReactiveResourceServerSupport.createOpaqueTokenIntrospector(opaque, null))
                 .isInstanceOf(ChaosDiagnosticException.class);
@@ -298,9 +297,9 @@ class ReactiveBearerAuthenticationWebFilterTest {
      */
     @Test
     void shouldRejectRevokedOpaqueTokenAndEvictIntrospectionCache() {
-        ChaosWebReactiveProperties props = new ChaosWebReactiveProperties();
-        props.getSecurity().setEnabled(true);
-        props.getSecurity().setTokenType(ChaosWebReactiveProperties.TokenType.OPAQUE);
+        ReactiveResourceServerSettings props = new ReactiveResourceServerSettings();
+        props.setEnabled(true);
+        props.setTokenType(ReactiveResourceServerSettings.TokenType.OPAQUE);
         Set<String> revoked = ConcurrentHashMap.newKeySet();
         JwtRevocationService revocationService = new JwtRevocationService() {
             @Override
@@ -360,7 +359,7 @@ class ReactiveBearerAuthenticationWebFilterTest {
         assertThat(opaqueStatus(brokenFilter, "other")).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
 
         // 关闭撤销检查时不查询黑名单
-        props.getSecurity().getJwt().setRevocationCheckEnabled(false);
+        props.getJwt().setRevocationCheckEnabled(false);
         assertThat(opaqueStatus(brokenFilter, "other")).isNull();
     }
 

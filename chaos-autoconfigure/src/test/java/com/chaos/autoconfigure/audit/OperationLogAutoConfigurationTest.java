@@ -50,12 +50,6 @@ class OperationLogAutoConfigurationTest {
     }
 
     @Test
-    void operationLogCanBeDisabled() {
-        contextRunner.withPropertyValues("chaos.audit.operation-log-enabled=false")
-                .run(context -> assertThat(AopUtils.isAopProxy(context.getBean(OrderOperations.class))).isFalse());
-    }
-
-    @Test
     void auditRepositoryAndRetentionShouldFollowJdbcSettings() {
         contextRunner.withBean(JdbcOperations.class, () -> mock(JdbcOperations.class))
                 .withPropertyValues("chaos.audit.jdbc.enabled=true", "chaos.audit.jdbc.retention=180d")

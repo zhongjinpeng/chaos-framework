@@ -10,7 +10,7 @@ import com.chaos.examples.mall.checkout.application.command.SubmitCheckoutComman
 import com.chaos.examples.mall.checkout.application.service.CheckoutApplicationService;
 import com.chaos.examples.mall.checkout.infrastructure.client.adapter.FeignOrderRemoteAdapter;
 import com.chaos.examples.mall.checkout.infrastructure.client.adapter.RestClientOrderRemoteAdapter;
-import com.chaos.examples.mall.checkout.infrastructure.client.http.OrderHttpExchangeClient;
+import com.chaos.examples.order.api.client.OrderHttpApi;
 import com.chaos.examples.mall.checkout.interfaces.rest.CheckoutController;
 import com.chaos.examples.mall.checkout.interfaces.rest.request.SubmitCheckoutRequest;
 import com.chaos.examples.mall.checkout.interfaces.rest.response.CheckoutResponse;
@@ -182,8 +182,8 @@ class MallCheckoutCollaborationFlowTest {
                         public void invalidate() {
                         }
                     });
-            OrderHttpExchangeClient proxy = restClients.createProxy(
-                    OrderHttpExchangeClient.class, "http://127.0.0.1:" + port, 1500, 3000);
+            OrderHttpApi proxy = restClients.createProxy(
+                    OrderHttpApi.class, "http://127.0.0.1:" + port, 1500, 3000);
             RestClientOrderRemoteAdapter httpAdapter = new RestClientOrderRemoteAdapter(proxy);
 
             TraceContext.start(

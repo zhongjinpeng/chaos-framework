@@ -52,13 +52,6 @@ public final class GatewayExchangeAttributes {
     public static final String AUTHENTICATED = GatewayExchangeAttributes.class.getName() + ".authenticated";
 
     /**
-     * 携带了 Bearer token 但网关显式关闭了验签（由下游服务自行验签）时的标记（{@link Boolean#TRUE}）。
-     *
-     * <p>此模式下网关无法核实 token 内的租户声明，后续过滤器严禁将客户端请求头中的租户 ID 重新注入下游请求头。</p>
-     */
-    public static final String UNVERIFIED_BEARER = GatewayExchangeAttributes.class.getName() + ".unverifiedBearer";
-
-    /**
      * 网关灰度过滤器解析后的有效灰度标签。
      */
     public static final String GRAY_TAG = GatewayExchangeAttributes.class.getName() + ".grayTag";

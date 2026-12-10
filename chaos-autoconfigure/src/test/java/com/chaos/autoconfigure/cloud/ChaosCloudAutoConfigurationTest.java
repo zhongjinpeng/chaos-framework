@@ -70,9 +70,9 @@ class ChaosCloudAutoConfigurationTest {
     void shouldSeparateFeignAndHttpClientResilienceRegistriesAndApplyPerServiceOverrides() {
         contextRunner
                 .withPropertyValues(
-                        "chaos.cloud.resilience.max-concurrent-calls=20",
-                        "chaos.cloud.resilience.services.order-service.max-concurrent-calls=5",
-                        "chaos.cloud.resilience.services.order-service.failure-rate-threshold-pct=80")
+                        "chaos.resilience.max-concurrent-calls=20",
+                        "chaos.resilience.services.order-service.max-concurrent-calls=5",
+                        "chaos.resilience.services.order-service.failure-rate-threshold-pct=80")
                 .withBean(Client.class, () -> new Client.Default(null, null))
                 .run(context -> {
                     assertThat(context).hasBean("chaosCloudResilienceRegistry");
@@ -91,7 +91,7 @@ class ChaosCloudAutoConfigurationTest {
                 });
 
         contextRunner
-                .withPropertyValues("chaos.cloud.resilience.enabled=false")
+                .withPropertyValues("chaos.resilience.enabled=false")
                 .withBean(Client.class, () -> new Client.Default(null, null))
                 .run(context -> {
                     assertThat(context).doesNotHaveBean("chaosCloudResilienceRegistry");

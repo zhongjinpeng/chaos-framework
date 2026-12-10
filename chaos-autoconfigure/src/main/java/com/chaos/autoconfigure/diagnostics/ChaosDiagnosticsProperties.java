@@ -18,6 +18,12 @@ import org.springframework.validation.annotation.Validated;
 public class ChaosDiagnosticsProperties {
 
     /**
+     * 是否启用启动诊断：启动报告、Web 运行栈混用检查（Servlet 与 WebFlux 模块同时出现时阻断启动）
+     * 与 JDBC outbox 表结构检查，默认开启。旧配置键检查与 {@code chaosRuntime} 健康组件不受此开关影响。
+     */
+    private boolean enabled = true;
+
+    /**
      * 启动报告配置。
      */
     @Valid
@@ -31,19 +37,13 @@ public class ChaosDiagnosticsProperties {
     @NotNull(message = "chaos.diagnostics.runtime-health must not be null")
     private RuntimeHealth runtimeHealth = new RuntimeHealth();
 
-    /**
-     * Web 运行栈检查配置。
-     */
-    @Valid
-    @NotNull(message = "chaos.diagnostics.web-stack-check must not be null")
-    private WebStackCheck webStackCheck = new WebStackCheck();
+    public boolean isEnabled() {
+        return enabled;
+    }
 
-    /**
-     * outbox 表结构检查配置。
-     */
-    @Valid
-    @NotNull(message = "chaos.diagnostics.outbox-schema-check must not be null")
-    private OutboxSchemaCheck outboxSchemaCheck = new OutboxSchemaCheck();
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
 
     public StartupReport getStartupReport() {
         return startupReport;
@@ -61,31 +61,10 @@ public class ChaosDiagnosticsProperties {
         this.runtimeHealth = runtimeHealth == null ? new RuntimeHealth() : runtimeHealth;
     }
 
-    public WebStackCheck getWebStackCheck() {
-        return webStackCheck;
-    }
-
-    public void setWebStackCheck(WebStackCheck webStackCheck) {
-        this.webStackCheck = webStackCheck == null ? new WebStackCheck() : webStackCheck;
-    }
-
-    public OutboxSchemaCheck getOutboxSchemaCheck() {
-        return outboxSchemaCheck;
-    }
-
-    public void setOutboxSchemaCheck(OutboxSchemaCheck outboxSchemaCheck) {
-        this.outboxSchemaCheck = outboxSchemaCheck == null ? new OutboxSchemaCheck() : outboxSchemaCheck;
-    }
-
     /**
      * 启动报告配置。
      */
     public static class StartupReport {
-
-        /**
-         * 是否在应用启动完成后输出 Chaos 启动报告（运行摘要、访问地址、诊断提示），默认开启。
-         */
-        private boolean enabled = true;
 
         /**
          * 追加到启动报告抬头的自定义标识（如版本号、构建号、机房），按声明顺序渲染，默认为空。
@@ -108,14 +87,6 @@ public class ChaosDiagnosticsProperties {
 
         public void setIdentifiers(Map<String, String> identifiers) {
             this.identifiers = identifiers == null ? new LinkedHashMap<>() : new LinkedHashMap<>(identifiers);
-        }
-
-        public boolean isEnabled() {
-            return enabled;
-        }
-
-        public void setEnabled(boolean enabled) {
-            this.enabled = enabled;
         }
 
         public ReportLevel getLevel() {
@@ -147,47 +118,6 @@ public class ChaosDiagnosticsProperties {
 
         public void setIncludeConfigurationDetails(boolean includeConfigurationDetails) {
             this.includeConfigurationDetails = includeConfigurationDetails;
-        }
-    }
-
-    /**
-     * Web 运行栈检查配置。
-     */
-    public static class WebStackCheck {
-
-        /**
-         * Servlet 应用的类路径中存在 chaos-gateway（只能运行在 WebFlux 上）时是否阻断启动，默认开启。
-         *
-         * <p>同时引入 chaos-web-service-starter 与 chaos-gateway-starter 时 Spring Boot 会选择 Servlet，
-         * 网关治理会被静默跳过；开启后启动即失败并说明应该移除哪个 starter。</p>
-         */
-        private boolean enabled = true;
-
-        public boolean isEnabled() {
-            return enabled;
-        }
-
-        public void setEnabled(boolean enabled) {
-            this.enabled = enabled;
-        }
-    }
-
-    /**
-     * outbox 表结构检查配置。
-     */
-    public static class OutboxSchemaCheck {
-
-        /**
-         * 存在 JDBC outbox 仓储时是否在启动阶段检查 outbox 表是否存在；缺表时输出带建表脚本路径的 WARN，默认开启。
-         */
-        private boolean enabled = true;
-
-        public boolean isEnabled() {
-            return enabled;
-        }
-
-        public void setEnabled(boolean enabled) {
-            this.enabled = enabled;
         }
     }
 

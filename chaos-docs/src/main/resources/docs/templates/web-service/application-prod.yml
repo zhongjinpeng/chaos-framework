@@ -18,6 +18,13 @@ spring:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+  security:
+    oauth2:
+      resourceserver:
+        opaquetoken:
+          introspection-uri: ${CHAOS_AUTH_ISSUER_URI}/oauth2/introspect
+          client-id: ${CHAOS_INTROSPECTION_CLIENT_ID}
+          client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
 
 chaos:
   web:
@@ -33,10 +40,6 @@ chaos:
       - /actuator/prometheus
     token:
       type: opaque
-    opaque-token:
-      introspection-uri: ${CHAOS_AUTH_ISSUER_URI}/oauth2/introspect
-      client-id: ${CHAOS_INTROSPECTION_CLIENT_ID}
-      client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
   redis:
     # 多个服务共用一个 Redis 时，用应用名隔离幂等、锁、限流 key。
     key-prefix: ${spring.application.name}

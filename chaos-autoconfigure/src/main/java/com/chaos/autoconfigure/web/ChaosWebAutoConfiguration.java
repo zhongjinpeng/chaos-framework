@@ -3,7 +3,8 @@ package com.chaos.autoconfigure.web;
 import com.chaos.autoconfigure.support.EnumDictionaries;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
-import com.chaos.core.constant.ChaosHeaders;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.dict.DictionaryProvider;
 import com.chaos.core.dict.EnumDictionaryProvider;
 import com.chaos.core.idempotent.IdempotentRecordStore;
@@ -52,6 +53,7 @@ import com.chaos.web.ratelimit.RateLimitInterceptor;
 import com.chaos.web.ratelimit.RateLimitKeyResolver;
 import com.chaos.web.support.ClientIpResolver;
 import com.chaos.web.xss.XssFilter;
+import com.chaos.web.xss.XssMode;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Gauge;
@@ -147,8 +149,8 @@ public class ChaosWebAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "chaos.web", name = "response-wrap-enabled", havingValue = "true", matchIfMissing = true)
-    public ResultResponseBodyAdvice resultResponseBodyAdvice() {
-        return new ResultResponseBodyAdvice();
+    public ResultResponseBodyAdvice resultResponseBodyAdvice(ChaosWebProperties properties) {
+        return new ResultResponseBodyAdvice(properties.getResponseWrapExcludePaths());
     }
 
     /** 可选的大整数 JSON 精度保护，不改变普通数量及计数。 */
@@ -156,7 +158,7 @@ public class ChaosWebAutoConfiguration {
     @ConditionalOnMissingBean(name = "chaosSafeLongCustomizer")
     public Jackson2ObjectMapperBuilderCustomizer chaosSafeLongCustomizer(ChaosWebProperties properties) {
         return builder -> {
-            if (properties.isSafeLongSerialization()) {
+            if (properties.safeLongSerializationEnabled()) {
                 var serializer = new SafeLongSerializer();
                 builder.serializerByType(Long.class, serializer).serializerByType(Long.TYPE, serializer);
             }
@@ -186,6 +188,7 @@ public class ChaosWebAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "chaos.web.dict", name = "enabled", havingValue = "true", matchIfMissing = true)
     public DictJacksonModule dictJacksonModule(ObjectProvider<DictionaryProvider> dictionaryProviders) {
         return new DictJacksonModule(
                 new ContextAwareCompositeDictionaryProvider(dictionaryProviders.orderedStream().toList()));
@@ -573,6 +576,12 @@ public class ChaosWebAutoConfiguration {
     @Bean
     @ConditionalOnProperty(prefix = "chaos.web", name = "xss-enabled", havingValue = "true")
     public FilterRegistrationBean<XssFilter> xssFilter(ChaosWebProperties properties) {
+        if (properties.getXssMode() == XssMode.REJECT) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "Servlet 服务不支持 chaos.web.xss-mode=reject",
+                    "Servlet 栈的 XSS 过滤器只实现输入转义（escape）；reject 由 WebFlux 栈实现",
+                    "删除 chaos.web.xss-mode 或改为 escape；只需要安全响应头时使用 Spring Security 的 headers 配置"));
+        }
         FilterRegistrationBean<XssFilter> registration = new FilterRegistrationBean<>();
         registration.setFilter(new XssFilter(properties.getXssExcludePaths()));
         registration.setOrder(Integer.MIN_VALUE + 20);
@@ -622,18 +631,20 @@ public class ChaosWebAutoConfiguration {
          */
         @Bean
         @ConditionalOnMissingBean(name = "chaosIdempotencyOperationCustomizer")
-        OperationCustomizer chaosIdempotencyOperationCustomizer() {
-            return OpenApiIdempotencyConfiguration::customizeIdempotencyHeader;
+        OperationCustomizer chaosIdempotencyOperationCustomizer(ChaosWebProperties properties) {
+            String headerName = properties.getIdempotent().getHeaderName();
+            return (operation, handlerMethod) -> customizeIdempotencyHeader(operation, handlerMethod, headerName);
         }
 
-        private static Operation customizeIdempotencyHeader(Operation operation, HandlerMethod handlerMethod) {
+        private static Operation customizeIdempotencyHeader(
+                Operation operation, HandlerMethod handlerMethod, String headerName) {
             Idempotent annotation = handlerMethod.getMethodAnnotation(Idempotent.class);
-            if (annotation == null || !annotation.key().isBlank() || hasDocumentedHeader(operation)) {
+            if (annotation == null || !annotation.key().isBlank() || hasDocumentedHeader(operation, headerName)) {
                 return operation;
             }
 
             operation.addParametersItem(new Parameter()
-                    .name(ChaosHeaders.IDEMPOTENCY_KEY)
+                    .name(headerName)
                     .in(HEADER_LOCATION)
                     .required(annotation.requireKey())
                     .description("同一业务操作的首次请求与重试必须使用相同值；新的业务操作请更换。"
@@ -645,10 +656,10 @@ public class ChaosWebAutoConfiguration {
             return operation;
         }
 
-        private static boolean hasDocumentedHeader(Operation operation) {
+        private static boolean hasDocumentedHeader(Operation operation, String headerName) {
             return operation.getParameters() != null && operation.getParameters().stream()
                     .anyMatch(parameter -> HEADER_LOCATION.equals(parameter.getIn())
-                            && ChaosHeaders.IDEMPOTENCY_KEY.equalsIgnoreCase(parameter.getName()));
+                            && headerName.equalsIgnoreCase(parameter.getName()));
         }
     }
 

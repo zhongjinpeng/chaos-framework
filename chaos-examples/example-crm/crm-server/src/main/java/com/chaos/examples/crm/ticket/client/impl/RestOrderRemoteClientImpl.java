@@ -1,34 +1,29 @@
 package com.chaos.examples.crm.ticket.client.impl;
 
-import com.chaos.core.exception.BizException;
-import com.chaos.core.exception.CommonErrorCode;
-import com.chaos.core.result.DefaultApiResult;
 import com.chaos.examples.crm.ticket.client.OrderRemoteClient;
-import com.chaos.examples.crm.ticket.client.http.OrderLookupHttpExchange;
-import com.chaos.examples.order.api.dto.OrderDTO;
+import com.chaos.examples.crm.ticket.client.dto.RemoteOrderDTO;
+import com.chaos.examples.order.api.client.OrderHttpApi;
 import java.util.Objects;
 
 /**
- * 基于 {@link OrderLookupHttpExchange}（{@code ServiceRestClients}）的远程订单核验实现。
+ * 基于订单服务公开 {@code @HttpExchange} 契约 {@link OrderHttpApi}（{@code ServiceRestClients} 代理）的远程订单核验实现。
+ *
+ * <p>由 {@code example.order-client.type=http-exchange} 启用，装配见 {@code ticket.config.OrderClientConfiguration}。
+ * 统一响应信封由 {@code ServiceRestClients} 拆包，下游错误码已翻译为业务异常。</p>
  *
  * @author Michael
  * @since 1.0.0
  */
 public class RestOrderRemoteClientImpl implements OrderRemoteClient {
 
-    private final OrderLookupHttpExchange orderLookupHttpExchange;
+    private final OrderHttpApi orderHttpApi;
 
-    public RestOrderRemoteClientImpl(OrderLookupHttpExchange orderLookupHttpExchange) {
-        this.orderLookupHttpExchange = Objects.requireNonNull(orderLookupHttpExchange, "lookupHttpExchange must not be null");
+    public RestOrderRemoteClientImpl(OrderHttpApi orderHttpApi) {
+        this.orderHttpApi = Objects.requireNonNull(orderHttpApi, "orderHttpApi must not be null");
     }
 
     @Override
-    public OrderDTO getVerifiedOrder(String orderNo) {
-        DefaultApiResult<OrderDTO> envelope = orderLookupHttpExchange.getByOrderNo(orderNo);
-        if (envelope == null || !envelope.isSuccess() || envelope.data() == null) {
-            String message = envelope == null ? "远程订单服务未返回有效响应" : envelope.message();
-            throw new BizException(CommonErrorCode.INTERNAL_ERROR, message);
-        }
-        return envelope.data();
+    public RemoteOrderDTO getVerifiedOrder(String orderNo) {
+        return RemoteOrderConverter.toRemoteOrder(orderHttpApi.getByOrderNo(orderNo));
     }
 }

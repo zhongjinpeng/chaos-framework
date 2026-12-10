@@ -2,6 +2,40 @@
 
 所有重要变更都记录在这里。版本格式遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## 2.0.0 — 2026-12-10
+
+### 行为变更
+
+- **DDD 包结构统一**：代码生成器、web-service archetype、CLI 模板与示例服务统一为下面的布局，DDD 开发指南、代码生成指南和开发规范已同步：
+  - `application/service/`（应用服务）、`application/port/*QueryRepository`（读端口，返回 `*Result`）；
+  - `domain/model/<聚合名小写>/`（聚合根及其枚举、值对象）、`domain/repository/`（写仓储，只继承 `Repository<A, ID>`）、`domain/event/`；
+  - `infrastructure/config/`（Spring 配置）、`infrastructure/persistence/repository/` 下写仓储实现 `*RepositoryImpl` 与读端口实现 `*QueryRepositoryImpl` 分开。
+- **代码生成器（DDD 风格，不兼容）**：
+  - 领域仓储 `*Repository` 去掉 `page(PageQuery)` 和 `deleteById`，分页与详情查询改走新生成的读端口 `*QueryRepository`（分页支持 `*PageQuery` 的筛选字段）。重新生成后需要把调用方改到读端口。
+  - 聚合根生成到 `domain/model/<聚合>/`、仓储接口到 `domain/repository/`、应用服务到 `application/service/`。已有工程重新生成时会在新位置创建文件，旧文件需手工迁移或删除（保护区内容一并搬过去）。
+  - 新增模板 `ddd/QueryRepository.java.tpl`、`ddd/QueryRepositoryImpl.java.tpl`，以及模板变量 `{{domainPackage}}`、`{{repositoryPackage}}`、`{{eventPackage}}`、`{{applicationServicePackage}}`、`{{portPackage}}`。
+- **web-service archetype**：`TodoRepository` 继承 `Repository<Todo, String>`，列表查询移到 `application/port/TodoQueryRepository`；跨租户访问的待办按"不存在"处理。
+- **CLI 模板**：`chaos create project --type multi-tenant` 生成的 `DevTenantConfiguration` 移到 `infrastructure/config`。
+- **示例服务**：
+  - `example-order`：`OrderRepository` 继承 `Repository<Order, Long>`（`save` 不再返回值，主键和版本号回填到原聚合）；读写实现拆成 `OrderRepositoryImpl` 与 `OrderQueryRepositoryImpl`；配置类移到 `infrastructure/config`。
+  - `example-order`：`OrderStatus` 增加固定编码（等于原枚举名），`OrderPO`、`OrderResult`、`OrderResponse` 只使用字符串编码，库内数据和 REST 契约不变；架构测试禁止接口层和表映射依赖领域模型。
+  - `example-mall`：聚合根移到 `domain/model/<聚合>/`；出站调用相关配置移到 `checkout/infrastructure/config/CheckoutRemoteClientConfiguration`，根包配置只保留服务级的租户状态。
+
+### 配置精简（不兼容）
+
+同一件事只保留一个配置键，Servlet、WebFlux 与网关共用同名键，令牌校验直接使用 Spring Boot 标准键。框架配置项从 533 个减到 412 个。
+旧键不再兼容：启动时检测到映射表中的旧键（含列表 / Map 子键与环境变量写法）会抛出 `ChaosDiagnosticException`，逐条列出新键或删除说明。
+完整对照表（169 条）与迁移步骤见 `docs/upgrade.md`「1.0.x → 2.0.0 配置迁移」；`scripts/migrate-config.py [--dry-run] <目录或文件>` 按同一份映射表改写 yml / properties。
+
+- **Web**：`chaos.web.reactive.*` 并入 `chaos.web.*`（`skip-paths` → `exclude-paths`，`jackson.long-to-string` → `safe-long-serialization`）；`chaos.web.reactive.api-signature.*` → `chaos.security.api-signature.*`；`chaos.gateway.request-timing-enabled` → `chaos.web.request-timing-enabled`；`chaos.gateway.trusted-proxies` 与 `chaos.authorization.trusted-proxies` → `chaos.web.forwarding.trusted-proxies`；`chaos.tenant.servlet-filter.*` / `reactive-filter.*` → `chaos.tenant.filter.*`。
+- **令牌校验**：网关、WebFlux 与 Servlet 的 `jwt.{issuer-uri,jwk-set-uri,audiences,jws-algorithms}`、`opaque-token.{introspection-uri,client-id,client-secret}` → `spring.security.oauth2.resourceserver.*`；token 类型、撤销检查、clock-skew、内省缓存与超时 → `chaos.security.token.*`；`chaos.gateway.auth-enabled` / `chaos.web.reactive.security.enabled` → `chaos.security.enabled`。
+- **熔断与超时**：`chaos.cloud.resilience.*`、`chaos.gateway.resilience.*`、`chaos.web.reactive.client.resilience.*` 合并为 `chaos.resilience.*`；按服务覆盖 `chaos.resilience.services.<名称>.*`，网关按路由覆盖仍用 `chaos.gateway.resilience.rules`。`chaos.web.reactive.client.service-token.*` → `chaos.cloud.service-token.*`，`load-balanced-enabled` → `chaos.cloud.web-client.load-balanced`。
+- **生产安全**：`chaos.authorization.production-safety.*` 并入 `chaos.production-safety.*`；新增 `chaos.production-safety.allowed-unsafe-defaults` 按名称逐项放行（违规信息给出放行名称），授权服务器的 `allow-*` 开关改为在此列名称。
+- **授权服务器配额写成一行**：`chaos.authorization.rate-limit.<场景>.<维度>.{limit,window}` → `<场景>.<维度>: <limit>/<window>`（如 `login.per-ip: 60/1m`，`0` 表示不限），默认值不变。
+- **删除的开关**：`chaos.web.reactive.enabled`、`chaos.web.reactive.client.enabled`、`chaos.gateway.jwt.validation-enabled`（改为网关 `chaos.security.enabled=false`）、`chaos.authorization.enabled`、`chaos.process.enabled`、`chaos.nacos.enabled`、`chaos.audit.operation-log-enabled`、`chaos.mybatis.optimistic-lock.enabled`、`chaos.diagnostics.web-stack-check.enabled`、`chaos.diagnostics.outbox-schema-check.enabled`（后两者并入 `chaos.diagnostics.enabled`，`startup-report.enabled` 改名为它）。
+- **行为变化**：WebFlux 资源服务的 `chaos.security.enabled` 默认 `true`（原 `chaos.web.reactive.security.enabled` 默认 `false`），未配置 `jwk-set-uri` 的响应式服务需要显式关闭；网关关闭鉴权后不再要求请求携带 token。
+- **Java API**：`ChaosSecurityProperties` 去掉 `jwt` / `token` / `opaqueToken`（改由 `chaos-autoconfigure` 的 `ChaosResourceServerProperties` 与 Spring Boot `OAuth2ResourceServerProperties` 承载），`JwtRevocationFilter` 构造参数改为 `TokenRevocationPolicy`；`ChaosGatewayProperties` 去掉 `authEnabled` / `trustedProxies` / `jwt` / `token` / `opaqueToken` / `requestTimingEnabled`（改为 `shared()` 返回的 `GatewaySharedSettings`）；`ChaosCloudProperties.Resilience` 移到 `ChaosResilienceProperties`；授权配额字段类型改为 `RateQuota`；`ChaosTenantProperties` 的 `servletFilter` / `reactiveFilter` 合并为 `filter`；删除 `GatewayExchangeAttributes.UNVERIFIED_BEARER`。直接引用这些类的代码需要调整。
+
 ## 1.0.1 — 2026-12-09
 
 ### 修复
