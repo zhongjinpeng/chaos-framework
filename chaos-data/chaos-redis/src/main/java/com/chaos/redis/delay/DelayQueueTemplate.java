@@ -180,7 +180,7 @@ public class DelayQueueTemplate implements DisposableBean {
         }
         Objects.requireNonNull(value, "value must not be null");
         QueueKeys keys = keys(queueName);
-        script().eval(keys.due(), RScript.Mode.READ_WRITE, OFFER_SCRIPT, RScript.ReturnType.INTEGER,
+        script().eval(keys.due(), RScript.Mode.READ_WRITE, OFFER_SCRIPT, RScript.ReturnType.LONG,
                 List.of(keys.due(), keys.payloads()),
                 utf8(UUID.randomUUID().toString()), encode(value), utf8(Long.toString(delay.toMillis())));
     }
@@ -245,7 +245,7 @@ public class DelayQueueTemplate implements DisposableBean {
             return true;
         }
         QueueKeys keys = keys(message.queueName());
-        Long result = script().eval(keys.due(), RScript.Mode.READ_WRITE, ACK_SCRIPT, RScript.ReturnType.INTEGER,
+        Long result = script().eval(keys.due(), RScript.Mode.READ_WRITE, ACK_SCRIPT, RScript.ReturnType.LONG,
                 keys.all(), utf8(message.id()), utf8(Integer.toString(message.deliveryCount())));
         return result != null && result == 1L;
     }
@@ -265,7 +265,7 @@ public class DelayQueueTemplate implements DisposableBean {
             return true;
         }
         QueueKeys keys = keys(message.queueName());
-        Long result = script().eval(keys.due(), RScript.Mode.READ_WRITE, RETRY_SCRIPT, RScript.ReturnType.INTEGER,
+        Long result = script().eval(keys.due(), RScript.Mode.READ_WRITE, RETRY_SCRIPT, RScript.ReturnType.LONG,
                 keys.all(), utf8(message.id()), utf8(Integer.toString(message.deliveryCount())),
                 utf8(Long.toString(delay.toMillis())));
         return result != null && result == 1L;
@@ -288,7 +288,7 @@ public class DelayQueueTemplate implements DisposableBean {
         }
         QueueKeys keys = keys(queueName);
         List<Object> result = script().eval(keys.due(), RScript.Mode.READ_WRITE, RESERVE_SCRIPT,
-                RScript.ReturnType.MULTI, keys.all(), utf8(Long.toString(visibilityTimeout.toMillis())));
+                RScript.ReturnType.LIST, keys.all(), utf8(Long.toString(visibilityTimeout.toMillis())));
         if (result == null || result.isEmpty()) {
             return new Reservation<>(null, -1L);
         }

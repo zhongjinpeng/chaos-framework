@@ -53,7 +53,7 @@ import org.springframework.util.ClassUtils;
         "com.chaos.autoconfigure.metrics.ChaosMetricsAutoConfiguration",
         "com.chaos.autoconfigure.redis.ChaosRedisAutoConfiguration",
         "com.chaos.autoconfigure.storage.ChaosStorageAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration"
+        "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration"
 })
 @ConditionalOnClass(name = {"com.chaos.service.task.FileTaskService", "com.chaos.storage.ObjectStorageClient"})
 @ConditionalOnProperty(prefix = "chaos.service.file-task", name = "bucket")

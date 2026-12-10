@@ -1,5 +1,6 @@
 package com.chaos.autoconfigure.classpath;
 
+import org.springframework.context.ConfigurableApplicationContext;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -64,7 +65,8 @@ public final class ClasspathIsolationProbe {
         return failure.isEmpty() ? null : String.join("\n", failure);
     }
 
-    private static <S extends AbstractApplicationContextRunner<S, ?, A>, A extends ApplicationContextAssertProvider<?>>
+    private static <S extends AbstractApplicationContextRunner<S, C, A>, C extends ConfigurableApplicationContext,
+            A extends ApplicationContextAssertProvider<A, C>>
             void runWith(S runner, ClassLoader loader, String[] properties, List<String> failure) {
         runner.withClassLoader(loader)
                 .withPropertyValues(properties)

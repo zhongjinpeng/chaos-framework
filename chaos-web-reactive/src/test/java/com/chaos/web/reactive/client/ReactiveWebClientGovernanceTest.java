@@ -179,7 +179,7 @@ class ReactiveWebClientGovernanceTest {
         WebClient listClient = WebClient.builder()
                 .exchangeFunction(req -> {
                     if (req.url().getPath().endsWith("/err")) {
-                        return Mono.just(ClientResponse.create(HttpStatus.UNPROCESSABLE_ENTITY)
+                        return Mono.just(ClientResponse.create(HttpStatus.UNPROCESSABLE_CONTENT)
                                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                                 .body("{\"code\":\"STOCK_SHORTAGE\",\"message\":\"insufficient stock\"}")
                                 .build());

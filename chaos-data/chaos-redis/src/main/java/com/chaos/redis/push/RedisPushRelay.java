@@ -2,8 +2,8 @@ package com.chaos.redis.push;
 
 import com.chaos.core.push.PushMessage;
 import com.chaos.core.push.PushRelay;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
@@ -52,7 +52,7 @@ public class RedisPushRelay implements PushRelay, MessageListener {
     public void publish(PushMessage message) {
         try {
             redisTemplate.convertAndSend(channel, objectMapper.writeValueAsString(message));
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalArgumentException("push message cannot be serialized", ex);
         }
     }
@@ -67,7 +67,7 @@ public class RedisPushRelay implements PushRelay, MessageListener {
         PushMessage pushMessage;
         try {
             pushMessage = objectMapper.readValue(new String(message.getBody(), StandardCharsets.UTF_8), PushMessage.class);
-        } catch (JsonProcessingException | IllegalArgumentException ex) {
+        } catch (JacksonException | IllegalArgumentException ex) {
             LOGGER.warn("Ignored malformed push message on channel {}", channel, ex);
             return;
         }

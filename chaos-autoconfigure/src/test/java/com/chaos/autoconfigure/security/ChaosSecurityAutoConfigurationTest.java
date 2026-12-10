@@ -348,8 +348,9 @@ class ChaosSecurityAutoConfigurationTest {
      void shouldBindServiceDelegationPropertiesAndMountFilterInServletSecurityChain() {
          new org.springframework.boot.test.context.runner.WebApplicationContextRunner()
                  .withConfiguration(AutoConfigurations.of(
-                         org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration.class,
-                         org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration.class,
+                         org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration.class,
                          ChaosAuditAutoConfiguration.class,
                          ChaosSecurityAutoConfiguration.class))
                  .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,
@@ -378,7 +379,7 @@ class ChaosSecurityAutoConfigurationTest {
      void shouldRejectInvalidOpaqueTokenCacheMaxSizeViaBeanValidation() {
          contextRunner
                  .withConfiguration(AutoConfigurations.of(
-                         org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration.class))
+                         org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration.class))
                  .withPropertyValues("chaos.security.token.opaque.cache-max-size=0")
                  .run(context -> assertThat(context).hasFailed());
      }
@@ -388,8 +389,9 @@ class ChaosSecurityAutoConfigurationTest {
      void shouldRequireExpClaimOnServletJwts() {
          new org.springframework.boot.test.context.runner.WebApplicationContextRunner()
                  .withConfiguration(AutoConfigurations.of(
-                         org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration.class,
-                         org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration.class,
+                         org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration.class,
                          ChaosAuditAutoConfiguration.class,
                          ChaosSecurityAutoConfiguration.class))
                  .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,
@@ -414,8 +416,9 @@ class ChaosSecurityAutoConfigurationTest {
      void shouldRegisterSignatureBodyCachingFilterBeforeFormContentFilter() {
          new org.springframework.boot.test.context.runner.WebApplicationContextRunner()
                  .withConfiguration(AutoConfigurations.of(
-                         org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration.class,
-                         org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration.class,
+                         org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration.class,
                          ChaosAuditAutoConfiguration.class,
                          ChaosSecurityAutoConfiguration.class))
                  .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,
@@ -428,7 +431,7 @@ class ChaosSecurityAutoConfigurationTest {
                      org.springframework.boot.web.servlet.FilterRegistrationBean<?> registration = context.getBean(
                              "apiSignatureBodyCachingFilter", org.springframework.boot.web.servlet.FilterRegistrationBean.class);
                      assertThat(registration.getOrder()).isLessThan(
-                             org.springframework.boot.web.servlet.filter.OrderedFormContentFilter.DEFAULT_ORDER);
+                             org.springframework.boot.servlet.filter.OrderedFormContentFilter.DEFAULT_ORDER);
                      // XssFilter 排在 Integer.MIN_VALUE + 20，必须包在请求体缓存包装外层
                      assertThat(registration.getOrder()).isLessThan(Integer.MIN_VALUE + 20);
                  });

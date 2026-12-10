@@ -12,7 +12,7 @@ import org.springdoc.core.customizers.GlobalOperationCustomizer;
 import org.springframework.core.ResolvableType;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpEntity;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
@@ -30,7 +30,7 @@ public final class ResultOperationCustomizer implements GlobalOperationCustomize
     @Override
     public Operation customize(Operation operation, HandlerMethod handler) {
         if (operation.getResponses() == null || !advice.supports(handler.getReturnType(),
-                MappingJackson2HttpMessageConverter.class)) {
+                JacksonJsonHttpMessageConverter.class)) {
             return operation;
         }
         ResolvableType type = ResolvableType.forMethodParameter(handler.getReturnType());

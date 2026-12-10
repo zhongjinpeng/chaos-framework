@@ -1,11 +1,12 @@
 package com.chaos.http.client.feign;
 
+import tools.jackson.databind.DeserializationFeature;
 import com.chaos.core.result.ApiResult;
 import com.chaos.core.result.DefaultApiResult;
 import com.chaos.http.client.ServiceErrorTranslator;
-import com.fasterxml.jackson.databind.JavaType;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import feign.Response;
 import feign.codec.Decoder;
 import java.io.IOException;
@@ -73,9 +74,9 @@ public class ChaosFeignResultDecoder implements Decoder {
         }
         JsonNode tree = objectMapper.readTree(bytes);
         if (isResultEnvelope(tree)) {
-            String code = tree.path("code").asText();
+            String code = tree.path("code").asString();
             if (!SUCCESS_CODES.contains(code)) {
-                throw errorTranslator.translate(code, tree.path("message").asText("服务调用失败"));
+                throw errorTranslator.translate(code, tree.path("message").asString("服务调用失败"));
             }
             JsonNode data = tree.get("data");
             if (data == null || data.isNull()) {
@@ -117,15 +118,19 @@ public class ChaosFeignResultDecoder implements Decoder {
             if (bytes.length == 0) {
                 return null;
             }
-            return objectMapper.readValue(bytes, targetType);
+            // 与 3.x（Jackson 2）一致：下游信封缺少 timestamp 时按 0 读取，不因 Jackson 3 的基本类型空值检查失败
+            return objectMapper.readerFor(targetType)
+                    .without(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+                    .readValue(bytes);
         }
     }
 
     private static boolean isInterfaceApiResult(Type type) {
         if (type instanceof ParameterizedType pt && pt.getRawType() instanceof Class<?> raw) {
-            return raw == ApiResult.class;
+            return raw == ApiResult.class || raw == DefaultApiResult.class;
         }
-        return type == ApiResult.class;
+        // DefaultApiResult 也走框架解析：Spring 默认的 Jackson 3 转换器会因信封缺少基本类型 timestamp 而失败
+        return type == ApiResult.class || type == DefaultApiResult.class;
     }
 
     private static boolean isExplicitEnvelopeOrRawType(Type type) {

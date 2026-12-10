@@ -57,6 +57,9 @@ class ErrorCodeConventionsTest {
             "405, METHOD_NOT_ALLOWED, Method Not Allowed, COMMON_METHOD_NOT_ALLOWED",
             "415, UNSUPPORTED_MEDIA_TYPE, Unsupported Media Type, COMMON_UNSUPPORTED_MEDIA_TYPE",
             "410, GONE, Gone, COMMON_GONE",
+            "413, CONTENT_TOO_LARGE, Content Too Large, COMMON_PAYLOAD_TOO_LARGE",
+            "413, PAYLOAD_TOO_LARGE, Payload Too Large, COMMON_PAYLOAD_TOO_LARGE",
+            "422, UNPROCESSABLE_CONTENT, Unprocessable Content, COMMON_UNPROCESSABLE_ENTITY",
             "499, , , COMMON_HTTP_ERROR",
             "502, BAD_GATEWAY, Bad Gateway, COMMON_INTERNAL_ERROR"
     })

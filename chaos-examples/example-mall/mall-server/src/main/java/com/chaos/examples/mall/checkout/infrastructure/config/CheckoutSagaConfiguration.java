@@ -5,8 +5,8 @@ import com.chaos.examples.mall.checkout.application.saga.CheckoutSaga;
 import com.chaos.examples.mall.checkout.application.saga.CheckoutSagaContext;
 import com.chaos.examples.mall.inventory.facade.InventoryFacade;
 import com.chaos.process.saga.SagaDefinition;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -38,14 +38,14 @@ public class CheckoutSagaConfiguration {
                 context -> {
                     try {
                         return objectMapper.writeValueAsString(context);
-                    } catch (JsonProcessingException ex) {
+                    } catch (JacksonException ex) {
                         throw new IllegalStateException("Cannot encode checkout saga context", ex);
                     }
                 },
                 json -> {
                     try {
                         return objectMapper.readValue(json, CheckoutSagaContext.class);
-                    } catch (JsonProcessingException ex) {
+                    } catch (JacksonException ex) {
                         throw new IllegalStateException("Cannot decode checkout saga context", ex);
                     }
                 });

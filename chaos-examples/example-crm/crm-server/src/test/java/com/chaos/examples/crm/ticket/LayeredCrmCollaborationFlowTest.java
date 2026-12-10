@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.result.PageResult;
 import com.chaos.core.sensitive.SensitiveStrategy;
@@ -58,7 +58,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.annotation.MapperScan;
-import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.web.client.RestClient;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -257,7 +257,7 @@ class LayeredCrmCollaborationFlowTest {
         try {
             int port = remoteOrderServer.getAddress().getPort();
             ServiceRestClients restClients = new ServiceRestClients(
-                    new ServiceHttpClients(new RestTemplateBuilder()),
+                    new ServiceHttpClients(RestClient.builder()),
                     new ServiceTokenProvider() {
                         @Override
                         public String token() {

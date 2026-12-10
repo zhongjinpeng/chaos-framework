@@ -1,10 +1,10 @@
 package com.chaos.autoconfigure.diagnostics;
 
 import java.util.Map;
+import java.util.function.Consumer;
 import org.springframework.beans.factory.config.BeanPostProcessor;
-import org.springframework.boot.actuate.health.ContributorRegistry;
-import org.springframework.boot.actuate.health.HealthContributorRegistry;
-import org.springframework.boot.actuate.health.ReactiveHealthContributorRegistry;
+import org.springframework.boot.health.registry.HealthContributorRegistry;
+import org.springframework.boot.health.registry.ReactiveHealthContributorRegistry;
 import org.springframework.core.env.Environment;
 
 /**
@@ -34,18 +34,18 @@ final class ChaosHealthContributorPostProcessor implements BeanPostProcessor {
     @Override
     public Object postProcessAfterInitialization(Object bean, String beanName) {
         if (bean instanceof HealthContributorRegistry registry) {
-            removeDisabledContributors(registry);
+            removeDisabledContributors(registry::unregisterContributor);
         }
         if (bean instanceof ReactiveHealthContributorRegistry registry) {
-            removeDisabledContributors(registry);
+            removeDisabledContributors(registry::unregisterContributor);
         }
         return bean;
     }
 
-    private void removeDisabledContributors(ContributorRegistry<?> registry) {
+    private void removeDisabledContributors(Consumer<String> unregister) {
         CONTRIBUTOR_PROPERTIES.forEach((contributor, property) -> {
             if (!environment.getProperty(property, Boolean.class, false)) {
-                registry.unregisterContributor(contributor);
+                unregister.accept(contributor);
             }
         });
     }

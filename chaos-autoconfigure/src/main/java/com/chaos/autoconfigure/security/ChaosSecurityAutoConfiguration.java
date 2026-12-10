@@ -72,7 +72,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
-import org.springframework.boot.autoconfigure.security.oauth2.resource.OAuth2ResourceServerProperties;
+import org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.MessageSource;
@@ -93,7 +93,7 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.server.resource.introspection.NimbusOpaqueTokenIntrospector;
+import org.springframework.security.oauth2.server.resource.introspection.SpringOpaqueTokenIntrospector;
 import org.springframework.security.oauth2.server.resource.introspection.OpaqueTokenIntrospector;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -110,13 +110,13 @@ import org.springframework.web.client.RestTemplate;
  * @since 1.0.0
  */
 @AutoConfiguration(beforeName = {
-        "org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration",
-        "org.springframework.boot.autoconfigure.security.oauth2.resource.servlet.OAuth2ResourceServerAutoConfiguration"
+        "org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration",
+        "org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration",
+        "org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerAutoConfiguration"
 })
 @ConditionalOnClass(value = HttpSecurity.class, name = "com.chaos.security.config.ChaosSecurityProperties")
 @ConditionalOnProperty(prefix = "chaos.security", name = "enabled", havingValue = "true", matchIfMissing = true)
-@EnableConfigurationProperties({ChaosSecurityProperties.class, ChaosResourceServerProperties.class,
-        OAuth2ResourceServerProperties.class})
+@EnableConfigurationProperties({ChaosSecurityProperties.class, ChaosResourceServerProperties.class})
 public class ChaosSecurityAutoConfiguration {
 
     /**
@@ -239,51 +239,6 @@ public class ChaosSecurityAutoConfiguration {
     }
 
     /**
-     * 根据 chaos 配置注册 opaque token introspection 客户端。
-     *
-     * <p>默认的 {@code NimbusOpaqueTokenIntrospector(uri, clientId, secret)} 使用无超时的 RestTemplate，
-     * 且每个请求都远程调用授权服务器。这里显式设置连接/读取超时，并包一层短期成功结果缓存，
-     * 避免授权服务器抖动拖垮资源服务线程池。</p>
-     */
-    @Bean
-    @ConditionalOnMissingBean
-    @ConditionalOnProperty(prefix = "spring.security.oauth2.resourceserver.opaquetoken", name = "introspection-uri")
-    public OpaqueTokenIntrospector opaqueTokenIntrospector(
-            OAuth2ResourceServerProperties resourceServerProperties,
-            ChaosResourceServerProperties tokenProperties) {
-        OAuth2ResourceServerProperties.Opaquetoken standard = resourceServerProperties.getOpaquetoken();
-        ChaosResourceServerProperties.Opaque opaqueToken = tokenProperties.getOpaque();
-        if (standard.getClientId() == null || standard.getClientId().isBlank()
-                || standard.getClientSecret() == null || standard.getClientSecret().isBlank()) {
-            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
-                    "资源服务 opaque token introspection 缺少客户端凭据",
-                    "已配置 spring.security.oauth2.resourceserver.opaquetoken.introspection-uri，但 client-id 或 client-secret 为空，"
-                            + "无法调用授权服务器校验 token",
-                    "配置 spring.security.oauth2.resourceserver.opaquetoken.client-id 与 spring.security.oauth2.resourceserver.opaquetoken.client-secret"
-                            + "（建议通过环境变量注入密钥）；使用 JWT 时改为 chaos.security.token.type=jwt 并删除 opaquetoken 配置"));
-        }
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        if (opaqueToken.getConnectTimeout() != null) {
-            requestFactory.setConnectTimeout(opaqueToken.getConnectTimeout());
-        }
-        if (opaqueToken.getReadTimeout() != null) {
-            requestFactory.setReadTimeout(opaqueToken.getReadTimeout());
-        }
-        RestTemplate restTemplate = new RestTemplate(requestFactory);
-        restTemplate.getInterceptors().add(
-                new BasicAuthenticationInterceptor(standard.getClientId(), standard.getClientSecret()));
-        OpaqueTokenIntrospector remote = new NimbusOpaqueTokenIntrospector(
-                standard.getIntrospectionUri(),
-                restTemplate
-        );
-        return new CachingOpaqueTokenIntrospector(
-                remote,
-                opaqueToken.getCacheTtl(),
-                opaqueToken.getCacheMaxSize(),
-                resolveMetrics());
-    }
-
-    /**
      * 注册用户和租户上下文同步过滤器。
      */
     @Bean
@@ -311,6 +266,70 @@ public class ChaosSecurityAutoConfiguration {
     @ConditionalOnMissingBean
     public JwtRevocationService jwtRevocationService() {
         return new NoopJwtRevocationService();
+    }
+
+    /**
+     * opaque token introspection 客户端。
+     *
+     * <p>Spring Boot 4 把 {@code OAuth2ResourceServerProperties} 拆进 {@code spring-boot-security-oauth2-resource-server}，
+     * 授权服务器等不带资源服务器模块的应用没有该类；单独放在条件化的嵌套配置里，避免主配置类内省失败。</p>
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = {
+            "org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerProperties",
+            "org.springframework.security.oauth2.server.resource.introspection.SpringOpaqueTokenIntrospector"
+    })
+    @EnableConfigurationProperties(OAuth2ResourceServerProperties.class)
+    static class OpaqueTokenIntrospectionConfiguration {
+
+        /**
+         * 根据 chaos 配置注册 opaque token introspection 客户端。
+         *
+         * <p>默认的 {@code SpringOpaqueTokenIntrospector(uri, clientId, secret)} 使用无超时的 RestTemplate，
+         * 且每个请求都远程调用授权服务器。这里显式设置连接/读取超时，并包一层短期成功结果缓存，
+         * 避免授权服务器抖动拖垮资源服务线程池。</p>
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        @ConditionalOnProperty(prefix = "spring.security.oauth2.resourceserver.opaquetoken", name = "introspection-uri")
+        // Spring Security 7.2 的 SpringOpaqueTokenIntrospector 只接受 RestOperations（其 builder 内部同样创建 RestTemplate），
+        // 没有 RestClient 版本；为设置超时只能传入 RestTemplate。Spring Security 提供 RestClient 支持后再迁移。
+        @SuppressWarnings("removal")
+        public OpaqueTokenIntrospector opaqueTokenIntrospector(
+                OAuth2ResourceServerProperties resourceServerProperties,
+                ChaosResourceServerProperties tokenProperties,
+                ObjectProvider<ChaosMetrics> metricsProvider) {
+            OAuth2ResourceServerProperties.Opaquetoken standard = resourceServerProperties.getOpaquetoken();
+            ChaosResourceServerProperties.Opaque opaqueToken = tokenProperties.getOpaque();
+            if (standard.getClientId() == null || standard.getClientId().isBlank()
+                    || standard.getClientSecret() == null || standard.getClientSecret().isBlank()) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "资源服务 opaque token introspection 缺少客户端凭据",
+                        "已配置 spring.security.oauth2.resourceserver.opaquetoken.introspection-uri，但 client-id 或 client-secret 为空，"
+                                + "无法调用授权服务器校验 token",
+                        "配置 spring.security.oauth2.resourceserver.opaquetoken.client-id 与 spring.security.oauth2.resourceserver.opaquetoken.client-secret"
+                                + "（建议通过环境变量注入密钥）；使用 JWT 时改为 chaos.security.token.type=jwt 并删除 opaquetoken 配置"));
+            }
+            SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+            if (opaqueToken.getConnectTimeout() != null) {
+                requestFactory.setConnectTimeout(opaqueToken.getConnectTimeout());
+            }
+            if (opaqueToken.getReadTimeout() != null) {
+                requestFactory.setReadTimeout(opaqueToken.getReadTimeout());
+            }
+            RestTemplate restTemplate = new RestTemplate(requestFactory);
+            restTemplate.getInterceptors().add(
+                    new BasicAuthenticationInterceptor(standard.getClientId(), standard.getClientSecret()));
+            OpaqueTokenIntrospector remote = new SpringOpaqueTokenIntrospector(
+                    standard.getIntrospectionUri(),
+                    restTemplate
+            );
+            return new CachingOpaqueTokenIntrospector(
+                    remote,
+                    opaqueToken.getCacheTtl(),
+                    opaqueToken.getCacheMaxSize(),
+                    metricsProvider.getIfAvailable());
+        }
     }
 
     /**

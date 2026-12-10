@@ -2,7 +2,7 @@ package com.chaos.mq.jdbc;
 
 import com.chaos.test.containers.ChaosContainers;
 import org.testcontainers.containers.JdbcDatabaseContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -16,7 +16,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class JdbcOutboxClaimPostgreSqlIT extends JdbcOutboxClaimDatabaseIT {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = ChaosContainers.postgresql();
+    private static final PostgreSQLContainer POSTGRES = ChaosContainers.postgresql();
 
     @Override
     protected JdbcDatabaseContainer<?> database() {

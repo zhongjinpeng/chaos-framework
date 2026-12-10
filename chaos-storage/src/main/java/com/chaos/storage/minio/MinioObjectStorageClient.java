@@ -12,6 +12,7 @@ import io.minio.StatObjectArgs;
 import io.minio.http.Method;
 import java.io.InputStream;
 import java.net.MalformedURLException;
+import java.net.URI;
 import java.net.URL;
 import java.time.Duration;
 import java.time.Instant;
@@ -122,8 +123,8 @@ public class MinioObjectStorageClient implements ObjectStorageClient {
                 args.extraQueryParams(Map.of("response-content-disposition", "attachment"));
             }
             String url = minioClient.getPresignedObjectUrl(args.build());
-            return new URL(url);
-        } catch (MalformedURLException ex) {
+            return URI.create(url).toURL();
+        } catch (MalformedURLException | IllegalArgumentException ex) {
             throw new IllegalStateException("Invalid MinIO presigned URL: " + objectKey, ex);
         } catch (Exception ex) {
             throw new IllegalStateException("MinIO presigned URL failed: " + objectKey, ex);

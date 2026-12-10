@@ -93,7 +93,7 @@ public class OAuth2ClientAuthenticationGatewayFilterFactory
                     return chain.filter(withClientAuthorization(exchange, authorizationValue, body));
                 })
                 .onErrorResume(DataBufferLimitException.class,
-                        ex -> GatewayErrorResponseWriter.write(exchange, HttpStatus.PAYLOAD_TOO_LARGE, CommonErrorCode.BAD_REQUEST));
+                        ex -> GatewayErrorResponseWriter.write(exchange, HttpStatus.CONTENT_TOO_LARGE, CommonErrorCode.BAD_REQUEST));
     }
 
     private static byte[] readAndRelease(DataBuffer buffer) {

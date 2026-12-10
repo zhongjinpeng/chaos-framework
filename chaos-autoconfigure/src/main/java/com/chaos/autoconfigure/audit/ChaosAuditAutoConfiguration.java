@@ -9,8 +9,8 @@ import com.chaos.audit.operation.OperationLogAdvisor;
 import com.chaos.audit.operation.OperationLogInterceptor;
 import com.chaos.core.change.DataChange;
 import com.chaos.core.metrics.ChaosMetrics;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanDefinition;
@@ -73,7 +73,7 @@ public class ChaosAuditAutoConfiguration {
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = {"org.springframework.aop.support.AbstractPointcutAdvisor",
             "org.springframework.expression.spel.standard.SpelExpressionParser",
-            "com.chaos.audit.operation.OperationLogAdvisor", "com.fasterxml.jackson.databind.ObjectMapper"})
+            "com.chaos.audit.operation.OperationLogAdvisor", "tools.jackson.databind.ObjectMapper"})
     static class OperationLogConfiguration {
 
         @Bean
@@ -111,7 +111,7 @@ public class ChaosAuditAutoConfiguration {
             }
             try {
                 return mapper.writeValueAsString(changes);
-            } catch (JsonProcessingException ex) {
+            } catch (JacksonException ex) {
                 return changes.toString();
             }
         }

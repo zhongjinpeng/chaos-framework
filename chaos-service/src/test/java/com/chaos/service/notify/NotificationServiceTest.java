@@ -8,7 +8,7 @@ import com.chaos.core.context.RequestContext;
 import com.chaos.core.push.LocalPushRelay;
 import com.chaos.core.push.PushMessage;
 import com.chaos.service.retry.SpringRetryExecutor;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.mail.Message;
 import jakarta.mail.Session;

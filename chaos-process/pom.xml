@@ -36,13 +36,8 @@
             <optional>true</optional>
         </dependency>
         <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
+            <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <dependency>
-            <groupId>com.fasterxml.jackson.datatype</groupId>
-            <artifactId>jackson-datatype-jsr310</artifactId>
             <optional>true</optional>
         </dependency>
         <dependency>
@@ -62,17 +57,17 @@
             <dependencies>
                 <dependency>
                     <groupId>org.testcontainers</groupId>
-                    <artifactId>junit-jupiter</artifactId>
+                    <artifactId>testcontainers-junit-jupiter</artifactId>
                     <scope>test</scope>
                 </dependency>
                 <dependency>
                     <groupId>org.testcontainers</groupId>
-                    <artifactId>mysql</artifactId>
+                    <artifactId>testcontainers-mysql</artifactId>
                     <scope>test</scope>
                 </dependency>
                 <dependency>
                     <groupId>org.testcontainers</groupId>
-                    <artifactId>postgresql</artifactId>
+                    <artifactId>testcontainers-postgresql</artifactId>
                     <scope>test</scope>
                 </dependency>
                 <dependency>

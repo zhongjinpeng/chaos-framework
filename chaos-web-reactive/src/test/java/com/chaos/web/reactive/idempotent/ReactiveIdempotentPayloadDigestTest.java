@@ -48,7 +48,7 @@ class ReactiveIdempotentPayloadDigestTest {
 
         assertThat(call(filter, "k1", "{\"sku\":\"A\"}", HttpStatus.OK).getStatusCode()).isEqualTo(HttpStatus.OK);
         MockServerHttpResponse mismatch = call(filter, "k1", "{\"sku\":\"B\"}", HttpStatus.OK);
-        assertThat(mismatch.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(mismatch.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
         assertThat(mismatch.getBodyAsString().block()).contains("COMMON_IDEMPOTENT_PAYLOAD_MISMATCH");
         assertThat(call(filter, "k1", "{\"sku\":\"A\"}", HttpStatus.OK).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
 
@@ -81,7 +81,7 @@ class ReactiveIdempotentPayloadDigestTest {
         ReactiveIdempotentWebFilter filter = filter(new InMemoryReactiveIdempotentRepository(100), false);
 
         assertThat(call(filter, "k-too-large", "{\"data\":\"0123456789abcdef\"}", HttpStatus.OK).getStatusCode())
-                .isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE);
+                .isEqualTo(HttpStatus.CONTENT_TOO_LARGE);
         assertThat(executions).hasValue(0);
     }
 
@@ -106,7 +106,7 @@ class ReactiveIdempotentPayloadDigestTest {
 
         call(filter, "k-replay", "{\"sku\":\"A\"}", HttpStatus.CREATED);
         assertThat(call(filter, "k-replay", "{\"sku\":\"B\"}", HttpStatus.CREATED).getStatusCode())
-                .isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                .isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
         MockServerHttpResponse replayed = call(filter, "k-replay", "{\"sku\":\"A\"}", HttpStatus.CREATED);
         assertThat(replayed.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(replayed.getHeaders().getFirst("Idempotency-Replayed")).isEqualTo("true");
@@ -121,7 +121,7 @@ class ReactiveIdempotentPayloadDigestTest {
         ReactiveIdempotentWebFilter filter = filter(new InMemoryReactiveIdempotentRepository(100), false);
         List<String> forms = new CopyOnWriteArrayList<>();
         assertThat(callForm(filter, "sku=A", forms).getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(callForm(filter, "sku=B", forms).getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(callForm(filter, "sku=B", forms).getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
         assertThat(callForm(filter, "sku=A", forms).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(forms).containsExactly("A");
     }
@@ -153,7 +153,7 @@ class ReactiveIdempotentPayloadDigestTest {
         assertThat(call(filter, "k-race", "{\"sku\":\"A\"}", HttpStatus.OK).getStatusCode())
                 .isEqualTo(HttpStatus.CONFLICT);
         assertThat(call(filter, "k-race", "{\"sku\":\"B\"}", HttpStatus.OK).getStatusCode())
-                .isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                .isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
 
         resume.tryEmitEmpty();
         assertThat(firstDone).isTrue();

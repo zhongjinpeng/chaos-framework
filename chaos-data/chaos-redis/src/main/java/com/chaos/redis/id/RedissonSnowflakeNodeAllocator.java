@@ -256,7 +256,7 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
         }
         if (sha != null && !sha.isBlank()) {
             try {
-                return script.evalSha(RScript.Mode.READ_WRITE, sha, RScript.ReturnType.INTEGER, keys, values);
+                return script.evalSha(RScript.Mode.READ_WRITE, sha, RScript.ReturnType.LONG, keys, values);
             } catch (RuntimeException ex) {
                 if (ex.getMessage() != null && ex.getMessage().contains("NOSCRIPT")) {
                     shaCache.compareAndSet(sha, null);
@@ -265,7 +265,7 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
                 }
             }
         }
-        return script.eval(RScript.Mode.READ_WRITE, lua, RScript.ReturnType.INTEGER, keys, values);
+        return script.eval(RScript.Mode.READ_WRITE, lua, RScript.ReturnType.LONG, keys, values);
     }
 
     /**

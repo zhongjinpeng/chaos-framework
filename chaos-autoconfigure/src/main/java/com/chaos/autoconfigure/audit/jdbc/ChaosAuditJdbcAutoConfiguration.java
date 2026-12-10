@@ -16,7 +16,7 @@ import com.chaos.core.id.IdGenerator;
 import com.chaos.core.lock.DistributedLock;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.schedule.PeriodicTask;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,9 +54,9 @@ import org.springframework.util.ClassUtils;
  */
 @AutoConfiguration(beforeName = "com.chaos.autoconfigure.audit.ChaosAuditAutoConfiguration")
 @AutoConfigureAfter(name = {
-        "org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration"
+        "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration",
+        "org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration",
+        "org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration"
 })
 @ConditionalOnClass({AuditEventPublisher.class, JdbcAuditEventPublisher.class})
 @ConditionalOnProperty(prefix = "chaos.audit", name = "enabled", havingValue = "true", matchIfMissing = true)

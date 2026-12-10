@@ -49,7 +49,7 @@ public final class RedisSerializationSupport {
     private static final boolean SAFE_JACKSON_PRESENT =
             ClassUtils.isPresent("com.chaos.redis.serializer.SafeJacksonRedisSerializer",
                     RedisSerializationSupport.class.getClassLoader())
-                    && ClassUtils.isPresent("com.fasterxml.jackson.databind.ObjectMapper",
+                    && ClassUtils.isPresent("tools.jackson.databind.ObjectMapper",
                             RedisSerializationSupport.class.getClassLoader());
 
     private RedisSerializationSupport() {

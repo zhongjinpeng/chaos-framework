@@ -5,8 +5,8 @@ import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.core.push.PushMessage;
 import com.chaos.core.push.PushRelay;
 import com.chaos.web.reactive.filter.ReactiveRequestContext;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import java.util.Objects;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -101,7 +101,7 @@ public class ReactivePushService {
     private String json(Object payload) {
         try {
             return objectMapper.writeValueAsString(payload);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalArgumentException("push payload cannot be serialized as JSON", ex);
         }
     }

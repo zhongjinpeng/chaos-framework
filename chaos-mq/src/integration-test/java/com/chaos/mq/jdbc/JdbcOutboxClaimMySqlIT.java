@@ -2,7 +2,7 @@ package com.chaos.mq.jdbc;
 
 import com.chaos.test.containers.ChaosContainers;
 import org.testcontainers.containers.JdbcDatabaseContainer;
-import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -16,7 +16,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class JdbcOutboxClaimMySqlIT extends JdbcOutboxClaimDatabaseIT {
 
     @Container
-    private static final MySQLContainer<?> MYSQL = ChaosContainers.mysql();
+    private static final MySQLContainer MYSQL = ChaosContainers.mysql();
 
     @Override
     protected JdbcDatabaseContainer<?> database() {

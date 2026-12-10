@@ -6,9 +6,8 @@ import com.chaos.examples.crm.api.client.CustomerApiClient;
 import com.chaos.examples.crm.api.dto.CustomerProfileDTO;
 import com.chaos.examples.crm.api.error.CrmErrorCode;
 import com.chaos.examples.crm.api.request.CreateCustomerApiRequest;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
@@ -45,7 +44,7 @@ class CustomerApiContractTest {
 
     @Test
     void customerProfileShouldRoundTripAsJsonContract() throws Exception {
-        ObjectMapper objectMapper = JsonMapper.builder().addModule(new JavaTimeModule()).build();
+        ObjectMapper objectMapper = JsonMapper.builder().build();
         CustomerProfileDTO profile = new CustomerProfileDTO(1L, "CUST-001", "张三", "VIP", "ACTIVE",
                 LocalDateTime.of(2026, 12, 5, 8, 0));
 

@@ -251,7 +251,7 @@ class ReactiveWebStackTest {
         org.mockito.Mockito.when(ops.setIfAbsent(
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.any()))
+                org.mockito.ArgumentMatchers.any(java.time.Duration.class)))
                 .thenAnswer(inv -> Mono.just(
                         store.putIfAbsent(inv.getArgument(0), inv.getArgument(1)) == null));
         org.mockito.Mockito.when(stubTemplate.delete(org.mockito.ArgumentMatchers.anyString()))

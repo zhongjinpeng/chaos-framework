@@ -5,7 +5,7 @@
 
 ## 职责
 
-- **受治理 HTTP / Spring 6 `RestClient` 工厂**：`ServiceHttpClients`（`RestTemplate`）与自动装配的 `ServiceRestClients`（Spring 6 `RestClient` 及 `@HttpExchange` 声明式接口代理），内置 SSRF 地址校验、禁止自动重定向、全链路请求头透传、可选服务间 Bearer 令牌注入，以及与 OpenFeign 一致的 `ApiResult` 自动拆包和 `ServiceErrorTranslator` 异常翻译；
+- **受治理 HTTP / Spring 6 `RestClient` 工厂**：`ServiceHttpClients`（受限 `RestClient`）与自动装配的 `ServiceRestClients`（Spring 6 `RestClient` 及 `@HttpExchange` 声明式接口代理），内置 SSRF 地址校验、禁止自动重定向、全链路请求头透传、可选服务间 Bearer 令牌注入，以及与 OpenFeign 一致的 `ApiResult` 自动拆包和 `ServiceErrorTranslator` 异常翻译；
 - **OpenFeign 全链路适配**：`TraceFeignRequestInterceptor` 自动透传 W3C Trace Context（`traceparent`、`tracestate`、`baggage`）、`X-Tenant-Id`、`X-User-Id`、`X-Gray-Tag`；`ChaosFeignResultDecoder` 与 `ChaosFeignErrorDecoder` 自动解包下游统一 `Result<T>` 响应并翻译业务/远端错误码；存在 `ServiceTokenProvider` Bean 时自动注册 `ServiceTokenFeignInterceptor`；
 - **服务级熔断、并发舱壁与超时预算**：分离维护 `feign` 与 `http-client` 两个独立 `ResilienceRegistry`，支持通过 `chaos.resilience.services.<serviceName>.*` 按目标服务名（或 `host[:port]`）覆盖断路器阈值、并发上限与 `call-timeout`；
 - **全链路灰度实例优先负载均衡**：`ChaosLoadBalancerAutoConfiguration` 自动为 Spring Cloud LoadBalancer 织入 `GrayTagServiceInstanceListSupplier`（`chaos.cloud.gray.*`），按 Nacos 实例元数据（默认 `chaos.gray`）优先路由灰度节点并在目标服务无灰度节点时平滑回退基线节点。

@@ -37,7 +37,7 @@ import io.micrometer.tracing.Tracer;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.autoconfigure.security.SecurityProperties;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -134,7 +134,7 @@ class ChaosWebAutoConfigurationTest {
                             .isInstanceOf(InMemoryIdempotentRecordStore.class);
                     FilterRegistrationBean<IdempotentResponseReplayFilter> registration =
                             context.getBean("idempotentResponseReplayFilter", FilterRegistrationBean.class);
-                    assertThat(registration.getOrder()).isGreaterThan(SecurityProperties.DEFAULT_FILTER_ORDER);
+                    assertThat(registration.getOrder()).isGreaterThan(SecurityFilterProperties.DEFAULT_FILTER_ORDER);
                     assertThat(context).hasBean("idempotentPayloadCachingFilter");
                 });
     }

@@ -11,7 +11,7 @@
     </parent>
     <artifactId>chaos-security</artifactId>
     <name>chaos-security</name>
-    <description>JWT, RBAC, permission annotations and Spring Security 6 support.</description>
+    <description>JWT, RBAC, permission annotations and Spring Security 7 support.</description>
     <properties>
         <chaos.coverage.instruction.minimum>0.70</chaos.coverage.instruction.minimum>
         <chaos.coverage.branch.minimum>0.55</chaos.coverage.branch.minimum>

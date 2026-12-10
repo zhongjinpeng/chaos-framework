@@ -13,7 +13,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Predicate;
-import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.env.CompositePropertySource;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -154,7 +153,7 @@ final class ChaosRuntimeReportCollector {
                     return "SERVLET";
                 }
             }
-            if (applicationContext instanceof WebServerApplicationContext) {
+            if (WebServerSupport.isWebServerContext(applicationContext)) {
                 return "WEB";
             }
         }
@@ -167,10 +166,9 @@ final class ChaosRuntimeReportCollector {
         if (localPort != null && localPort > 0) {
             return localPort;
         }
-        if (applicationContext instanceof WebServerApplicationContext webContext
-                && webContext.getWebServer() != null
-                && webContext.getWebServer().getPort() > 0) {
-            return webContext.getWebServer().getPort();
+        Integer webServerPort = WebServerSupport.port(applicationContext);
+        if (webServerPort != null) {
+            return webServerPort;
         }
         return environment.getProperty("server.port", Integer.class, 8080);
     }
@@ -479,6 +477,51 @@ final class ChaosRuntimeReportCollector {
 
         private static YamlConfiguration empty() {
             return new YamlConfiguration(List.of(), Map.of());
+        }
+    }
+
+    /**
+     * 隔离对 {@code spring-boot-web-server} 的引用：Spring Boot 4 把 {@code WebServerApplicationContext} 拆进该模块，
+     * 定时任务、MQ 消费者等非 Web 应用没有它，只有类存在时才会加载这个内部类。
+     */
+    private static final class WebServerSupport {
+
+        private static final String WEB_SERVER_CONTEXT =
+                "org.springframework.boot.web.server.context.WebServerApplicationContext";
+
+        private static final boolean PRESENT =
+                ClassUtils.isPresent(WEB_SERVER_CONTEXT, ChaosRuntimeReportCollector.class.getClassLoader());
+
+        private WebServerSupport() {
+        }
+
+        static boolean isWebServerContext(Object applicationContext) {
+            return PRESENT && Delegate.isWebServerContext(applicationContext);
+        }
+
+        static Integer port(Object applicationContext) {
+            return PRESENT ? Delegate.port(applicationContext) : null;
+        }
+
+        private static final class Delegate {
+
+            private Delegate() {
+            }
+
+            static boolean isWebServerContext(Object applicationContext) {
+                return applicationContext
+                        instanceof org.springframework.boot.web.server.context.WebServerApplicationContext;
+            }
+
+            static Integer port(Object applicationContext) {
+                if (applicationContext
+                        instanceof org.springframework.boot.web.server.context.WebServerApplicationContext webContext
+                        && webContext.getWebServer() != null
+                        && webContext.getWebServer().getPort() > 0) {
+                    return webContext.getWebServer().getPort();
+                }
+                return null;
+            }
         }
     }
 }

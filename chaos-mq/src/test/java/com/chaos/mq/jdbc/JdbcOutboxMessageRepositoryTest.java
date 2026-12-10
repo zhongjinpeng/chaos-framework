@@ -3,7 +3,7 @@ package com.chaos.mq.jdbc;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessageEnvelope;
 import com.chaos.mq.MessageHeaders;
 import com.chaos.mq.MessagePublisher;
@@ -320,9 +320,9 @@ class JdbcOutboxMessageRepositoryTest {
                 "select payload_json from chaos_mq_outbox where message_id = ?", String.class, "unknown-type-1");
         ReliableMessage unknownRestored = repository.findByMessageId("unknown-type-1").orElseThrow();
         assertThat(unknownRestored.message().payload()).isEqualTo(new RawJsonPayload(storedJson));
-        // JSON 序列化器（Kafka JsonSerializer / Jackson 消息转换器）必须原样输出，不能再编码成 JSON 字符串
+        // JSON 序列化器（Kafka JacksonJsonSerializer / Jackson 消息转换器）必须原样输出，不能再编码成 JSON 字符串
         assertThat(new ObjectMapper().writeValueAsString(unknownRestored.message().payload())).isEqualTo(storedJson);
-        try (var serializer = new org.springframework.kafka.support.serializer.JsonSerializer<Object>()) {
+        try (var serializer = new org.springframework.kafka.support.serializer.JacksonJsonSerializer<Object>()) {
             assertThat(new String(serializer.serialize("order.created", unknownRestored.message().payload()),
                     java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(storedJson);
         }

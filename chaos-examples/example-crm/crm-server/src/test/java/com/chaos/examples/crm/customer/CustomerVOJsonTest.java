@@ -6,10 +6,9 @@ import com.chaos.core.dict.EnumDictionaryProvider;
 import com.chaos.examples.crm.customer.model.enums.CustomerStatus;
 import com.chaos.examples.crm.customer.model.vo.CustomerVO;
 import com.chaos.web.dict.DictJacksonModule;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +23,6 @@ class CustomerVOJsonTest {
     @Test
     void statusShouldCarryDictionaryLabel() throws Exception {
         ObjectMapper objectMapper = JsonMapper.builder()
-                .addModule(new JavaTimeModule())
                 .addModule(new DictJacksonModule(new EnumDictionaryProvider(
                         Map.of(CustomerStatus.DICT_TYPE, CustomerStatus.class))))
                 .build();
@@ -33,7 +31,7 @@ class CustomerVOJsonTest {
 
         JsonNode json = objectMapper.readTree(objectMapper.writeValueAsString(frozen));
 
-        assertThat(json.get("status").asText()).isEqualTo("FROZEN");
-        assertThat(json.get("statusLabel").asText()).isEqualTo("已冻结");
+        assertThat(json.get("status").asString()).isEqualTo("FROZEN");
+        assertThat(json.get("statusLabel").asString()).isEqualTo("已冻结");
     }
 }

@@ -9,7 +9,7 @@ import com.chaos.core.push.LocalPushRelay;
 import com.chaos.core.push.PushMessage;
 import com.chaos.core.push.PushTicket;
 import com.chaos.core.push.PushTicketStore;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -160,7 +160,7 @@ class ReactivePushTest {
         assertThat(published).extracting(PushMessage::data).containsExactly("{\"id\":1}", "\"hi\"");
 
         StepVerifier.create(push.pushToUser(null, "t", " ", "order", 1)).verifyError(IllegalArgumentException.class);
-        StepVerifier.create(push.pushToTenant(null, "t", "order", new Object())).verifyError(IllegalArgumentException.class);
+        StepVerifier.create(push.pushToTenant(null, "t", "order", new UnserializablePayload())).verifyError(IllegalArgumentException.class);
     }
 
     private ReactiveSseConnectionRegistry registry(int perUser, int total, Duration heartbeat) {
@@ -185,5 +185,15 @@ class ReactivePushTest {
 
     private static RequestContextSnapshot snapshot(String userId) {
         return new RequestContextSnapshot("trace", "span", "t", userId, "app");
+    }
+
+    /**
+     * Jackson 3 默认允许序列化无属性对象（{@code FAIL_ON_EMPTY_BEANS=false}），用 getter 抛异常的对象模拟无法序列化的载荷。
+     */
+    static final class UnserializablePayload {
+
+        public String getValue() {
+            throw new IllegalStateException("not serializable");
+        }
     }
 }

@@ -74,7 +74,7 @@ public class GrayTagFilter implements GlobalFilter, Ordered {
     }
 
     private Mono<Void> stripGrayHeaderIfPresent(ServerWebExchange exchange, GatewayFilterChain chain) {
-        if (!exchange.getRequest().getHeaders().containsKey(ChaosHeaders.GRAY_TAG)) {
+        if (!exchange.getRequest().getHeaders().containsHeader(ChaosHeaders.GRAY_TAG)) {
             return chain.filter(exchange);
         }
         ServerHttpRequest stripped = exchange.getRequest().mutate()

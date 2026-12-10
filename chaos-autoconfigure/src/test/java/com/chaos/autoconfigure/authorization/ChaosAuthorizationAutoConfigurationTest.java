@@ -39,7 +39,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -218,8 +219,9 @@ class ChaosAuthorizationAutoConfigurationTest {
 
         new WebApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(
-                        org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration.class,
+                        org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration.class,
                         SecurityAutoConfiguration.class,
+                        ServletWebSecurityAutoConfiguration.class,
                         ChaosAuthorizationAutoConfiguration.class))
                 .withBean(com.chaos.authorization.core.ChaosAuthorizationUserService.class,
                         () -> mock(com.chaos.authorization.core.ChaosAuthorizationUserService.class))

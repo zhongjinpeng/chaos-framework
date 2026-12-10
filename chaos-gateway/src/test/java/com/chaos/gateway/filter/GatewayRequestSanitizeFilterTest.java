@@ -29,8 +29,8 @@ class GatewayRequestSanitizeFilterTest {
                 .header(ChaosHeaders.TENANT_ID, "tenant-b"));
 
         StepVerifier.create(filter.filter(exchange, next -> {
-            assertThat(next.getRequest().getHeaders().containsKey(ChaosHeaders.USER_ID)).isFalse();
-            assertThat(next.getRequest().getHeaders().containsKey(ChaosHeaders.TENANT_ID)).isFalse();
+            assertThat(next.getRequest().getHeaders().containsHeader(ChaosHeaders.USER_ID)).isFalse();
+            assertThat(next.getRequest().getHeaders().containsHeader(ChaosHeaders.TENANT_ID)).isFalse();
             assertThat(GatewayExchangeAttributes.clientHeader(next, ChaosHeaders.TENANT_ID)).isEqualTo("tenant-b");
             return Mono.empty();
         })).verifyComplete();
@@ -48,7 +48,7 @@ class GatewayRequestSanitizeFilterTest {
                 .header("x-internal-role", "admin"));
 
         StepVerifier.create(filter.filter(exchange, next -> {
-            assertThat(next.getRequest().getHeaders().containsKey("X-Internal-Role")).isFalse();
+            assertThat(next.getRequest().getHeaders().containsHeader("X-Internal-Role")).isFalse();
             return Mono.empty();
         })).verifyComplete();
     }

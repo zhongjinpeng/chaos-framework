@@ -12,7 +12,7 @@ import com.chaos.service.notify.PushNotificationChannel;
 import com.chaos.service.notify.WebhookNotificationChannel;
 import com.chaos.service.retry.RetryExecutor;
 import com.chaos.service.retry.SpringRetryExecutor;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,10 +45,10 @@ import org.springframework.util.ClassUtils;
         "com.chaos.autoconfigure.metrics.ChaosMetricsAutoConfiguration",
         "com.chaos.autoconfigure.web.ChaosWebAutoConfiguration",
         "com.chaos.autoconfigure.redis.ChaosRedisAutoConfiguration",
-        "org.springframework.boot.autoconfigure.mail.MailSenderAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration"
+        "org.springframework.boot.mail.autoconfigure.MailSenderAutoConfiguration",
+        "org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration"
 })
-@ConditionalOnClass(name = {"com.chaos.service.notify.NotificationService", "com.fasterxml.jackson.databind.ObjectMapper"})
+@ConditionalOnClass(name = {"com.chaos.service.notify.NotificationService", "tools.jackson.databind.ObjectMapper"})
 @EnableConfigurationProperties(ChaosServiceProperties.class)
 public class ChaosNotificationAutoConfiguration {
 

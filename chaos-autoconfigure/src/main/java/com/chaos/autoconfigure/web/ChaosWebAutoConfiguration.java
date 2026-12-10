@@ -1,5 +1,8 @@
 package com.chaos.autoconfigure.web;
 
+import org.springframework.boot.jackson.autoconfigure.JacksonProperties;
+import org.springframework.boot.jackson.autoconfigure.JsonFactoryBuilderCustomizer;
+import tools.jackson.databind.module.SimpleModule;
 import com.chaos.autoconfigure.support.EnumDictionaries;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
@@ -54,8 +57,8 @@ import com.chaos.web.ratelimit.RateLimitKeyResolver;
 import com.chaos.web.support.ClientIpResolver;
 import com.chaos.web.xss.XssFilter;
 import com.chaos.web.xss.XssMode;
-import com.fasterxml.jackson.core.StreamReadConstraints;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.binder.MeterBinder;
 import io.micrometer.tracing.Span;
@@ -85,7 +88,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
+import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.MessageSource;
@@ -106,9 +109,9 @@ import org.springframework.web.servlet.DispatcherServlet;
  * @since 1.0.0
  */
 @AutoConfiguration(afterName = {
-        "org.springframework.boot.actuate.autoconfigure.tracing.MicrometerTracingAutoConfiguration",
-        "org.springframework.boot.actuate.autoconfigure.tracing.BraveAutoConfiguration",
-        "org.springframework.boot.actuate.autoconfigure.tracing.OpenTelemetryTracingAutoConfiguration"
+        "org.springframework.boot.micrometer.tracing.autoconfigure.MicrometerTracingAutoConfiguration",
+        "org.springframework.boot.micrometer.tracing.brave.autoconfigure.BraveAutoConfiguration",
+        "org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.OpenTelemetryTracingAutoConfiguration"
 })
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnClass(value = DispatcherServlet.class, name = "com.chaos.web.config.ChaosWebProperties")
@@ -156,11 +159,14 @@ public class ChaosWebAutoConfiguration {
     /** 可选的大整数 JSON 精度保护，不改变普通数量及计数。 */
     @Bean
     @ConditionalOnMissingBean(name = "chaosSafeLongCustomizer")
-    public Jackson2ObjectMapperBuilderCustomizer chaosSafeLongCustomizer(ChaosWebProperties properties) {
+    public JsonMapperBuilderCustomizer chaosSafeLongCustomizer(ChaosWebProperties properties) {
         return builder -> {
             if (properties.safeLongSerializationEnabled()) {
                 var serializer = new SafeLongSerializer();
-                builder.serializerByType(Long.class, serializer).serializerByType(Long.TYPE, serializer);
+                SimpleModule safeLong = new SimpleModule("chaos-safe-long");
+                safeLong.addSerializer(Long.class, serializer);
+                safeLong.addSerializer(Long.TYPE, serializer);
+                builder.addModule(safeLong);
             }
         };
     }
@@ -732,16 +738,29 @@ public class ChaosWebAutoConfiguration {
 
     /**
      * 注册 Jackson 大报文读取上限；未配置时不改变默认值。
+     *
+     * <p>Jackson 3 的读取约束挂在不可变的流工厂上，只能在工厂构建阶段整体设置。为不覆盖
+     * {@code spring.jackson.factory.constraints.read.*} 的其它项，这里以 Boot 的同组配置为基础，只替换
+     * 字符串长度上限。未声明顺序，排在 Boot 标准定制器（order=0）之后执行。</p>
      */
     @Bean
     @ConditionalOnMissingBean(name = "chaosJacksonStreamConstraintsCustomizer")
-    public Jackson2ObjectMapperBuilderCustomizer chaosJacksonStreamConstraintsCustomizer(
-            ChaosWebProperties properties) {
+    public JsonFactoryBuilderCustomizer chaosJacksonStreamConstraintsCustomizer(
+            ChaosWebProperties properties, ObjectProvider<JacksonProperties> jacksonProperties) {
         int maxStringLength = properties.getMaxStringLength();
         return builder -> {
             if (maxStringLength > 0) {
-                builder.postConfigurer(mapper -> mapper.getFactory().setStreamReadConstraints(
-                        StreamReadConstraints.builder().maxStringLength(maxStringLength).build()));
+                StreamReadConstraints.Builder constraints = StreamReadConstraints.builder();
+                JacksonProperties jackson = jacksonProperties.getIfAvailable();
+                if (jackson != null) {
+                    JacksonProperties.Factory.Constraints.Read read = jackson.getFactory().getConstraints().getRead();
+                    constraints.maxNestingDepth(read.getMaxNestingDepth())
+                            .maxDocumentLength(read.getMaxDocumentLength())
+                            .maxTokenCount(read.getMaxTokenCount())
+                            .maxNumberLength(read.getMaxNumberLength())
+                            .maxNameLength(read.getMaxNameLength());
+                }
+                builder.streamReadConstraints(constraints.maxStringLength(maxStringLength).build());
             }
         };
     }

@@ -6,7 +6,7 @@ import static org.awaitility.Awaitility.await;
 import com.chaos.core.push.PushMessage;
 import com.chaos.redis.number.RedisSequenceStore;
 import com.chaos.redis.push.RedisPushRelay;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;

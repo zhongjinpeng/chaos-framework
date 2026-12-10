@@ -10,7 +10,7 @@ import java.util.Set;
 import org.springframework.boot.actuate.endpoint.annotation.DeleteOperation;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.actuate.endpoint.annotation.ReadOperation;
-import org.springframework.lang.Nullable;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 授权会话查询与按用户/租户强制下线运维端点（默认关闭，由 {@code chaos.authorization.session-endpoint.enabled=true} 开启）。

@@ -1,12 +1,12 @@
 package com.chaos.web.config;
 
+import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.core.sensitive.Sensitive;
 import com.chaos.core.sensitive.SensitiveStrategy;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 /**
  * {@link SensitiveJacksonSerializer} 对 Java Record 与 POJO 的 JSON 序列化自动脱敏单元测试。
@@ -18,7 +18,7 @@ class SensitiveJacksonSerializerTest {
 
     @Test
     void shouldMaskRecordAndPojoFieldsAnnotatedWithSensitive() throws Exception {
-        Jackson2ObjectMapperBuilder builder = new Jackson2ObjectMapperBuilder();
+        JsonMapper.Builder builder = JsonMapper.builder();
         new JacksonCustomizer().customize(builder);
         ObjectMapper mapper = builder.build();
 

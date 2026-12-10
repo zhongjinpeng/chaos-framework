@@ -23,7 +23,7 @@ import com.chaos.process.saga.SagaDefinition;
 import com.chaos.process.saga.SagaStateRepository;
 import com.chaos.process.statemachine.StateMachineEngine;
 import com.chaos.process.support.InMemoryProcessStore;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -62,9 +62,9 @@ import org.springframework.util.ClassUtils;
  */
 @AutoConfiguration(afterName = {
         "com.chaos.autoconfigure.metrics.ChaosMetricsAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration"
+        "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration",
+        "org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration",
+        "org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration"
 })
 @ConditionalOnClass(name = "com.chaos.process.ProcessEngine")
 @EnableConfigurationProperties(ChaosProcessProperties.class)

@@ -1,15 +1,18 @@
 package com.chaos.redis.serializer;
 
+import tools.jackson.databind.DefaultTyping;
+import tools.jackson.databind.cfg.DateTimeFeature;
+import tools.jackson.databind.cfg.MapperBuilder;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.jsontype.impl.DefaultTypeResolverBuilder;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
-import com.fasterxml.jackson.databind.JavaType;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
-import com.fasterxml.jackson.databind.jsontype.PolymorphicTypeValidator;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
+import tools.jackson.databind.jsontype.PolymorphicTypeValidator;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Set;
-import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
+import org.springframework.data.redis.serializer.GenericJacksonJsonRedisSerializer;
 import org.springframework.data.redis.serializer.RedisSerializer;
 import org.springframework.data.redis.serializer.SerializationException;
 
@@ -68,7 +71,7 @@ public final class SafeJacksonRedisSerializer implements RedisSerializer<Object>
             "bsh."
     );
 
-    private final GenericJackson2JsonRedisSerializer delegate;
+    private final GenericJacksonJsonRedisSerializer delegate;
 
     /**
      * 使用默认安全加固的 {@link ObjectMapper} 创建序列化器。
@@ -102,7 +105,7 @@ public final class SafeJacksonRedisSerializer implements RedisSerializer<Object>
      * @param allowedPackages 额外允许反序列化的包前缀或全限定类名
      */
     public SafeJacksonRedisSerializer(ObjectMapper baseMapper, Collection<String> allowedPackages) {
-        this.delegate = new GenericJackson2JsonRedisSerializer(
+        this.delegate = new GenericJacksonJsonRedisSerializer(
                 createSafeObjectMapper(baseMapper, normalizeAllowedPrefixes(allowedPackages)));
     }
 
@@ -121,32 +124,22 @@ public final class SafeJacksonRedisSerializer implements RedisSerializer<Object>
     }
 
     static ObjectMapper createSafeObjectMapper(ObjectMapper base, Set<String> allowedPrefixes) {
-        ObjectMapper mapper = base == null ? new ObjectMapper() : base.copy();
-        mapper.findAndRegisterModules();
-        mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        BasicPolymorphicTypeValidator.TypeMatcher allowed = (context, clazz) -> isAllowedClass(clazz, allowedPrefixes);
         PolymorphicTypeValidator ptv = BasicPolymorphicTypeValidator.builder()
                 .denyForExactBaseType(ClassLoader.class)
                 .denyForExactBaseType(Runnable.class)
                 .denyForExactBaseType(Thread.class)
-                .allowIfSubType(new BasicPolymorphicTypeValidator.TypeMatcher() {
-                    @Override
-                    public boolean match(com.fasterxml.jackson.databind.cfg.MapperConfig<?> config, Class<?> clazz) {
-                        return isAllowedClass(clazz, allowedPrefixes);
-                    }
-                })
-                .allowIfBaseType(new BasicPolymorphicTypeValidator.TypeMatcher() {
-                    @Override
-                    public boolean match(com.fasterxml.jackson.databind.cfg.MapperConfig<?> config, Class<?> clazz) {
-                        return isAllowedClass(clazz, allowedPrefixes);
-                    }
-                })
+                .allowIfSubType(allowed)
+                .allowIfBaseType(allowed)
                 .build();
-        ObjectMapper.DefaultTypeResolverBuilder resolver = new RecordAwareTypeResolverBuilder(ptv);
-        resolver.init(JsonTypeInfo.Id.CLASS, null);
-        resolver.inclusion(JsonTypeInfo.As.PROPERTY);
-        resolver.typeProperty("@class");
-        mapper.setDefaultTyping(resolver);
-        return mapper;
+        // NON_FINAL_AND_RECORDS：final 的 Java record 与普通业务对象都写入 @class，基础标量与枚举不写。
+        DefaultTypeResolverBuilder resolver = new DefaultTypeResolverBuilder(
+                ptv, DefaultTyping.NON_FINAL_AND_RECORDS, JsonTypeInfo.As.PROPERTY, JsonTypeInfo.Id.CLASS, "@class");
+        MapperBuilder<?, ?> builder = base == null ? JsonMapper.builder() : base.rebuild();
+        return builder.findAndAddModules()
+                .disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
+                .setDefaultTyping(resolver)
+                .build();
     }
 
     private static Set<String> normalizeAllowedPrefixes(Collection<String> extraPackages) {
@@ -203,29 +196,5 @@ public final class SafeJacksonRedisSerializer implements RedisSerializer<Object>
             }
         }
         return false;
-    }
-
-    /**
-     * 让 {@code final} 的 Java {@code record} 与普通业务对象均写入 {@code @class} 元信息，同时排除基础标量与枚举。
-     */
-    private static final class RecordAwareTypeResolverBuilder extends ObjectMapper.DefaultTypeResolverBuilder {
-
-        private static final long serialVersionUID = 1L;
-
-        private RecordAwareTypeResolverBuilder(PolymorphicTypeValidator validator) {
-            super(ObjectMapper.DefaultTyping.NON_FINAL, validator);
-        }
-
-        @Override
-        public boolean useForType(JavaType t) {
-            if (t.isPrimitive()) {
-                return false;
-            }
-            Class<?> raw = t.getRawClass();
-            if (raw.isRecord()) {
-                return true;
-            }
-            return super.useForType(t);
-        }
     }
 }

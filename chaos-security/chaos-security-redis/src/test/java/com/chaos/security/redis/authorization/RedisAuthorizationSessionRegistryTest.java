@@ -14,7 +14,6 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.SetOperations;
@@ -201,11 +200,6 @@ class RedisAuthorizationSessionRegistryTest {
 
         @Override
         public Boolean expire(Object key, Duration timeout) {
-            return Boolean.TRUE;
-        }
-
-        @Override
-        public Boolean expire(Object key, long timeout, TimeUnit unit) {
             return Boolean.TRUE;
         }
     }

@@ -202,7 +202,7 @@ public class ChaosDiagnosticsAutoConfiguration {
      * Actuator 健康检查扩展。
      */
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(name = "org.springframework.boot.actuate.health.HealthIndicator")
+    @ConditionalOnClass(name = "org.springframework.boot.health.contributor.HealthIndicator")
     static class HealthConfiguration {
 
         /**
@@ -234,10 +234,10 @@ public class ChaosDiagnosticsAutoConfiguration {
         return new ChaosDiagnostic(
                 "当前是 Servlet 应用，但类路径中存在只能运行在 WebFlux 上的 chaos-gateway",
                 List.of(
-                        "通常是同时引入了 chaos-gateway-starter 与 chaos-web-service-starter / chaos-web-starter（或 spring-boot-starter-web）",
+                        "通常是同时引入了 chaos-gateway-starter 与 chaos-web-service-starter / chaos-web-starter（或 spring-boot-starter-webmvc）",
                         "两者同时存在时 Spring Boot 选择 Servlet，网关的鉴权、限流、租户过滤器不会生效"),
                 List.of(
-                        "网关服务：移除 chaos-web-service-starter、chaos-web-starter 和 spring-boot-starter-web，只保留 chaos-gateway-starter",
+                        "网关服务：移除 chaos-web-service-starter、chaos-web-starter 和 spring-boot-starter-webmvc，只保留 chaos-gateway-starter",
                         "业务服务：移除 chaos-gateway-starter / chaos-gateway 依赖",
                         "确实需要两者共存（例如测试）：设置 chaos.diagnostics.enabled=false"));
     }
@@ -252,7 +252,7 @@ public class ChaosDiagnosticsAutoConfiguration {
                         "通常是同时引入了 chaos-web-reactive（或 chaos-cloud-reactive-starter）与 chaos-web-service-starter / chaos-web-starter",
                         "两者同时存在时 Spring Boot 优先选择 Servlet，响应式 WebFilter、鉴权、限流与统一异常处理不会生效"),
                 List.of(
-                        "响应式服务：移除 chaos-web-service-starter、chaos-web-starter 和 spring-boot-starter-web",
+                        "响应式服务：移除 chaos-web-service-starter、chaos-web-starter 和 spring-boot-starter-webmvc",
                         "Servlet 业务服务：移除 chaos-web-reactive / chaos-cloud-reactive-starter 依赖",
                         "确实需要两者共存（例如测试）：设置 chaos.diagnostics.enabled=false"));
     }

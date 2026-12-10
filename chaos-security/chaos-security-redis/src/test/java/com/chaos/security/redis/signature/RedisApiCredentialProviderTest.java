@@ -7,7 +7,7 @@ import static org.mockito.Mockito.when;
 
 import com.chaos.security.api.signature.ApiCredential;
 import com.chaos.security.api.signature.StaticApiCredentialProvider;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;

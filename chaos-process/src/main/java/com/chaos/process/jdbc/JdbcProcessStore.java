@@ -11,8 +11,8 @@ import com.chaos.process.ProcessInstanceStatus;
 import com.chaos.process.ProcessStore;
 import com.chaos.process.ProcessTask;
 import com.chaos.process.ProcessTaskStatus;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -67,8 +67,8 @@ public class JdbcProcessStore implements ProcessStore {
     public JdbcProcessStore(JdbcOperations jdbc, ObjectMapper mapper, TransactionTemplate transactionTemplate,
             String tablePrefix) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc must not be null");
-        this.mapper = Objects.requireNonNull(mapper, "mapper must not be null").copy();
-        this.mapper.findAndRegisterModules();
+        // Jackson 3 的 ObjectMapper 不可变且内置 Java 时间类型支持，直接共享即可，不会污染调用方实例。
+        this.mapper = Objects.requireNonNull(mapper, "mapper must not be null");
         this.transactionTemplate = Objects.requireNonNull(transactionTemplate, "transactionTemplate must not be null");
         String value = tablePrefix == null || tablePrefix.isBlank() ? "chaos_process_" : tablePrefix;
         if (!value.matches("[A-Za-z_][A-Za-z0-9_]*")) {
@@ -393,7 +393,7 @@ public class JdbcProcessStore implements ProcessStore {
     private String json(Object value) {
         try {
             return mapper.writeValueAsString(value);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("Process JSON serialization failed", ex);
         }
     }
@@ -401,7 +401,7 @@ public class JdbcProcessStore implements ProcessStore {
     private <T> T read(String value, Class<T> type) {
         try {
             return mapper.readValue(value, type);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("Process JSON deserialization failed", ex);
         }
     }

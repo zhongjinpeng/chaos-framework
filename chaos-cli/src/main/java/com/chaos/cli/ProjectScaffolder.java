@@ -1236,10 +1236,10 @@ public final class ProjectScaffolder {
                 spring:
                   autoconfigure:
                     exclude:
-                      - org.redisson.spring.starter.RedissonAutoConfigurationV2
-                      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
-                      - org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration
-                      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+                      - org.redisson.spring.starter.RedissonAutoConfigurationV4
+                      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+                      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+                      - org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration
                 """);
         if (usesDatabase(template)) {
             yml.append("""

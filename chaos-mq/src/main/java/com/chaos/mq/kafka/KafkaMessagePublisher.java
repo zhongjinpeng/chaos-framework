@@ -20,7 +20,7 @@ import org.apache.kafka.common.serialization.Serializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
-import org.springframework.kafka.support.serializer.JsonSerializer;
+import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 
 /**
  * 基于 KafkaTemplate 的消息发布器。
@@ -41,12 +41,18 @@ public class KafkaMessagePublisher implements MessagePublisher {
     private final KafkaTemplate<String, Object> kafkaTemplate;
 
     /**
-     * Spring Kafka {@code JsonSerializer} 类名；Jackson 在本模块是可选依赖，按类名识别避免提前加载。
+     * Spring Kafka Jackson 3 序列化器 {@code JacksonJsonSerializer} 类名；Jackson 在本模块是可选依赖，按类名识别避免提前加载。
      */
-    private static final String JSON_SERIALIZER_CLASS = "org.springframework.kafka.support.serializer.JsonSerializer";
+    private static final String JACKSON_JSON_SERIALIZER_CLASS =
+            "org.springframework.kafka.support.serializer.JacksonJsonSerializer";
 
     /**
-     * {@code JsonSerializer.ADD_TYPE_INFO_HEADERS} 配置键。
+     * Spring Kafka 已废弃的 Jackson 2 序列化器 {@code JsonSerializer} 类名，仍在使用它的应用同样需要识别。
+     */
+    private static final String LEGACY_JSON_SERIALIZER_CLASS = "org.springframework.kafka.support.serializer.JsonSerializer";
+
+    /**
+     * {@code JacksonJsonSerializer.ADD_TYPE_INFO_HEADERS} 配置键（两代序列化器共用）。
      */
     private static final String ADD_TYPE_INFO_HEADERS = "spring.json.add.type.headers";
 
@@ -189,7 +195,8 @@ public class KafkaMessagePublisher implements MessagePublisher {
 
     private static boolean isJsonSerializer(Class<?> type) {
         for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-            if (JSON_SERIALIZER_CLASS.equals(current.getName())) {
+            String name = current.getName();
+            if (JACKSON_JSON_SERIALIZER_CLASS.equals(name) || LEGACY_JSON_SERIALIZER_CLASS.equals(name)) {
                 return true;
             }
         }
@@ -229,7 +236,7 @@ public class KafkaMessagePublisher implements MessagePublisher {
     }
 
     /**
-     * 只在确认序列化器是 {@code JsonSerializer}（Jackson 必然存在）时才加载该类。
+     * 只在确认序列化器是 Spring Kafka JSON 序列化器（对应 Jackson 版本必然存在）时才加载对应类。
      */
     private static final class JsonSerializerSupport {
 
@@ -237,7 +244,38 @@ public class KafkaMessagePublisher implements MessagePublisher {
         }
 
         static boolean isAddTypeInfo(Serializer<?> serializer) {
-            return ((JsonSerializer<?>) serializer).isAddTypeInfo();
+            if (isA(serializer.getClass(), JACKSON_JSON_SERIALIZER_CLASS)) {
+                return ((JacksonJsonSerializer<?>) serializer).isAddTypeInfo();
+            }
+            return LegacyJsonSerializerSupport.isAddTypeInfo(serializer);
+        }
+
+        private static boolean isA(Class<?> type, String className) {
+            for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+                if (className.equals(current.getName())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /**
+     * 已废弃的 Jackson 2 {@code JsonSerializer}：业务配置里仍可能在用，但框架不在编译期引用这个将被删除的类，
+     * 通过反射读取它的 {@code isAddTypeInfo()}。读取失败时按开启处理，宁可拒绝发送也不写出带类型头的消息。
+     */
+    private static final class LegacyJsonSerializerSupport {
+
+        private LegacyJsonSerializerSupport() {
+        }
+
+        static boolean isAddTypeInfo(Serializer<?> serializer) {
+            try {
+                Object value = serializer.getClass().getMethod("isAddTypeInfo").invoke(serializer);
+                return !Boolean.FALSE.equals(value);
+            } catch (ReflectiveOperationException | RuntimeException ex) {
+                return true;
+            }
         }
     }
 

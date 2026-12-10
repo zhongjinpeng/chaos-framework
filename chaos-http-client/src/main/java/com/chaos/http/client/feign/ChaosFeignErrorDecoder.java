@@ -2,9 +2,10 @@ package com.chaos.http.client.feign;
 
 import com.chaos.http.client.ServiceErrorTranslator;
 import com.chaos.http.client.ServiceTokenProvider;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import feign.Response;
+import feign.codec.DefaultErrorDecoder;
 import feign.codec.ErrorDecoder;
 import java.io.IOException;
 import java.io.InputStream;
@@ -40,7 +41,7 @@ public class ChaosFeignErrorDecoder implements ErrorDecoder {
     private final ServiceTokenProvider tokenProvider;
 
     public ChaosFeignErrorDecoder(ObjectMapper objectMapper, ServiceErrorTranslator errorTranslator) {
-        this(objectMapper, errorTranslator, new Default());
+        this(objectMapper, errorTranslator, new DefaultErrorDecoder());
     }
 
     public ChaosFeignErrorDecoder(
@@ -84,9 +85,9 @@ public class ChaosFeignErrorDecoder implements ErrorDecoder {
                 if (buffered.length > 0) {
                     JsonNode tree = objectMapper.readTree(buffered);
                     if (tree != null && tree.isObject() && tree.hasNonNull("code")) {
-                        String code = tree.path("code").asText("");
+                        String code = tree.path("code").asString("");
                         if (!code.isBlank()) {
-                            String message = tree.path("message").asText("服务调用失败");
+                            String message = tree.path("message").asString("服务调用失败");
                             return errorTranslator.translate(code, message);
                         }
                     }

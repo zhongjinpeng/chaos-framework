@@ -3,7 +3,7 @@ package com.chaos.audit.jdbc;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.chaos.audit.AuditAction;
 import com.chaos.audit.AuditEvent;
 import com.chaos.audit.AuditOutcome;

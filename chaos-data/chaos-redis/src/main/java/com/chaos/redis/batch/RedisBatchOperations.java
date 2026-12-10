@@ -93,7 +93,7 @@ public class RedisBatchOperations {
             }
             batch.execute();
             futures.forEach((key, future) -> {
-                String val = future.getNow();
+                String val = future.toCompletableFuture().getNow(null);
                 if (val != null) {
                     resolved.put(key, val);
                 }
@@ -161,7 +161,7 @@ public class RedisBatchOperations {
             RBatch batch = redissonClient.createBatch();
             RFuture<Long> deletedFuture = batch.getKeys().deleteAsync(slice.toArray(String[]::new));
             batch.execute();
-            Long deleted = deletedFuture.getNow();
+            Long deleted = deletedFuture.toCompletableFuture().getNow(null);
             if (deleted != null) {
                 totalDeleted += deleted;
             }

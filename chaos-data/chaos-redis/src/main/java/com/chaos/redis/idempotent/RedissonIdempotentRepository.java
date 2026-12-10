@@ -133,7 +133,7 @@ public class RedissonIdempotentRepository implements IdempotentRepository {
         Long result = redissonClient.getScript(StringCodec.INSTANCE).eval(
                 RScript.Mode.READ_WRITE,
                 ACQUIRE_WITH_FINGERPRINT_SCRIPT,
-                RScript.ReturnType.INTEGER,
+                RScript.ReturnType.LONG,
                 List.<Object>of(keyPrefix.apply(key)),
                 value,
                 String.valueOf(Math.max(ttl.toMillis(), 1L)),
@@ -171,7 +171,7 @@ public class RedissonIdempotentRepository implements IdempotentRepository {
         }
         if (sha != null && !sha.isBlank()) {
             try {
-                script.evalSha(RScript.Mode.READ_WRITE, sha, RScript.ReturnType.INTEGER, keys, ownerToken);
+                script.evalSha(RScript.Mode.READ_WRITE, sha, RScript.ReturnType.LONG, keys, ownerToken);
                 return;
             } catch (RuntimeException ex) {
                 if (ex.getMessage() != null && ex.getMessage().contains("NOSCRIPT")) {
@@ -184,7 +184,7 @@ public class RedissonIdempotentRepository implements IdempotentRepository {
         script.eval(
                 RScript.Mode.READ_WRITE,
                 COMPARE_AND_DELETE_SCRIPT,
-                RScript.ReturnType.INTEGER,
+                RScript.ReturnType.LONG,
                 keys,
                 ownerToken);
     }

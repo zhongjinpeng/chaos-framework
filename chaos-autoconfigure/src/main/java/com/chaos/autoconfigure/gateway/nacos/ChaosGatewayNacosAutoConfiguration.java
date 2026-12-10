@@ -31,7 +31,7 @@ import org.springframework.context.annotation.Bean;
         value = {RouteDefinitionRepository.class, NacosConfigManager.class, ConfigService.class},
         name = {
                 "com.chaos.gateway.nacos.ChaosGatewayNacosRouteProperties",
-                "com.fasterxml.jackson.dataformat.yaml.YAMLFactory"
+                "tools.jackson.dataformat.yaml.YAMLFactory"
         }
 )
 @ConditionalOnBean(NacosConfigManager.class)

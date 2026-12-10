@@ -1,8 +1,8 @@
 package com.chaos.gateway.nacos;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import tools.jackson.dataformat.yaml.YAMLMapper;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -24,9 +24,9 @@ public class NacosRouteDefinitionParser {
     private final ObjectMapper objectMapper;
 
     public NacosRouteDefinitionParser() {
-        this(new ObjectMapper(new YAMLFactory())
-                .findAndRegisterModules()
-                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false));
+        this(YAMLMapper.builder()
+                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build());
     }
 
     NacosRouteDefinitionParser(ObjectMapper objectMapper) {

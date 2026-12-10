@@ -1,6 +1,6 @@
 # Chaos Framework
 
-基于 **Java 21、Spring Boot 3.5.16、Spring Cloud 2025.0.3、Spring Cloud Alibaba 2025.0.0.0** 的企业级微服务开发基础平台，融合 **DDD 领域驱动设计、整洁/六边形架构、按需轻量 CQRS、可靠事件 Outbox、Saga 编排与 SPI 插件化扩展体系**，提供统一安全、数据治理、云原生部署与开发者效率工具链（CLI + 代码生成器 + 11 套标准工程模板）。
+基于 **Java 21、Spring Boot 4.2.0、Spring Cloud 2026.0.0、Spring Cloud Alibaba 2025.1.0.0** 的企业级微服务开发基础平台，融合 **DDD 领域驱动设计、整洁/六边形架构、按需轻量 CQRS、可靠事件 Outbox、Saga 编排与 SPI 插件化扩展体系**，提供统一安全、数据治理、云原生部署与开发者效率工具链（CLI + 代码生成器 + 11 套标准工程模板）。
 
 ## 我要……
 

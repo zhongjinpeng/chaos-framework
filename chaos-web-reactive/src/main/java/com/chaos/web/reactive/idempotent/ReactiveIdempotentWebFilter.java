@@ -191,7 +191,7 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
      */
     private Mono<Void> rejectPayloadTooLarge(ServerWebExchange exchange) {
         metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web-reactive");
-        HttpStatus status = HttpStatus.PAYLOAD_TOO_LARGE;
+        HttpStatus status = HttpStatus.CONTENT_TOO_LARGE;
         return ReactiveErrorResponseWriter.write(exchange, status,
                 com.chaos.core.exception.ErrorCodeConventions.forHttpStatus(
                         status.value(), status.name(), status.getReasonPhrase()),
@@ -255,7 +255,7 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
 
     private Mono<Void> rejectPayloadMismatch(ServerWebExchange exchange) {
         metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web-reactive");
-        return ReactiveErrorResponseWriter.write(exchange, HttpStatus.UNPROCESSABLE_ENTITY,
+        return ReactiveErrorResponseWriter.write(exchange, HttpStatus.UNPROCESSABLE_CONTENT,
                 CommonErrorCode.IDEMPOTENT_PAYLOAD_MISMATCH, messageSource);
     }
 

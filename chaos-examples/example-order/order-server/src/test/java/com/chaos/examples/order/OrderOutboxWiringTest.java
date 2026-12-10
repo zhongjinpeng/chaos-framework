@@ -25,7 +25,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
         "chaos.mq.outbox.dispatcher.enabled=false",
         "management.health.redis.enabled=false",
         // 单元测试环境无 Redis：排除 Redisson（其客户端创建时即建连），雪花节点改用静态配置，框架回退到内存实现
-        "spring.autoconfigure.exclude=org.redisson.spring.starter.RedissonAutoConfigurationV2",
+        "spring.autoconfigure.exclude=org.redisson.spring.starter.RedissonAutoConfigurationV4",
         "chaos.mybatis.id-generator.node-allocation=static",
         "chaos.mybatis.id-generator.worker-id=1",
         "chaos.mybatis.id-generator.datacenter-id=1"

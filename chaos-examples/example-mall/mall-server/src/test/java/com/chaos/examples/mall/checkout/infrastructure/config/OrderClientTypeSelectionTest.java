@@ -18,7 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.web.client.RestClient;
 
 /**
  * 验证 {@code example.order-client.type} 按配置在 OpenFeign 与 {@code @HttpExchange} 两种远程订单适配器之间切换。
@@ -32,7 +32,7 @@ class OrderClientTypeSelectionTest {
             .withUserConfiguration(CheckoutRemoteClientConfiguration.class, FeignOrderRemoteAdapter.class)
             .withBean(OrderApiClient.class, () -> mock(OrderApiClient.class))
             .withBean(ServiceRestClients.class,
-                    () -> new ServiceRestClients(new ServiceHttpClients(new RestTemplateBuilder())));
+                    () -> new ServiceRestClients(new ServiceHttpClients(RestClient.builder())));
 
     @Test
     void shouldUseFeignAdapterWhenTypeIsMissing() {

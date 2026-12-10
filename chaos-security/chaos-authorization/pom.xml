@@ -40,6 +40,15 @@
             <artifactId>spring-security-oauth2-authorization-server</artifactId>
         </dependency>
         <dependency>
+            <!--
+                Spring Framework 7 的 spring-core 直接依赖 commons-logging，但 Spring Security 7.2 的
+                spring-security-oauth2-authorization-server POM 在该路径上排除了它；本模块依赖路径最近，
+                不显式声明会让 commons-logging 从类路径上消失（运行时 NoClassDefFoundError: LogFactory）。
+            -->
+            <groupId>commons-logging</groupId>
+            <artifactId>commons-logging</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-oauth2-jose</artifactId>
         </dependency>

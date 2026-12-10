@@ -3,7 +3,7 @@ package com.chaos.examples.crm.points;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.number.BusinessNumberGenerator;
 import com.chaos.core.number.BusinessNumberRule;

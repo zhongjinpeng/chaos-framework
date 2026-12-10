@@ -1,13 +1,15 @@
 package com.chaos.http.client;
 
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.core.JacksonException;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.result.ApiResult;
 import com.chaos.core.result.DefaultApiResult;
 import com.chaos.http.client.feign.RemoteServiceErrorCode;
 import com.chaos.trace.TraceHeaders;
-import com.fasterxml.jackson.databind.JavaType;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.ParameterizedType;
@@ -40,7 +42,7 @@ import org.springframework.web.service.invoker.HttpServiceProxyFactory;
  *
  * <p>自动挂载全链路 W3C Trace / 租户 / 用户 / 灰度头透传、可选服务间 OAuth2 Bearer 令牌注入、
  * 统一弹性治理拦截器，以及与 OpenFeign 一致的 {@link ApiResult} 信封自动拆包和 {@link ServiceErrorTranslator}
- * 错误码翻译能力，为不依赖 OpenFeign 的现代 Spring Boot 3 微服务提供零样板代码的声明式 RPC 调用能力。</p>
+ * 错误码翻译能力，为不依赖 OpenFeign 的 Spring Boot 4 微服务提供零样板代码的声明式 RPC 调用能力。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -118,7 +120,7 @@ public final class ServiceRestClients {
             boolean unwrapResult) {
         this.httpClients = Objects.requireNonNull(httpClients, "httpClients must not be null");
         this.tokenProvider = tokenProvider;
-        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper().findAndRegisterModules();
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.errorTranslator = errorTranslator != null ? errorTranslator : DEFAULT_ERROR_TRANSLATOR;
         this.unwrapResult = unwrapResult;
     }
@@ -164,19 +166,17 @@ public final class ServiceRestClients {
      */
     public RestClient createRestClient(String baseUrl, int connectTimeoutMillis, int readTimeoutMillis) {
         URI validatedBase = ServiceHttpAddress.resolve(baseUrl, "/");
-        org.springframework.web.client.RestTemplate template =
-                httpClients.forTimeouts(connectTimeoutMillis, readTimeoutMillis);
         // 令牌与 trace 拦截器排在熔断拦截器之前：申请 client_credentials 令牌（最长等锁 8 秒）不计入下游调用超时，
         // 授权服务变慢时不会让下游服务的熔断器误打开
         ClientHttpRequestInterceptor governance = (request, body, execution) -> {
             HttpHeaders headers = request.getHeaders();
             for (Map.Entry<String, String> entry : TraceHeaders.outgoing().entrySet()) {
-                if (!headers.containsKey(entry.getKey())) {
+                if (!headers.containsHeader(entry.getKey())) {
                     headers.set(entry.getKey(), entry.getValue());
                 }
             }
             String sentToken = null;
-            if (tokenProvider != null && !headers.containsKey(HttpHeaders.AUTHORIZATION)) {
+            if (tokenProvider != null && !headers.containsHeader(HttpHeaders.AUTHORIZATION)) {
                 String token = tokenProvider.token();
                 if (token != null && !token.isBlank()) {
                     headers.setBearerAuth(token);
@@ -190,16 +190,9 @@ public final class ServiceRestClients {
             }
             return response;
         };
-        RestClient.Builder builder = RestClient.builder()
-                .requestFactory(template.getRequestFactory())
-                .requestInterceptors(interceptors -> {
-                    interceptors.add(governance);
-                    interceptors.addAll(template.getInterceptors());
-                })
-                .messageConverters(converters -> {
-                    converters.clear();
-                    converters.addAll(template.getMessageConverters());
-                })
+        // 与 forTimeouts 共用连接池、弹性拦截器与 Boot 配置的消息转换器；错误处理由下方的错误码翻译接管
+        RestClient.Builder builder = httpClients.builderForTimeouts(connectTimeoutMillis, readTimeoutMillis)
+                .requestInterceptors(interceptors -> interceptors.add(0, governance))
                 .baseUrl(validatedBase)
                 .defaultStatusHandler(HttpStatusCode::isError, (request, response) -> {
                     byte[] bodyBytes = readErrorBody(response.getBody());
@@ -207,13 +200,13 @@ public final class ServiceRestClients {
                         try {
                             JsonNode tree = objectMapper.readTree(bodyBytes);
                             if (tree != null && tree.isObject() && tree.hasNonNull("code")) {
-                                String code = tree.path("code").asText("");
+                                String code = tree.path("code").asString("");
                                 if (!code.isBlank()) {
-                                    String message = tree.path("message").asText("服务调用失败");
+                                    String message = tree.path("message").asString("服务调用失败");
                                     throw errorTranslator.translate(code, message);
                                 }
                             }
-                        } catch (IOException ignored) {
+                        } catch (JacksonException ignored) {
                             // 非 JSON 错误体交由下方标准 RestClientResponseException 保留原始 HTTP 状态
                         }
                     }
@@ -231,9 +224,10 @@ public final class ServiceRestClients {
                             charset);
                 });
         if (unwrapResult) {
-            builder.messageConverters(converters -> converters.add(
-                    0,
-                    new ApiResultUnwrappingMessageConverter(objectMapper, errorTranslator)));
+            ApiResultUnwrappingMessageConverter unwrapping =
+                    new ApiResultUnwrappingMessageConverter(objectMapper, errorTranslator);
+            builder.configureMessageConverters(converters -> converters.configureMessageConvertersList(
+                    list -> list.add(0, unwrapping)));
         }
         return builder.build();
     }
@@ -325,9 +319,9 @@ public final class ServiceRestClients {
             }
             JsonNode tree = objectMapper.readTree(bytes);
             if (isResultEnvelope(tree)) {
-                String code = tree.path("code").asText();
+                String code = tree.path("code").asString();
                 if (!SUCCESS_CODES.contains(code)) {
-                    throw errorTranslator.translate(code, tree.path("message").asText("服务调用失败"));
+                    throw errorTranslator.translate(code, tree.path("message").asString("服务调用失败"));
                 }
                 JsonNode data = tree.get("data");
                 if (data == null || data.isNull()) {
@@ -355,7 +349,10 @@ public final class ServiceRestClients {
             } else {
                 targetType = objectMapper.constructType(DefaultApiResult.class);
             }
-            return objectMapper.readValue(bytes, targetType);
+            // 与 3.x（Jackson 2）一致：下游信封缺少 timestamp 时按 0 读取，不因 Jackson 3 的基本类型空值检查失败
+            return objectMapper.readerFor(targetType)
+                    .without(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+                    .readValue(bytes);
         }
 
         private static byte[] readBounded(InputStream body) throws IOException {
@@ -375,9 +372,10 @@ public final class ServiceRestClients {
 
         private static boolean isInterfaceApiResult(Type type) {
             if (type instanceof ParameterizedType pt && pt.getRawType() instanceof Class<?> raw) {
-                return raw == ApiResult.class;
+                return raw == ApiResult.class || raw == DefaultApiResult.class;
             }
-            return type == ApiResult.class;
+            // DefaultApiResult 也走框架解析：Spring 默认的 Jackson 3 转换器会因信封缺少基本类型 timestamp 而失败
+            return type == ApiResult.class || type == DefaultApiResult.class;
         }
 
         private static boolean isBypassType(Type type) {

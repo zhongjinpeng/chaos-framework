@@ -227,12 +227,14 @@ return ReactiveRequestContext.current()
 | Component | Version |
 | --- | --- |
 | Java | 21 |
-| Spring Boot | 3.5.16 |
-| Spring Cloud | 2025.0.3 |
-| Spring Cloud Alibaba | 2025.0.0.0 |
-| Testcontainers | 1.21.4 |
+| Spring Boot | 4.2.0（Spring Framework 7.1、Spring Security 7.2） |
+| Spring Cloud | 2026.0.0 |
+| Spring Cloud Alibaba | 2025.1.0.0 |
+| Jackson | 3.x（`tools.jackson`；注解仍在 `com.fasterxml.jackson.annotation`） |
+| Testcontainers | 2.0.5 |
 
-所有版本定义在 `chaos-dependencies/pom.xml`。Spring Cloud 2025.0.x 与 Spring Boot 3.5.x 对齐；如果项目必须停留在 Spring Boot `3.4.x`，需要把 Spring Cloud 改为 `2024.0.x`。
+所有版本定义在 `chaos-dependencies/pom.xml`。Spring Cloud 2026.0.x 与 Spring Boot 4.2.x 对齐。Spring Cloud Alibaba 暂无面向 Boot 4.2 的版本，
+目前使用面向 Boot 4.0 的 2025.1.0.0（框架只用到其 Nacos 发现/配置 starter），SCA 发布 2026.0.x 后跟进。需要停留在 Spring Boot 3.5 的项目请使用 chaos-framework 3.0.x。
 
 Detailed release rules, BOM governance, starter dependency trees and API compatibility checks are documented in [release-governance.md](release-governance.md).
 

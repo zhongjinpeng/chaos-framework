@@ -3,8 +3,8 @@ package com.chaos.gateway.filter;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.core.constant.ChaosHeaders;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.chaos.core.exception.CommonErrorCode;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -50,11 +50,11 @@ class GatewayErrorResponseWriterTest {
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(exchange.getResponse().getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
         JsonNode json = body(exchange);
-        assertThat(json.fieldNames()).toIterable()
+        assertThat(json.propertyNames())
                 .containsExactlyInAnyOrder("code", "message", "data", "traceId", "timestamp");
-        assertThat(json.get("code").asText()).isEqualTo("COMMON_UNAUTHORIZED");
+        assertThat(json.get("code").asString()).isEqualTo("COMMON_UNAUTHORIZED");
         assertThat(json.get("data").isNull()).isTrue();
-        assertThat(json.get("traceId").asText()).isEqualTo("trace-gateway-1");
+        assertThat(json.get("traceId").asString()).isEqualTo("trace-gateway-1");
         assertThat(json.get("timestamp").asLong()).isPositive();
     }
 
@@ -72,11 +72,11 @@ class GatewayErrorResponseWriterTest {
         StepVerifier.create(GatewayErrorResponseWriter.forbidden(forbidden)).verifyComplete();
 
         assertThat(tooMany.getResponse().getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-        assertThat(body(tooMany).get("code").asText()).isEqualTo("COMMON_TOO_MANY_REQUESTS");
+        assertThat(body(tooMany).get("code").asString()).isEqualTo("COMMON_TOO_MANY_REQUESTS");
         assertThat(unavailable.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-        assertThat(body(unavailable).get("code").asText()).isEqualTo("COMMON_SERVICE_UNAVAILABLE");
+        assertThat(body(unavailable).get("code").asString()).isEqualTo("COMMON_SERVICE_UNAVAILABLE");
         assertThat(forbidden.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
-        assertThat(body(forbidden).get("code").asText()).isEqualTo("COMMON_FORBIDDEN");
+        assertThat(body(forbidden).get("code").asString()).isEqualTo("COMMON_FORBIDDEN");
     }
 
     /**
@@ -90,8 +90,8 @@ class GatewayErrorResponseWriterTest {
         StepVerifier.create(GatewayErrorResponseWriter.tooManyRequests(chinese)).verifyComplete();
         StepVerifier.create(GatewayErrorResponseWriter.tooManyRequests(english)).verifyComplete();
 
-        assertThat(body(chinese).get("message").asText()).isEqualTo("请求过于频繁，请稍后重试");
-        assertThat(body(english).get("message").asText()).isEqualTo("too many requests");
+        assertThat(body(chinese).get("message").asString()).isEqualTo("请求过于频繁，请稍后重试");
+        assertThat(body(english).get("message").asString()).isEqualTo("too many requests");
     }
 
     /**
@@ -125,7 +125,7 @@ class GatewayErrorResponseWriterTest {
                 new QuotingErrorCode())).verifyComplete();
 
         // 能被 Jackson 解析且内容还原，就证明转义正确：漏转义会直接导致解析失败。
-        assertThat(body(exchange).get("message").asText()).isEqualTo("say \"hi\"\\\n");
+        assertThat(body(exchange).get("message").asString()).isEqualTo("say \"hi\"\\\n");
     }
 
     /**

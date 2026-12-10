@@ -30,7 +30,7 @@ import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.support.SendResult;
-import org.springframework.kafka.support.serializer.JsonSerializer;
+import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 
 /**
  * Kafka 发布器发送确认测试。
@@ -154,7 +154,7 @@ class KafkaMessagePublisherTest {
 
     /**
      * RawJsonPayload 按 value 序列化器写出：StringSerializer 发 JSON 文本，ByteArraySerializer 发 UTF-8 字节，
-     * 关闭类型头的 JsonSerializer 原样写出 JSON；开启类型头的 JsonSerializer 拒绝发送（避免写入错误的 __TypeId__）。
+     * 关闭类型头的 JacksonJsonSerializer 原样写出 JSON；开启类型头的 JacksonJsonSerializer 拒绝发送（避免写入错误的 __TypeId__）。
      */
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -183,8 +183,8 @@ class KafkaMessagePublisherTest {
                 ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class)))))
                 .isEqualTo(KafkaMessagePublisher.RawJsonMode.STRING);
 
-        // JsonSerializer 关闭类型头：原样交给序列化器，写出原始 JSON 且没有类型头
-        JsonSerializer<Object> noTypeInfo = new JsonSerializer<>().noTypeInfo();
+        // JacksonJsonSerializer 关闭类型头：原样交给序列化器，写出原始 JSON 且没有类型头
+        JacksonJsonSerializer<Object> noTypeInfo = new JacksonJsonSerializer<>().noTypeInfo();
         assertThat(KafkaMessagePublisher.resolveRawJsonMode(template(new DefaultKafkaProducerFactory<>(Map.of(),
                 null, noTypeInfo)))).isEqualTo(KafkaMessagePublisher.RawJsonMode.RAW);
         RecordHeaders headers = new RecordHeaders();
@@ -192,24 +192,43 @@ class KafkaMessagePublisherTest {
                 StandardCharsets.UTF_8)).isEqualTo(json);
         assertThat(headers.lastHeader("__TypeId__")).isNull();
         assertThat(KafkaMessagePublisher.resolveRawJsonMode(template(new DefaultKafkaProducerFactory<>(Map.of(
-                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JsonSerializer.class,
-                JsonSerializer.ADD_TYPE_INFO_HEADERS, false)))))
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JacksonJsonSerializer.class,
+                JacksonJsonSerializer.ADD_TYPE_INFO_HEADERS, false)))))
                 .isEqualTo(KafkaMessagePublisher.RawJsonMode.RAW);
 
-        // JsonSerializer 开启类型头（默认）：拒绝发送，按失败重试
+        // JacksonJsonSerializer 开启类型头（默认）：拒绝发送，按失败重试
         KafkaTemplate<String, Object> jsonTemplate = template(new DefaultKafkaProducerFactory<>(Map.of(),
-                null, new JsonSerializer<>()));
+                null, new JacksonJsonSerializer<>()));
         assertThatThrownBy(() -> new KafkaMessagePublisher(jsonTemplate).publish(raw))
                 .isInstanceOf(MessagePublishException.class)
                 .hasMessageContaining("raw-1")
                 .hasMessageContaining("com.example.Deleted");
         assertThat(KafkaMessagePublisher.resolveRawJsonMode(template(new DefaultKafkaProducerFactory<>(Map.of(
-                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JsonSerializer.class.getName())))))
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JacksonJsonSerializer.class.getName())))))
                 .isEqualTo(KafkaMessagePublisher.RawJsonMode.REJECT);
 
         // 无法识别的生产者工厂（如 mock）：保持原样
         assertThat(KafkaMessagePublisher.resolveRawJsonMode(kafkaTemplate))
                 .isEqualTo(KafkaMessagePublisher.RawJsonMode.RAW);
+    }
+
+    /**
+     * 业务配置里仍在用已废弃的 Jackson 2 {@code JsonSerializer} 时同样要识别：框架通过反射读取类型头开关，
+     * 这里必须直接引用该类才能覆盖兼容逻辑。
+     */
+    @Test
+    @SuppressWarnings({"removal", "unchecked", "rawtypes"})
+    void shouldStillRecognizeDeprecatedJsonSerializer() {
+        assertThat(KafkaMessagePublisher.resolveRawJsonMode(template(new DefaultKafkaProducerFactory<>(Map.of(),
+                null, (Serializer) new org.springframework.kafka.support.serializer.JsonSerializer<>().noTypeInfo()))))
+                .isEqualTo(KafkaMessagePublisher.RawJsonMode.RAW);
+        assertThat(KafkaMessagePublisher.resolveRawJsonMode(template(new DefaultKafkaProducerFactory<>(Map.of(),
+                null, (Serializer) new org.springframework.kafka.support.serializer.JsonSerializer<>()))))
+                .isEqualTo(KafkaMessagePublisher.RawJsonMode.REJECT);
+        assertThat(KafkaMessagePublisher.resolveRawJsonMode(template(new DefaultKafkaProducerFactory<>(Map.of(
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
+                org.springframework.kafka.support.serializer.JsonSerializer.class.getName())))))
+                .isEqualTo(KafkaMessagePublisher.RawJsonMode.REJECT);
     }
 
     @SuppressWarnings("unchecked")

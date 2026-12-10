@@ -101,7 +101,7 @@ public class CheckoutRemoteClientConfiguration {
                 .requestInterceptor((request, body, execution) -> {
                     HttpMethod method = request.getMethod();
                     if (!HttpMethod.GET.equals(method) && !HttpMethod.HEAD.equals(method)
-                            && !request.getHeaders().containsKey(ChaosHeaders.IDEMPOTENCY_KEY)) {
+                            && !request.getHeaders().containsHeader(ChaosHeaders.IDEMPOTENCY_KEY)) {
                         request.getHeaders().set(ChaosHeaders.IDEMPOTENCY_KEY, outboundIdempotencyKey());
                     }
                     return execution.execute(request, body);

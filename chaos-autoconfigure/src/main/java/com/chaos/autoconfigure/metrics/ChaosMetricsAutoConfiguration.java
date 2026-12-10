@@ -6,8 +6,8 @@ import com.chaos.trace.monitor.ChaosObservationFilter;
 import com.chaos.trace.monitor.MicrometerChaosMetrics;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
-import org.springframework.boot.actuate.autoconfigure.metrics.MeterRegistryCustomizer;
-import org.springframework.boot.actuate.autoconfigure.observation.ObservationRegistryCustomizer;
+import org.springframework.boot.micrometer.metrics.autoconfigure.MeterRegistryCustomizer;
+import org.springframework.boot.micrometer.observation.autoconfigure.ObservationRegistryCustomizer;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -26,9 +26,9 @@ import org.springframework.context.annotation.Configuration;
  */
 @AutoConfiguration(
         afterName = {
-                "org.springframework.boot.actuate.autoconfigure.metrics.MetricsAutoConfiguration",
-                "org.springframework.boot.actuate.autoconfigure.metrics.CompositeMeterRegistryAutoConfiguration",
-                "org.springframework.boot.actuate.autoconfigure.metrics.export.simple.SimpleMetricsExportAutoConfiguration"
+                "org.springframework.boot.micrometer.metrics.autoconfigure.MetricsAutoConfiguration",
+                "org.springframework.boot.micrometer.metrics.autoconfigure.CompositeMeterRegistryAutoConfiguration",
+                "org.springframework.boot.micrometer.metrics.autoconfigure.export.simple.SimpleMetricsExportAutoConfiguration"
         },
         before = {
                 com.chaos.autoconfigure.web.ChaosWebAutoConfiguration.class,
@@ -70,7 +70,7 @@ public class ChaosMetricsAutoConfiguration {
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = {
             "io.micrometer.core.instrument.MeterRegistry",
-            "org.springframework.boot.actuate.autoconfigure.metrics.MeterRegistryCustomizer"
+            "org.springframework.boot.micrometer.metrics.autoconfigure.MeterRegistryCustomizer"
     })
     static class CommonTagsConfiguration {
 
@@ -87,7 +87,7 @@ public class ChaosMetricsAutoConfiguration {
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = {
             "io.micrometer.observation.ObservationRegistry",
-            "org.springframework.boot.actuate.autoconfigure.observation.ObservationRegistryCustomizer",
+            "org.springframework.boot.micrometer.observation.autoconfigure.ObservationRegistryCustomizer",
             "com.chaos.trace.monitor.ChaosObservationFilter"
     })
     static class ObservationConfiguration {

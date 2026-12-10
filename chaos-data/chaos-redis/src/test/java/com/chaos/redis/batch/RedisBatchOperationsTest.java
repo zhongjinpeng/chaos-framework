@@ -1,5 +1,6 @@
 package com.chaos.redis.batch;
 
+import java.util.concurrent.CompletableFuture;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -54,7 +55,9 @@ class RedisBatchOperationsTest {
         RBucketAsync<Object> miss = mock(RBucketAsync.class);
         RFuture<Object> hitFuture = mock(RFuture.class);
         RFuture<Object> missFuture = mock(RFuture.class);
-        when(hitFuture.getNow()).thenReturn("v1");
+        // Redisson 4 的 RFuture 不再有 getNow()，生产代码经 toCompletableFuture() 读取已完成的结果
+        when(hitFuture.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture("v1"));
+        when(missFuture.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(null));
         when(hit.getAsync()).thenReturn(hitFuture);
         when(miss.getAsync()).thenReturn(missFuture);
         when(batch.getBucket(eq(RedisKeyPrefix.of("app").apply("k1")), eq(StringCodec.INSTANCE))).thenReturn(hit);
@@ -117,7 +120,8 @@ class RedisBatchOperationsTest {
         RFuture<Long> future = mock(RFuture.class);
         when(batch.getKeys()).thenReturn(keys);
         when(keys.deleteAsync(any(String[].class))).thenReturn(future);
-        when(future.getNow()).thenReturn(2L, (Long) null);
+        when(future.toCompletableFuture()).thenReturn(
+                CompletableFuture.completedFuture(2L), CompletableFuture.completedFuture(null));
         String k1 = RedisKeyPrefix.of("app").apply("k1");
         String k2 = RedisKeyPrefix.of("app").apply("k2");
 

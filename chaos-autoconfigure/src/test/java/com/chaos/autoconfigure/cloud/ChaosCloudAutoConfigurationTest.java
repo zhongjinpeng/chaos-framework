@@ -18,8 +18,8 @@ import feign.codec.Decoder;
 import feign.codec.ErrorDecoder;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.autoconfigure.http.HttpMessageConvertersAutoConfiguration;
-import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
+import org.springframework.boot.http.converter.autoconfigure.HttpMessageConvertersAutoConfiguration;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 /**
@@ -73,7 +73,7 @@ class ChaosCloudAutoConfigurationTest {
                         "chaos.resilience.max-concurrent-calls=20",
                         "chaos.resilience.services.order-service.max-concurrent-calls=5",
                         "chaos.resilience.services.order-service.failure-rate-threshold-pct=80")
-                .withBean(Client.class, () -> new Client.Default(null, null))
+                .withBean(Client.class, () -> new feign.DefaultClient(null, null))
                 .run(context -> {
                     assertThat(context).hasBean("chaosCloudResilienceRegistry");
                     assertThat(context).hasBean("chaosHttpClientResilienceRegistry");
@@ -92,7 +92,7 @@ class ChaosCloudAutoConfigurationTest {
 
         contextRunner
                 .withPropertyValues("chaos.resilience.enabled=false")
-                .withBean(Client.class, () -> new Client.Default(null, null))
+                .withBean(Client.class, () -> new feign.DefaultClient(null, null))
                 .run(context -> {
                     assertThat(context).doesNotHaveBean("chaosCloudResilienceRegistry");
                     assertThat(context).doesNotHaveBean("chaosHttpClientResilienceRegistry");

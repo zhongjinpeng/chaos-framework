@@ -1,8 +1,8 @@
 package com.chaos.mq.jdbc;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessageEnvelope;
 import com.chaos.mq.MessageHeaders;
 import com.chaos.mq.RawJsonPayload;
@@ -127,9 +127,8 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
                                        TransactionOperations claimTransactions, OutboxClaimStrategy claimStrategy,
                                        boolean strictOrdering) {
         this.jdbcOperations = Objects.requireNonNull(jdbcOperations, "jdbcOperations must not be null");
-        Objects.requireNonNull(objectMapper, "objectMapper must not be null");
-        ObjectMapper copied = objectMapper.copy();
-        this.objectMapper = copied == null ? objectMapper : copied.findAndRegisterModules();
+        // Jackson 3 的 ObjectMapper 不可变且内置 Java 时间类型支持，直接共享即可。
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.tableName = safeTableName(tableName);
         this.claimOwner = "chaos-" + UUID.randomUUID();
         this.claimTransactions = claimTransactions;
@@ -808,8 +807,8 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
             if (node == null || node.isNull()) {
                 return null;
             }
-            if (node.isTextual()) {
-                return node.asText();
+            if (node.isString()) {
+                return node.asString();
             }
             // 载荷类在当前实例不可加载（滚动发布）或缺少类型头：原样透传 JSON，避免 JSON 序列化器再编码成字符串。
             return new RawJsonPayload(json);

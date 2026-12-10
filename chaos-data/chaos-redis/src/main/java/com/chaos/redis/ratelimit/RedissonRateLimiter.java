@@ -113,7 +113,7 @@ public class RedissonRateLimiter implements RateLimiter {
         }
         if (sha != null && !sha.isBlank()) {
             try {
-                return script.evalSha(RScript.Mode.READ_WRITE, sha, RScript.ReturnType.INTEGER, keys, values);
+                return script.evalSha(RScript.Mode.READ_WRITE, sha, RScript.ReturnType.LONG, keys, values);
             } catch (RuntimeException ex) {
                 if (ex.getMessage() != null && ex.getMessage().contains("NOSCRIPT")) {
                     scriptSha.compareAndSet(sha, null);
@@ -122,6 +122,6 @@ public class RedissonRateLimiter implements RateLimiter {
                 }
             }
         }
-        return script.eval(RScript.Mode.READ_WRITE, SLIDING_WINDOW_SCRIPT, RScript.ReturnType.INTEGER, keys, values);
+        return script.eval(RScript.Mode.READ_WRITE, SLIDING_WINDOW_SCRIPT, RScript.ReturnType.LONG, keys, values);
     }
 }

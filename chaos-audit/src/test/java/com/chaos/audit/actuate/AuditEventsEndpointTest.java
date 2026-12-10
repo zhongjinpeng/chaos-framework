@@ -7,7 +7,7 @@ import com.chaos.audit.AuditEvent;
 import com.chaos.audit.AuditOutcome;
 import com.chaos.audit.jdbc.JdbcAuditEventPublisher;
 import com.chaos.audit.jdbc.JdbcAuditEventRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;

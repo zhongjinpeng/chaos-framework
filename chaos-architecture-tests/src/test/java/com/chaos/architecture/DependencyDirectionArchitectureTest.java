@@ -352,7 +352,7 @@ class DependencyDirectionArchitectureTest {
     private static boolean isWebOrSecurityFramework(Dependency dependency) {
         return dependency.artifactId().startsWith("spring-web")
                 || dependency.artifactId().startsWith("spring-security")
-                || dependency.artifactId().startsWith("spring-boot-starter-web")
+                || dependency.artifactId().startsWith("spring-boot-starter-webmvc")
                 || dependency.artifactId().startsWith("spring-boot-starter-security")
                 || dependency.groupId().equals("jakarta.servlet");
     }

@@ -31,7 +31,7 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.autoconfigure.web.reactive.WebFluxAutoConfiguration;
+import org.springframework.boot.webflux.autoconfigure.WebFluxAutoConfiguration;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
@@ -189,7 +189,7 @@ class ChaosWebReactiveAutoConfigurationTest {
 
         contextRunner
                 .withConfiguration(AutoConfigurations.of(
-                        org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration.class))
+                        org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration.class))
                 .withBean(org.springframework.context.MessageSource.class, () -> customMessageSource)
                 .withPropertyValues(
                         "chaos.openapi.oauth2.enabled=true",
@@ -209,8 +209,8 @@ class ChaosWebReactiveAutoConfigurationTest {
                             org.springdoc.core.customizers.OpenApiCustomizer.class).customise(openApi);
                     assertThat(openApi.getComponents().getSecuritySchemes()).containsKey("webOAuth2");
 
-                    com.fasterxml.jackson.databind.ObjectMapper mapper =
-                            context.getBean(com.fasterxml.jackson.databind.ObjectMapper.class);
+                    tools.jackson.databind.ObjectMapper mapper =
+                            context.getBean(tools.jackson.databind.ObjectMapper.class);
                     String serialized = mapper.writeValueAsString(java.util.Map.of("bigId", 9_007_199_254_740_993L));
                     assertThat(serialized).contains("\"9007199254740993\"");
 

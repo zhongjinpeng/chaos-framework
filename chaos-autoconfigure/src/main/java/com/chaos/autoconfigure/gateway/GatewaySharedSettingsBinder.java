@@ -3,7 +3,6 @@ package com.chaos.autoconfigure.gateway;
 import com.chaos.autoconfigure.security.ChaosResourceServerProperties;
 import com.chaos.gateway.config.GatewaySharedSettings;
 import java.util.List;
-import org.springframework.boot.autoconfigure.security.oauth2.resource.OAuth2ResourceServerProperties;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
@@ -19,6 +18,13 @@ import org.springframework.core.env.Environment;
  * @since 2.0.0
  */
 final class GatewaySharedSettingsBinder {
+
+    private static final String JWT_PREFIX = "spring.security.oauth2.resourceserver.jwt.";
+
+    private static final String OPAQUE_PREFIX = "spring.security.oauth2.resourceserver.opaquetoken.";
+
+    /** 与 Spring Boot {@code OAuth2ResourceServerProperties.Jwt#jwsAlgorithms} 的默认值一致。 */
+    private static final List<String> DEFAULT_JWS_ALGORITHMS = List.of("RS256");
 
     private GatewaySharedSettingsBinder() {
     }
@@ -36,28 +42,25 @@ final class GatewaySharedSettingsBinder {
                 .orElseGet(List::of));
         ChaosResourceServerProperties token = binder.bind("chaos.security.token", ChaosResourceServerProperties.class)
                 .orElseGet(ChaosResourceServerProperties::new);
-        OAuth2ResourceServerProperties standard = binder
-                .bind("spring.security.oauth2.resourceserver", OAuth2ResourceServerProperties.class)
-                .orElseGet(OAuth2ResourceServerProperties::new);
         settings.setTokenType(token.getType() == ChaosResourceServerProperties.TokenType.OPAQUE
                 ? GatewaySharedSettings.TokenType.OPAQUE
                 : GatewaySharedSettings.TokenType.JWT);
 
         GatewaySharedSettings.Jwt jwt = settings.getJwt();
-        OAuth2ResourceServerProperties.Jwt standardJwt = standard.getJwt();
-        jwt.setJwkSetUri(standardJwt.getJwkSetUri());
-        jwt.setIssuerUri(standardJwt.getIssuerUri());
-        jwt.setAudiences(standardJwt.getAudiences());
-        jwt.setJwsAlgorithms(standardJwt.getJwsAlgorithms());
+        // 直接读取 Spring Boot 标准键，不要求类路径上有 spring-boot-security-oauth2-resource-server
+        jwt.setJwkSetUri(binder.bind(JWT_PREFIX + "jwk-set-uri", String.class).orElse(null));
+        jwt.setIssuerUri(binder.bind(JWT_PREFIX + "issuer-uri", String.class).orElse(null));
+        jwt.setAudiences(binder.bind(JWT_PREFIX + "audiences", Bindable.listOf(String.class)).orElse(List.of()));
+        jwt.setJwsAlgorithms(binder.bind(JWT_PREFIX + "jws-algorithms", Bindable.listOf(String.class))
+                .orElse(DEFAULT_JWS_ALGORITHMS));
         jwt.setClockSkew(token.getJwt().getClockSkew());
         jwt.setRevocationCheckEnabled(token.getJwt().isRevocationCheckEnabled());
         jwt.setRevocationFailOpen(token.getJwt().isRevocationFailOpen());
 
         GatewaySharedSettings.OpaqueToken opaque = settings.getOpaqueToken();
-        OAuth2ResourceServerProperties.Opaquetoken standardOpaque = standard.getOpaquetoken();
-        opaque.setIntrospectionUri(standardOpaque.getIntrospectionUri());
-        opaque.setClientId(standardOpaque.getClientId());
-        opaque.setClientSecret(standardOpaque.getClientSecret());
+        opaque.setIntrospectionUri(binder.bind(OPAQUE_PREFIX + "introspection-uri", String.class).orElse(null));
+        opaque.setClientId(binder.bind(OPAQUE_PREFIX + "client-id", String.class).orElse(null));
+        opaque.setClientSecret(binder.bind(OPAQUE_PREFIX + "client-secret", String.class).orElse(null));
         opaque.setCacheTtl(token.getOpaque().getCacheTtl());
         opaque.setCacheMaxSize(token.getOpaque().getCacheMaxSize());
         opaque.setTimeout(token.getOpaque().getReadTimeout());

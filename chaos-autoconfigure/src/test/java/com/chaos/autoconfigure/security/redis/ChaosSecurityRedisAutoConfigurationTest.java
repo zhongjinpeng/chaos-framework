@@ -63,7 +63,7 @@ class ChaosSecurityRedisAutoConfigurationTest {
                 "com.chaos.autoconfigure.authorization.ChaosAuthorizationAutoConfiguration",
                 "com.chaos.autoconfigure.gateway.ChaosGatewayAutoConfiguration");
         assertThat(annotation.afterName()).contains(
-                "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration");
+                "org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration");
     }
 
     /**

@@ -33,6 +33,12 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- Spring Boot 4 起 @AutoConfigureMockMvc 位于独立的 webmvc 测试模块 -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>com.chaos</groupId>
             <artifactId>chaos-test-support</artifactId>
             <scope>test</scope>

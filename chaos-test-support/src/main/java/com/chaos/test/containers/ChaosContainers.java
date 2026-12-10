@@ -3,8 +3,8 @@ package com.chaos.test.containers;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.JdbcDatabaseContainer;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.mysql.MySQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
@@ -19,7 +19,7 @@ import org.testcontainers.utility.DockerImageName;
  * class OrderRepositoryIT {
  *
  *     @Container
- *     static final MySQLContainer<?> MYSQL = ChaosContainers.mysql();
+ *     static final MySQLContainer MYSQL = ChaosContainers.mysql();
  *
  *     @DynamicPropertySource
  *     static void properties(DynamicPropertyRegistry registry) {
@@ -67,16 +67,16 @@ public final class ChaosContainers {
      * 创建未启动的 MySQL 容器。
      */
     @SuppressWarnings("resource")
-    public static MySQLContainer<?> mysql() {
-        return new MySQLContainer<>(DockerImageName.parse(MYSQL_IMAGE).asCompatibleSubstituteFor("mysql"));
+    public static MySQLContainer mysql() {
+        return new MySQLContainer(DockerImageName.parse(MYSQL_IMAGE).asCompatibleSubstituteFor("mysql"));
     }
 
     /**
      * 创建未启动的 PostgreSQL 容器。
      */
     @SuppressWarnings("resource")
-    public static PostgreSQLContainer<?> postgresql() {
-        return new PostgreSQLContainer<>(DockerImageName.parse(POSTGRESQL_IMAGE).asCompatibleSubstituteFor("postgres"));
+    public static PostgreSQLContainer postgresql() {
+        return new PostgreSQLContainer(DockerImageName.parse(POSTGRESQL_IMAGE).asCompatibleSubstituteFor("postgres"));
     }
 
     /**

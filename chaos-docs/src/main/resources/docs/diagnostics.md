@@ -105,7 +105,7 @@ ChaosStartupIdentifierContributor deploymentIdentifiers(Environment environment)
   \__/_//_/\_,_/\___/___/
 
  :: Chaos Framework ::   (v1.0.0)
- :: Spring Boot ::       (v3.5.16)
+ :: Spring Boot ::       (v4.2.0)
  :: 应用 ::              demo-service  (v1.0.0-SNAPSHOT)
  :: profile ::           dev
 ```
@@ -270,7 +270,7 @@ ChaosDiagnosticRule orderTimeoutRule() {
 
 ### 为什么不用 FailureAnalyzer
 
-Spring Boot 3.5 只从 `META-INF/spring.factories` 加载 `FailureAnalyzer`，而本项目禁止 `spring.factories`（结构检查与架构测试都会拦截）。
+Spring Boot 只从 `META-INF/spring.factories` 加载 `FailureAnalyzer`，而本项目禁止 `spring.factories`（结构检查与架构测试都会拦截）。
 可操作的指引已经写进 `ChaosDiagnosticException` 的消息，Spring Boot 启动失败时会原样输出在日志中，效果与 FailureAnalyzer 等价，
 也不需要为此开例外。第三方代码可以通过 `ChaosDiagnosticException#getDiagnostic()` 拿到结构化的问题、原因与修复建议。
 

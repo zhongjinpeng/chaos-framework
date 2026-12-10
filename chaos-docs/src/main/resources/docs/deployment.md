@@ -6,7 +6,7 @@
 
 ## 1. 容器镜像分层构建与安全基线
 
-所有脚手架（`chaos-archetype-*`、`chaos create project` 11 套工程模板）与示例服务均采用 **Spring Boot 3.5 JarTools 分层多阶段构建**：
+所有脚手架（`chaos-archetype-*`、`chaos create project` 11 套工程模板）与示例服务均采用 **Spring Boot JarTools 分层多阶段构建**：
 
 1. **四层缓存分离**：依次复制 `dependencies/`、`spring-boot-loader/`、`snapshot-dependencies/`、`application/`，日常业务代码变更仅重传最顶层几百 KB 的 `application` 层，镜像构建与节点拉取提速 80% 以上。
 2. **最小权限非 Root 运行**：固定创建 UID/GID `10001` 的 `chaos` 用户运行进程，配合 Kubernetes `runAsNonRoot: true`、`readOnlyRootFilesystem: true`（挂载内存型 `/tmp` `emptyDir`）与 `capabilities.drop: ["ALL"]` 满足 Pod Security Standards `restricted` 级别。

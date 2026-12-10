@@ -4,7 +4,7 @@
 
 服务间 HTTP、Spring 6 `RestClient` 与 OpenFeign 调用适配模块（包 `com.chaos.http.client` 与 `com.chaos.http.client.feign`）：
 
-- **受限 `RestTemplate` 客户端工厂**：`ServiceHttpClients` / `ServiceHttpClient`，强制统一连接与读取超时（`ServiceHttpDefaults`）、校验外部地址避免 SSRF 风险（`ServiceHttpAddress`）、禁止自动跟随 HTTP 重定向，并自动透传 `TraceHeaders.outgoing()`（含 W3C `traceparent`、`baggage`、租户、用户与 `X-Gray-Tag` 灰度标签）；
+- **受限 `RestClient` 客户端工厂**：`ServiceHttpClients` / `ServiceHttpClient`，强制统一连接与读取超时（`ServiceHttpDefaults`）、校验外部地址避免 SSRF 风险（`ServiceHttpAddress`）、禁止自动跟随 HTTP 重定向，并自动透传 `TraceHeaders.outgoing()`（含 W3C `traceparent`、`baggage`、租户、用户与 `X-Gray-Tag` 灰度标签）；
 - **Spring 6 `RestClient` 与 `@HttpExchange` 声明式代理工厂**：`ServiceRestClients`，复用受治理连接池与弹性拦截器，内置有界流式响应读取（单响应最大 16 MiB 防恶意超大包 OOM）、可选服务间 Bearer 令牌注入、以及与 OpenFeign 完全对齐的 `ApiResult` / `DefaultApiResult` 信封自动拆包和 `ServiceErrorTranslator` 业务异常翻译；
 - **OpenFeign 统一响应解包与错误翻译**：`ChaosFeignResultDecoder` 将下游返回的 `Result<T>` / `DefaultApiResult<T>` 信封解包为接口返回类型；`ChaosFeignErrorDecoder` 与 `ServiceErrorTranslator` 将下游失败编码（含 HTTP 非 2xx 或业务失败码）翻译为 `BizException`（`RemoteServiceErrorCode`）；
 - **内部服务令牌透传**：`ServiceTokenProvider`（内置 `RequestBearerTokenProvider`、`ClientCredentialsTokenProvider`）与 `ServiceTokenFeignInterceptor`，存在 `ServiceTokenProvider` Bean 时由 `ChaosCloudAutoConfiguration` 自动挂载到 Feign 与 `ServiceRestClients`；
@@ -67,10 +67,10 @@ OrderDTO dto = client.getDetail(10001L);
 OrderDTO unwrapped = serviceRestClients.unwrap(apiResult);
 ```
 
-2. 使用 `ServiceHttpClients` 构建受限 `RestTemplate`：
+2. 使用 `ServiceHttpClients` 获取受限 `RestClient`（按超时组合缓存复用；4xx/5xx 错误体最多读取 64 KiB）：
 
 ```java
-RestTemplate restTemplate = serviceHttpClients.forTimeouts(2_000, 5_000);
+RestClient restClient = serviceHttpClients.forTimeouts(2_000, 5_000);
 ```
 
 3. 使用 OpenFeign 调用跨服务 `*-api` 契约（参考 [chaos-examples](chaos-examples.md)）：业务启动类显式标注 `@EnableFeignClients`，下游返回 `Result<OrderDTO>` 时由 `ChaosFeignResultDecoder` 自动解包。

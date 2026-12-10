@@ -9,7 +9,7 @@ import com.chaos.mq.reliable.ReliableMessage;
 import com.chaos.mq.reliable.ReliableMessageDispatcher;
 import com.chaos.mq.reliable.ReliableMessageStatus;
 import com.chaos.test.containers.ChaosContainers;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -34,7 +34,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
-import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -48,7 +48,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class JdbcOutboxMySqlIT {
 
     @Container
-    private static final MySQLContainer<?> MYSQL = ChaosContainers.mysql();
+    private static final MySQLContainer MYSQL = ChaosContainers.mysql();
 
     private static JdbcTemplate jdbcTemplate;
 

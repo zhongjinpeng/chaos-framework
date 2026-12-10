@@ -2,15 +2,14 @@ package com.chaos.web.config;
 
 import com.chaos.core.sensitive.Sensitive;
 import com.chaos.core.sensitive.SensitiveStrategy;
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.BeanProperty;
-import com.fasterxml.jackson.databind.JsonMappingException;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.module.SimpleModule;
-import com.fasterxml.jackson.databind.ser.BeanPropertyWriter;
-import com.fasterxml.jackson.databind.ser.BeanSerializerModifier;
-import com.fasterxml.jackson.databind.ser.ContextualSerializer;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.BeanProperty;
+import tools.jackson.databind.DatabindException;
+import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.module.SimpleModule;
+import tools.jackson.databind.ser.BeanPropertyWriter;
+import tools.jackson.databind.ser.ValueSerializerModifier;
 import java.io.IOException;
 import java.lang.reflect.RecordComponent;
 import java.util.List;
@@ -21,7 +20,7 @@ import java.util.List;
  * @author Michael
  * @since 1.0.0
  */
-public final class SensitiveJacksonSerializer extends JsonSerializer<String> implements ContextualSerializer {
+public final class SensitiveJacksonSerializer extends ValueSerializer<String> {
 
     private final SensitiveStrategy strategy;
 
@@ -54,7 +53,7 @@ public final class SensitiveJacksonSerializer extends JsonSerializer<String> imp
     }
 
     @Override
-    public void serialize(String value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+    public void serialize(String value, JsonGenerator gen, SerializationContext serializers) {
         if (value == null) {
             gen.writeNull();
             return;
@@ -63,16 +62,15 @@ public final class SensitiveJacksonSerializer extends JsonSerializer<String> imp
     }
 
     @Override
-    public JsonSerializer<?> createContextual(SerializerProvider prov, BeanProperty property)
-            throws JsonMappingException {
+    public ValueSerializer<?> createContextual(SerializationContext prov, BeanProperty property) {
         if (property == null || property.getType().getRawClass() != String.class) {
-            return prov.findValueSerializer(property == null ? String.class : property.getType().getRawClass(), property);
+            return prov.findPrimaryPropertySerializer(property == null ? String.class : property.getType().getRawClass(), property);
         }
         Sensitive sensitive = findSensitive(property);
         if (sensitive != null) {
             return new SensitiveJacksonSerializer(sensitive);
         }
-        return prov.findValueSerializer(property.getType(), property);
+        return prov.findPrimaryPropertySerializer(property.getType(), property);
     }
 
     /**
@@ -82,19 +80,19 @@ public final class SensitiveJacksonSerializer extends JsonSerializer<String> imp
      */
     public static SimpleModule module() {
         SimpleModule module = new SimpleModule("ChaosSensitiveMaskingModule");
-        module.setSerializerModifier(new BeanSerializerModifier() {
+        module.setSerializerModifier(new ValueSerializerModifier() {
             @Override
             public List<BeanPropertyWriter> changeProperties(
-                    com.fasterxml.jackson.databind.SerializationConfig config,
-                    com.fasterxml.jackson.databind.BeanDescription beanDesc,
+                    tools.jackson.databind.SerializationConfig config,
+                    tools.jackson.databind.BeanDescription.Supplier beanDesc,
                     List<BeanPropertyWriter> beanProperties) {
                 for (BeanPropertyWriter writer : beanProperties) {
                     if (writer.getType().getRawClass() == String.class) {
                         Sensitive sensitive = findSensitive(writer);
                         if (sensitive != null) {
                             @SuppressWarnings("unchecked")
-                            JsonSerializer<Object> assigned =
-                                    (JsonSerializer<Object>) (JsonSerializer<?>) new SensitiveJacksonSerializer(sensitive);
+                            ValueSerializer<Object> assigned =
+                                    (ValueSerializer<Object>) (ValueSerializer<?>) new SensitiveJacksonSerializer(sensitive);
                             writer.assignSerializer(assigned);
                         }
                     }

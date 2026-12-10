@@ -171,7 +171,7 @@ class IdempotentResponseReplayTest {
                         .header(ChaosHeaders.IDEMPOTENCY_KEY, "same-key")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"item\":\"SKU-B\"}"))
-                .andExpect(status().isUnprocessableEntity())
+                .andExpect(status().isUnprocessableContent())
                 .andExpect(header().doesNotExist(ChaosHeaders.IDEMPOTENCY_REPLAYED))
                 .andExpect(jsonPath("$.code").value("COMMON_IDEMPOTENT_PAYLOAD_MISMATCH"));
 

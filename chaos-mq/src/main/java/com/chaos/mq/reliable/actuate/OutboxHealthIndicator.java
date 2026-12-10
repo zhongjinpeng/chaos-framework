@@ -3,8 +3,8 @@ package com.chaos.mq.reliable.actuate;
 import com.chaos.mq.reliable.OutboxHealth;
 
 import java.util.Objects;
-import org.springframework.boot.actuate.health.Health;
-import org.springframework.boot.actuate.health.HealthIndicator;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthIndicator;
 
 /**
  * outbox 积压健康指示器。

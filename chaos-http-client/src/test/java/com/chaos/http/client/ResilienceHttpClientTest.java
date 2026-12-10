@@ -29,13 +29,12 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.mock.http.client.MockClientHttpResponse;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 
 /**
  * {@link ChaosResilientFeignClient} 与 {@link ResilientHttpRequestInterceptor} 单元测试。
@@ -98,13 +97,17 @@ class ResilienceHttpClientTest {
     }
 
     @Test
-    void restTemplateInterceptorShouldEnforceCircuitAndBulkhead() throws Exception {
+    void restClientInterceptorShouldEnforceCircuitAndBulkhead() throws Exception {
         ResiliencePolicy policy = new ResiliencePolicy(
                 50, 2, 2, Duration.ofSeconds(10), 1, 1, null);
         ResilienceRegistry registry = new ResilienceRegistry("http-client", policy);
-        ServiceHttpClients factory = new ServiceHttpClients(new RestTemplateBuilder(), registry);
-        RestTemplate restTemplate = factory.forTimeouts(1000, 1000);
-        assertThat(restTemplate.getInterceptors()).hasSize(1);
+        ServiceHttpClients factory = new ServiceHttpClients(RestClient.builder(), registry);
+        RestClient restClient = factory.forTimeouts(1000, 1000);
+        java.util.List<org.springframework.http.client.ClientHttpRequestInterceptor> interceptors =
+                new java.util.ArrayList<>();
+        restClient.mutate().requestInterceptors(interceptors::addAll);
+        assertThat(interceptors).singleElement().isInstanceOf(ResilientHttpRequestInterceptor.class);
+        factory.close();
 
         ResilientHttpRequestInterceptor interceptor = new ResilientHttpRequestInterceptor(registry);
         MockClientHttpRequest req = new MockClientHttpRequest(HttpMethod.GET, "http://inventory-svc:8082/ping");

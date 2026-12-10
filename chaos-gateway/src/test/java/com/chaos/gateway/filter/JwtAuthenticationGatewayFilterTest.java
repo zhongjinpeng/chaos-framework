@@ -159,8 +159,8 @@ class JwtAuthenticationGatewayFilterTest {
                 .header("X-Tenant-Id", "tenant-b"));
 
         StepVerifier.create(filter.filter(exchange, next -> {
-            assertThat(next.getRequest().getHeaders().containsKey("X-User-Id")).isFalse();
-            assertThat(next.getRequest().getHeaders().containsKey("X-Tenant-Id")).isFalse();
+            assertThat(next.getRequest().getHeaders().containsHeader("X-User-Id")).isFalse();
+            assertThat(next.getRequest().getHeaders().containsHeader("X-Tenant-Id")).isFalse();
             return Mono.empty();
         })).verifyComplete();
     }

@@ -1,26 +1,21 @@
 package com.chaos.web.reactive.jackson;
 
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
+import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.core.Ordered;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.util.ClassUtils;
+import tools.jackson.databind.cfg.DateTimeFeature;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
 
 /**
- * WebFlux 响应式栈 Jackson 统一序列化定制器：注册 {@code @Sensitive} 自动脱敏、大 {@code Long} 精度保护与
- * {@code JavaTimeModule} 标准 ISO 时间格式（禁用时间戳输出）。
+ * WebFlux 响应式栈 Jackson 统一序列化定制器：注册 {@code @Sensitive} 自动脱敏、大 {@code Long} 精度保护，
+ * 并确保日期以 ISO 字符串输出（Jackson 3 已内置 Java 时间类型支持）。
  *
- * <p>使用 {@link Jackson2ObjectMapperBuilder#modulesToInstall} 追加模块而非替换，保留 Spring Boot 自动发现与用户自定义模块。</p>
+ * <p>只通过 {@link JsonMapper.Builder#addModule} 追加模块，保留 Spring Boot 自动发现与用户自定义模块。</p>
  *
  * @author Michael
  * @since 1.0.0
  */
-public class ReactiveJacksonCustomizer implements Jackson2ObjectMapperBuilderCustomizer, Ordered {
-
-    private static final boolean JSR310_PRESENT = ClassUtils.isPresent(
-            "com.fasterxml.jackson.datatype.jsr310.JavaTimeModule",
-            ReactiveJacksonCustomizer.class.getClassLoader());
+public class ReactiveJacksonCustomizer implements JsonMapperBuilderCustomizer, Ordered {
 
     private final boolean longToString;
 
@@ -41,33 +36,20 @@ public class ReactiveJacksonCustomizer implements Jackson2ObjectMapperBuilderCus
     }
 
     @Override
-    public void customize(Jackson2ObjectMapperBuilder builder) {
-        builder.modulesToInstall(modules -> {
-            if (JSR310_PRESENT) {
-                Jsr310Installer.install(modules);
-            }
-            modules.add(ReactiveSensitiveJacksonSerializer.module());
-        });
-        builder.featuresToDisable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    public void customize(JsonMapper.Builder builder) {
+        builder.addModule(ReactiveSensitiveJacksonSerializer.module());
+        builder.disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS);
         if (longToString) {
             ReactiveSafeLongSerializer serializer = new ReactiveSafeLongSerializer();
-            builder.serializerByType(Long.class, serializer)
-                    .serializerByType(Long.TYPE, serializer);
+            SimpleModule safeLong = new SimpleModule("chaos-reactive-safe-long");
+            safeLong.addSerializer(Long.class, serializer);
+            safeLong.addSerializer(Long.TYPE, serializer);
+            builder.addModule(safeLong);
         }
     }
 
     @Override
     public int getOrder() {
         return 10;
-    }
-
-    private static final class Jsr310Installer {
-
-        private Jsr310Installer() {
-        }
-
-        static void install(java.util.List<com.fasterxml.jackson.databind.Module> modules) {
-            modules.add(new JavaTimeModule());
-        }
     }
 }

@@ -191,7 +191,7 @@ class RedisInfrastructureIT {
 
         Long result = executor.eval(
                 "return redis.call('incr', KEYS[1])",
-                RScript.ReturnType.INTEGER,
+                RScript.ReturnType.LONG,
                 List.of("it:lua:counter")
         );
 

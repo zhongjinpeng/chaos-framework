@@ -1,7 +1,7 @@
 package com.chaos.audit.jdbc;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.chaos.audit.AuditAttributeSanitizer;
 import com.chaos.audit.AuditEvent;
 import com.chaos.audit.AuditOutcome;
@@ -262,7 +262,7 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
     private String toJson(Map<String, String> attributes) {
         try {
             return objectMapper.writeValueAsString(attributes == null ? Map.of() : attributes);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("审计扩展属性序列化失败", ex);
         }
     }

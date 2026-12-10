@@ -42,6 +42,12 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- Spring Boot 4 起 @AutoConfigureWebTestClient 位于独立的 webflux 测试模块 -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>com.chaos</groupId>
             <artifactId>chaos-test-support</artifactId>
             <scope>test</scope>

@@ -476,7 +476,7 @@ class ChaosMybatisAutoConfigurationTest {
 
         contextRunner
                 .withConfiguration(AutoConfigurations.of(
-                        org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration.class))
+                        org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration.class))
                 .withPropertyValues(
                         "chaos.mybatis.read-write.replicas[0].url=jdbc:h2:mem:rw_invalid;DB_CLOSE_DELAY=-1",
                         "chaos.mybatis.read-write.replicas[0].maximum-pool-size=0")

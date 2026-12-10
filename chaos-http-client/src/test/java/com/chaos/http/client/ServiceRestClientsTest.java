@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.result.ApiResult;
 import com.chaos.core.result.DefaultApiResult;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -14,8 +14,8 @@ import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.service.annotation.GetExchange;
 import org.springframework.web.service.annotation.HttpExchange;
 
@@ -83,7 +83,7 @@ class ServiceRestClientsTest {
 
     @Test
     void shouldAutoUnwrapApiResultEnvelopeAndTranslateErrorsViaHttpExchangeProxy() {
-        ServiceHttpClients httpClients = new ServiceHttpClients(new RestTemplateBuilder());
+        ServiceHttpClients httpClients = new ServiceHttpClients(RestClient.builder());
         ServiceTokenProvider tokenProvider = new ServiceTokenProvider() {
             @Override
             public String token() {
@@ -147,7 +147,7 @@ class ServiceRestClientsTest {
             }
         };
         ServiceRestClients restClients = new ServiceRestClients(
-                new ServiceHttpClients(new RestTemplateBuilder()), tokenProvider, new ObjectMapper(), null);
+                new ServiceHttpClients(RestClient.builder()), tokenProvider, new ObjectMapper(), null);
         ItemExchange proxy = restClients.createProxy(ItemExchange.class, baseUrl, 2000, 2000);
 
         assertThatThrownBy(proxy::getUnauthorized)

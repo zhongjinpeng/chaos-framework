@@ -1,34 +1,29 @@
 package com.chaos.web.config;
 
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
+import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.core.Ordered;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import tools.jackson.databind.cfg.DateTimeFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Jackson 序列化配置定制器。
  *
- * <p>注意必须使用 {@link Jackson2ObjectMapperBuilder#modulesToInstall} 追加模块。
- * 原实现使用 {@code builder.modules(...)}，该方法会<b>替换</b>全部已注册模块并关闭模块自动发现，
- * 导致 Boot 注册的 Jdk8Module、ParameterNamesModule、{@code @JsonComponent}、{@code @JsonMixin}
- * 以及用户自定义 Module Bean 全部静默失效。</p>
+ * <p>只通过 {@link JsonMapper.Builder#addModule} 追加模块，不替换 Spring Boot 已注册的模块、
+ * {@code @JacksonComponent}、{@code @JacksonMixin} 与用户自定义 {@code JacksonModule} Bean。
+ * Jackson 3 已内置 Java 时间类型支持，无需再注册 {@code JavaTimeModule}。</p>
  *
  * @author Michael
  * @since 1.0.0
  */
-public class JacksonCustomizer implements Jackson2ObjectMapperBuilderCustomizer, Ordered {
+public class JacksonCustomizer implements JsonMapperBuilderCustomizer, Ordered {
 
     /**
-     * 追加 Java 时间类型模块，并禁用时间戳格式输出。
+     * 追加 {@code @Sensitive} 脱敏模块，并确保日期以 ISO 字符串而非时间戳输出。
      */
     @Override
-    public void customize(Jackson2ObjectMapperBuilder builder) {
-        builder.modulesToInstall(modules -> {
-            modules.add(new JavaTimeModule());
-            modules.add(SensitiveJacksonSerializer.module());
-        });
-        builder.featuresToDisable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    public void customize(JsonMapper.Builder builder) {
+        builder.addModule(SensitiveJacksonSerializer.module());
+        builder.disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS);
     }
 
     /**

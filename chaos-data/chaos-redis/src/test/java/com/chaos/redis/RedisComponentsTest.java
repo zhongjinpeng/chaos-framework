@@ -70,7 +70,7 @@ class RedisComponentsTest {
     void idempotentAcquireWithFingerprintShouldUseSingleKeyScript() {
         RScript script = mock(RScript.class);
         when(client.getScript(any(Codec.class))).thenReturn(script);
-        when(script.eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.INTEGER), any(List.class),
+        when(script.eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.LONG), any(List.class),
                 any(), any(), any(), any())).thenReturn(1L, 0L, -1L);
         RedissonIdempotentRepository repository = new RedissonIdempotentRepository(client, RedisKeyPrefix.of("app"));
 
@@ -82,7 +82,7 @@ class RedisComponentsTest {
         assertThat(repository.acquire("k", Duration.ofSeconds(30), "xyz").outcome())
                 .isEqualTo(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.PAYLOAD_MISMATCH);
         verify(script, org.mockito.Mockito.times(3)).eval(eq(RScript.Mode.READ_WRITE), anyString(),
-                eq(RScript.ReturnType.INTEGER), eq(List.of("app:k")), anyString(), eq("30000"), eq("|fp="), anyString());
+                eq(RScript.ReturnType.LONG), eq(List.of("app:k")), anyString(), eq("30000"), eq("|fp="), anyString());
     }
 
     /**
@@ -207,18 +207,18 @@ class RedisComponentsTest {
     void rateLimiterShouldEvaluateAtomicScript() {
         RScript script = mock(RScript.class);
         when(client.getScript(any(Codec.class))).thenReturn(script);
-        when(script.eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.INTEGER), any(List.class),
+        when(script.eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.LONG), any(List.class),
                 any(), any())).thenReturn(1L, 0L);
         RedissonRateLimiter limiter = new RedissonRateLimiter(client, RedisKeyPrefix.of("app"));
 
         assertThat(limiter.tryAcquire(new RateLimitContext("ip:1.1.1.1", 10))).isTrue();
         assertThat(limiter.tryAcquire(new RateLimitContext("ip:1.1.1.1", 10))).isFalse();
         verify(script, org.mockito.Mockito.times(2)).eval(eq(RScript.Mode.READ_WRITE), anyString(),
-                eq(RScript.ReturnType.INTEGER), eq(List.of("app:chaos:rate-limit:{ip:1.1.1.1}")), eq("1000"), eq("10"));
+                eq(RScript.ReturnType.LONG), eq(List.of("app:chaos:rate-limit:{ip:1.1.1.1}")), eq("1000"), eq("10"));
 
         // 长窗口配额：窗口毫秒数透传给脚本，计数 key 按窗口区分
         limiter.tryAcquire(RateLimitContext.perWindow("sms:13800138000", 20, Duration.ofHours(1)));
-        verify(script).eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.INTEGER),
+        verify(script).eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.LONG),
                 eq(List.of("app:chaos:rate-limit:{sms:13800138000}:w3600000")), eq("3600000"), eq("20"));
     }
 
@@ -287,10 +287,10 @@ class RedisComponentsTest {
 
         RScript script = mock(RScript.class);
         when(client.getScript()).thenReturn(script);
-        when(script.eval(RScript.Mode.READ_WRITE, "return 1", RScript.ReturnType.INTEGER, List.of("k"), "a"))
+        when(script.eval(RScript.Mode.READ_WRITE, "return 1", RScript.ReturnType.LONG, List.of("k"), "a"))
                 .thenReturn(1L);
         LuaScriptExecutor lua = new LuaScriptExecutor(client);
-        assertThat((Long) lua.eval("return 1", RScript.ReturnType.INTEGER, List.of("k"), "a")).isEqualTo(1L);
+        assertThat((Long) lua.eval("return 1", RScript.ReturnType.LONG, List.of("k"), "a")).isEqualTo(1L);
 
         RBloomFilter<String> bf = mock(RBloomFilter.class);
         when(client.<String>getBloomFilter("app:bf")).thenReturn(bf);

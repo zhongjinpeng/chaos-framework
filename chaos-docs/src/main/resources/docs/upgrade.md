@@ -2,6 +2,73 @@
 
 本文集中列出升级时需要动手的地方。行为变化的完整列表见仓库根目录 `CHANGELOG.md`。
 
+## 3.0.x → 4.0.0（Spring Boot 4.2）
+
+4.0 把底座从 Spring Boot 3.5（2026-06-30 结束开源支持）升级到 **Spring Boot 4.2 / Spring Framework 7.1 / Spring Security 7.2 /
+Spring Cloud 2026.0 / Jackson 3**。`chaos.*` 配置键没有变化，需要改动的是业务代码与依赖。先按 Spring Boot 官方
+《Spring Boot 4.0 Migration Guide》处理 Boot 本身的变化，再看下面与框架相关的部分。
+
+### 依赖
+
+| 3.0.x | 4.0.0 |
+| --- | --- |
+| `spring-boot-starter-web` | `spring-boot-starter-webmvc` |
+| `spring-boot-starter-aop` | `spring-boot-starter-aspectj` |
+| `spring-boot-starter-oauth2-resource-server` / `-authorization-server` / `-client` | `spring-boot-starter-security-oauth2-*` |
+| `mybatis-plus-spring-boot3-starter` | `mybatis-plus-spring-boot4-starter`（`MybatisSqlSessionFactoryBean` 移到 `com.baomidou.mybatisplus.spring`） |
+| `com.fasterxml.jackson.core:jackson-databind`、`jackson-datatype-jsr310` | `tools.jackson.core:jackson-databind`（Java 时间类型已内置） |
+| `org.testcontainers:mysql` 等模块 | `org.testcontainers:testcontainers-mysql`（Testcontainers 2） |
+| Redisson 3.x | Redisson 4.x（`RScript.ReturnType.INTEGER` → `LONG`，`MULTI` → `LIST`） |
+
+测试依赖按用到的测试切片补齐：`@AutoConfigureMockMvc` 需要 `spring-boot-starter-webmvc-test`，`@AutoConfigureWebTestClient`
+需要 `spring-boot-starter-webflux-test`；`TestRestTemplate` 已过时，改用 `RestTestClient`（`spring-boot-resttestclient`，
+测试类加 `@AutoConfigureRestTestClient`）。
+
+### 不兼容的框架 API
+
+Spring Framework 7.1 把 `RestTemplate` / `RestTemplateBuilder` 标记为将删除，框架借 4.0.0 主版本统一迁到 `RestClient`：
+
+| 3.x | 4.0.0 |
+| --- | --- |
+| `new ServiceHttpClients(RestTemplateBuilder)` | `new ServiceHttpClients(RestClient.Builder)`（通常注入 Boot 的 `RestClient.Builder`） |
+| `RestTemplate ServiceHttpClients.forTimeouts(...)` | `RestClient ServiceHttpClients.forTimeouts(...)` |
+| `ServiceHttpClient` 子类构造器参数 `RestTemplate` | `RestClient`（传 `forTimeouts(...)` 的返回值） |
+| `ChaosContainers.mysql()` / `postgresql()` 返回 `org.testcontainers.containers.*Container<?>` | 返回 `org.testcontainers.mysql.MySQLContainer` / `org.testcontainers.postgresql.PostgreSQLContainer`（非泛型） |
+
+自定义的 `RestTemplateCustomizer` 不再作用于框架客户端，请改为 `RestClientCustomizer`。业务自己的代码也建议顺带处理：
+`org.springframework.lang.Nullable` → `org.jspecify.annotations.Nullable`；Jackson 3 `JsonNode#asText()` / `textValue()` / `isTextual()`
+→ `asString()` / `stringValue()` / `isString()`；Spring Kafka `JsonSerializer` → `JacksonJsonSerializer`（框架仍能识别旧序列化器）。
+
+### Jackson 3
+
+- 包名从 `com.fasterxml.jackson.{core,databind}` 改为 `tools.jackson.{core,databind}`；注解仍在 `com.fasterxml.jackson.annotation`，不用改。
+- `ObjectMapper` 不可变：`registerModule` / `configure` / `copy()` 改为 `JsonMapper.builder()...build()` 或 `mapper.rebuild()...build()`。
+- `JsonProcessingException` → `JacksonException`（非受检异常）；`JsonSerializer` / `JsonDeserializer` → `ValueSerializer` / `ValueDeserializer`；
+  `SerializerProvider` → `SerializationContext`。
+- 定制 Spring 的映射器：`Jackson2ObjectMapperBuilderCustomizer` → `JsonMapperBuilderCustomizer`（`org.springframework.boot.jackson.autoconfigure`）。
+- 框架行为不变：`@Sensitive` 脱敏、大 `Long` 转字符串、`@Dict` Label、ISO 日期输出、Redis `@class` 类型白名单都照旧生效。
+- 需要确认的 Jackson 3 默认值变化：属性默认按字母序输出（`MapperFeature.SORT_PROPERTIES_ALPHABETICALLY`），
+  请求体里给基本类型字段传 `null` 会被拒绝（`FAIL_ON_NULL_FOR_PRIMITIVES`），没有属性的对象会序列化成 `{}` 而不再报错
+  （`FAIL_ON_EMPTY_BEANS`）。依赖字段顺序或宽松解析的调用方需要在联调时确认。框架解析下游 `Result` 信封时仍允许缺少 `timestamp`。
+- Redisson：Boot 4 下生效的自动配置类是 `org.redisson.spring.starter.RedissonAutoConfigurationV4`。业务配置或测试里
+  `spring.autoconfigure.exclude` 写的 `RedissonAutoConfigurationV2` 不再起作用，请改成 `V4`。
+- 测试：`@SpringBootTest` 不再自动注册 `WebTestClient` / `RestTestClient`，需要加 `@AutoConfigureWebTestClient`
+  （`spring-boot-starter-webflux-test`）或 `@AutoConfigureRestTestClient`（`spring-boot-resttestclient`）。
+- HTTP 状态：Spring Framework 7 把 413/422 改名为 `CONTENT_TOO_LARGE` / `UNPROCESSABLE_CONTENT`，`HttpStatus.valueOf(413)` 返回新常量，
+  与旧常量 `==` / `equals` 比较不再相等，业务代码请改为比较 `value()`。框架对外的错误码保持不变（`COMMON_PAYLOAD_TOO_LARGE`、`COMMON_UNPROCESSABLE_ENTITY`）。
+
+### 框架 API 变化
+
+- `DictJackson2JsonEncoder` 更名为 `DictJacksonJsonEncoder`，构造参数由 `ObjectMapper` 改为 `JsonMapper`。
+- 框架组件（`ServiceHttpClient`、`JdbcProcessStore`、`JdbcOutboxMessageRepository`、`SafeJacksonRedisSerializer` 等）的 `ObjectMapper`
+  参数类型变为 Jackson 3 的 `tools.jackson.databind.ObjectMapper`。
+- `chaos.web.max-string-length` 改为通过流工厂设置，并保留 `spring.jackson.factory.constraints.read.*` 的其它取值。
+- Kafka 发布端同时识别 Spring Kafka 的 `JacksonJsonSerializer`（Jackson 3）与已废弃的 `JsonSerializer`（Jackson 2）。
+
+### 已知限制
+
+- Spring Cloud Alibaba 尚无面向 Boot 4.2 的版本，暂用面向 Boot 4.0 的 `2025.1.0.0`（只用到 Nacos 发现/配置）。使用 Nacos 的服务请在预发环境验证注册与配置刷新。
+
 ## 2.0.x → 3.0.0 配置迁移
 
 授权服务器的 JWK 存储配置只保留 `chaos.authorization.jwk.*`。2.0.x 中 `chaos.authorization.jwt.{store-type,redis-key,cache-ttl}`

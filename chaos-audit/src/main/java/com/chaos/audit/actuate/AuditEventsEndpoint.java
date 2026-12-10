@@ -11,7 +11,7 @@ import java.util.Locale;
 import java.util.Objects;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.actuate.endpoint.annotation.ReadOperation;
-import org.springframework.lang.Nullable;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 审计事件运维查询 Actuator 端点（默认关闭，通过 {@code chaos.audit.jdbc.query-endpoint.enabled=true} 开启）。

@@ -17,10 +17,11 @@ import com.chaos.http.client.feign.ChaosResilientFeignClient;
 import com.chaos.http.client.feign.RemoteServiceErrorCode;
 import com.chaos.http.client.feign.ServiceTokenFeignInterceptor;
 import com.chaos.trace.feign.TraceFeignRequestInterceptor;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import feign.Client;
 import feign.RequestInterceptor;
 import feign.codec.Decoder;
+import feign.codec.DefaultErrorDecoder;
 import feign.codec.ErrorDecoder;
 import org.springframework.beans.factory.ObjectFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -31,15 +32,15 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.autoconfigure.http.HttpMessageConverters;
+import org.springframework.cloud.openfeign.support.FeignHttpMessageConverters;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.cloud.openfeign.support.ResponseEntityDecoder;
 import org.springframework.cloud.openfeign.support.SpringDecoder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.web.client.RestClient;
 
 /**
  * Cloud starter 自动装配。
@@ -51,7 +52,7 @@ import org.springframework.core.annotation.Order;
  * @since 1.0.0
  */
 @AutoConfiguration(
-        afterName = "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration",
+        afterName = "org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration",
         beforeName = "org.springframework.cloud.openfeign.FeignAutoConfiguration")
 @ConditionalOnClass(name = "com.chaos.http.client.ServiceHttpClients")
 @EnableConfigurationProperties({ChaosCloudProperties.class, ChaosResilienceProperties.class})
@@ -77,7 +78,7 @@ public class ChaosCloudAutoConfiguration {
      */
     @Configuration(proxyBeanMethods = false)
     @Order(Ordered.HIGHEST_PRECEDENCE)
-    @ConditionalOnClass({ServiceHttpClients.class, RestTemplateBuilder.class})
+    @ConditionalOnClass({ServiceHttpClients.class, RestClient.class})
     static class HttpClientConfiguration {
 
         /**
@@ -128,11 +129,12 @@ public class ChaosCloudAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean
         public ServiceHttpClients serviceHttpClients(
-                ObjectProvider<RestTemplateBuilder> builderProvider,
+                ObjectProvider<RestClient.Builder> builderProvider,
                 @Qualifier("chaosHttpClientResilienceRegistry")
                 ObjectProvider<ResilienceRegistry> resilienceRegistryProvider) {
             return new ServiceHttpClients(
-                    builderProvider.getIfAvailable(RestTemplateBuilder::new),
+                    // Boot 的 RestClient.Builder 为原型作用域，已应用观测等 RestClientCustomizer；缺失时退回裸构建器
+                    builderProvider.getIfAvailable(RestClient::builder),
                     resilienceRegistryProvider.getIfAvailable());
         }
 
@@ -226,7 +228,7 @@ public class ChaosCloudAutoConfiguration {
             ErrorDecoder.class,
             SpringDecoder.class,
             ResponseEntityDecoder.class,
-            HttpMessageConverters.class,
+            FeignHttpMessageConverters.class,
             ChaosFeignResultDecoder.class,
             ObjectMapper.class
     })
@@ -245,7 +247,7 @@ public class ChaosCloudAutoConfiguration {
                 ServiceErrorTranslator errorTranslator,
                 ObjectProvider<ServiceTokenProvider> tokenProvider) {
             return new ChaosFeignErrorDecoder(objectMapperProvider.getIfAvailable(ObjectMapper::new), errorTranslator,
-                    new ErrorDecoder.Default(), tokenProvider.getIfAvailable());
+                    new DefaultErrorDecoder(), tokenProvider.getIfAvailable());
         }
 
         /**
@@ -255,7 +257,7 @@ public class ChaosCloudAutoConfiguration {
         @ConditionalOnProperty(prefix = "chaos.cloud.feign", name = "unwrap-result", havingValue = "true", matchIfMissing = true)
         @ConditionalOnMissingBean(Decoder.class)
         public Decoder chaosFeignResultDecoder(
-                ObjectFactory<HttpMessageConverters> messageConverters,
+                ObjectProvider<FeignHttpMessageConverters> messageConverters,
                 ObjectProvider<ObjectMapper> objectMapperProvider,
                 ServiceErrorTranslator errorTranslator) {
             Decoder springDecoder = new ResponseEntityDecoder(new SpringDecoder(messageConverters));

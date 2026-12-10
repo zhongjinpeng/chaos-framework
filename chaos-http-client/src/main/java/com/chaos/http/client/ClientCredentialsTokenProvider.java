@@ -9,11 +9,9 @@ import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.util.LinkedMultiValueMap;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 
 /**
  * 使用 OAuth2 {@code client_credentials} 获取并本地缓存短期服务令牌；凭据只发往固定授权服务。
@@ -55,7 +53,7 @@ public final class ClientCredentialsTokenProvider implements ServiceTokenProvide
 
     private final String scope;
 
-    private final RestTemplate http;
+    private final RestClient http;
 
     private final ReentrantLock refreshLock = new ReentrantLock();
 
@@ -159,15 +157,18 @@ public final class ClientCredentialsTokenProvider implements ServiceTokenProvide
     }
 
     private String fetchToken() {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBasicAuth(clientId, secret);
-        headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
         var form = new LinkedMultiValueMap<String, String>();
         form.add("grant_type", "client_credentials");
         if (scope != null && !scope.isBlank()) {
             form.add("scope", scope);
         }
-        Map<?, ?> response = http.postForObject(tokenUri, new HttpEntity<>(form, headers), Map.class);
+        Map<?, ?> response = http.post()
+                .uri(tokenUri)
+                .headers(headers -> headers.setBasicAuth(clientId, secret))
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body(form)
+                .retrieve()
+                .body(Map.class);
         if (response == null
                 || !(response.get("access_token") instanceof String value)
                 || value.isBlank()

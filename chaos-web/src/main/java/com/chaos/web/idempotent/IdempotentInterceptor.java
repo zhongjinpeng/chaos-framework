@@ -470,7 +470,7 @@ public class IdempotentInterceptor implements HandlerInterceptor {
     }
 
     private static ResponseStatusException payloadTooLarge(org.springframework.util.unit.DataSize limit) {
-        return new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
+        return new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE,
                 "Request body exceeds chaos.web.idempotent.max-payload-digest-size (" + limit + ")");
     }
 

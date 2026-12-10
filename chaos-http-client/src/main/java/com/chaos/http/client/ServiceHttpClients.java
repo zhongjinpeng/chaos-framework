@@ -1,8 +1,6 @@
 package com.chaos.http.client;
 
 import com.chaos.core.resilience.ResilienceRegistry;
-import java.io.IOException;
-import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -12,24 +10,23 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import org.springframework.boot.web.client.RestTemplateBuilder;
-import org.springframework.http.client.ClientHttpResponse;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.web.client.DefaultResponseErrorHandler;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 
 /**
- * HTTP 客户端工厂：基于 JDK 21 连接池化 {@link HttpClient} 按超时组合复用 {@link RestTemplate}，强制禁用自动重定向。
+ * HTTP 客户端工厂：基于 JDK 21 连接池化 {@link HttpClient} 按超时组合复用 {@link RestClient}，强制禁用自动重定向。
  *
  * <p>认证头由调用方按请求设置，客户端本身不持有凭据；提供 {@link ResilienceRegistry} 时
  * 自动为新建客户端挂载断路器、并发舱壁与超时预算拦截器。实现 {@link AutoCloseable}，
  * 缓存按 LRU 逐条淘汰最久未使用的超时组合。</p>
  *
- * <p>使用默认错误处理器时替换为有界版本：4xx/5xx 响应体最多读取 {@value #MAX_ERROR_BODY_BYTES} 字节后再构造
- * {@code HttpStatusCodeException}，避免下游返回超大错误体时整体读入内存。</p>
+ * <p>返回的客户端在调用方 builder 已有的状态处理器之后追加有界错误处理：4xx/5xx 响应体最多读取
+ * {@value BoundedErrorResponses#MAX_ERROR_BODY_BYTES} 字节后再构造 {@code HttpStatusCodeException}，避免下游返回
+ * 超大错误体时整体读入内存。业务通过 {@code RestClientCustomizer} 注册的状态处理器排在前面，优先生效。</p>
  *
  * <p>生命周期归属：本工厂是全部底层 JDK {@link HttpClient} 的唯一所有者，调用方（如
- * {@link ClientCredentialsTokenProvider}、{@link ServiceRestClients}）可长期持有返回的 {@link RestTemplate}。
+ * {@link ClientCredentialsTokenProvider}、{@link ServiceRestClients}）可长期持有返回的 {@link RestClient}。
  * 因此淘汰只把客户端移出缓存、<b>不会</b>关闭它：仍被调用方引用的客户端继续可用，不再被引用的客户端
  * 由 JDK 在垃圾回收后自动停止其 {@code SelectorManager} 线程；容器销毁调用 {@link #close()} 时统一关闭
  * 缓存中及已淘汰但仍存活的全部客户端。</p>
@@ -41,11 +38,14 @@ public final class ServiceHttpClients implements AutoCloseable {
 
     static final int MAX_CLIENTS = 32;
 
-    static final int MAX_ERROR_BODY_BYTES = 64 * 1024;
-
-    private final RestTemplateBuilder builder;
+    private final RestClient.Builder builder;
 
     private final ResilienceRegistry resilienceRegistry;
+
+    /**
+     * 仅测试使用：保留构建器上已有的请求工厂（如 {@code MockRestServiceServer}），不创建 JDK {@link HttpClient}。
+     */
+    private final boolean useBuilderRequestFactory;
 
     private final Map<String, ManagedClient> clients = new LinkedHashMap<>(MAX_CLIENTS, 0.75f, true);
 
@@ -57,21 +57,42 @@ public final class ServiceHttpClients implements AutoCloseable {
     /**
      * 注入 Spring Boot 的客户端构建器。
      *
-     * @param builder 用于创建带自定义请求工厂的 {@link RestTemplate}
+     * @param builder 已应用 {@code RestClientCustomizer} 的构建器；本工厂只复制使用，不修改它
      */
-    public ServiceHttpClients(RestTemplateBuilder builder) {
+    public ServiceHttpClients(RestClient.Builder builder) {
         this(builder, null);
     }
 
     /**
      * 注入构建器与可选的弹性策略注册中心。
      *
-     * @param builder 用于创建带自定义请求工厂的 {@link RestTemplate}
+     * @param builder 已应用 {@code RestClientCustomizer} 的构建器；本工厂只复制使用，不修改它
      * @param resilienceRegistry 可选断路器与舱壁注册中心
      */
-    public ServiceHttpClients(RestTemplateBuilder builder, ResilienceRegistry resilienceRegistry) {
-        this.builder = Objects.requireNonNull(builder, "builder must not be null");
+    public ServiceHttpClients(RestClient.Builder builder, ResilienceRegistry resilienceRegistry) {
+        this(builder, resilienceRegistry, false);
+    }
+
+    private ServiceHttpClients(
+            RestClient.Builder builder, ResilienceRegistry resilienceRegistry, boolean useBuilderRequestFactory) {
+        this.builder = Objects.requireNonNull(builder, "builder must not be null").clone();
         this.resilienceRegistry = resilienceRegistry;
+        this.useBuilderRequestFactory = useBuilderRequestFactory;
+    }
+
+    /**
+     * 测试入口：沿用构建器上已绑定的请求工厂（例如 {@code MockRestServiceServer.bindTo(builder)}），
+     * 其余错误处理与拦截器装配与生产一致。
+     */
+    static ServiceHttpClients usingBuilderRequestFactory(RestClient.Builder builder) {
+        return new ServiceHttpClients(builder, null, true);
+    }
+
+    /**
+     * 测试入口：返回指定超时组合当前缓存客户端底层的 JDK {@link HttpClient}。
+     */
+    HttpClient jdkHttpClient(int connectTimeoutMillis, int readTimeoutMillis) {
+        return managed(connectTimeoutMillis, readTimeoutMillis).httpClient();
     }
 
     /**
@@ -79,9 +100,21 @@ public final class ServiceHttpClients implements AutoCloseable {
      *
      * @param connectTimeoutMillis 连接超时毫秒数，必须为正数
      * @param readTimeoutMillis 读取超时毫秒数，必须为正数
-     * @return 线程安全、连接池复用且禁止重定向的客户端
+     * @return 线程安全、连接池复用、禁止重定向且错误体有界的客户端
      */
-    public RestTemplate forTimeouts(int connectTimeoutMillis, int readTimeoutMillis) {
+    public RestClient forTimeouts(int connectTimeoutMillis, int readTimeoutMillis) {
+        return managed(connectTimeoutMillis, readTimeoutMillis).restClient();
+    }
+
+    /**
+     * 返回与 {@link #forTimeouts(int, int)} 共用同一连接池与拦截器、但尚未挂载有界错误处理的构建器副本，
+     * 供需要自定义错误翻译的 {@link ServiceRestClients} 继续配置。
+     */
+    RestClient.Builder builderForTimeouts(int connectTimeoutMillis, int readTimeoutMillis) {
+        return managed(connectTimeoutMillis, readTimeoutMillis).prototype().clone();
+    }
+
+    private ManagedClient managed(int connectTimeoutMillis, int readTimeoutMillis) {
         if (connectTimeoutMillis < 1 || readTimeoutMillis < 1) {
             throw new IllegalArgumentException("HTTP 超时必须为正数");
         }
@@ -95,7 +128,7 @@ public final class ServiceHttpClients implements AutoCloseable {
                 active = create(connectTimeoutMillis, readTimeoutMillis);
                 clients.put(key, active);
             }
-            return active.restTemplate();
+            return active;
         }
     }
 
@@ -108,7 +141,9 @@ public final class ServiceHttpClients implements AutoCloseable {
         iterator.remove();
         // 调用方可能仍持有该客户端，不能在此关闭；只记录弱引用以便销毁时统一释放
         retired.removeIf(reference -> reference.get() == null);
-        retired.add(new WeakReference<>(eldest.getValue().httpClient()));
+        if (eldest.getValue().httpClient() != null) {
+            retired.add(new WeakReference<>(eldest.getValue().httpClient()));
+        }
     }
 
     /**
@@ -127,7 +162,9 @@ public final class ServiceHttpClients implements AutoCloseable {
     private List<HttpClient> drainHttpClients() {
         List<HttpClient> collected = new ArrayList<>(clients.size() + retired.size());
         for (ManagedClient entry : clients.values()) {
-            collected.add(entry.httpClient());
+            if (entry.httpClient() != null) {
+                collected.add(entry.httpClient());
+            }
         }
         for (WeakReference<HttpClient> reference : retired) {
             HttpClient httpClient = reference.get();
@@ -151,38 +188,26 @@ public final class ServiceHttpClients implements AutoCloseable {
     }
 
     private ManagedClient create(int connectTimeoutMillis, int readTimeoutMillis) {
-        HttpClient jdkHttpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(connectTimeoutMillis))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
-        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(jdkHttpClient);
-        factory.setReadTimeout(Duration.ofMillis(readTimeoutMillis));
-        RestTemplateBuilder configured = builder.requestFactory(() -> factory);
+        RestClient.Builder prototype = builder.clone();
+        HttpClient jdkHttpClient = null;
+        if (!useBuilderRequestFactory) {
+            jdkHttpClient = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofMillis(connectTimeoutMillis))
+                    .followRedirects(HttpClient.Redirect.NEVER)
+                    .build();
+            JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(jdkHttpClient);
+            factory.setReadTimeout(Duration.ofMillis(readTimeoutMillis));
+            prototype.requestFactory(factory);
+        }
         if (resilienceRegistry != null) {
-            configured = configured.additionalInterceptors(new ResilientHttpRequestInterceptor(resilienceRegistry));
+            prototype.requestInterceptor(new ResilientHttpRequestInterceptor(resilienceRegistry));
         }
-        RestTemplate restTemplate = configured.build();
-        if (restTemplate.getErrorHandler().getClass() == DefaultResponseErrorHandler.class) {
-            restTemplate.setErrorHandler(new BoundedResponseErrorHandler());
-        }
-        return new ManagedClient(restTemplate, jdkHttpClient);
+        RestClient restClient = prototype.clone()
+                .defaultStatusHandler(HttpStatusCode::isError, BoundedErrorResponses::throwFor)
+                .build();
+        return new ManagedClient(prototype, restClient, jdkHttpClient);
     }
 
-    /**
-     * 只读取有限字节错误响应体的默认错误处理器；超出部分丢弃，状态码与异常类型保持不变。
-     */
-    static final class BoundedResponseErrorHandler extends DefaultResponseErrorHandler {
-
-        @Override
-        protected byte[] getResponseBody(ClientHttpResponse response) {
-            try (InputStream body = response.getBody()) {
-                return body == null ? new byte[0] : body.readNBytes(MAX_ERROR_BODY_BYTES);
-            } catch (IOException ex) {
-                return new byte[0];
-            }
-        }
-    }
-
-    private record ManagedClient(RestTemplate restTemplate, HttpClient httpClient) {
+    private record ManagedClient(RestClient.Builder prototype, RestClient restClient, HttpClient httpClient) {
     }
 }

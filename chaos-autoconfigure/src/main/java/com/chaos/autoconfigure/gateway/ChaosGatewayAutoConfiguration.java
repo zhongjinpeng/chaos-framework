@@ -75,7 +75,7 @@ import org.springframework.security.config.annotation.web.reactive.EnableWebFlux
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
-import org.springframework.security.oauth2.server.resource.introspection.NimbusReactiveOpaqueTokenIntrospector;
+import org.springframework.security.oauth2.server.resource.introspection.SpringReactiveOpaqueTokenIntrospector;
 import org.springframework.security.oauth2.server.resource.introspection.ReactiveOpaqueTokenIntrospector;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
@@ -93,7 +93,7 @@ import reactor.core.scheduler.Schedulers;
 @AutoConfiguration(
         afterName = "com.chaos.autoconfigure.tenant.ChaosTenantAutoConfiguration",
         // 先于 Boot 的响应式资源服务器装配：网关自己的放行过滤器链与 JWT 解码器优先，鉴权由网关过滤器完成。
-        beforeName = "org.springframework.boot.autoconfigure.security.oauth2.resource.reactive.ReactiveOAuth2ResourceServerAutoConfiguration")
+        beforeName = "org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration")
 @ConditionalOnClass(value = GlobalFilter.class, name = {
         "com.chaos.gateway.config.ChaosGatewayProperties",
         // 网关鉴权过滤器与安全过滤器链直接依赖 Spring Security 响应式 OAuth2 资源服务器。
@@ -516,7 +516,7 @@ public class ChaosGatewayAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    @ConditionalOnClass(NimbusReactiveOpaqueTokenIntrospector.class)
+    @ConditionalOnClass(SpringReactiveOpaqueTokenIntrospector.class)
     @Conditional(OpaqueTokenModeCondition.class)
     public ReactiveOpaqueTokenIntrospector reactiveOpaqueTokenIntrospector(
             ChaosGatewayProperties properties,
@@ -532,11 +532,10 @@ public class ChaosGatewayAutoConfiguration {
                     "配置 spring.security.oauth2.resourceserver.opaquetoken.introspection-uri/client-id/client-secret"
                             + "（建议通过环境变量注入密钥，例如 client-secret: ${GATEWAY_INTROSPECTION_SECRET}）"));
         }
-        NimbusReactiveOpaqueTokenIntrospector delegate = new NimbusReactiveOpaqueTokenIntrospector(
-                opaqueToken.getIntrospectionUri(),
-                opaqueToken.getClientId(),
-                opaqueToken.getClientSecret()
-        );
+        SpringReactiveOpaqueTokenIntrospector delegate = SpringReactiveOpaqueTokenIntrospector.withIntrospectionUri(opaqueToken.getIntrospectionUri())
+                .clientId(opaqueToken.getClientId())
+                .clientSecret(opaqueToken.getClientSecret())
+                .build();
         return new CachingReactiveOpaqueTokenIntrospector(
                 delegate,
                 opaqueToken.getCacheTtl(),

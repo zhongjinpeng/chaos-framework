@@ -183,7 +183,7 @@ public class ChaosMqOutboxAutoConfiguration {
      * 存在 Actuator 时把积压判定暴露为健康项。
      */
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(name = "org.springframework.boot.actuate.health.HealthIndicator")
+    @ConditionalOnClass(name = "org.springframework.boot.health.contributor.HealthIndicator")
     static class OutboxHealthIndicatorConfiguration {
 
         @Bean

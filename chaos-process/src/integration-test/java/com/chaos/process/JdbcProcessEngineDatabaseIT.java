@@ -1,7 +1,7 @@
 package com.chaos.process;
 
 import com.chaos.process.jdbc.JdbcProcessStore;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.sql.DataSource;

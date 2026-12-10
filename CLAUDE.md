@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Chaos is a Java 21 multi-module Maven framework built on Spring Boot 3.5 and Spring Cloud 2025.0. It provides enterprise building blocks following DDD and Hexagonal Architecture patterns. The base package is `com.chaos.<module>`.
+Chaos is a Java 21 multi-module Maven framework built on Spring Boot 4.2 (Spring Framework 7, Spring Security 7, Jackson 3) and Spring Cloud 2026.0. It provides enterprise building blocks following DDD and Hexagonal Architecture patterns. The base package is `com.chaos.<module>`.
 
 ## Build Commands
 

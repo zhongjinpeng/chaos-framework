@@ -43,7 +43,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.web.client.RestClient;
 import org.springframework.context.ApplicationEventPublisher;
 
 /**
@@ -203,7 +203,7 @@ class MallCheckoutCollaborationFlowTest {
         try {
             int port = remoteOrderStubServer.getAddress().getPort();
             ServiceRestClients restClients = new ServiceRestClients(
-                    new ServiceHttpClients(new RestTemplateBuilder()),
+                    new ServiceHttpClients(RestClient.builder()),
                     new ServiceTokenProvider() {
                         @Override
                         public String token() {

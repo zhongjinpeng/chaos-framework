@@ -21,7 +21,7 @@ import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
-import org.springframework.security.oauth2.server.resource.introspection.NimbusReactiveOpaqueTokenIntrospector;
+import org.springframework.security.oauth2.server.resource.introspection.SpringReactiveOpaqueTokenIntrospector;
 import org.springframework.security.oauth2.server.resource.introspection.ReactiveOpaqueTokenIntrospector;
 
 /**
@@ -88,10 +88,10 @@ public final class ReactiveResourceServerSupport {
                     "已配置 spring.security.oauth2.resourceserver.opaquetoken.introspection-uri，但 client-id 或 client-secret 为空",
                     "补齐 spring.security.oauth2.resourceserver.opaquetoken.client-id 与 client-secret"));
         }
-        ReactiveOpaqueTokenIntrospector remote = new NimbusReactiveOpaqueTokenIntrospector(
-                opaque.getIntrospectionUri().trim(),
-                opaque.getClientId().trim(),
-                opaque.getClientSecret());
+        ReactiveOpaqueTokenIntrospector remote = SpringReactiveOpaqueTokenIntrospector.withIntrospectionUri(opaque.getIntrospectionUri().trim())
+                .clientId(opaque.getClientId().trim())
+                .clientSecret(opaque.getClientSecret())
+                .build();
         return wrapWithCacheAndTimeout(
                 remote,
                 opaque.getCacheTtl(),

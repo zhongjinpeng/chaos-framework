@@ -128,7 +128,7 @@ class IdempotentInterceptorTest {
         fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-1"))
                 .andExpect(status().isOk());
         fingerprinted.perform(post("/orders").param("sku", "B").header("Idempotency-Key", "fp-1"))
-                .andExpect(status().isUnprocessableEntity())
+                .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value("COMMON_IDEMPOTENT_PAYLOAD_MISMATCH"));
         fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-1"))
                 .andExpect(status().isConflict())
@@ -232,7 +232,7 @@ class IdempotentInterceptorTest {
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.code").value("COMMON_IDEMPOTENT_REJECTED"));
             fingerprinted.perform(post("/orders").param("sku", "B").header("Idempotency-Key", "fp-race"))
-                    .andExpect(status().isUnprocessableEntity());
+                    .andExpect(status().isUnprocessableContent());
 
             resume.countDown();
             assertThat(firstStatus.get(5, TimeUnit.SECONDS)).isEqualTo(200);
@@ -280,7 +280,7 @@ class IdempotentInterceptorTest {
         fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-legacy"))
                 .andExpect(status().isOk());
         fingerprinted.perform(post("/orders").param("sku", "B").header("Idempotency-Key", "fp-legacy"))
-                .andExpect(status().isUnprocessableEntity());
+                .andExpect(status().isUnprocessableContent());
         fingerprinted.perform(post("/orders").param("sku", "A").header("Idempotency-Key", "fp-legacy"))
                 .andExpect(status().isConflict());
     }
@@ -333,11 +333,11 @@ class IdempotentInterceptorTest {
         fingerprinted.perform(post("/orders/json").contentType("application/json")
                         .content("{\"pad\":\"" + padding + "\",\"item\":\"B\"}")
                         .header("Idempotency-Key", "fp-big"))
-                .andExpect(status().isUnprocessableEntity());
+                .andExpect(status().isUnprocessableContent());
         fingerprinted.perform(post("/orders/json").contentType("application/json")
                         .content("{\"pad\":\"" + "x".repeat(300 * 1024) + "\"}")
                         .header("Idempotency-Key", "fp-huge"))
-                .andExpect(status().isPayloadTooLarge());
+                .andExpect(status().isContentTooLarge());
 
         assertThat(controller.created).hasValue(1);
     }

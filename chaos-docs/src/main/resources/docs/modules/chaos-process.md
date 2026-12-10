@@ -15,7 +15,7 @@
 | `com.chaos.process.actuate` | `ProcessOpsEndpoint`（可选 Actuator 端点 `/actuator/chaosProcessOps`） |
 
 流转规则全部在 `DefaultProcessEngine`，存储只负责读写；新增存储实现 `ProcessStore` 即可。
-本模块只依赖 `chaos-core`（`spring-jdbc`、`jackson-databind`、`jackson-datatype-jsr310` 为 optional）。
+本模块只依赖 `chaos-core`（`spring-jdbc`、Jackson 3 `jackson-databind` 为 optional；Jackson 3 已内置 Java 时间类型支持）。
 
 ## 依赖方式
 

@@ -48,7 +48,7 @@
         </dependency>
         <dependency>
             <!-- RedisAuthorizationPolicySource 解析策略 JSON 时使用。 -->
-            <groupId>com.fasterxml.jackson.core</groupId>
+            <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
             <optional>true</optional>
         </dependency>
@@ -76,7 +76,7 @@
             <dependencies>
                 <dependency>
                     <groupId>org.testcontainers</groupId>
-                    <artifactId>junit-jupiter</artifactId>
+                    <artifactId>testcontainers-junit-jupiter</artifactId>
                     <scope>test</scope>
                 </dependency>
                 <dependency>

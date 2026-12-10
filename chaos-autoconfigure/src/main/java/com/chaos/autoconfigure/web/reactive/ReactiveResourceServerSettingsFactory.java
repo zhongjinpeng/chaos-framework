@@ -3,7 +3,6 @@ package com.chaos.autoconfigure.web.reactive;
 import com.chaos.autoconfigure.security.ChaosResourceServerProperties;
 import com.chaos.web.reactive.security.ReactiveResourceServerSettings;
 import java.util.List;
-import org.springframework.boot.autoconfigure.security.oauth2.resource.OAuth2ResourceServerProperties;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
@@ -21,6 +20,13 @@ final class ReactiveResourceServerSettingsFactory {
 
     private static final List<String> DEFAULT_PERMIT_ALL = List.of("/actuator/health/**");
 
+    private static final String JWT_PREFIX = "spring.security.oauth2.resourceserver.jwt.";
+
+    private static final String OPAQUE_PREFIX = "spring.security.oauth2.resourceserver.opaquetoken.";
+
+    /** 与 Spring Boot {@code OAuth2ResourceServerProperties.Jwt#jwsAlgorithms} 的默认值一致。 */
+    private static final List<String> DEFAULT_JWS_ALGORITHMS = List.of("RS256");
+
     private ReactiveResourceServerSettingsFactory() {
     }
 
@@ -29,13 +35,11 @@ final class ReactiveResourceServerSettingsFactory {
      *
      * @param environment Spring 环境
      * @param token {@code chaos.security.token.*}
-     * @param standard {@code spring.security.oauth2.resourceserver.*}
      * @return 认证参数
      */
     static ReactiveResourceServerSettings create(
             Environment environment,
-            ChaosResourceServerProperties token,
-            OAuth2ResourceServerProperties standard) {
+            ChaosResourceServerProperties token) {
         Binder binder = Binder.get(environment);
         ReactiveResourceServerSettings settings = new ReactiveResourceServerSettings();
         settings.setEnabled(binder.bind("chaos.security.enabled", Boolean.class).orElse(Boolean.TRUE));
@@ -46,20 +50,21 @@ final class ReactiveResourceServerSettingsFactory {
                 : ReactiveResourceServerSettings.TokenType.JWT);
 
         ReactiveResourceServerSettings.Jwt jwt = settings.getJwt();
-        OAuth2ResourceServerProperties.Jwt standardJwt = standard.getJwt();
-        jwt.setJwkSetUri(standardJwt.getJwkSetUri());
-        jwt.setIssuerUri(standardJwt.getIssuerUri());
-        jwt.setAudiences(standardJwt.getAudiences());
-        jwt.setJwsAlgorithms(standardJwt.getJwsAlgorithms());
+        // 直接读取 Spring Boot 标准键，不依赖 spring-boot-security-oauth2-resource-server：
+        // 该模块会连带引入 spring-security-config 并激活 Boot 默认的 SecurityWebFilterChain
+        jwt.setJwkSetUri(binder.bind(JWT_PREFIX + "jwk-set-uri", String.class).orElse(null));
+        jwt.setIssuerUri(binder.bind(JWT_PREFIX + "issuer-uri", String.class).orElse(null));
+        jwt.setAudiences(binder.bind(JWT_PREFIX + "audiences", Bindable.listOf(String.class)).orElse(List.of()));
+        jwt.setJwsAlgorithms(binder.bind(JWT_PREFIX + "jws-algorithms", Bindable.listOf(String.class))
+                .orElse(DEFAULT_JWS_ALGORITHMS));
         jwt.setClockSkew(token.getJwt().getClockSkew());
         jwt.setRevocationCheckEnabled(token.getJwt().isRevocationCheckEnabled());
         jwt.setRevocationFailOpen(token.getJwt().isRevocationFailOpen());
 
         ReactiveResourceServerSettings.OpaqueToken opaque = settings.getOpaqueToken();
-        OAuth2ResourceServerProperties.Opaquetoken standardOpaque = standard.getOpaquetoken();
-        opaque.setIntrospectionUri(standardOpaque.getIntrospectionUri());
-        opaque.setClientId(standardOpaque.getClientId());
-        opaque.setClientSecret(standardOpaque.getClientSecret());
+        opaque.setIntrospectionUri(binder.bind(OPAQUE_PREFIX + "introspection-uri", String.class).orElse(null));
+        opaque.setClientId(binder.bind(OPAQUE_PREFIX + "client-id", String.class).orElse(null));
+        opaque.setClientSecret(binder.bind(OPAQUE_PREFIX + "client-secret", String.class).orElse(null));
         opaque.setCacheTtl(token.getOpaque().getCacheTtl());
         opaque.setCacheMaxSize(token.getOpaque().getCacheMaxSize());
         opaque.setTimeout(token.getOpaque().getReadTimeout());

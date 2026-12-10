@@ -86,7 +86,7 @@ class OpaqueTokenAuthenticationGatewayFilterTest {
                 .header("X-User-Id", "1"));
 
         StepVerifier.create(filter.filter(exchange, next -> {
-            assertThat(next.getRequest().getHeaders().containsKey("X-User-Id")).isFalse();
+            assertThat(next.getRequest().getHeaders().containsHeader("X-User-Id")).isFalse();
             return Mono.empty();
         })).verifyComplete();
     }

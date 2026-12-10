@@ -115,7 +115,7 @@ class ChaosProcessAutoConfigurationTest {
 
         contextRunner
                 .withConfiguration(AutoConfigurations.of(
-                        org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration.class))
+                        org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration.class))
                 .withPropertyValues("chaos.process.overdue.batch-size=0")
                 .run(context -> assertThat(context).hasFailed());
     }

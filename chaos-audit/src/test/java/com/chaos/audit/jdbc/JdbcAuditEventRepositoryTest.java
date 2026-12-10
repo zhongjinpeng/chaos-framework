@@ -10,7 +10,7 @@ import com.chaos.audit.AuditOutcome;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.result.PageQuery;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;

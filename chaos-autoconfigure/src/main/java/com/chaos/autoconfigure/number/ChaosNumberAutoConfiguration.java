@@ -50,9 +50,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @AutoConfiguration(afterName = {
         "com.chaos.autoconfigure.metrics.ChaosMetricsAutoConfiguration",
         "com.chaos.autoconfigure.redis.ChaosRedisAutoConfiguration",
-        "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration"
+        "org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration",
+        "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration",
+        "org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration"
 })
 @ConditionalOnClass(name = "com.chaos.core.number.BusinessNumberGenerator")
 @Conditional(ChaosNumberAutoConfiguration.OnNumberConfiguredCondition.class)

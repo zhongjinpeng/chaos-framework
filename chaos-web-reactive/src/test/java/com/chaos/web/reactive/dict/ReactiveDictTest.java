@@ -1,12 +1,13 @@
 package com.chaos.web.reactive.dict;
 
+import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.core.dict.Dict;
 import com.chaos.core.dict.DictItem;
 import com.chaos.core.dict.DictionaryProvider;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
@@ -64,8 +65,8 @@ class ReactiveDictTest {
         WebFilter tenant = (exchange, chain) -> chain.filter(exchange).contextWrite(context -> context.put(
                 RequestContextSnapshot.class, new RequestContextSnapshot("trace", "span", "t", "u", "app")));
         return WebTestClient.bindToController(new SampleController(), new ReactiveDictionaryController(dictionary))
-                .httpMessageCodecs(codecs -> codecs.defaultCodecs().jackson2JsonEncoder(
-                        new DictJackson2JsonEncoder(new ObjectMapper(), dictionary, offload)))
+                .httpMessageCodecs(codecs -> codecs.defaultCodecs().jacksonJsonEncoder(
+                        new DictJacksonJsonEncoder(new JsonMapper(), dictionary, offload)))
                 .webFilter(tenant)
                 .build();
     }

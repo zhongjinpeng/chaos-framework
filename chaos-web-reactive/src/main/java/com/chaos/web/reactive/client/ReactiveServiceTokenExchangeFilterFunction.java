@@ -34,7 +34,7 @@ public class ReactiveServiceTokenExchangeFilterFunction implements ExchangeFilte
 
     @Override
     public Mono<ClientResponse> filter(ClientRequest request, ExchangeFunction next) {
-        if (request.headers().containsKey(HttpHeaders.AUTHORIZATION)) {
+        if (request.headers().containsHeader(HttpHeaders.AUTHORIZATION)) {
             return next.exchange(request);
         }
         return tokenProvider.token()

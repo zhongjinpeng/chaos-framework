@@ -64,7 +64,7 @@ class ServiceTokenAutoConfigurationTest {
                     List<ExchangeFilterFunction> external = new ArrayList<>();
                     WebClient.Builder builder = WebClient.builder();
                     context.getBean("chaosReactiveWebClientCustomizer",
-                            org.springframework.boot.web.reactive.function.client.WebClientCustomizer.class)
+                            org.springframework.boot.webclient.WebClientCustomizer.class)
                             .customize(builder);
                     builder.filters(external::addAll);
                     assertThat(external).noneMatch(ReactiveServiceTokenExchangeFilterFunction.class::isInstance);

@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.result.ApiResult;
 import com.chaos.http.client.ServiceTokenProvider;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import feign.Request;
 import feign.RequestTemplate;
 import feign.Response;
@@ -27,7 +27,7 @@ class ChaosFeignAdaptersTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private final ChaosFeignResultDecoder decoder = new ChaosFeignResultDecoder(
-            new Decoder.Default(),
+            new feign.codec.DefaultDecoder(),
             objectMapper,
             (code, message) -> new BizException(new RemoteServiceErrorCode(code, message), message));
 
@@ -133,7 +133,7 @@ class ChaosFeignAdaptersTest {
         };
         ChaosFeignErrorDecoder decoder = new ChaosFeignErrorDecoder(objectMapper,
                 (code, message) -> new BizException(new RemoteServiceErrorCode(code, message), message),
-                new feign.codec.ErrorDecoder.Default(), provider);
+                new feign.codec.DefaultErrorDecoder(), provider);
         Request request = Request.create(Request.HttpMethod.GET, "/orders",
                 Map.of("authorization", List.of("Bearer stale-jwt")), null, StandardCharsets.UTF_8, null);
 

@@ -8,7 +8,7 @@ import org.springframework.core.MethodParameter;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageConverter;
-import org.springframework.http.converter.json.AbstractJackson2HttpMessageConverter;
+import org.springframework.http.converter.AbstractJacksonHttpMessageConverter;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.http.server.ServletServerHttpRequest;
@@ -47,7 +47,7 @@ public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
             "org.springdoc."
     );
 
-    private static final String ERROR_CONTROLLER_CLASS = "org.springframework.boot.web.servlet.error.ErrorController";
+    private static final String ERROR_CONTROLLER_CLASS = "org.springframework.boot.webmvc.error.ErrorController";
 
     private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
 
@@ -77,7 +77,7 @@ public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
      */
     @Override
     public boolean supports(MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
-        if (!AbstractJackson2HttpMessageConverter.class.isAssignableFrom(converterType)) {
+        if (!AbstractJacksonHttpMessageConverter.class.isAssignableFrom(converterType)) {
             return false;
         }
         Class<?> parameterType = returnType.getParameterType();

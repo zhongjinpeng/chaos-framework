@@ -3,13 +3,13 @@ package com.chaos.web.dict;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.dict.Dict;
 import com.chaos.core.dict.DictionaryProvider;
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.BeanDescription;
-import com.fasterxml.jackson.databind.SerializationConfig;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.module.SimpleModule;
-import com.fasterxml.jackson.databind.ser.BeanPropertyWriter;
-import com.fasterxml.jackson.databind.ser.BeanSerializerModifier;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.BeanDescription;
+import tools.jackson.databind.SerializationConfig;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.module.SimpleModule;
+import tools.jackson.databind.ser.BeanPropertyWriter;
+import tools.jackson.databind.ser.ValueSerializerModifier;
 import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,9 +36,9 @@ public class DictJacksonModule extends SimpleModule {
     public DictJacksonModule(DictionaryProvider dictionaryProvider) {
         super("chaos-dict");
         Objects.requireNonNull(dictionaryProvider, "dictionaryProvider must not be null");
-        setSerializerModifier(new BeanSerializerModifier() {
+        setSerializerModifier(new ValueSerializerModifier() {
             @Override
-            public List<BeanPropertyWriter> changeProperties(SerializationConfig config, BeanDescription description,
+            public List<BeanPropertyWriter> changeProperties(SerializationConfig config, tools.jackson.databind.BeanDescription.Supplier description,
                     List<BeanPropertyWriter> properties) {
                 List<BeanPropertyWriter> changed = new ArrayList<>(properties.size());
                 for (BeanPropertyWriter property : properties) {
@@ -50,7 +50,7 @@ public class DictJacksonModule extends SimpleModule {
         });
     }
 
-    private static Dict findDict(BeanDescription description, BeanPropertyWriter property) {
+    private static Dict findDict(tools.jackson.databind.BeanDescription.Supplier description, BeanPropertyWriter property) {
         Dict direct = property.getAnnotation(Dict.class);
         if (direct != null) {
             return direct;
@@ -94,8 +94,8 @@ public class DictJacksonModule extends SimpleModule {
         }
 
         @Override
-        public void serializeAsField(Object bean, JsonGenerator generator, SerializerProvider provider) throws Exception {
-            super.serializeAsField(bean, generator, provider);
+        public void serializeAsProperty(Object bean, JsonGenerator generator, SerializationContext provider) throws Exception {
+            super.serializeAsProperty(bean, generator, provider);
             Object value = get(bean);
             String label = value == null
                     ? null
@@ -105,7 +105,7 @@ public class DictJacksonModule extends SimpleModule {
                                     RequestContext.tenantId(),
                                     LocaleContextHolder.getLocale())
                             .orElse(null);
-            generator.writeStringField(labelName, label);
+            generator.writeStringProperty(labelName, label);
         }
     }
 }

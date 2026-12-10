@@ -1,5 +1,6 @@
 package com.chaos.trace.loadbalancer;
 
+import org.springframework.util.LinkedMultiValueMap;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.core.constant.ChaosHeaders;
@@ -69,7 +70,7 @@ class GrayTagServiceInstanceListSupplierTest {
 
     private static DefaultRequest<RequestDataContext> requestWithHeaders(HttpHeaders headers) {
         RequestData requestData = new RequestData(
-                HttpMethod.GET, URI.create("http://order-service/api/orders"), headers, new HttpHeaders(), Map.of());
+                HttpMethod.GET, URI.create("http://order-service/api/orders"), headers, new LinkedMultiValueMap<>(), Map.of());
         return new DefaultRequest<>(new RequestDataContext(requestData));
     }
 

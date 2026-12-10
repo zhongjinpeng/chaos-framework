@@ -129,8 +129,23 @@ public final class ErrorCodeConventions {
             case 415 -> CommonErrorCode.UNSUPPORTED_MEDIA_TYPE;
             case 429 -> CommonErrorCode.TOO_MANY_REQUESTS;
             case 503 -> CommonErrorCode.SERVICE_UNAVAILABLE;
-            default -> status >= 500 ? CommonErrorCode.INTERNAL_ERROR : new HttpStatusErrorCode(statusName, reasonPhrase);
+            default -> status >= 500 ? CommonErrorCode.INTERNAL_ERROR
+                    : new HttpStatusErrorCode(stableStatusName(statusName), reasonPhrase);
         };
+    }
+
+    /**
+     * 错误码是对外契约，不随 HTTP 状态枚举改名而变化。Spring Framework 7 按 RFC 9110 把 413/422 改名为
+     * {@code CONTENT_TOO_LARGE} / {@code UNPROCESSABLE_CONTENT}，这里映射回此前对外公布的名字。
+     */
+    private static String stableStatusName(String statusName) {
+        if ("CONTENT_TOO_LARGE".equals(statusName)) {
+            return "PAYLOAD_TOO_LARGE";
+        }
+        if ("UNPROCESSABLE_CONTENT".equals(statusName)) {
+            return "UNPROCESSABLE_ENTITY";
+        }
+        return statusName;
     }
 
     /**

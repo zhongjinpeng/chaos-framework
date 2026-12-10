@@ -1,23 +1,25 @@
 package com.chaos.http.client;
 
+import tools.jackson.core.JacksonException;
 import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.trace.TraceHeaders;
-import com.fasterxml.jackson.core.StreamReadConstraints;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.TokenStreamFactory;
+import tools.jackson.core.json.JsonFactory;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Map;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 
 /**
  * 固定服务地址的受限 HTTP 客户端。
@@ -36,7 +38,7 @@ public class ServiceHttpClient {
 
     private final ServiceTokenProvider tokens;
 
-    private final RestTemplate client;
+    private final RestClient client;
 
     private final ObjectMapper json;
 
@@ -50,7 +52,7 @@ public class ServiceHttpClient {
      * @param baseUrl 服务根地址
      * @param caller 调用方身份，供子类生成身份头与错误文案
      * @param tokens 服务令牌提供方
-     * @param client 禁用重定向并设置超时的客户端
+     * @param client 禁用重定向并设置超时的客户端，通常来自 {@link ServiceHttpClients#forTimeouts(int, int)}
      * @param json 与服务端协议一致的序列化器
      * @param maxResponseBytes 允许的最大响应字节数
      * @param errorTranslator 下游错误码翻译器
@@ -59,7 +61,7 @@ public class ServiceHttpClient {
             String baseUrl,
             String caller,
             ServiceTokenProvider tokens,
-            RestTemplate client,
+            RestClient client,
             ObjectMapper json,
             int maxResponseBytes,
             ServiceErrorTranslator errorTranslator) {
@@ -76,9 +78,7 @@ public class ServiceHttpClient {
         this.client = client;
         this.maxResponseBytes = maxResponseBytes;
         this.errorTranslator = errorTranslator;
-        this.json = json.copy();
-        this.json.getFactory().setStreamReadConstraints(
-                StreamReadConstraints.builder().maxStringLength(maxResponseBytes).build());
+        this.json = withMaxStringLength(json, maxResponseBytes);
     }
 
     /**
@@ -166,27 +166,22 @@ public class ServiceHttpClient {
             token = null;
         }
         TraceHeaders.outgoing().forEach((name, value) -> {
-            if (!headers.containsKey(name)) {
+            if (!headers.containsHeader(name)) {
                 headers.set(name, value);
             }
         });
         addIdentityHeaders(headers, tenant, operator);
         for (int attempt = 0; ; attempt++) {
             try {
-                byte[] response = client.execute(
-                        uri,
-                        method,
-                        client.httpEntityCallback(new HttpEntity<>(request, headers)),
-                        r -> com.chaos.core.io.BoundedStreams.read(r.getBody(), maxResponseBytes,
-                                () -> new IllegalStateException("服务响应超过上限")));
+                byte[] response = send(method, uri, request, headers);
                 if (response == null) {
                     throw new IllegalStateException("服务响应超过上限");
                 }
                 var tree = json.readTree(response);
                 if (ResultEnvelopes.isResultEnvelope(tree)) {
-                    String code = tree.path("code").asText();
+                    String code = tree.path("code").asString();
                     if (!ResultEnvelopes.SUCCESS_CODES.contains(code)) {
-                        throw errorTranslator.translate(code, tree.path("message").asText("服务调用失败"));
+                        throw errorTranslator.translate(code, tree.path("message").asString("服务调用失败"));
                     }
                     tree = tree.get("data");
                 }
@@ -220,14 +215,33 @@ public class ServiceHttpClient {
                 try {
                     var error = json.readTree(errorBody);
                     throw errorTranslator.translate(
-                            error.path("code").asText(), error.path("message").asText("服务调用失败"));
-                } catch (IOException malformed) {
+                            error.path("code").asString(), error.path("message").asString("服务调用失败"));
+                } catch (JacksonException malformed) {
                     throw ex;
                 }
-            } catch (IOException ex) {
+            } catch (JacksonException ex) {
                 throw new IllegalStateException("服务响应格式错误", ex);
             }
         }
+    }
+
+    /**
+     * 发送请求并按上限读取响应体；exchange 不经过客户端的状态处理器，错误状态在这里按有界错误体抛出。
+     */
+    private byte[] send(HttpMethod method, URI uri, Object request, HttpHeaders headers) {
+        RestClient.RequestBodySpec spec = client.method(method)
+                .uri(uri)
+                .headers(target -> target.putAll(headers));
+        if (request != null) {
+            spec.body(request);
+        }
+        return spec.exchange((httpRequest, httpResponse) -> {
+            if (httpResponse.getStatusCode().isError()) {
+                BoundedErrorResponses.throwFor(httpRequest, httpResponse);
+            }
+            return com.chaos.core.io.BoundedStreams.read(httpResponse.getBody(), maxResponseBytes,
+                    () -> new IllegalStateException("服务响应超过上限"));
+        });
     }
 
     private URI resolve(String path) {
@@ -281,5 +295,32 @@ public class ServiceHttpClient {
      */
     protected String caller() {
         return caller;
+    }
+
+    /**
+     * 让单个 JSON 字符串上限与响应字节上限一致。Jackson 3 的流工厂不可变，只能基于调用方映射器的配置
+     * 重建一个使用新流工厂的映射器；调用方实例保持不变。
+     */
+    private static ObjectMapper withMaxStringLength(ObjectMapper json, int maxStringLength) {
+        TokenStreamFactory factory = json.tokenStreamFactory();
+        if (!(factory instanceof JsonFactory jsonFactory) || !(json instanceof JsonMapper jsonMapper)) {
+            return json;
+        }
+        StreamReadConstraints constraints = jsonFactory.streamReadConstraints().rebuild()
+                .maxStringLength(maxStringLength)
+                .build();
+        JsonFactory limited = jsonFactory.rebuild().streamReadConstraints(constraints).build();
+        return new FactoryReplacingBuilder(jsonMapper, limited).build();
+    }
+
+    /**
+     * 保留原映射器全部配置与模块、只替换流工厂的构建器（{@code MapperBuilder} 没有公开的流工厂替换方法）。
+     */
+    private static final class FactoryReplacingBuilder extends JsonMapper.Builder {
+
+        private FactoryReplacingBuilder(JsonMapper source, JsonFactory factory) {
+            super(new JsonMapper.Builder.StateImpl(source.rebuild()));
+            this._streamFactory = factory;
+        }
     }
 }

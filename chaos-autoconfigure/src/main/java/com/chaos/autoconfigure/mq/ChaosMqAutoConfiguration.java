@@ -3,7 +3,7 @@ package com.chaos.autoconfigure.mq;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.mq.consumer.ContextHeaderTrustPolicy;
 import com.chaos.mq.consumer.ReliableMessageConsumerFactory;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessagePublisher;
 import com.chaos.mq.jdbc.JdbcOutboxMessageRepository;
 import com.chaos.mq.jdbc.OutboxClaimStrategy;
@@ -73,10 +73,10 @@ import org.springframework.util.ReflectionUtils;
  * @since 1.0.0
  */
 @AutoConfiguration(afterName = {
-        "org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration",
+        "org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration",
         "org.apache.rocketmq.spring.autoconfigure.RocketMQAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration",
-        "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration"
+        "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration",
+        "org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration"
 })
 @EnableConfigurationProperties(ChaosMqProperties.class)
 @ConditionalOnClass(name = "com.chaos.mq.MessagePublisher")

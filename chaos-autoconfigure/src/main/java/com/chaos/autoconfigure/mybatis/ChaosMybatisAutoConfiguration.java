@@ -339,23 +339,23 @@ public class ChaosMybatisAutoConfiguration {
      * 雪花租约节点健康检查：当租约失效暂停发号时向 Actuator 报告 {@code DOWN}，使负载均衡摘除故障副本。
      */
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(name = "org.springframework.boot.actuate.health.HealthIndicator")
+    @ConditionalOnClass(name = "org.springframework.boot.health.contributor.HealthIndicator")
     static class SnowflakeHealthConfiguration {
 
         @Bean
         @ConditionalOnBean(SnowflakeIdGenerator.class)
         @ConditionalOnMissingBean(name = "snowflakeLeaseHealthIndicator")
-        org.springframework.boot.actuate.health.HealthIndicator snowflakeLeaseHealthIndicator(
+        org.springframework.boot.health.contributor.HealthIndicator snowflakeLeaseHealthIndicator(
                 SnowflakeIdGenerator generator) {
             return () -> {
                 if (!generator.isLeasedNode()) {
-                    return org.springframework.boot.actuate.health.Health.up()
+                    return org.springframework.boot.health.contributor.Health.up()
                             .withDetail("mode", generator.isAutoAssignedNode() ? "auto" : "static")
                             .build();
                 }
                 return generator.isLeaseHealthy()
-                        ? org.springframework.boot.actuate.health.Health.up().withDetail("mode", "lease").build()
-                        : org.springframework.boot.actuate.health.Health.down()
+                        ? org.springframework.boot.health.contributor.Health.up().withDetail("mode", "lease").build()
+                        : org.springframework.boot.health.contributor.Health.down()
                                 .withDetail("mode", "lease")
                                 .withDetail("reason", "snowflake node lease lost")
                                 .build();

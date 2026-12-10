@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionManager;
 import org.springframework.transaction.interceptor.MatchAlwaysTransactionAttributeSource;
 import org.springframework.transaction.interceptor.RuleBasedTransactionAttribute;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
@@ -52,7 +53,7 @@ class TransactionMarksNestedTest {
         source.setTransactionAttribute(attribute);
         ProxyFactory factory = new ProxyFactory(target);
         factory.addInterface(Runnable.class);
-        factory.addAdvice(new TransactionInterceptor(txManager, source));
+        factory.addAdvice(new TransactionInterceptor((TransactionManager) txManager, source));
         return (Runnable) factory.getProxy();
     }
 

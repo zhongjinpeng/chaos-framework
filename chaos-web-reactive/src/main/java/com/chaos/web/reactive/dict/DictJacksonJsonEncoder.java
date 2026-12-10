@@ -1,9 +1,10 @@
 package com.chaos.web.reactive.dict;
 
+import tools.jackson.databind.json.JsonMapper;
 import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.core.dict.DictionaryProvider;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectWriter;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectWriter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -13,7 +14,7 @@ import org.springframework.core.ResolvableType;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferFactory;
 import org.springframework.http.MediaType;
-import org.springframework.http.codec.json.Jackson2JsonEncoder;
+import org.springframework.http.codec.json.JacksonJsonEncoder;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.util.MimeType;
@@ -30,19 +31,19 @@ import reactor.core.scheduler.Schedulers;
  * @author Michael
  * @since 1.0.0
  */
-public class DictJackson2JsonEncoder extends Jackson2JsonEncoder {
+public class DictJacksonJsonEncoder extends JacksonJsonEncoder {
 
     private final boolean offload;
 
     /**
      * 创建编码器。
      *
-     * @param objectMapper 应用 ObjectMapper，不会被修改
+     * @param jsonMapper 应用 JsonMapper，不会被修改（Jackson 3 映射器不可变，这里基于它重建）
      * @param dictionaryProvider 字典来源
      * @param offload 字典查询是否可能阻塞，为 {@code true} 时在弹性线程池序列化
      */
-    public DictJackson2JsonEncoder(ObjectMapper objectMapper, DictionaryProvider dictionaryProvider, boolean offload) {
-        super(objectMapper.copy().registerModule(new ReactiveDictJacksonModule(dictionaryProvider)));
+    public DictJacksonJsonEncoder(JsonMapper jsonMapper, DictionaryProvider dictionaryProvider, boolean offload) {
+        super(jsonMapper.rebuild().addModule(new ReactiveDictJacksonModule(dictionaryProvider)).build());
         this.offload = offload;
     }
 

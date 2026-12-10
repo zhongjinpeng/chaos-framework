@@ -92,7 +92,8 @@ spring:
 
 自动装配注册的 `OpaqueTokenIntrospector` 由两层组成：
 
-1. 带连接/读取超时的 `NimbusOpaqueTokenIntrospector`（Spring Security 默认构造器使用无超时的 RestTemplate）。
+1. 带连接/读取超时的 `SpringOpaqueTokenIntrospector`（Spring Security 默认构造器使用无超时的 RestTemplate；
+   Spring Security 7.2 只提供基于 `RestOperations` 的版本，这里是框架唯一仍使用 `RestTemplate` 的地方）。
 2. `CachingOpaqueTokenIntrospector`：缓存成功结果，key 为 token 的 SHA-256，TTL 取 `cache-ttl` 与 token `exp` 的较小值；
    缓存写满时放弃写入但不影响鉴权。授权服务器明确判定无效（`active=false`）的 token 负缓存 10 秒，期间直接返回 401，
    不再远程调用；超时、5xx 等基础设施故障不进负缓存。同一 token 的并发未命中合并为一次远程调用。

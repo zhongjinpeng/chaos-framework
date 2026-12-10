@@ -30,7 +30,7 @@ import org.redisson.api.RedissonClient;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.aop.AopAutoConfiguration;
-import org.springframework.boot.autoconfigure.cache.RedisCacheManagerBuilderCustomizer;
+import org.springframework.boot.cache.autoconfigure.RedisCacheManagerBuilderCustomizer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.Cacheable;
@@ -72,7 +72,7 @@ class ChaosRedisAutoConfigurationTest {
         AutoConfiguration annotation = ChaosRedisAutoConfiguration.class.getAnnotation(AutoConfiguration.class);
 
         assertThat(annotation.afterName())
-                .contains("org.redisson.spring.starter.RedissonAutoConfigurationV2");
+                .contains("org.redisson.spring.starter.RedissonAutoConfigurationV4");
         assertThat(annotation.beforeName())
                 .contains("com.chaos.autoconfigure.web.ChaosWebAutoConfiguration",
                         "com.chaos.autoconfigure.gateway.ChaosGatewayAutoConfiguration");

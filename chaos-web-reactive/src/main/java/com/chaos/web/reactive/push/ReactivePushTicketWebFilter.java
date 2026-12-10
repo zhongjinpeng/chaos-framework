@@ -61,7 +61,7 @@ public class ReactivePushTicketWebFilter implements WebFilter, Ordered {
         if (ticket == null || ticket.isBlank()
                 || !HttpMethod.GET.equals(exchange.getRequest().getMethod())
                 || !CONNECT_PATH.equals(exchange.getRequest().getPath().pathWithinApplication().value())
-                || exchange.getRequest().getHeaders().containsKey(HttpHeaders.AUTHORIZATION)) {
+                || exchange.getRequest().getHeaders().containsHeader(HttpHeaders.AUTHORIZATION)) {
             return chain.filter(exchange);
         }
         return Mono.fromCallable(() -> new Lookup(ticketStore.consume(ticket.trim()), false))

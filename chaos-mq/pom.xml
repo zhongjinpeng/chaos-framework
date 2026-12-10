@@ -28,6 +28,11 @@
         <!-- 仅 OutboxHealthIndicator 需要；chaos-mq 不应为一个健康检查强依赖 actuator。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-health</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-actuator</artifactId>
             <optional>true</optional>
         </dependency>
@@ -37,13 +42,8 @@
             <optional>true</optional>
         </dependency>
         <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
+            <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <dependency>
-            <groupId>com.fasterxml.jackson.datatype</groupId>
-            <artifactId>jackson-datatype-jsr310</artifactId>
             <optional>true</optional>
         </dependency>
         <dependency>
@@ -74,12 +74,12 @@
             <dependencies>
                 <dependency>
                     <groupId>org.testcontainers</groupId>
-                    <artifactId>junit-jupiter</artifactId>
+                    <artifactId>testcontainers-junit-jupiter</artifactId>
                     <scope>test</scope>
                 </dependency>
                 <dependency>
                     <groupId>org.testcontainers</groupId>
-                    <artifactId>kafka</artifactId>
+                    <artifactId>testcontainers-kafka</artifactId>
                     <scope>test</scope>
                 </dependency>
                 <dependency>
@@ -94,7 +94,7 @@
                 </dependency>
                 <dependency>
                     <groupId>org.testcontainers</groupId>
-                    <artifactId>mysql</artifactId>
+                    <artifactId>testcontainers-mysql</artifactId>
                     <scope>test</scope>
                 </dependency>
                 <dependency>
@@ -104,7 +104,7 @@
                 </dependency>
                 <dependency>
                     <groupId>org.testcontainers</groupId>
-                    <artifactId>postgresql</artifactId>
+                    <artifactId>testcontainers-postgresql</artifactId>
                     <scope>test</scope>
                 </dependency>
                 <dependency>

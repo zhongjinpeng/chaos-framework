@@ -76,7 +76,7 @@ public class ReactiveSecurityWebFilter implements WebFilter, Ordered {
     }
 
     private static void setHeaderIfAbsent(HttpHeaders headers, String name, String value) {
-        if (!headers.containsKey(name)) {
+        if (!headers.containsHeader(name)) {
             headers.set(name, value);
         }
     }

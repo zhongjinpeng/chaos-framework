@@ -15,12 +15,11 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 
 /**
  * {@link ClientCredentialsTokenProvider} 单元测试。
@@ -29,7 +28,7 @@ class ClientCredentialsTokenProviderTest {
 
     @Test
     void shouldRejectBlankClientCredentials() {
-        ServiceHttpClients clients = new ServiceHttpClients(new RestTemplateBuilder());
+        ServiceHttpClients clients = new ServiceHttpClients(RestClient.builder());
 
         assertThatThrownBy(() -> new ClientCredentialsTokenProvider(
                 "https://auth.internal", "", "secret", "read", clients))
@@ -41,9 +40,9 @@ class ClientCredentialsTokenProviderTest {
 
     @Test
     void shouldCacheValidTokenAndRefreshAfterInvalidate() {
-        ServiceHttpClients clients = new ServiceHttpClients(new RestTemplateBuilder());
-        RestTemplate restTemplate = clients.forTimeouts(2500, 5000);
-        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ServiceHttpClients clients = ServiceHttpClients.usingBuilderRequestFactory(builder);
 
         server.expect(requestTo("https://auth.internal/oauth2/token"))
                 .andExpect(method(HttpMethod.POST))
@@ -66,9 +65,9 @@ class ClientCredentialsTokenProviderTest {
 
     @Test
     void shouldFailWhenTokenResponseInvalid() {
-        ServiceHttpClients clients = new ServiceHttpClients(new RestTemplateBuilder());
-        RestTemplate restTemplate = clients.forTimeouts(2500, 5000);
-        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ServiceHttpClients clients = ServiceHttpClients.usingBuilderRequestFactory(builder);
         server.expect(requestTo("https://auth.internal/oauth2/token"))
                 .andRespond(withSuccess("{\"access_token\":\"\",\"expires_in\":0}", MediaType.APPLICATION_JSON));
 
@@ -82,9 +81,9 @@ class ClientCredentialsTokenProviderTest {
 
     @Test
     void shouldFailFastDuringBackoffAfterRefreshFailureAndRecoverAfterwards() {
-        ServiceHttpClients clients = new ServiceHttpClients(new RestTemplateBuilder());
-        RestTemplate restTemplate = clients.forTimeouts(2500, 5000);
-        MockRestServiceServer server = MockRestServiceServer.bindTo(restTemplate).build();
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ServiceHttpClients clients = ServiceHttpClients.usingBuilderRequestFactory(builder);
         server.expect(requestTo("https://auth.internal/oauth2/token")).andRespond(withServerError());
         server.expect(requestTo("https://auth.internal/oauth2/token")).andRespond(withServerError());
         server.expect(requestTo("https://auth.internal/oauth2/token"))
@@ -127,8 +126,9 @@ class ClientCredentialsTokenProviderTest {
 
     @Test
     void staleInvalidateMustNotDropFreshlyRefreshedToken() {
-        ServiceHttpClients clients = new ServiceHttpClients(new RestTemplateBuilder());
-        MockRestServiceServer server = MockRestServiceServer.bindTo(clients.forTimeouts(2500, 5000)).build();
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ServiceHttpClients clients = ServiceHttpClients.usingBuilderRequestFactory(builder);
         server.expect(requestTo("https://auth.internal/oauth2/token"))
                 .andRespond(withSuccess("{\"access_token\":\"tok-1\",\"expires_in\":300}", MediaType.APPLICATION_JSON));
         server.expect(requestTo("https://auth.internal/oauth2/token"))
@@ -148,8 +148,9 @@ class ClientCredentialsTokenProviderTest {
 
     @Test
     void waitersShouldFailFastWhenRefreshHoldsLockTooLong() throws Exception {
-        ServiceHttpClients clients = new ServiceHttpClients(new RestTemplateBuilder());
-        MockRestServiceServer server = MockRestServiceServer.bindTo(clients.forTimeouts(2500, 5000)).build();
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ServiceHttpClients clients = ServiceHttpClients.usingBuilderRequestFactory(builder);
         java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
         server.expect(requestTo("https://auth.internal/oauth2/token")).andRespond(request -> {

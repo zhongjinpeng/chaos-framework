@@ -14,7 +14,7 @@ import com.chaos.security.redis.access.RedisAuthorizationPolicySource;
 import com.chaos.security.redis.signature.RedisApiCredentialProvider;
 import com.chaos.security.redis.signature.RedisNonceStore;
 import com.chaos.security.redis.token.RedisJwtRevocationService;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.nio.file.Path;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,8 +46,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  */
 @AutoConfiguration(
         afterName = {
-                "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration",
-                "org.redisson.spring.starter.RedissonAutoConfigurationV2"
+                "org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration",
+                "org.redisson.spring.starter.RedissonAutoConfigurationV4"
         },
         beforeName = {
                 "com.chaos.autoconfigure.security.ChaosSecurityAutoConfiguration",

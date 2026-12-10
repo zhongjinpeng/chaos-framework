@@ -16,8 +16,8 @@ import com.chaos.core.push.LocalPushRelay;
 import com.chaos.core.push.PushMessage;
 import com.chaos.core.push.PushTicketStore;
 import com.chaos.web.exception.GlobalExceptionHandler;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.chaos.core.metrics.ChaosMeterNames;
 import java.lang.reflect.Field;
 import java.time.Duration;
@@ -41,7 +41,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
  */
 class SsePushTest {
 
-    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     private final LocalPushRelay pushRelay = new LocalPushRelay();
 
@@ -117,9 +117,9 @@ class SsePushTest {
             RequestContext.clear();
         }
         JsonNode json = objectMapper.readTree(ticketBody);
-        String ticket = json.get("ticket").asText();
+        String ticket = json.get("ticket").asString();
         assertThat(ticket).isNotBlank();
-        assertThat(json.get("expiresAt").asText()).isNotBlank();
+        assertThat(json.get("expiresAt").asString()).isNotBlank();
 
         // 首次携带一次性 ticket 与 Last-Event-ID 建连成功并触发断线补发
         MvcResult connected = mockMvc.perform(get("/api/push/connect")

@@ -85,7 +85,7 @@ public final class ReactiveApiResults {
     public static <T> Mono<T> retrieve(WebClient.RequestHeadersSpec<?> requestSpec, Class<T> dataType) {
         Objects.requireNonNull(requestSpec, "requestSpec must not be null");
         Objects.requireNonNull(dataType, "dataType must not be null");
-        ParameterizedTypeReference<DefaultApiResult<T>> envelopeType = envelopeType(ResolvableType.forClass(dataType));
+        ParameterizedTypeReference<WireEnvelope<T>> envelopeType = envelopeType(ResolvableType.forClass(dataType));
         return requestSpec.exchangeToMono(response -> decodeEnvelopeResponse(response, envelopeType));
     }
 
@@ -102,23 +102,23 @@ public final class ReactiveApiResults {
             ParameterizedTypeReference<T> dataType) {
         Objects.requireNonNull(requestSpec, "requestSpec must not be null");
         Objects.requireNonNull(dataType, "dataType must not be null");
-        ParameterizedTypeReference<DefaultApiResult<T>> envelopeType =
+        ParameterizedTypeReference<WireEnvelope<T>> envelopeType =
                 envelopeType(ResolvableType.forType(dataType.getType()));
         return requestSpec.exchangeToMono(response -> decodeEnvelopeResponse(response, envelopeType));
     }
 
     @SuppressWarnings("unchecked")
-    private static <T> ParameterizedTypeReference<DefaultApiResult<T>> envelopeType(ResolvableType innerType) {
-        ResolvableType resolved = ResolvableType.forClassWithGenerics(DefaultApiResult.class, innerType);
-        return (ParameterizedTypeReference<DefaultApiResult<T>>)
+    private static <T> ParameterizedTypeReference<WireEnvelope<T>> envelopeType(ResolvableType innerType) {
+        ResolvableType resolved = ResolvableType.forClassWithGenerics(WireEnvelope.class, innerType);
+        return (ParameterizedTypeReference<WireEnvelope<T>>)
                 (ParameterizedTypeReference<?>) ParameterizedTypeReference.forType(resolved.getType());
     }
 
     private static <T> Mono<T> decodeEnvelopeResponse(
             ClientResponse response,
-            ParameterizedTypeReference<DefaultApiResult<T>> envelopeType) {
+            ParameterizedTypeReference<WireEnvelope<T>> envelopeType) {
         if (response.statusCode().isError()) {
-            return response.bodyToMono(DefaultApiResult.class)
+            return response.bodyToMono(WireEnvelope.class)
                     .flatMap(errorBody -> {
                         String code = errorBody.code() == null || errorBody.code().isBlank()
                                 ? "HTTP_" + response.statusCode().value()
@@ -132,7 +132,18 @@ public final class ReactiveApiResults {
                             "HTTP_" + response.statusCode().value(),
                             "Remote service failed with status " + response.statusCode().value()))));
         }
-        return unwrap(response.bodyToMono(envelopeType));
+        return unwrap(response.bodyToMono(envelopeType).map(WireEnvelope::toResult));
+    }
+
+    /**
+     * 线上信封的宽松读取形态：{@code timestamp} 用包装类型，下游缺少该字段时按 0 处理，与 3.x（Jackson 2）一致。
+     * WebClient 使用应用注册的编解码器，无法在这里单独关闭 Jackson 3 的基本类型空值检查。
+     */
+    private record WireEnvelope<T>(String code, String message, T data, String traceId, Long timestamp) {
+
+        DefaultApiResult<T> toResult() {
+            return new DefaultApiResult<>(code, message, data, traceId, timestamp == null ? 0L : timestamp);
+        }
     }
 
     private record RemoteApiErrorCode(String code, String message) implements ErrorCode {

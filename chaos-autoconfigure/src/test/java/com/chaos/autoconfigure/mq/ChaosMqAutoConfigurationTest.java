@@ -12,7 +12,7 @@ import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.domain.event.IntegrationEvent;
 import com.chaos.mq.MessageEnvelope;
 import com.chaos.mq.consumer.ReliableMessageConsumerFactory;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessagePublisher;
 import com.chaos.mq.kafka.ChaosKafkaRecordInterceptor;
 import com.chaos.mq.kafka.KafkaDeadLetterEndpoint;

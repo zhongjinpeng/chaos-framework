@@ -2,6 +2,58 @@
 
 所有重要变更都记录在这里。版本格式遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## 未发布
+
+不兼容版本（计划 4.0.0）：底座升级到 Spring Boot 4.2。升级步骤见 `docs/upgrade.md`「3.0.x → 4.0.0（Spring Boot 4.2）」。
+
+### 依赖升级（不兼容）
+
+- Spring Boot 3.5.16 → **4.2.0**（Spring Framework 7.1、Spring Security 7.2），Spring Cloud 2025.0.3 → **2026.0.0**，
+  Spring Cloud Alibaba 2025.0.0.0 → **2025.1.0.0**。Spring Boot 3.5 已于 2026-06-30 结束开源支持。
+- Jackson 2 → **Jackson 3**（`tools.jackson`），MyBatis-Plus 3.5.16 → 3.5.19（`spring-boot4-starter`），Redisson 3.50.0 → 4.8.0，
+  springdoc 2.8.14 → 3.2.1，Testcontainers 1.21.4 → 2.0.5，rocketmq-spring 2.3.3 → 2.3.6，logstash-logback-encoder 8.1 → 9.0，
+  nimbus-jose-jwt 9.47 → 10.11，oauth2-oidc-sdk 11.23.1 → 11.39.1，ArchUnit 1.4.1 → 1.5.1。
+- BOM 不再钉 `commons-lang3` 与 `protobuf-java`，Spring Boot 4.2 已管理到安全版本；`commons-beanutils` 仍钉住。
+
+### 适配
+
+- 自动配置按 Boot 4 的模块拆分改用新包名：`afterName`、`@ConditionalOnClass(name=…)`、示例与 CLI 生成的 `spring.autoconfigure.exclude`
+  中的旧类名全部替换（例如 `RedisAutoConfiguration` → `DataRedisAutoConfiguration`）。旧类名不会编译失败，但会让排序和排除静默失效。
+- `chaos-autoconfigure` 以 optional 方式声明用到的 Boot 4 模块（`spring-boot-health`、`-restclient`、`-webclient`、`-jdbc`、`-cache`、`-mail`、
+  `-micrometer-*`、`-security-oauth2-resource-server` 等）；起步依赖改用 Boot 4 的新名称（`spring-boot-starter-webmvc`、`-aspectj`、`-security-oauth2-*`）。
+- 健康检查迁到 `org.springframework.boot.health`；不透明令牌内省改用 `SpringOpaqueTokenIntrospector` / `SpringReactiveOpaqueTokenIntrospector`；
+  授权服务器配置类改从 Spring Security 7 的 `org.springframework.security.config` 引入；OpenFeign 解码器改用 `FeignHttpMessageConverters`。
+- `DictJackson2JsonEncoder` 更名为 `DictJacksonJsonEncoder`（构造参数为 `JsonMapper`）。
+- `chaos.web.max-string-length` 改用 `JsonFactoryBuilderCustomizer` 设置，保留 `spring.jackson.factory.constraints.read.*` 的其它值；
+  `ServiceHttpClient` 的字符串上限通过重建映射器设置，不修改调用方实例。
+- `SafeJacksonRedisSerializer` 改用 Jackson 3 内置的 `DefaultTyping.NON_FINAL_AND_RECORDS`，写入格式（`@class` 属性、类全名）与 3.0.x 相同；升级时建议在预发环境确认已有缓存可读。
+- 脚手架：archetype 生成的工程补齐 `spring-boot-starter-webmvc-test` / `-webflux-test` 测试依赖。
+- 错误码保持兼容：Spring Framework 7 把 413/422 改名后，`COMMON_PAYLOAD_TOO_LARGE`、`COMMON_UNPROCESSABLE_ENTITY` 仍按原名输出。
+- 下游 `Result` 信封缺少 `timestamp` 时仍按 0 读取（`ServiceRestClients`、OpenFeign 解码器、`ReactiveApiResults`），
+  声明返回 `DefaultApiResult<T>` 的 HTTP 接口也走框架解析；Jackson 3 默认会拒绝把缺失值赋给基本类型。
+- 自动配置顺序：Boot 4 把 `@EnableWebSecurity` 与默认过滤器链从 `SecurityAutoConfiguration` 拆到 `ServletWebSecurityAutoConfiguration`，
+  `ChaosSecurityAutoConfiguration` 排在它之前、`ChaosAuthorizationAutoConfiguration` 排在它之后，否则授权服务器过滤器链拿不到 `HttpSecurity`。
+- Redisson 4 在 Boot 4 下生效的是 `RedissonAutoConfigurationV4`：框架自动配置的排序（`afterName`）、CLI 生成的配置和示例里的
+  `spring.autoconfigure.exclude` 都从 `V2` 改为 `V4`，否则排除和排序都会静默失效。
+- `ChaosSecurityAutoConfiguration` 的 opaque token 内省 Bean 移到条件化嵌套配置：Boot 4 的 `OAuth2ResourceServerProperties`
+  位于单独的资源服务器模块，授权服务器类路径上没有它时不再启动失败。
+- 非 Web 应用（定时任务、MQ 消费者）启动失败：启动诊断不再直接引用 Boot 4 拆到 `spring-boot-web-server` 的
+  `WebServerApplicationContext`。
+- 响应式服务与网关直接读取 `spring.security.oauth2.resourceserver.*`，不再依赖 `spring-boot-security-oauth2-resource-server`：
+  该模块会连带引入 `spring-security-config` 并激活 Boot 默认的 `SecurityWebFilterChain`，`chaos-cloud-reactive-starter` 不引入它。
+- `OptionalDependencyIsolationTest` 新增 `boot-oauth2-resource-server` 与 `boot-web-server` 两个隔离分组，覆盖 Boot 4 拆出的模块。
+- 清理全部过时 API 用法（编译过时警告从 198 条降为 0）：
+  - **不兼容**：`ServiceHttpClients` / `ServiceHttpClient` / `ClientCredentialsTokenProvider` 从 `RestTemplate` 迁到 `RestClient`；
+    `ServiceHttpClients` 构造器改为接收 `RestClient.Builder`，`forTimeouts(...)` 返回 `RestClient`，4xx/5xx 错误体仍限制 64 KiB。
+  - **不兼容**：`chaos-test-support` 的 `ChaosContainers.mysql()` / `postgresql()` 返回 Testcontainers 2 的新容器类型。
+  - `@Nullable` 改用 JSpecify；Jackson 3 `JsonNode` 改用 `asString()` 等新方法；响应式与网关 opaque token 内省器改用 builder；
+    Feign 默认组件改用 `DefaultErrorDecoder` 等顶层类；MinIO 预签名地址不再使用过时的 `URL(String)`。
+  - Kafka 发布器通过反射识别已废弃的 `JsonSerializer`，不再在编译期引用它。
+  - 唯一保留：servlet 资源服务的 opaque token 内省仍传入 `RestTemplate`（Spring Security 7.2 的 `SpringOpaqueTokenIntrospector`
+    只接受 `RestOperations`），已标注并说明。
+- `chaos-authorization` 显式依赖 `commons-logging`：Spring Security 7.2 的授权服务器 POM 在 `spring-core` 路径上排除了它，
+  不声明会在运行时报 `NoClassDefFoundError: org/apache/commons/logging/LogFactory`。
+
 ## 3.0.0 — 2026-12-10
 
 不兼容版本：配置键合并与多项默认行为收紧。升级前请阅读 `docs/upgrade.md`「2.0.x → 3.0.0 配置迁移」一节，其中「需要确认的行为变化」列出了逐项影响和需手工执行的索引 DDL。

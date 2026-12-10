@@ -22,7 +22,7 @@ import org.springframework.context.annotation.Configuration;
  */
 @AutoConfiguration(
         after = ChaosRedisAutoConfiguration.class,
-        afterName = "org.springframework.boot.autoconfigure.cache.CacheAutoConfiguration")
+        afterName = "org.springframework.boot.cache.autoconfigure.CacheAutoConfiguration")
 @ConditionalOnClass(CacheAsideTemplate.class)
 public class ChaosRedisCacheAsideAutoConfiguration {
 

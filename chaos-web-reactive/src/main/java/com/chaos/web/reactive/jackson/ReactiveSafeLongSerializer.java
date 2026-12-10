@@ -1,8 +1,8 @@
 package com.chaos.web.reactive.jackson;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.SerializerProvider;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.SerializationContext;
 import java.io.IOException;
 
 /**
@@ -12,13 +12,13 @@ import java.io.IOException;
  * @author Michael
  * @since 1.0.0
  */
-public final class ReactiveSafeLongSerializer extends JsonSerializer<Long> {
+public final class ReactiveSafeLongSerializer extends ValueSerializer<Long> {
 
     private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
     private static final long MIN_SAFE_INTEGER = -9_007_199_254_740_991L;
 
     @Override
-    public void serialize(Long value, JsonGenerator generator, SerializerProvider provider) throws IOException {
+    public void serialize(Long value, JsonGenerator generator, SerializationContext provider) {
         if (value == null) {
             generator.writeNull();
             return;

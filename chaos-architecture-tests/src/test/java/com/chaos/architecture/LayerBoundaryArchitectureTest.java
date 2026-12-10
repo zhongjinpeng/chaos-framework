@@ -398,7 +398,7 @@ class LayerBoundaryArchitectureTest {
     }
 
     /**
-     * 授权服务器自动装配必须使用 Spring Authorization Server 1.5 推荐的新配置入口。
+     * 授权服务器自动装配必须使用 Spring Security 7 内置授权服务器的配置入口（{@code HttpSecurity#with} 挂载配置器）。
      */
     @Test
     void authorizationServerShouldUseCurrentSpringAuthorizationServerApi() throws IOException {
@@ -418,10 +418,10 @@ class LayerBoundaryArchitectureTest {
         }
 
         assertTrue(
-                autoConfigurationSource.contains("OAuth2AuthorizationServerConfigurer.authorizationServer()")
+                autoConfigurationSource.contains("new OAuth2AuthorizationServerConfigurer()")
                         && autoConfigurationSource.contains(".with(authorizationServerConfigurer,")
                         && !autoConfigurationSource.contains("applyDefaultSecurity"),
-                "授权服务器自动装配必须使用 OAuth2AuthorizationServerConfigurer.authorizationServer()，禁止回退到已废弃的 applyDefaultSecurity"
+                "授权服务器自动装配必须通过 HttpSecurity#with 挂载 OAuth2AuthorizationServerConfigurer，禁止回退到已废弃的 applyDefaultSecurity"
         );
         assertTrue(
                 passwordGrantViolations.isEmpty(),

@@ -1,6 +1,6 @@
 package com.chaos.http.client;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import java.util.Set;
 
 /**
@@ -36,6 +36,6 @@ public final class ResultEnvelopes {
         }
         return tree.has("data")
                 || tree.has("traceId")
-                || (tree.has("message") && !SUCCESS_CODES.contains(tree.path("code").asText()));
+                || (tree.has("message") && !SUCCESS_CODES.contains(tree.path("code").asString()));
     }
 }

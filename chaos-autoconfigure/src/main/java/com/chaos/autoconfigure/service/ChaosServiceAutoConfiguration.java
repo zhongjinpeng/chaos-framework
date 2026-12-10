@@ -21,7 +21,7 @@ import com.chaos.service.retry.SpringRetryExecutor;
 import com.chaos.service.transaction.SpringTransactionExecutor;
 import com.chaos.service.transaction.TransactionExecutor;
 import com.chaos.service.transaction.TransactionalSideEffects;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import io.micrometer.context.ContextRegistry;
 import java.util.List;
 import org.springframework.beans.factory.InitializingBean;
@@ -30,7 +30,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
@@ -50,7 +50,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @AutoConfiguration(
         after = DataSourceTransactionManagerAutoConfiguration.class,
-        afterName = "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration",
+        afterName = "org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration",
         beforeName = "org.springframework.boot.autoconfigure.task.TaskExecutionAutoConfiguration"
 )
 @ConditionalOnClass(name = "com.chaos.service.event.DomainEventPublisher")

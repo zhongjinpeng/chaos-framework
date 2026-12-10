@@ -1,16 +1,17 @@
 package com.chaos.security.api.access;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.databind.module.SimpleModule;
-import com.fasterxml.jackson.databind.type.CollectionType;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.exc.InvalidFormatException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
+import tools.jackson.databind.type.CollectionType;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
-import java.io.IOException;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -68,7 +69,7 @@ public class AuthorizationPolicyJsonCodec {
             }
             List<PolicyDocument> documents = objectMapper.readValue(text, listType);
             return documents.stream().map(PolicyDocument::toDefinition).toList();
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw new ChaosDiagnosticException(new ChaosDiagnostic(
                     "授权策略 JSON 无法解析：" + source,
                     List.of(rootMessage(ex)),
@@ -86,7 +87,7 @@ public class AuthorizationPolicyJsonCodec {
     public String encode(List<PolicyDefinition> definitions) {
         try {
             return objectMapper.writeValueAsString(definitions == null ? List.of() : definitions);
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw new ChaosDiagnosticException(ChaosDiagnostic.of(
                     "授权策略无法序列化为 JSON",
                     ex.getMessage(),
@@ -109,7 +110,7 @@ public class AuthorizationPolicyJsonCodec {
     /**
      * 宽松枚举解析：忽略大小写，把 {@code -} 和空格当作 {@code _}。
      */
-    private static final class RelaxedEnumDeserializer<E extends Enum<E>> extends JsonDeserializer<E> {
+    private static final class RelaxedEnumDeserializer<E extends Enum<E>> extends ValueDeserializer<E> {
 
         private final Class<E> enumType;
 
@@ -118,7 +119,7 @@ public class AuthorizationPolicyJsonCodec {
         }
 
         @Override
-        public E deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+        public E deserialize(JsonParser parser, DeserializationContext context) {
             String raw = parser.getValueAsString();
             String normalized = normalize(raw);
             for (E candidate : enumType.getEnumConstants()) {
@@ -126,7 +127,7 @@ public class AuthorizationPolicyJsonCodec {
                     return candidate;
                 }
             }
-            throw new IOException(enumType.getSimpleName() + " 不支持的取值：" + raw);
+            throw InvalidFormatException.from(parser, enumType.getSimpleName() + " 不支持的取值：" + raw, raw, enumType);
         }
 
         private String normalize(String raw) {

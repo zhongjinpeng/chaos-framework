@@ -3,8 +3,8 @@ package com.chaos.security.redis.signature;
 import com.chaos.security.api.signature.ApiCredential;
 import com.chaos.security.api.signature.ApiCredentialProvider;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Optional;
@@ -119,7 +119,7 @@ public class RedisApiCredentialProvider implements ApiCredentialProvider {
                     dto.tenantId(),
                     dto.permissions() == null ? Set.of() : dto.permissions(),
                     enabled));
-        } catch (JsonProcessingException | IllegalArgumentException ex) {
+        } catch (JacksonException | IllegalArgumentException ex) {
             log.warn("解析 Redis 开放 API 凭据失败（key={}）：{}", key, ex.getMessage());
             return Optional.empty();
         }
@@ -144,7 +144,7 @@ public class RedisApiCredentialProvider implements ApiCredentialProvider {
                 null);
         try {
             redisTemplate.opsForValue().set(keyPrefix + credential.appKey(), objectMapper.writeValueAsString(dto));
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("序列化开放 API 凭据失败", ex);
         }
     }
@@ -161,7 +161,7 @@ public class RedisApiCredentialProvider implements ApiCredentialProvider {
         StoredCredential tombstone = new StoredCredential(appKey, null, null, null, false, true);
         try {
             redisTemplate.opsForValue().set(keyPrefix + appKey, objectMapper.writeValueAsString(tombstone));
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("序列化开放 API 凭据墓碑失败", ex);
         }
     }

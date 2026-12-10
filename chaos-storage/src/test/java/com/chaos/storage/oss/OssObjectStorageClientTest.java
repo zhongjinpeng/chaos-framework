@@ -16,6 +16,7 @@ import com.aliyun.oss.model.ObjectMetadata;
 import com.chaos.storage.FileObject;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.net.URI;
 import java.net.URL;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
@@ -52,7 +53,7 @@ class OssObjectStorageClientTest {
         InputStream expectedStream = new ByteArrayInputStream(new byte[]{1, 2});
         when(ossObject.getObjectContent()).thenReturn(expectedStream);
         when(oss.getObject("bucket", "b.bin")).thenReturn(ossObject);
-        URL expectedUrl = new URL("https://oss.local/bucket/b.bin?Expires=123");
+        URL expectedUrl = URI.create("https://oss.local/bucket/b.bin?Expires=123").toURL();
         when(oss.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(expectedUrl);
 
         OssObjectStorageClient client = new OssObjectStorageClient(oss);
@@ -104,7 +105,7 @@ class OssObjectStorageClientTest {
     @Test
     void shouldForceAttachmentDispositionOnPresignedUrlByDefault() throws Exception {
         when(oss.generatePresignedUrl(any(GeneratePresignedUrlRequest.class)))
-                .thenReturn(new URL("https://oss.local/bucket/a.html"));
+                .thenReturn(URI.create("https://oss.local/bucket/a.html").toURL());
 
         new OssObjectStorageClient(oss).presignedGetUrl("bucket", "a.html", Duration.ofMinutes(1));
         new OssObjectStorageClient(oss, false).presignedGetUrl("bucket", "a.html", Duration.ofMinutes(1));

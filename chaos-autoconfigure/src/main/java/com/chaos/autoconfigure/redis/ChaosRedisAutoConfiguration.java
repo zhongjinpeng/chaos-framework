@@ -26,14 +26,14 @@ import com.chaos.redis.lua.LuaScriptExecutor;
 import com.chaos.redis.push.RedisPushRelay;
 import com.chaos.redis.push.RedisPushTicketStore;
 import com.chaos.redis.ratelimit.RedissonRateLimiter;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.cache.RedisCacheManagerBuilderCustomizer;
+import org.springframework.boot.cache.autoconfigure.RedisCacheManagerBuilderCustomizer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -62,11 +62,11 @@ import org.springframework.data.redis.listener.RedisMessageListenerContainer;
  */
 @AutoConfiguration(
         afterName = {
-                "org.redisson.spring.starter.RedissonAutoConfigurationV2",
-                "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration"
+                "org.redisson.spring.starter.RedissonAutoConfigurationV4",
+                "org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration"
         },
         beforeName = {
-                "org.springframework.boot.autoconfigure.cache.CacheAutoConfiguration",
+                "org.springframework.boot.cache.autoconfigure.CacheAutoConfiguration",
                 "com.chaos.autoconfigure.web.ChaosWebAutoConfiguration",
                 "com.chaos.autoconfigure.gateway.ChaosGatewayAutoConfiguration"
         })

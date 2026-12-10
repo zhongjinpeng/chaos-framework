@@ -2,7 +2,7 @@ package com.chaos.autoconfigure.audit.jdbc;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.chaos.audit.AuditAttributeSanitizer;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.LoggingAuditEventPublisher;
@@ -14,8 +14,8 @@ import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
-import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -154,7 +154,7 @@ class ChaosAuditJdbcAutoConfigurationTest {
 
         contextRunner
                 .withConfiguration(AutoConfigurations.of(
-                        org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration.class))
+                        org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration.class))
                 .withPropertyValues("chaos.audit.jdbc.cleanup-batch-size=0")
                 .run(context -> assertThat(context).hasFailed());
     }

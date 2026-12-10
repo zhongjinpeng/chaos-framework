@@ -3,8 +3,8 @@ package com.chaos.service.notify;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.push.PushMessage;
 import com.chaos.core.push.PushRelay;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -100,7 +100,7 @@ public class PushNotificationChannel implements NotificationChannel {
         payload.put("attributes", notification.attributes());
         try {
             return objectMapper.writeValueAsString(payload);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new NotificationException("push payload serialization failed", ex);
         }
     }

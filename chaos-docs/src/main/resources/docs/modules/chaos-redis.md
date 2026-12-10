@@ -142,7 +142,7 @@ try {
 
 ## 自动装配顺序
 
-`ChaosRedisAutoConfiguration` 在 `RedissonAutoConfigurationV2` 之后、`ChaosWebAutoConfiguration`、`ChaosJobAutoConfiguration`、`ChaosNumberAutoConfiguration` 之前执行，保证 Redis 版锁、幂等、限流、单号与推送转发先于 Noop/InMemory 兜底实现注册；安全领域的 Redis JWT 黑名单与动态授权策略则由独立的 `ChaosSecurityRedisAutoConfiguration` 先于 `ChaosSecurityAutoConfiguration` / `ChaosAuthorizationAutoConfiguration` 装配。
+`ChaosRedisAutoConfiguration` 在 `RedissonAutoConfigurationV4` 之后、`ChaosWebAutoConfiguration`、`ChaosJobAutoConfiguration`、`ChaosNumberAutoConfiguration` 之前执行，保证 Redis 版锁、幂等、限流、单号与推送转发先于 Noop/InMemory 兜底实现注册；安全领域的 Redis JWT 黑名单与动态授权策略则由独立的 `ChaosSecurityRedisAutoConfiguration` 先于 `ChaosSecurityAutoConfiguration` / `ChaosAuthorizationAutoConfiguration` 装配。
 
 ## 测试
 

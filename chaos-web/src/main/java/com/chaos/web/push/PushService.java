@@ -4,8 +4,8 @@ import com.chaos.core.annotation.Beta;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.push.PushMessage;
 import com.chaos.core.push.PushRelay;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import java.util.Objects;
 
 /**
@@ -112,7 +112,7 @@ public class PushService {
     private String json(Object payload) {
         try {
             return objectMapper.writeValueAsString(payload);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalArgumentException("push payload cannot be serialized as JSON", ex);
         }
     }

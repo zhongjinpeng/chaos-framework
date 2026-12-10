@@ -67,7 +67,7 @@ class DelayQueueTemplateTest {
 
         ArgumentCaptor<Object> args = ArgumentCaptor.forClass(Object.class);
         verify(script).eval(eq("app:chaos:delay:{orders}:due"), eq(RScript.Mode.READ_WRITE),
-                eq(DelayQueueTemplate.OFFER_SCRIPT), eq(RScript.ReturnType.INTEGER),
+                eq(DelayQueueTemplate.OFFER_SCRIPT), eq(RScript.ReturnType.LONG),
                 eq(List.of("app:chaos:delay:{orders}:due", "app:chaos:delay:{orders}:payloads")),
                 args.capture(), args.capture(), args.capture());
         assertThat(text(args.getAllValues().get(1))).isEqualTo("order-1");
@@ -81,10 +81,10 @@ class DelayQueueTemplateTest {
     @Test
     void pollShouldReserveWithVisibilityTimeoutAndAck() {
         when(script.eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.RESERVE_SCRIPT),
-                eq(RScript.ReturnType.MULTI), eq(KEYS), any()))
+                eq(RScript.ReturnType.LIST), eq(KEYS), any()))
                 .thenReturn(List.of(bytes("id-1"), bytes("order-1"), bytes("2")));
         when(script.eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.ACK_SCRIPT),
-                eq(RScript.ReturnType.INTEGER), eq(KEYS), any(), any())).thenReturn(1L);
+                eq(RScript.ReturnType.LONG), eq(KEYS), any(), any())).thenReturn(1L);
 
         Optional<DelayedMessage<String>> message = template.poll("orders", Duration.ofSeconds(30));
 
@@ -95,13 +95,13 @@ class DelayQueueTemplateTest {
         });
         ArgumentCaptor<Object> visibility = ArgumentCaptor.forClass(Object.class);
         verify(script).eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.RESERVE_SCRIPT),
-                eq(RScript.ReturnType.MULTI), eq(KEYS), visibility.capture());
+                eq(RScript.ReturnType.LIST), eq(KEYS), visibility.capture());
         assertThat(text(visibility.getValue())).isEqualTo("30000");
 
         assertThat(template.ack(message.orElseThrow())).isTrue();
         ArgumentCaptor<Object> ackArgs = ArgumentCaptor.forClass(Object.class);
         verify(script).eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.ACK_SCRIPT),
-                eq(RScript.ReturnType.INTEGER), eq(KEYS), ackArgs.capture(), ackArgs.capture());
+                eq(RScript.ReturnType.LONG), eq(KEYS), ackArgs.capture(), ackArgs.capture());
         assertThat(text(ackArgs.getAllValues().get(0))).isEqualTo("id-1");
         assertThat(text(ackArgs.getAllValues().get(1))).isEqualTo("2");
     }
@@ -113,7 +113,7 @@ class DelayQueueTemplateTest {
     void legacyTakeShouldAutoAck() throws InterruptedException {
         List<Object> visibilities = new ArrayList<>();
         when(script.eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.RESERVE_SCRIPT),
-                eq(RScript.ReturnType.MULTI), eq(KEYS), any()))
+                eq(RScript.ReturnType.LIST), eq(KEYS), any()))
                 .thenAnswer(invocation -> {
                     visibilities.add(text(invocation.getArgument(5)));
                     return visibilities.size() == 1
@@ -133,7 +133,7 @@ class DelayQueueTemplateTest {
     @Test
     void pollShouldReturnEmptyWhenNothingDue() {
         when(script.eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.RESERVE_SCRIPT),
-                eq(RScript.ReturnType.MULTI), eq(KEYS), any()))
+                eq(RScript.ReturnType.LIST), eq(KEYS), any()))
                 .thenReturn(List.of(bytes(""), bytes(""), bytes("0")))
                 .thenReturn(List.of(bytes(""), bytes(""), bytes("1500")));
 
@@ -146,7 +146,7 @@ class DelayQueueTemplateTest {
     @Test
     void retryShouldRequeueWithDelay() {
         when(script.eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.RETRY_SCRIPT),
-                eq(RScript.ReturnType.INTEGER), eq(KEYS), any(), any(), any())).thenReturn(0L);
+                eq(RScript.ReturnType.LONG), eq(KEYS), any(), any(), any())).thenReturn(0L);
         DelayedMessage<String> message = new DelayedMessage<>("orders", "id-1", "order-1", 3);
 
         assertThat(template.retry(message, Duration.ofSeconds(2))).isFalse();
@@ -169,7 +169,7 @@ class DelayQueueTemplateTest {
         when(keys.countExists("app:orders", "redisson_delay_queue_timeout:{app:orders}")).thenReturn(2L, 0L);
         when(legacyReady.poll()).thenReturn("legacy-1", (Object) null);
         when(script.eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.RESERVE_SCRIPT),
-                eq(RScript.ReturnType.MULTI), anyList(), any())).thenReturn(List.of());
+                eq(RScript.ReturnType.LIST), anyList(), any())).thenReturn(List.of());
 
         Optional<DelayedMessage<String>> legacy = template.poll("orders", Duration.ofSeconds(30));
 

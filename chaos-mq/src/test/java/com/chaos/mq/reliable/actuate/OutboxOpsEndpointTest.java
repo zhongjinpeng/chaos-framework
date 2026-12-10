@@ -6,7 +6,7 @@ import com.chaos.mq.MessageEnvelope;
 import com.chaos.mq.jdbc.JdbcOutboxMessageRepository;
 import com.chaos.mq.reliable.ReliableMessage;
 import com.chaos.mq.reliable.ReliableMessageStatus;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;

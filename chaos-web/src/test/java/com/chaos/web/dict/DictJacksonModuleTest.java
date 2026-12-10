@@ -1,5 +1,6 @@
 package com.chaos.web.dict;
 
+import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -9,7 +10,7 @@ import com.chaos.core.dict.DictEnum;
 import com.chaos.core.dict.DictItem;
 import com.chaos.core.dict.DictionaryProvider;
 import com.chaos.core.dict.EnumDictionaryProvider;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -50,8 +51,9 @@ class DictJacksonModuleTest {
     private final ContextAwareCompositeDictionaryProvider compositeProvider =
             new ContextAwareCompositeDictionaryProvider(List.of(enumDictionaryProvider, tableDictionaryProvider));
 
-    private final ObjectMapper objectMapper = new ObjectMapper()
-            .registerModule(new DictJacksonModule(compositeProvider));
+    private final ObjectMapper objectMapper = JsonMapper.builder()
+            .addModule(new DictJacksonModule(compositeProvider))
+            .build();
 
     private final DictionaryController controller = new DictionaryController(compositeProvider);
 

@@ -11,7 +11,7 @@ import com.chaos.http.client.ServiceHttpClients;
 import com.chaos.http.client.ServiceRestClients;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.web.client.RestClient;
 
 /**
  * 验证 {@code example.order-client.type} 按配置在 OpenFeign 与 {@code @HttpExchange} 两种远程订单客户端之间切换。
@@ -25,7 +25,7 @@ class OrderClientTypeSelectionTest {
             .withUserConfiguration(OrderClientConfiguration.class, FeignOrderRemoteClientImpl.class)
             .withBean(OrderApiClient.class, () -> mock(OrderApiClient.class))
             .withBean(ServiceRestClients.class,
-                    () -> new ServiceRestClients(new ServiceHttpClients(new RestTemplateBuilder())));
+                    () -> new ServiceRestClients(new ServiceHttpClients(RestClient.builder())));
 
     @Test
     void shouldUseFeignClientByDefault() {
