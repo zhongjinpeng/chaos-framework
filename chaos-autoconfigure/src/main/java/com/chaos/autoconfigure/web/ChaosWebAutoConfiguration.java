@@ -489,6 +489,7 @@ public class ChaosWebAutoConfiguration {
      * 注册幂等响应快照采集过滤器（支持同步与 {@code ASYNC} 派发）。
      */
     @Bean
+    @ConditionalOnMissingBean(name = "idempotentResponseReplayFilter")
     @ConditionalOnBean(IdempotentRecordStore.class)
     @ConditionalOnProperty(prefix = "chaos.web.idempotent.replay", name = "enabled", havingValue = "true")
     public FilterRegistrationBean<IdempotentResponseReplayFilter> idempotentResponseReplayFilter(
@@ -537,6 +538,7 @@ public class ChaosWebAutoConfiguration {
      * 注册 trace 过滤器。
      */
     @Bean
+    @ConditionalOnMissingBean(name = "traceFilter")
     @ConditionalOnProperty(prefix = "chaos.web", name = "trace-enabled", havingValue = "true", matchIfMissing = true)
     public FilterRegistrationBean<TraceFilter> traceFilter(
             @Value("${spring.application.name:application}") String appName,
@@ -560,6 +562,7 @@ public class ChaosWebAutoConfiguration {
      * 注册访问日志过滤器。
      */
     @Bean
+    @ConditionalOnMissingBean(name = "accessLogFilter")
     @ConditionalOnProperty(prefix = "chaos.web", name = "request-timing-enabled", havingValue = "true", matchIfMissing = true)
     public FilterRegistrationBean<AccessLogFilter> accessLogFilter(
             @Value("${spring.application.name:application}") String appName,
@@ -574,6 +577,7 @@ public class ChaosWebAutoConfiguration {
      * 注册 XSS 防护过滤器。
      */
     @Bean
+    @ConditionalOnMissingBean(name = "xssFilter")
     @ConditionalOnProperty(prefix = "chaos.web", name = "xss-enabled", havingValue = "true")
     public FilterRegistrationBean<XssFilter> xssFilter(ChaosWebProperties properties) {
         if (properties.getXssMode() == XssMode.REJECT) {

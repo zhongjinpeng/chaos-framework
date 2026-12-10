@@ -100,6 +100,12 @@
             <optional>true</optional>
         </dependency>
         <dependency>
+            <!-- JWK Set 拉取节流（JwkSetFetchThrottle）使用 WebClient；NimbusReactiveJwtDecoder 本身也依赖它。 -->
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webflux</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
             <groupId>io.projectreactor</groupId>
             <artifactId>reactor-core</artifactId>
         </dependency>

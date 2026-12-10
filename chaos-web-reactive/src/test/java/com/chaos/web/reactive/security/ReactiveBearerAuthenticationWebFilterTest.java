@@ -31,6 +31,7 @@ import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.DefaultOAuth2AuthenticatedPrincipal;
 import org.springframework.security.oauth2.core.OAuth2TokenIntrospectionClaimNames;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
@@ -54,7 +55,10 @@ class ReactiveBearerAuthenticationWebFilterTest {
 
         ReactiveJwtDecoder decoder = token -> {
             if ("bad-jwt".equals(token)) {
-                return Mono.error(new JwtException("invalid signature"));
+                return Mono.error(new BadJwtException("invalid signature"));
+            }
+            if ("jwks-down-jwt".equals(token)) {
+                return Mono.error(new JwtException("Couldn't retrieve remote JWK set"));
             }
             String jti = "revoked-jwt".equals(token) ? "jti-revoked" : "jti-ok";
             Jwt jwt = Jwt.withTokenValue(token)
@@ -153,6 +157,14 @@ class ReactiveBearerAuthenticationWebFilterTest {
                         .build());
         authFilter.filter(invalidEx, ex -> Mono.empty()).block();
         assertThat(invalidEx.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        // JWKS 拉取失败等基础设施故障：503，不能当作令牌无效让用户被踢下线
+        MockServerWebExchange jwksDownEx = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/orders")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer jwks-down-jwt")
+                        .build());
+        authFilter.filter(jwksDownEx, ex -> Mono.empty()).block();
+        assertThat(jwksDownEx.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
 
         MockServerWebExchange revokedEx = MockServerWebExchange.from(
                 MockServerHttpRequest.get("/api/orders")
@@ -261,6 +273,47 @@ class ReactiveBearerAuthenticationWebFilterTest {
         assertThat(opaqueMetrics.recorded()).contains(
                 ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + "{outcome,miss}",
                 ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + "{outcome,hit}");
+    }
+
+    /**
+     * 不带终端用户的 client_credentials 服务令牌：以客户端身份认证，保留可信代理透传的租户与用户（与 Servlet 一致）。
+     */
+    @Test
+    void shouldKeepTrustedContextForClientCredentialsServiceToken() {
+        ReactiveResourceServerSettings properties = new ReactiveResourceServerSettings();
+        properties.setEnabled(true);
+        ReactiveJwtDecoder decoder = token -> Mono.just(Jwt.withTokenValue(token)
+                .header("alg", "RS256")
+                .subject("order-service")
+                .claim(ChaosJwtClaims.GRANT_TYPE, "client_credentials")
+                .claim(ChaosJwtClaims.CLIENT_ID, "order-service")
+                .issuedAt(Instant.now().minusSeconds(10))
+                .expiresAt(Instant.now().plusSeconds(300))
+                .build());
+        ReactiveBearerAuthenticationWebFilter authFilter = new ReactiveBearerAuthenticationWebFilter(
+                properties, decoder, null, null, new RecordingChaosMetrics());
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/orders")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer service-jwt")
+                        .build());
+        ReactiveRequestContext.putInExchange(exchange,
+                RequestContextSnapshot.empty().withTenantId("tenant-a").withUserId("u-7"));
+        AtomicReference<LoginUser> principal = new AtomicReference<>();
+        AtomicReference<RequestContextSnapshot> context = new AtomicReference<>();
+
+        authFilter.filter(exchange, ex -> ReactiveSecurityContext.currentUser()
+                        .zipWith(ReactiveRequestContext.current())
+                        .doOnNext(tuple -> {
+                            principal.set(tuple.getT1());
+                            context.set(tuple.getT2());
+                        })
+                        .then())
+                .block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+        assertThat(principal.get().userId()).isEqualTo("order-service");
+        assertThat(context.get().tenantId()).isEqualTo("tenant-a");
+        assertThat(context.get().userId()).isEqualTo("u-7");
     }
 
     @Test

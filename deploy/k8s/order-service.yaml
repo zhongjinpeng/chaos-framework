@@ -51,7 +51,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: order-service
-          image: ghcr.io/zhongjinpeng/chaos-example-order-service:1.0.0
+          image: ghcr.io/zhongjinpeng/chaos-example-order-service:2.0.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

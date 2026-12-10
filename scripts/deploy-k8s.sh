@@ -6,6 +6,9 @@
 #                                              任一服务未在超时内就绪时，全部回滚到上一个版本并以非 0 退出
 #   scripts/deploy-k8s.sh rollback              五个 Deployment 回滚到上一个版本
 #
+# 公共 ConfigMap 的内容摘要写入 Pod 模板注解 chaos.io/config-checksum：只改 ConfigMap、不换镜像 tag 时也会滚动；
+# deploy 失败回滚时 ConfigMap 一并恢复为部署前的内容。
+#
 # 前置：kubectl 已指向目标集群；Secret（chaos-platform-secrets）由 ExternalSecrets / Vault 等单独管理，
 # 本脚本不会应用 deploy/k8s/secret.yaml，避免把占位密码覆盖到集群。
 # 可调参数（环境变量）：
@@ -27,11 +30,23 @@ SERVICES=(
 )
 
 usage() {
-  sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 1
 }
 
+CONFIG_BACKUP=""
+
+restore_config() {
+  if [[ -n "${CONFIG_BACKUP}" && -s "${CONFIG_BACKUP}" ]]; then
+    echo "==> 恢复部署前的 ConfigMap chaos-common-config"
+    # 去掉版本元数据后整体替换，不受本次 apply 产生的新 resourceVersion 影响。
+    sed -E '/^[[:space:]]+(resourceVersion|uid|creationTimestamp|generation):/d' "${CONFIG_BACKUP}" \
+      | kubectl -n "${K8S_NAMESPACE}" replace -f - || true
+  fi
+}
+
 rollback_all() {
+  restore_config
   for entry in "${SERVICES[@]}"; do
     read -r deployment _ _ _ <<<"${entry}"
     echo "==> 回滚 ${deployment}"
@@ -46,6 +61,12 @@ rollback_all() {
 deploy() {
   local tag="$1"
   local registry="${IMAGE_REGISTRY:?请设置 IMAGE_REGISTRY，例如 ghcr.io/acme}"
+  CONFIG_BACKUP="$(mktemp)"
+  trap 'rm -f "${CONFIG_BACKUP}"' EXIT
+  kubectl -n "${K8S_NAMESPACE}" get configmap chaos-common-config -o yaml >"${CONFIG_BACKUP}" 2>/dev/null \
+    || : >"${CONFIG_BACKUP}"
+  local config_checksum
+  config_checksum="$(sha256sum "${ROOT_DIR}/deploy/k8s/configmap.yaml" | cut -c1-16)"
   echo "==> 应用基础清单（跳过 secret.yaml）"
   for manifest in namespace configmap networkpolicy ingress; do
     kubectl apply -f "${ROOT_DIR}/deploy/k8s/${manifest}.yaml"
@@ -55,11 +76,12 @@ deploy() {
     kubectl apply -f "${ROOT_DIR}/deploy/k8s/servicemonitor.yaml"
   fi
 
-  # 内存中替换目标镜像后一次性 kubectl apply，避免先写入占位 :1.0.0 再 set image 产生双次滚动导致 rollout undo 回滚错版本。
+  # 内存中替换目标镜像并写入配置摘要后一次性 kubectl apply，避免先写入清单里的占位 tag 再 set image 产生双次滚动导致 rollout undo 回滚错版本。
   for entry in "${SERVICES[@]}"; do
     read -r deployment _ image manifest <<<"${entry}"
     echo "==> 应用 ${deployment} -> ${registry}/${image}:${tag}"
-    sed -E "s|(image:[[:space:]]*)[^[:space:]]*/${image}:[^[:space:]]+|\\1${registry}/${image}:${tag}|g" \
+    sed -E -e "s|(image:[[:space:]]*)[^[:space:]]*/${image}:[^[:space:]]+|\\1${registry}/${image}:${tag}|g" \
+      -e "s|^(        )prometheus.io/scrape: \"true\"$|&\\n\\1chaos.io/config-checksum: \"${config_checksum}\"|" \
       "${ROOT_DIR}/deploy/k8s/${manifest}.yaml" | kubectl apply -f -
     kubectl -n "${K8S_NAMESPACE}" annotate "deployment/${deployment}" \
       kubernetes.io/change-cause="deploy ${tag}" --overwrite

@@ -514,6 +514,7 @@ public class ChaosAuthorizationAutoConfiguration {
      * 注册默认用户名密码登录处理器。
      */
     @Bean
+    @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "chaos.authorization.grant", name = "default-password-enabled", havingValue = "true", matchIfMissing = true)
     public PasswordGrantAuthenticationHandler passwordGrantAuthenticationHandler(
             ChaosAuthorizationUserService userService,
@@ -601,6 +602,7 @@ public class ChaosAuthorizationAutoConfiguration {
      * 注册默认手机号验证码登录处理器。
      */
     @Bean
+    @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "chaos.authorization.grant", name = "default-sms-enabled", havingValue = "true", matchIfMissing = true)
     public SmsCodeGrantAuthenticationHandler smsCodeGrantAuthenticationHandler(
             ChaosAuthorizationUserService userService,

@@ -4,6 +4,8 @@ import com.chaos.core.result.PageQuery;
 import com.chaos.core.result.PageResult;
 import com.chaos.process.ProcessActivity;
 import com.chaos.process.ProcessDefinition;
+import com.chaos.process.ProcessErrorCode;
+import com.chaos.process.ProcessException;
 import com.chaos.process.ProcessInstance;
 import com.chaos.process.ProcessInstanceStatus;
 import com.chaos.process.ProcessStore;
@@ -259,9 +261,14 @@ public class JdbcProcessStore implements ProcessStore {
 
     @Override
     public void insertRequest(ProcessRequest request) {
-        jdbc.update("insert into " + table("request") + " (tenant_id, request_id, request_type, entity_id, fingerprint)"
-                        + " values (?, ?, ?, ?, ?)",
-                request.tenantId(), request.requestId(), request.type(), request.entityId(), request.fingerprint());
+        try {
+            jdbc.update("insert into " + table("request") + " (tenant_id, request_id, request_type, entity_id, fingerprint)"
+                            + " values (?, ?, ?, ?, ?)",
+                    request.tenantId(), request.requestId(), request.type(), request.entityId(), request.fingerprint());
+        } catch (DuplicateKeyException ex) {
+            // 同一请求号被并发的另一个操作抢先使用：按业务冲突返回 409，本次操作随事务回滚。
+            throw new ProcessException(ProcessErrorCode.PROCESS_REQUEST_CONFLICT);
+        }
     }
 
     @Override

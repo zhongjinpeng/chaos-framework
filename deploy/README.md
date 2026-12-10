@@ -10,7 +10,20 @@
 ## 生产管理端口与安全基线
 
 - **独立内部管理端口（`9090`）**：各服务生产环境统一配置 `management.server.port: 9090`，K8s 三态探针（`startupProbe` / `readinessProbe` / `livenessProbe`）与 Prometheus `ServiceMonitor` 均仅访问容器内部 `9090` 管理端口，并由 `networkpolicy.yaml` 限制来源且严禁经外部 Ingress 暴露；主业务端口与授权中心默认仅开放 `/actuator/health/**`，不对外暴露 `/actuator/prometheus` 或运维端点。
-- **零损滚动与自动回滚**：通过 `scripts/deploy-k8s.sh` 统一部署五大服务（自动跳过占位 `secret.yaml`），任一 Deployment 未在超时窗口内就绪时自动回滚全部服务。
+- **零损滚动与自动回滚**：通过 `scripts/deploy-k8s.sh` 统一部署五大服务（自动跳过占位 `secret.yaml`），任一 Deployment 未在超时窗口内就绪时自动回滚全部服务，公共 ConfigMap 一并恢复；ConfigMap 的内容摘要写入 Pod 模板注解 `chaos.io/config-checksum`，只改配置也会触发滚动。
+- **配额**：`namespace.yaml` 的 ResourceQuota 按五个服务 HPA 上限之和加滚动发布余量计算；调整副本上限或资源规格时同步修改。
+
+## 套用到自己的工程
+
+这里的 ConfigMap / Secret 键名对应示例服务（`AUTH_ISSUER_URI`、`AUTH_JWK_SET_URI`、`OAUTH2_CLIENT_*`）。
+archetype 与 `chaos create project` 生成的工程使用另一组键名，套用清单时需在 ConfigMap / Secret 中提供：
+
+| 场景 | 需要的环境变量 |
+| --- | --- |
+| web-service / gateway | `CHAOS_AUTH_ISSUER_URI`、`CHAOS_INTROSPECTION_CLIENT_ID`、`CHAOS_INTROSPECTION_CLIENT_SECRET`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD` |
+| auth-server | `CHAOS_AUTH_ISSUER_URI`、`CHAOS_CLIENT_ID`、`CHAOS_CLIENT_SECRET`、`CHAOS_JWK_KEY_ID`、`CHAOS_JWK_PRIVATE_KEY_LOCATION`、`CHAOS_JWK_PUBLIC_KEY_LOCATION`、`REDIS_*` |
+
+缺少任何一个，应用都会因为占位符无法解析而启动失败。
 
 ## 快速命令
 
@@ -19,7 +32,7 @@
 kubectl apply -f deploy/k8s/namespace.yaml
 
 # 滚动部署五大示例服务并在失败时自动回滚
-IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 1.0.0
+IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 2.0.0
 
 # 一键回滚全部服务到上一版本
 scripts/deploy-k8s.sh rollback

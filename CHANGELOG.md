@@ -2,6 +2,35 @@
 
 所有重要变更都记录在这里。版本格式遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## 未发布
+
+### 修复
+
+- **`chaos-service` 文件任务**：执行中被超时扫描（`stale-after`）判为中断的任务，结束时不再被无条件改回 `SUCCEEDED`。此前用户按提示重新提交后，同一批数据会导入两次。
+  - 所有执行期状态写入（进度、结束）改为要求库内仍是 `RUNNING`；任务已被判失败时，下一次 `progress()` 抛出内部异常终止执行，已上传的结果文件会被删除，指标 outcome 记为 `abandoned`。
+  - 新增后台心跳，每分钟刷新执行中任务的更新时间，业务代码长时间不调用 `progress()` 也不会被误判为中断。
+- **`chaos-core` 业务单号**：`datePattern` 含 `HH`/`mm`/`ss` 时按本地日期时间格式化。此前按 `LocalDate` 格式化，每次生成都抛 `UnsupportedTemporalTypeException`，且序号已被消耗。
+- **`chaos-mq` Outbox**：一批消息逐条发送耗时超过抢占超时（`claim-timeout`）的一半时，批内剩余消息原样放回队列（不计重试次数、不改变顺序），指标 outcome 记为 `released`。此前 broker 变慢时，批内靠后的消息会被其他实例当作发送超时回收，造成重复投递并提前进入死信。
+- **`chaos-web-reactive` JWT**：只有令牌本身无效（`BadJwtException`）才返回 401；JWKS 拉取失败、超时等返回 503，与网关一致。此前授权服务抖动时所有 WebFlux 服务的用户都会被“踢下线”。
+- **JWKS 拉取节流（`chaos-web-reactive`、`chaos-gateway`）**：未知 `kid` 触发的 JWK Set 重新拉取加上 30 秒最短间隔、并发合并与 5 秒超时；拉取失败后 30 秒内直接失败（503）。此前 kid 随机的伪造令牌会让每个请求都访问一次授权服务器，JWKS 端点挂起时鉴权请求无限等待。`chaos-gateway` 新增 `spring-webflux`（optional）依赖。
+- **`chaos-web-reactive` 服务令牌**：不带终端用户的 `client_credentials` 令牌以客户端身份认证，不再覆盖可信代理透传的租户与用户，与 Servlet 端一致。此前下游租户被清空（默认 fail-closed 下返回 403），审计中的用户变成 clientId。
+- **`chaos-security-api` 动态策略缓存**：`CachingAuthorizationPolicySource` 刷新失败后 1 秒内（不超过 TTL）直接拒绝，不再访问远端；等待其他线程刷新超过 2 秒也直接拒绝。此前 Redis 变慢或宕机时，授权请求会在刷新锁上串行排队、各自再访问一次 Redis，占满 Servlet 线程池或网关的 boundedElastic 线程池。
+- **`chaos-service` 号段计数器**：`JdbcSequenceStore` 的本地号段缓存按 TTL 淘汰（每分钟最多扫描一次）。此前按日/按月重置、按租户计数的规则每个周期都新增缓存项，堆内存持续增长。
+- **`chaos-process`**：同一请求号被并发的另一个操作抢先使用时返回 `PROCESS_REQUEST_CONFLICT`（409），不再抛出底层唯一键异常（500）。`InMemoryProcessStore` 行为一致。
+- **`chaos-web-reactive` 服务令牌申请**：`ReactiveClientCredentialsTokenProvider` 申请失败后按 1 秒起、上限 30 秒指数退避，退避期内直接失败，与 Servlet 端一致。
+- **自动装配**：`traceFilter`、`accessLogFilter`、`xssFilter`、`idempotentResponseReplayFilter`、`tenantAccessServletFilter` 按 Bean 名称、`PasswordGrantAuthenticationHandler` / `SmsCodeGrantAuthenticationHandler` 按类型加 `@ConditionalOnMissingBean`，业务可以用同名或同类型 Bean 替换。此前定义同名 Bean 会因禁止覆盖而启动失败。
+
+### 依赖与发布
+
+- **传递依赖安全版本**：`chaos-dependencies` 钉住 `commons-lang3` 3.18.0（CVE-2025-48924，来自 minio）、`commons-beanutils` 1.11.0（CVE-2025-48734）与 `protobuf-java` 3.25.5（CVE-2022-3171、CVE-2024-7254），后两者来自 rocketmq-acl。
+- **API 兼容门禁**：`chaos-release` profile 新增 enforcer 规则，`chaos.release.compareVersion` 与 `revision` 主版本不同（且当前不是 `X.0.0`）时在 `validate` 阶段拦截。此前发布 2.0.1 时如果忘了把基线从 1.0.1 改为 2.0.0，japicmp 会按大版本升级放行所有不兼容变更。
+
+### 部署
+
+- `deploy/k8s/namespace.yaml` 的 ResourceQuota 按 HPA 上限之和加滚动余量重新计算（此前 32 核 limits 只够 16 个 Pod，HPA 上限合计 44 个，高峰期发版会被配额拒绝并触发整体回滚）。
+- `scripts/deploy-k8s.sh`：公共 ConfigMap 的摘要写入 Pod 模板注解 `chaos.io/config-checksum`，只改配置也会滚动；部署失败回滚时恢复部署前的 ConfigMap。
+- 示例镜像 tag、archetype 与部署文档中的版本号更新为 2.0.0；`deploy/README.md` 补充生成工程所需的环境变量对照。
+
 ## 2.0.0 — 2026-12-10
 
 ### 行为变更

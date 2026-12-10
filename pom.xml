@@ -520,6 +520,16 @@
 japicmp 会拿该版本和自己对比，永远零差异通过，等于没有检查。
 请把 chaos.release.compareVersion 设为上一个已发布版本。</message>
                                         </evaluateBeanshell>
+                                        <evaluateBeanshell>
+                                            <!--
+                                                japicmp 按版本号语义放行：基线与当前版本 MAJOR 不同就允许任何不兼容变更。
+                                                发 X.Y.Z（非 X.0.0）时忘了把基线从上一个大版本改过来，检查会零告警通过。
+                                            -->
+                                            <condition>Boolean.parseBoolean("${chaos.api.check.skip}") || "${revision}".matches("\\d+\\.0\\.0(-.*)?") || "${chaos.release.compareVersion}".split("\\.")[0].equals("${revision}".split("\\.")[0])</condition>
+                                            <message>chaos.release.compareVersion（${chaos.release.compareVersion}）与 revision（${revision}）的主版本号不同：
+japicmp 会按"大版本升级"放行所有不兼容变更，等于没有检查。
+请把 chaos.release.compareVersion 设为同一主版本的上一个已发布版本（例如发布 2.0.1 时设为 2.0.0）。</message>
+                                        </evaluateBeanshell>
                                     </rules>
                                 </configuration>
                             </execution>

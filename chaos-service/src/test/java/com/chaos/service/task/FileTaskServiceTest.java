@@ -197,6 +197,54 @@ class FileTaskServiceTest {
     }
 
     /**
+     * 执行中被超时扫描判为中断的任务（用户可能已经重新提交）：结束时不能把 FAILED 改回 SUCCEEDED，结果文件也不保留。
+     */
+    @Test
+    void taskFailedWhileRunningShouldKeepFailedStatus() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        FileTask running = fileTaskService.submitExport("slow", "a.csv", context -> {
+            release.await(5, TimeUnit.SECONDS);
+            context.output().write("late".getBytes(StandardCharsets.UTF_8));
+        });
+        await().pollInSameThread().atMost(Duration.ofSeconds(5))
+                .until(() -> fileTaskService.find(running.taskId()).status() == FileTaskStatus.RUNNING);
+        Thread.sleep(5);
+
+        assertThat(fileTaskService.failInterrupted(Duration.ZERO, Duration.ofHours(1))).isEqualTo(1);
+        release.countDown();
+
+        await().atMost(Duration.ofSeconds(5)).until(() -> fileTaskService.activeTaskCount() == 0);
+        FileTask finished = fileTaskService.find(running.taskId());
+        assertThat(finished.status()).isEqualTo(FileTaskStatus.FAILED);
+        assertThat(finished.objectKey()).isNull();
+        assertThat(recordedMetrics).doesNotContain("chaos.file.tasks:type,slow,outcome,succeeded");
+    }
+
+    /**
+     * 执行中被判为中断后，下一次上报进度应终止任务，避免与重新提交的任务并行处理同一批数据。
+     */
+    @Test
+    void progressAfterTaskFailedShouldStopExecution() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch continued = new CountDownLatch(1);
+        FileTask running = fileTaskService.submitExport("abandoned", "a.csv", context -> {
+            release.await(5, TimeUnit.SECONDS);
+            context.progress(60);
+            continued.countDown();
+        });
+        await().pollInSameThread().atMost(Duration.ofSeconds(5))
+                .until(() -> fileTaskService.find(running.taskId()).status() == FileTaskStatus.RUNNING);
+        Thread.sleep(5);
+
+        assertThat(fileTaskService.failInterrupted(Duration.ZERO, Duration.ofHours(1))).isEqualTo(1);
+        release.countDown();
+
+        awaitMetric("chaos.file.tasks:type,abandoned,outcome,abandoned");
+        assertThat(continued.getCount()).isEqualTo(1);
+        assertThat(fileTaskService.find(running.taskId()).status()).isEqualTo(FileTaskStatus.FAILED);
+    }
+
+    /**
      * 队列已满时应在缓冲上传文件之前拒绝，避免整份上传落盘后才发现无法排队。
      */
     @Test

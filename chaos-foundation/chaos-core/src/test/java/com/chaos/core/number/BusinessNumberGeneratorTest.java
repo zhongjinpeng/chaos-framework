@@ -54,6 +54,16 @@ class BusinessNumberGeneratorTest {
     }
 
     @Test
+    void shouldFormatTimeFieldsInConfiguredZone() {
+        BusinessNumberRule withTime = new BusinessNumberRule("doc", "", "'D'yyyyMMddHHmmss", 4,
+                BusinessNumberRule.ResetPeriod.DAILY, false);
+        BusinessNumberGenerator generator = new BusinessNumberGenerator(List.of(withTime), store,
+                Clock.fixed(Instant.parse("2026-12-05T16:30:15Z"), ZoneOffset.UTC), SHANGHAI);
+
+        assertEquals("D202612060030150001", generator.next("doc", null));
+    }
+
+    @Test
     void shouldRejectUnknownRuleAndMissingTenant() {
         BusinessNumberGenerator generator = generator(Instant.parse("2026-12-05T00:00:00Z"));
 

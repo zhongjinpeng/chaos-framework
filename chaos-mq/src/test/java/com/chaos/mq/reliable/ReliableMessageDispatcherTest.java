@@ -160,6 +160,60 @@ class ReliableMessageDispatcherTest {
         };
     }
 
+    /**
+     * 逐条发送耗时超过抢占超时一半时，批内剩余消息原样放回队列，不再发送、不计重试次数。
+     */
+    @Test
+    void shouldReleaseRemainingBatchBeforeClaimTimeout() {
+        InMemoryOutboxRepository repository = new InMemoryOutboxRepository();
+        repository.save(ReliableMessage.pending(envelope("slow-1")));
+        repository.save(ReliableMessage.pending(envelope("slow-2")));
+        repository.save(ReliableMessage.pending(envelope("slow-3")));
+        Instant[] now = {CLOCK.instant()};
+        Clock clock = new Clock() {
+            @Override
+            public ZoneOffset getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now[0];
+            }
+        };
+        List<String> published = new ArrayList<>();
+        ReliableMessageDispatcher dispatcher = new ReliableMessageDispatcher(
+                repository,
+                message -> {
+                    published.add(message.messageId());
+                    now[0] = now[0].plus(Duration.ofMinutes(3));
+                },
+                message -> {
+                },
+                new FixedRetryBackoffStrategy(Duration.ofSeconds(5)),
+                clock,
+                3,
+                Duration.ofMinutes(5)
+        );
+
+        assertThat(dispatcher.dispatchDueMessages(10)).isEqualTo(3);
+
+        assertThat(published).containsExactly("slow-1");
+        assertThat(repository.findByMessageId("slow-1")).get()
+                .extracting(ReliableMessage::status).isEqualTo(ReliableMessageStatus.SENT);
+        for (String id : List.of("slow-2", "slow-3")) {
+            ReliableMessage released = repository.findByMessageId(id).orElseThrow();
+            assertThat(released.status()).isEqualTo(ReliableMessageStatus.PENDING);
+            assertThat(released.retryTimes()).isZero();
+            assertThat(released.nextRetryAt()).isEqualTo(CLOCK.instant());
+        }
+    }
+
     private static MessageEnvelope<String> envelope(String messageId) {
         return new MessageEnvelope<>(messageId, "order.created", "created", "payload", Map.of(), CLOCK.instant());
     }

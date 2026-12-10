@@ -110,6 +110,7 @@ public class ChaosTenantAutoConfiguration {
          * 注册租户状态校验过滤器。
          */
         @Bean
+        @ConditionalOnMissingBean(name = "tenantAccessServletFilter")
         FilterRegistrationBean<TenantAccessServletFilter> tenantAccessServletFilter(
                 TenantAccessValidator validator,
                 ChaosTenantProperties properties,

@@ -8,6 +8,7 @@ import com.chaos.core.metrics.NoopChaosMetrics;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -97,7 +98,10 @@ public class BusinessNumberGenerator {
             throw new IllegalStateException("business number rule " + ruleCode
                     + " is tenant scoped but no tenant is present");
         }
-        LocalDate today = LocalDate.now(clock.withZone(zone));
+        // 日期部分允许时分秒字段，按本地日期时间格式化；周期标识只取日期。
+        LocalDateTime now = LocalDateTime.now(clock.withZone(zone));
+        LocalDate today = now.toLocalDate();
+        String datePart = rule.datePattern().isEmpty() ? "" : DateTimeFormatter.ofPattern(rule.datePattern()).format(now);
         String key = "bizno:" + rule.code() + (rule.tenantScoped() ? ":" + tenantId : "") + ":" + period(rule, today);
         long sequence;
         try {
@@ -109,7 +113,6 @@ public class BusinessNumberGenerator {
         }
         metrics.increment(ChaosMeterNames.NUMBERS_GENERATED, "rule", rule.code(), ChaosMeterNames.TAG_OUTCOME,
                 "success");
-        String datePart = rule.datePattern().isEmpty() ? "" : DateTimeFormatter.ofPattern(rule.datePattern()).format(today);
         return rule.prefix() + datePart + pad(sequence, rule.sequenceLength());
     }
 

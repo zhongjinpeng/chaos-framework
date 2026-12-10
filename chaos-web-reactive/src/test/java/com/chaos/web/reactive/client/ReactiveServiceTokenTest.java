@@ -82,6 +82,11 @@ class ReactiveServiceTokenTest {
         ReactiveClientCredentialsTokenProvider provider = provider(request -> Mono.fromSupplier(() ->
                 calls.incrementAndGet() == 1 ? json("{}") : json("{\"access_token\":\"ok\",\"expires_in\":300}")));
         assertThatThrownBy(() -> provider.token().block()).isInstanceOf(IllegalStateException.class);
+        // 退避期内直接失败，不访问授权服务
+        assertThatThrownBy(() -> provider.token().block()).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("退避");
+        assertThat(calls).hasValue(1);
+        now = now.plusSeconds(2);
         assertThat(provider.token().block()).isEqualTo("ok");
     }
 

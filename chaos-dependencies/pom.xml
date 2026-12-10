@@ -79,6 +79,15 @@
         <poi.version>5.5.1</poi.version>
         <commons-io.version>2.21.0</commons-io.version>
         <archunit.version>1.4.1</archunit.version>
+        <!--
+            传递依赖安全版本：下面三个不是框架直接使用的库，由第三方 SDK 传入且旧版本带已知 CVE，在 BOM 中钉住。
+            commons-lang3（CVE-2025-48924）来自 minio → commons-compress，并覆盖 Spring Boot BOM 的版本；
+            commons-beanutils（CVE-2025-48734）与 protobuf-java（CVE-2022-3171、CVE-2024-7254）来自 rocketmq-acl。
+            上游 SDK 升级到安全版本后删除对应条目。
+        -->
+        <commons-lang3.safe.version>3.18.0</commons-lang3.safe.version>
+        <commons-beanutils.safe.version>1.11.0</commons-beanutils.safe.version>
+        <protobuf-java.safe.version>3.25.5</protobuf-java.safe.version>
 
         <flatten-maven-plugin.version>1.7.3</flatten-maven-plugin.version>
         <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
@@ -88,6 +97,22 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- 安全版本钉住必须写在 BOM 导入之前：dependencyManagement 以第一次声明为准。 -->
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-lang3</artifactId>
+                <version>${commons-lang3.safe.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-beanutils</groupId>
+                <artifactId>commons-beanutils</artifactId>
+                <version>${commons-beanutils.safe.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.protobuf</groupId>
+                <artifactId>protobuf-java</artifactId>
+                <version>${protobuf-java.safe.version}</version>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-dependencies</artifactId>

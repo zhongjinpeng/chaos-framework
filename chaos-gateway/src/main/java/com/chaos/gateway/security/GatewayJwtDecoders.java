@@ -39,7 +39,9 @@ public final class GatewayJwtDecoders {
     public static NimbusReactiveJwtDecoder create(GatewaySharedSettings.Jwt jwt) {
         List<SignatureAlgorithm> algorithms = signatureAlgorithms(jwt.getJwsAlgorithms());
         NimbusReactiveJwtDecoder.JwkSetUriReactiveJwtDecoderBuilder builder =
-                NimbusReactiveJwtDecoder.withJwkSetUri(jwt.getJwkSetUri());
+                NimbusReactiveJwtDecoder.withJwkSetUri(jwt.getJwkSetUri())
+                        // 未知 kid 会触发重新拉取 JWK Set：加上最短间隔、并发合并与超时，防止伪造令牌把服务变成授权服务器的放大器。
+                        .webClient(JwkSetFetchThrottle.webClient());
         algorithms.forEach(builder::jwsAlgorithm);
         NimbusReactiveJwtDecoder decoder = builder.build();
         decoder.setJwtValidator(validator(jwt));

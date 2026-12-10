@@ -31,9 +31,12 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -71,6 +74,8 @@ public class FileTaskService {
     private final Clock clock;
 
     private final ThreadPoolExecutor executor;
+
+    private final ScheduledThreadPoolExecutor heartbeats;
 
     private final ChaosMetrics metrics;
 
@@ -137,6 +142,12 @@ public class FileTaskService {
                     thread.setDaemon(true);
                     return thread;
                 });
+        this.heartbeats = new ScheduledThreadPoolExecutor(1, runnable -> {
+            Thread thread = new Thread(runnable, "chaos-file-task-heartbeat");
+            thread.setDaemon(true);
+            return thread;
+        });
+        this.heartbeats.setRemoveOnCancelPolicy(true);
     }
 
     /**
@@ -379,6 +390,8 @@ public class FileTaskService {
         } catch (InterruptedException ex) {
             executor.shutdownNow();
             Thread.currentThread().interrupt();
+        } finally {
+            heartbeats.shutdownNow();
         }
     }
 
@@ -416,6 +429,8 @@ public class FileTaskService {
             record(submitted.taskType(), "skipped");
             return;
         }
+        // 后台心跳：业务代码长时间不调用 progress() 时也刷新最近更新时间，避免执行中的任务被超时扫描判为中断。
+        ScheduledFuture<?> heartbeat = scheduleHeartbeat(context);
         try {
             outputFile = Files.createTempFile("chaos-file-task-output-", ".tmp");
             try (OutputStream output = Files.newOutputStream(outputFile)) {
@@ -435,21 +450,58 @@ public class FileTaskService {
                     storage.put(bucket, objectKey, result, size, contentType(submitted.fileName()));
                 }
             }
-            repository.save(context.task.succeeded(objectKey == null ? null : submitted.fileName(), objectKey,
-                    context.message, clock.instant()));
-            record(submitted.taskType(), "succeeded");
+            String resultName = objectKey == null ? null : submitted.fileName();
+            String resultKey = objectKey;
+            if (context.finish(task -> task.succeeded(resultName, resultKey, context.message, clock.instant()))) {
+                record(submitted.taskType(), "succeeded");
+            } else {
+                deleteResultQuietly(objectKey);
+                record(submitted.taskType(), "abandoned");
+            }
+        } catch (TaskAbandonedException ex) {
+            LOGGER.warn("File task {} ({}) was marked failed or removed while running, stopping execution",
+                    submitted.taskId(), submitted.taskType());
+            record(submitted.taskType(), "abandoned");
         } catch (BizException ex) {
-            repository.save(context.task.with(FileTaskStatus.FAILED, context.task.progress(), ex.getMessage(),
-                    clock.instant()));
-            record(submitted.taskType(), "failed");
+            if (context.finish(task -> task.with(FileTaskStatus.FAILED, task.progress(), ex.getMessage(),
+                    clock.instant()))) {
+                record(submitted.taskType(), "failed");
+            } else {
+                record(submitted.taskType(), "abandoned");
+            }
         } catch (Exception ex) {
             record(submitted.taskType(), "error");
             LOGGER.error("File task {} ({}) failed", submitted.taskId(), submitted.taskType(), ex);
-            repository.save(context.task.with(FileTaskStatus.FAILED, context.task.progress(), GENERIC_FAILURE,
+            context.finish(task -> task.with(FileTaskStatus.FAILED, task.progress(), GENERIC_FAILURE,
                     clock.instant()));
         } finally {
+            if (heartbeat != null) {
+                heartbeat.cancel(false);
+            }
             deleteQuietly(inputFile);
             deleteQuietly(outputFile);
+        }
+    }
+
+    private ScheduledFuture<?> scheduleHeartbeat(ExecutionContext context) {
+        try {
+            long period = HEARTBEAT.toMillis();
+            return heartbeats.scheduleAtFixedRate(context::heartbeat, period, period, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException ex) {
+            LOGGER.warn("File task heartbeat scheduler is shut down, task {} runs without heartbeat",
+                    context.taskId());
+            return null;
+        }
+    }
+
+    private void deleteResultQuietly(String objectKey) {
+        if (objectKey == null) {
+            return;
+        }
+        try {
+            storage.delete(bucket, objectKey);
+        } catch (RuntimeException ex) {
+            LOGGER.warn("Failed to delete orphan file task result {}/{}", bucket, objectKey, ex);
         }
     }
 
@@ -498,11 +550,26 @@ public class FileTaskService {
     }
 
     /**
-     * 单次执行的上下文；只在任务线程内使用。
+     * 任务在执行期间已被超时扫描标记为失败或被删除：继续执行会与用户重新提交的任务重复处理数据。
+     */
+    private static final class TaskAbandonedException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        TaskAbandonedException(String taskId) {
+            super("file task " + taskId + " is no longer running", null, false, false);
+        }
+    }
+
+    /**
+     * 单次执行的上下文。由任务线程使用；{@link #heartbeat()} 在心跳线程执行，任务状态读写按对象加锁。
+     * 所有状态写入都要求库内仍是 {@link FileTaskStatus#RUNNING}，不会把超时扫描已经判定的失败改回成功。
      */
     private final class ExecutionContext implements FileTaskContext {
 
         private FileTask task;
+
+        private boolean abandoned;
 
         private final Path inputFile;
 
@@ -543,13 +610,55 @@ public class FileTaskService {
         }
 
         @Override
-        public void progress(int percent) {
+        public synchronized void progress(int percent) {
+            if (abandoned) {
+                throw new TaskAbandonedException(task.taskId());
+            }
             int bounded = Math.max(0, Math.min(99, percent));
             Instant now = clock.instant();
             // 进度变化或距上次保存超过 1 分钟时保存：后者刷新最近更新时间，避免长任务被判为中断。
             if (bounded != task.progress() || task.updatedAt().plus(HEARTBEAT).isBefore(now)) {
-                task = task.with(FileTaskStatus.RUNNING, bounded, task.message(), now);
-                repository.save(task);
+                saveRunning(task.with(FileTaskStatus.RUNNING, bounded, task.message(), now));
+                if (abandoned) {
+                    throw new TaskAbandonedException(task.taskId());
+                }
+            }
+        }
+
+        synchronized void heartbeat() {
+            if (abandoned) {
+                return;
+            }
+            try {
+                saveRunning(task.with(FileTaskStatus.RUNNING, task.progress(), task.message(), clock.instant()));
+            } catch (RuntimeException ex) {
+                LOGGER.warn("Failed to refresh heartbeat of file task {}", task.taskId(), ex);
+            }
+        }
+
+        /**
+         * 写入终态；任务已不是执行中时放弃写入并返回 {@code false}。
+         */
+        synchronized boolean finish(UnaryOperator<FileTask> terminal) {
+            if (abandoned) {
+                return false;
+            }
+            FileTask finished = terminal.apply(task);
+            if (!repository.saveIfStatus(finished, FileTaskStatus.RUNNING)) {
+                abandoned = true;
+                LOGGER.warn("File task {} ({}) is no longer running, discarding its {} result",
+                        task.taskId(), task.taskType(), finished.status());
+                return false;
+            }
+            task = finished;
+            return true;
+        }
+
+        private void saveRunning(FileTask running) {
+            if (repository.saveIfStatus(running, FileTaskStatus.RUNNING)) {
+                task = running;
+            } else {
+                abandoned = true;
             }
         }
 

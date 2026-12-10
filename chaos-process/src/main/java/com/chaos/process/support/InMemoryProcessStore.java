@@ -4,6 +4,8 @@ import com.chaos.core.result.PageQuery;
 import com.chaos.core.result.PageResult;
 import com.chaos.process.ProcessActivity;
 import com.chaos.process.ProcessDefinition;
+import com.chaos.process.ProcessErrorCode;
+import com.chaos.process.ProcessException;
 import com.chaos.process.ProcessInstance;
 import com.chaos.process.ProcessStore;
 import com.chaos.process.ProcessTask;
@@ -180,7 +182,9 @@ public class InMemoryProcessStore implements ProcessStore {
 
     @Override
     public synchronized void insertRequest(ProcessRequest request) {
-        state.requests.put(request.tenantId() + "\u0000" + request.requestId(), request);
+        if (state.requests.putIfAbsent(request.tenantId() + "\u0000" + request.requestId(), request) != null) {
+            throw new ProcessException(ProcessErrorCode.PROCESS_REQUEST_CONFLICT);
+        }
     }
 
     @Override

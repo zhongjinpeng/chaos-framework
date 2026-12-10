@@ -12,10 +12,13 @@ kind: ResourceQuota
 metadata:
   name: chaos-system-quota
   namespace: chaos-system
+# 配额按 5 个服务 HPA 上限之和（6+8+10+10+10=44）加滚动发布 maxSurge（每个服务 1 个）共 49 个 Pod 计算：
+# 每个 Pod requests 500m / 768Mi、limits 2 核 / 1536Mi。配额小于这个值时，高峰期扩容后发版的新 Pod 会被配额拒绝，
+# rollout 超时触发整体回滚。调整副本上限或资源规格时同步修改这里。
 spec:
   hard:
-    requests.cpu: "16"
-    requests.memory: 32Gi
-    limits.cpu: "32"
-    limits.memory: 64Gi
+    requests.cpu: "26"
+    requests.memory: 40Gi
+    limits.cpu: "100"
+    limits.memory: 80Gi
     pods: "60"

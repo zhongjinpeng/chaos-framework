@@ -23,6 +23,9 @@ import org.slf4j.LoggerFactory;
  *     <li>用 {@link OutboxMessageRepository#completeClaim} 按 claim owner 回写结果，防止迟到结果覆盖其他实例的状态。</li>
  * </ol>
  *
+ * <p>一批消息共用同一个抢占时刻。逐条发送耗时超过抢占超时的一半时（broker 变慢、发送超时），批内剩余消息原样放回队列，
+ * 不再发送：否则它们会在本实例发送前被其他实例按“发送超时”回收，造成重复投递并额外累加重试次数。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
@@ -118,7 +121,13 @@ public class ReliableMessageDispatcher {
                 Math.max(batchSize, 1),
                 now.minus(claimTimeout)
         );
-        for (ReliableMessage message : messages) {
+        Instant releaseAfter = now.plus(claimTimeout.dividedBy(2));
+        for (int i = 0; i < messages.size(); i++) {
+            ReliableMessage message = messages.get(i);
+            if (Instant.now(clock).isAfter(releaseAfter)) {
+                release(messages.subList(i, messages.size()));
+                break;
+            }
             try {
                 dispatchOne(message);
             } catch (RuntimeException ex) {
@@ -139,6 +148,34 @@ public class ReliableMessageDispatcher {
     public int purgeSentMessages(Duration retention, int batchSize) {
         Duration effectiveRetention = retention == null || retention.isNegative() ? Duration.ZERO : retention;
         return repository.deleteSentMessagesBefore(Instant.now(clock).minus(effectiveRetention), Math.max(batchSize, 1));
+    }
+
+    private void release(List<ReliableMessage> remaining) {
+        log.warn("Outbox batch exceeded half of the claim timeout ({}), releasing {} unsent messages",
+                claimTimeout, remaining.size());
+        for (ReliableMessage message : remaining) {
+            try {
+                repository.completeClaim(released(message));
+            } catch (RuntimeException ex) {
+                log.warn("Failed to release outbox message, it will be reclaimed after the claim timeout, messageId={}",
+                        messageId(message), ex);
+            }
+        }
+        metrics.increment(ChaosMeterNames.MQ_OUTBOX_DISPATCHED, ChaosMeterNames.TAG_OUTCOME, "released");
+    }
+
+    /**
+     * 放弃本次抢占、原样放回队列：不计重试次数、保持原到期时间（因此不改变派发顺序）。
+     */
+    private ReliableMessage released(ReliableMessage message) {
+        return new ReliableMessage(
+                message.message(),
+                message.retryTimes() > 0 ? ReliableMessageStatus.RETRYING : ReliableMessageStatus.PENDING,
+                message.retryTimes(),
+                message.nextRetryAt(),
+                message.lastError(),
+                message.createdAt(),
+                Instant.now(clock));
     }
 
     private void dispatchOne(ReliableMessage message) {

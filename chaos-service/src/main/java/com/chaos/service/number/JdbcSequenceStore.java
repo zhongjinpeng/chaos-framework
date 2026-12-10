@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 import org.springframework.dao.DuplicateKeyException;
@@ -22,6 +23,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>号段在独立事务（{@code REQUIRES_NEW}）中分配：业务事务回滚不会让号段被重复分配。
  * 进程重启后未用完的号段丢弃，单号会跳号但不会重复；{@code step = 1} 时连续，但每个号访问一次数据库。
+ * 本地号段缓存按 {@link SequenceStore#next(String, Duration)} 传入的 TTL 淘汰：周期结束后不再使用的 key（按日、按月重置的规则
+ * 每个周期都会产生新 key）不会无限占用堆内存；永不重置（TTL 为 {@code null}）的 key 一直保留。
  * 过期历史周期记录可通过 {@link #purgeExpiredPeriods(LocalDate, int)} 或 {@link #deleteKeysBeforePeriod(String, String, int)} 定期清理。</p>
  *
  * @author Michael
@@ -43,6 +46,10 @@ public class JdbcSequenceStore implements SequenceStore {
     private final int step;
 
     private final Map<String, Segment> segments = new ConcurrentHashMap<>();
+
+    private static final long SWEEP_INTERVAL_NANOS = Duration.ofMinutes(1).toNanos();
+
+    private final AtomicLong lastSweep = new AtomicLong(System.nanoTime());
 
     /**
      * 创建号段计数器。
@@ -75,10 +82,36 @@ public class JdbcSequenceStore implements SequenceStore {
                 segment.next = max - step + 1;
                 segment.max = max;
             }
+            segment.expiresAt = ttl == null || ttl.isNegative() || ttl.isZero()
+                    ? Long.MAX_VALUE
+                    : System.nanoTime() + ttl.toNanos();
             return segment.next++;
         } finally {
             segment.lock.unlock();
+            sweepExpiredSegments();
         }
+    }
+
+    /**
+     * 每分钟最多一次，移除 TTL 内未再使用的号段。被移除后同一 key 再次使用只会重新取一段（跳号），不会重号。
+     */
+    private void sweepExpiredSegments() {
+        long now = System.nanoTime();
+        long last = lastSweep.get();
+        if (now - last < SWEEP_INTERVAL_NANOS || !lastSweep.compareAndSet(last, now)) {
+            return;
+        }
+        segments.entrySet().removeIf(entry -> {
+            Segment segment = entry.getValue();
+            return segment.expiresAt != Long.MAX_VALUE && now - segment.expiresAt > 0 && !segment.lock.isLocked();
+        });
+    }
+
+    /**
+     * 本地缓存的号段数量。
+     */
+    int cachedSegmentCount() {
+        return segments.size();
     }
 
     /**
@@ -277,5 +310,7 @@ public class JdbcSequenceStore implements SequenceStore {
         private long next = 1;
 
         private long max;
+
+        private volatile long expiresAt = Long.MAX_VALUE;
     }
 }

@@ -193,7 +193,7 @@ public interface ProcessStore {
     Optional<ProcessRequest> findRequest(String tenantId, String requestId);
 
     /**
-     * 保存幂等请求记录。
+     * 保存幂等请求记录；同一租户下请求号已存在时抛出 {@link com.chaos.process.ProcessException}（{@code PROCESS_REQUEST_CONFLICT}）。
      *
      * @param request 记录
      */

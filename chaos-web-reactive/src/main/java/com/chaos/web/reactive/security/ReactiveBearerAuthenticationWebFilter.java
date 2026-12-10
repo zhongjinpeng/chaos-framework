@@ -26,6 +26,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
 import org.springframework.security.oauth2.core.OAuth2TokenIntrospectionClaimNames;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
@@ -183,10 +184,22 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
         }
         return jwtDecoder.decode(rawToken)
                 .flatMap(jwt -> checkRevocation(exchange, jwt, jwtConfig))
-                .onErrorResume(JwtException.class, ex -> {
+                // 只有令牌本身无效（BadJwtException：格式、签名、过期等）才返回 401；JWKS 拉取失败、超时等其他
+                // JwtException 属于基础设施故障，返回 503，避免授权服务器抖动时把所有用户“踢下线”（与网关一致）。
+                .onErrorResume(BadJwtException.class, ex -> {
                     exchange.getResponse().getHeaders().set(HttpHeaders.WWW_AUTHENTICATE,
                             "Bearer error=\"invalid_token\"");
                     return unauthorized(exchange, "invalid-token").then(Mono.empty());
+                })
+                .onErrorResume(JwtException.class, ex -> {
+                    log.warn("Reactive JWT authentication unavailable: {}", ex.toString());
+                    metrics.increment(
+                            ChaosMeterNames.SECURITY_AUTH_FAILED,
+                            ChaosMeterNames.TAG_SOURCE, "resource-server",
+                            ChaosMeterNames.TAG_REASON, "auth-unavailable");
+                    return ReactiveErrorResponseWriter.write(
+                                    exchange, HttpStatus.SERVICE_UNAVAILABLE, CommonErrorCode.SERVICE_UNAVAILABLE)
+                            .then(Mono.empty());
                 })
                 .onErrorResume(RevokedTokenSignal.class, sig -> {
                     exchange.getResponse().getHeaders().set(HttpHeaders.WWW_AUTHENTICATE,
@@ -198,12 +211,59 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
                                         exchange, HttpStatus.SERVICE_UNAVAILABLE, CommonErrorCode.SERVICE_UNAVAILABLE)
                                 .then(Mono.empty()))
                 .flatMap(jwt -> {
+                    String serviceClient = serviceClientId(jwt);
+                    if (serviceClient != null) {
+                        return proceedAsService(exchange, chain, serviceClient, jwt, rawToken);
+                    }
                     LoginUser loginUser = toLoginUserFromJwt(jwt);
                     if (loginUser.userId() == null || loginUser.userId().isBlank()) {
                         return unauthorized(exchange, "invalid-token");
                     }
                     return proceedAuthenticated(exchange, chain, loginUser, rawToken);
                 });
+    }
+
+    /**
+     * 不带终端用户的 {@code client_credentials} 服务令牌返回调用方客户端标识，否则返回 {@code null}。规则与 Servlet 端
+     * {@code LoginUserJwtAuthenticationConverter} 一致。
+     */
+    private static String serviceClientId(Jwt jwt) {
+        String grantType = firstNonBlank(jwt.getClaimAsString(ChaosJwtClaims.GRANT_TYPE),
+                jwt.getClaimAsString("grant_type"));
+        String explicitUserId = jwt.getClaimAsString(ChaosJwtClaims.USER_ID);
+        if (!"client_credentials".equals(grantType) || (explicitUserId != null && !explicitUserId.isBlank())) {
+            return null;
+        }
+        String clientId = firstNonBlank(jwt.getClaimAsString(ChaosJwtClaims.CLIENT_ID),
+                jwt.getClaimAsString("client_id"), jwt.getSubject());
+        return clientId.isBlank() ? null : clientId;
+    }
+
+    /**
+     * 服务令牌：以调用方客户端身份认证，但不覆盖请求上下文里的租户与用户。
+     *
+     * <p>与 Servlet 端一致：上下文中的租户和用户只来自可信代理透传的请求头（{@code ReactiveTraceWebFilter} 已按
+     * {@code chaos.web.forwarding.*} 校验来源），令牌里没有的身份不会被清空，也不会把客户端标识当作用户写入审计。</p>
+     */
+    private Mono<Void> proceedAsService(
+            ServerWebExchange exchange,
+            WebFilterChain chain,
+            String clientId,
+            Jwt jwt,
+            String rawToken) {
+        RequestContextSnapshot base = ReactiveRequestContext.fromExchange(exchange);
+        if (base == null) {
+            base = RequestContextSnapshot.empty();
+        }
+        RequestContextSnapshot updated = base;
+        Map<String, Object> claims = jwt.getClaims();
+        LoginUser service = new LoginUser(
+                clientId,
+                clientId,
+                updated.tenantId(),
+                ChaosJwtClaims.asStringSet(claims.get(ChaosJwtClaims.ROLES)),
+                ChaosJwtClaims.asStringSet(claims.get(ChaosJwtClaims.PERMISSIONS)));
+        return continueAuthenticated(exchange, chain, service, updated, rawToken);
     }
 
     private Mono<Jwt> checkRevocation(

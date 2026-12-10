@@ -122,6 +122,34 @@ class CachingAuthorizationPolicySourceTest {
     }
 
     /**
+     * 刷新失败后的退避窗口内直接拒绝，不再访问远端；窗口过后重新尝试。
+     */
+    @Test
+    void shouldFailFastWithoutHittingSourceDuringFailureBackoff() {
+        AtomicInteger attempts = new AtomicInteger();
+        CachingAuthorizationPolicySource source = new CachingAuthorizationPolicySource(
+                () -> {
+                    attempts.incrementAndGet();
+                    throw new IllegalStateException("redis down");
+                },
+                Duration.ofSeconds(30),
+                now::get,
+                failures::add);
+
+        assertThatThrownBy(source::policies).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(source::policies).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("failed recently");
+        now.addAndGet(500L);
+        assertThatThrownBy(source::policies).isInstanceOf(IllegalStateException.class);
+        assertThat(attempts).hasValue(1);
+
+        now.addAndGet(600L);
+        assertThatThrownBy(source::policies).isInstanceOf(IllegalStateException.class);
+        assertThat(attempts).hasValue(2);
+        assertThat(failures).hasSize(2);
+    }
+
+    /**
      * 第一次拉取就失败时没有可用快照，应原样抛出。
      */
     @Test

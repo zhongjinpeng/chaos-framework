@@ -80,7 +80,7 @@ kubectl apply -f deploy/k8s/secret.yaml      # 仅限本地或测试集群
 之后的发布统一使用 `scripts/deploy-k8s.sh`，它依次应用 `namespace`、`configmap`、`auth-server`、`order-service`、`mall-service`、`crm-service`、`gateway`、`ingress`、`networkpolicy`（自动跳过占位 `secret.yaml`），把 **5 个 Deployment** 切到指定镜像并逐一等待滚动完成；任一服务未在 `ROLLOUT_TIMEOUT`（默认 300s）内就绪时，全部 5 个服务自动回滚到上一个版本并以非 0 退出：
 
 ```bash
-IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 1.0.0
+IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 2.0.0
 scripts/deploy-k8s.sh rollback
 ```
 

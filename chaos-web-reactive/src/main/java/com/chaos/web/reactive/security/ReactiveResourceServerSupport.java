@@ -53,7 +53,9 @@ public final class ReactiveResourceServerSupport {
                 ? List.of("RS256")
                 : jwt.getJwsAlgorithms();
         NimbusReactiveJwtDecoder.JwkSetUriReactiveJwtDecoderBuilder builder =
-                NimbusReactiveJwtDecoder.withJwkSetUri(jwt.getJwkSetUri().trim());
+                NimbusReactiveJwtDecoder.withJwkSetUri(jwt.getJwkSetUri().trim())
+                        // 未知 kid 会触发重新拉取 JWK Set：加上最短间隔、并发合并与超时，防止伪造令牌把服务变成授权服务器的放大器。
+                        .webClient(JwkSetFetchThrottle.webClient());
         for (String name : configuredAlgs) {
             SignatureAlgorithm algorithm = name == null ? null : SignatureAlgorithm.from(name.trim());
             if (algorithm == null) {

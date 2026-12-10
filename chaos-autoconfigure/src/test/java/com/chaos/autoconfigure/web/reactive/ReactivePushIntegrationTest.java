@@ -26,7 +26,7 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Flux;
@@ -45,7 +45,7 @@ class ReactivePushIntegrationTest {
             .withClassLoader(new FilteredClassLoader("org.springframework.cloud.gateway"))
             .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class, CodecsAutoConfiguration.class,
                     WebFluxAutoConfiguration.class, ChaosWebReactiveAutoConfiguration.class))
-            .withBean(ReactiveJwtDecoder.class, () -> token -> Mono.error(new JwtException("invalid")))
+            .withBean(ReactiveJwtDecoder.class, () -> token -> Mono.error(new BadJwtException("invalid")))
             .withBean(ReactivePushReplayHandler.class, () -> (tenantId, userId, lastEventId) ->
                     Flux.just(new PushMessage("e2", tenantId, userId, "order", "\"missed-after-" + lastEventId + "\"")))
             .withPropertyValues("chaos.web.push.enabled=true", "chaos.security.enabled=true",

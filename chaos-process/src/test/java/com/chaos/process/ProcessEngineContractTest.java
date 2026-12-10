@@ -76,6 +76,22 @@ abstract class ProcessEngineContractTest {
         engine.register(countersign(MultiInstance.ratio("approvers", 0.6, "approve", "reject"), "countersign-ratio"));
     }
 
+    /**
+     * 并发请求抢先占用同一请求号时，后写入的一方按业务冲突（409）返回，而不是底层唯一键异常。
+     */
+    @Test
+    void insertRequestShouldReportConflictForDuplicateRequestId() {
+        ProcessStore localStore = newStore();
+        localStore.insertRequest(new ProcessStore.ProcessRequest("t1", "req-1", "COMPLETE", "task-a", "f1"));
+
+        assertThatThrownBy(() -> localStore.insertRequest(
+                new ProcessStore.ProcessRequest("t1", "req-1", "COMPLETE", "task-b", "f2")))
+                .isInstanceOfSatisfying(ProcessException.class, ex -> assertThat(ex.errorCode())
+                        .isEqualTo(ProcessErrorCode.PROCESS_REQUEST_CONFLICT));
+        assertThat(localStore.findRequest("t1", "req-1")).get()
+                .extracting(ProcessStore.ProcessRequest::entityId).isEqualTo("task-a");
+    }
+
     @Test
     void linearApprovalShouldFlowThroughTodoClaimCompleteAndPublishCompletion() {
         ProcessInstance instance = start("leave", "L-1", Map.of(), "alice");
