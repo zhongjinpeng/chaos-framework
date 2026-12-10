@@ -778,7 +778,7 @@ public final class ProjectScaffolder {
                         issuer: ${CHAOS_AUTH_ISSUER_URI}
                         token:
                           type: jwt
-                        jwt:
+                        jwk:
                           store-type: redis
                         client:
                           store-type: redis

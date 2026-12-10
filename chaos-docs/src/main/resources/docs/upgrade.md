@@ -2,6 +2,24 @@
 
 本文集中列出升级时需要动手的地方。行为变化的完整列表见仓库根目录 `CHANGELOG.md`。
 
+## 2.0.x → 3.0.0 配置迁移
+
+授权服务器的 JWK 存储配置只保留 `chaos.authorization.jwk.*`。2.0.x 中 `chaos.authorization.jwt.{store-type,redis-key,cache-ttl}`
+与 `chaos.authorization.jwk.*` 的同名键同义（`jwt.*` 优先），而加密密钥 `redis-encryption-key` 和迁移开关 `redis-encryption-migrate`
+只在 `jwk.*` 下。旧键与 2.0.0 一样在启动时报错，`scripts/migrate-config.py` 可以直接改写。
+
+| 旧键 | 新键 |
+| --- | --- |
+| `chaos.authorization.jwt.store-type` | `chaos.authorization.jwk.store-type` |
+| `chaos.authorization.jwt.redis-key` | `chaos.authorization.jwk.redis-key` |
+| `chaos.authorization.jwt.cache-ttl` | `chaos.authorization.jwk.cache-ttl` |
+| `chaos.authorization.jwt` | 删除。JWK 存储配置统一为 `chaos.authorization.jwk.*` |
+
+**同时配置了两组键时**：2.0.x 以 `jwt.*` 为准。迁移脚本遇到目标键已存在会保留 `jwk.*` 的值并输出 `WARN`，请确认保留的
+`redis-key` 与线上 Redis 中实际使用的 key 一致，否则授权服务器会生成新的签名密钥，已签发的令牌全部验签失败。
+
+Java API：`ChaosAuthorizationProperties` 删除了 `Jwt` 内部类与 `getJwt()` / `setJwt()`，改用 `getJwk()`。
+
 ## 1.0.x → 2.0.0 配置迁移
 
 2.0.0 精简了配置：同一件事只保留一个键，Spring Boot 已有标准键的直接使用标准键（`spring.security.oauth2.resourceserver.*`），

@@ -177,5 +177,5 @@ operator  / 123456 / 13900000000 / tenant-b / order:read
 - 默认 JWT 链路关闭互踢，避免没有共享黑名单时产生“授权服务器已互踢、资源服务仍接受旧 JWT”的误解。
 - Redis/reference token 链路使用 opaque introspection，适合演示立即撤销和全局互踢。
 - 订单服务使用 H2 内存库和 MyBatis Plus 租户拦截器；真实业务应替换为 MySQL、PostgreSQL 或企业数据库。
-- 生产环境必须配置固定 RSA PEM 密钥或开启 `chaos.authorization.jwt.store-type=redis` 共享密钥集，示例里的临时 JWK 只适合本地开发。
+- 生产环境必须配置固定 RSA PEM 密钥或开启 `chaos.authorization.jwk.store-type=redis` 共享密钥集，示例里的临时 JWK 只适合本地开发。
 - Gateway 默认白名单只包含 `/actuator/health/**`（订单公开 ping 接口按需显式声明），Prometheus 指标在生产环境统一经内部管理端口 `9090` 暴露。

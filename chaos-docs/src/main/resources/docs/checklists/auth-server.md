@@ -21,7 +21,7 @@
 
 - [ ] **[启动拦截]** `chaos.authorization.issuer` 为对外可访问地址，不是 localhost，且与网关 / 业务服务配置的 issuer 一致。
 - [ ] **[启动拦截]** 客户端密钥不是 `{noop}` 明文，使用 `{bcrypt}` 等格式并从 Secret 注入。
-- [ ] **[启动拦截]** 配置持久化 JWK 签名密钥：推荐多实例集群开启 `chaos.authorization.jwt.store-type=redis`（`RedisJwkSource` 共享密钥集与在线热轮换，CLI 生产模板默认），或配置固定 PEM（`jwk.key-id`、`private-key-location`、`public-key-location`，轮换时把旧公钥放入 `jwk.previous-public-keys`）。
+- [ ] **[启动拦截]** 配置持久化 JWK 签名密钥：推荐多实例集群开启 `chaos.authorization.jwk.store-type=redis`（`RedisJwkSource` 共享密钥集与在线热轮换，CLI 生产模板默认），或配置固定 PEM（`jwk.key-id`、`private-key-location`、`public-key-location`，轮换时把旧公钥放入 `jwk.previous-public-keys`）。
 - [ ] token 有效期（`access-token-ttl`、`refresh-token-ttl`）已按安全要求评估，保持 `reuse-refresh-tokens=false` 与 `refresh-token.security-enabled=true`（Redis 跨实例重放墓碑检测并联动吊销整个令牌家族）。
 
 ## 4. 存储与撤销

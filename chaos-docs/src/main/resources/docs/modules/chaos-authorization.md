@@ -111,7 +111,7 @@ chaos:
       store-type: auto
     token:
       type: jwt
-    jwt:
+    jwk:
       store-type: redis
 ```
 
@@ -414,14 +414,14 @@ chaos:
 
 ### 方式一：`RedisJwkSource` 多实例共享热轮换（CLI 生产模板默认）
 
-配置 `chaos.authorization.jwt.store-type: redis`（或 `chaos.authorization.jwk.store-type: redis`）后，集群所有节点共享 Redis 键 `chaos:authorization:jwk:set` 中的 JWKSet（本地按 `cache-ttl: 1m` 短期缓存）：
+配置 `chaos.authorization.jwk.store-type: redis` 后，集群所有节点共享 Redis 键 `chaos:authorization:jwk:set` 中的 JWKSet（本地按 `cache-ttl: 1m` 短期缓存）：
 
 ```yaml
 chaos:
   authorization:
     token:
       type: jwt
-    jwt:
+    jwk:
       store-type: redis
       redis-key: chaos:authorization:jwk:set
       cache-ttl: 1m

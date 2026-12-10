@@ -229,7 +229,7 @@ class ChaosAuthorizationAutoConfigurationTest {
                         "chaos.authorization.client.registrations.management.secret={noop}management-secret",
                         "chaos.authorization.session-endpoint.enabled=true",
                         "chaos.authorization.sms.send-endpoint-enabled=true",
-                        "chaos.authorization.jwt.store-type=redis",
+                        "chaos.authorization.jwk.store-type=redis",
                         "chaos.authorization.jwk.redis-encryption-migrate=true")
                 .run(context -> {
                     assertThat(context.getBeansOfType(SecurityFilterChain.class))

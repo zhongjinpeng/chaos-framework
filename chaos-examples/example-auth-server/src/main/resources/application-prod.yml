@@ -31,7 +31,7 @@ chaos:
     token:
       type: ${AUTH_TOKEN_TYPE:jwt}
       redis-key-prefix: chaos:auth:token
-    jwt:
+    jwk:
       store-type: redis
       redis-key: chaos:auth:jwk:set
     client:

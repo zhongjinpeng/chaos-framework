@@ -889,7 +889,7 @@ public class ChaosAuthorizationAutoConfiguration {
     }
 
     /**
-     * 注册默认 JWK 源（支持 {@code chaos.authorization.jwt.store-type=redis} 多实例共享与动态轮换）。
+     * 注册默认 JWK 源（支持 {@code chaos.authorization.jwk.store-type=redis} 多实例共享与动态轮换）。
      */
     @Bean
     @ConditionalOnMissingBean
@@ -904,7 +904,7 @@ public class ChaosAuthorizationAutoConfiguration {
             if (autowiredBeanFactory == null) {
                 throw new ChaosDiagnosticException(ChaosDiagnostic.of(
                         "授权服务器 Redis JWK 存储模式缺少 Spring BeanFactory",
-                        "BeanFactory is required for Redis JWK store mode（已启用 chaos.authorization.jwt.store-type=redis 或 chaos.authorization.jwk.store-type=redis）",
+                        "BeanFactory is required for Redis JWK store mode（已启用 chaos.authorization.jwk.store-type=redis）",
                         "通过 Spring 容器自动装配 JWKSource，或将 chaos.authorization.jwk.store-type 改为 local"));
             }
             return AuthorizationRedisStores.jwkSource(

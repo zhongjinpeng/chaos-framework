@@ -131,12 +131,11 @@ final class AuthorizationRedisStores {
         if (redisTemplate == null) {
             throw new ChaosDiagnosticException(ChaosDiagnostic.of(
                     "授权服务器 Redis JWK 模式缺少 StringRedisTemplate",
-                    "Redis JWK store mode requires a StringRedisTemplate bean（已配置 chaos.authorization.jwt.store-type=redis 或 chaos.authorization.jwk.store-type=redis）",
+                    "Redis JWK store mode requires a StringRedisTemplate bean（已配置 chaos.authorization.jwk.store-type=redis）",
                     "引入 spring-boot-starter-data-redis（或 com.chaos:chaos-redis-starter）并配置 spring.data.redis.*，或将 store-type 改为 local"));
         }
-        boolean viaJwtPrefix = properties.getJwt().getStoreType() == ChaosAuthorizationProperties.JwkStoreType.REDIS;
-        String redisKey = viaJwtPrefix ? properties.getJwt().getRedisKey() : properties.getJwk().getRedisKey();
-        Duration cacheTtl = viaJwtPrefix ? properties.getJwt().getCacheTtl() : properties.getJwk().getCacheTtl();
+        String redisKey = properties.getJwk().getRedisKey();
+        Duration cacheTtl = properties.getJwk().getCacheTtl();
         RedisJwkSource source = new RedisJwkSource(redisTemplate, redisKey, initialJwkSetSupplier, previousPublicKeys,
                 cacheTtl, Clock.systemUTC(), DEFAULT_MAX_RETAINED_JWKS, JwkProtection.protector(properties));
         // 默认不把已有的明文 JWKSet 改写成密文：滚动升级期间旧实例读不了密文，会导致签发失败。

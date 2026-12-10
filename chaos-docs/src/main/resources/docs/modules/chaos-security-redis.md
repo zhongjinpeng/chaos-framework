@@ -32,7 +32,7 @@
 - **白名单反序列化隔离**：OAuth2 会话（`OAuth2Authorization`、`RegisteredClient`）使用独立的 `RedisTemplate`，值序列化器为带 `ObjectInputFilter` 白名单的受限序列化器（`RedisSerializationSupport.AUTHORIZATION_FILTER_PATTERN`，只允许 `java.**`、Spring Security、Nimbus 与 `com.chaos.**`），与业务 JSON `RedisTemplate` 互不干扰。
 - **Token 摘要索引**：token 索引 key 存 token 的 SHA-256 摘要而不是明文，通过 `SCAN` / `MONITOR` 无法拿到可用明文 token。
 - **跨实例 Refresh Token 防重放墓碑与家族联动拉黑**：当 `reuse-refresh-tokens=false` 轮换 refresh token 时，旧 refresh token 的摘要会写入 Redis 共享重放墓碑（前缀 `chaos:authorization:refresh-tombstone`）。无论攻击者将已轮换的旧 refresh token 重放到集群中的**哪一个**授权服务器实例，都会立即命中 Redis 墓碑，**当场吊销该授权会话家族（删除最新 refresh/access 授权）并将关联 access token 同步写入 `RedisJwtRevocationService` 黑名单**，同时记录 `auth.refresh.replay` 审计事件。
-- **集群共享 JWK 热轮换**：配置 `chaos.authorization.jwt.store-type=redis`（或 `jwk.store-type=redis`）时，多实例授权服务器共享 Redis 中的 JWKSet（`chaos:authorization:jwk:set`），支持在线热轮换签名密钥而无需重启节点。
+- **集群共享 JWK 热轮换**：配置 `chaos.authorization.jwk.store-type=redis` 时，多实例授权服务器共享 Redis 中的 JWKSet（`chaos:authorization:jwk:set`），支持在线热轮换签名密钥而无需重启节点。
 
 ## 使用
 

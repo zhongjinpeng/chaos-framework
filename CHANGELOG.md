@@ -4,6 +4,13 @@
 
 ## 未发布
 
+### 配置合并（不兼容，下一版本须为 3.0.0）
+
+- **授权服务器 JWK 存储只保留 `chaos.authorization.jwk.*`**：删除与之同义的 `chaos.authorization.jwt.{store-type,redis-key,cache-ttl}`。此前两组键同时存在、`jwt.*` 优先，而加密密钥和迁移开关只在 `jwk.*` 下，文档模板与示例用的前缀也不一致。
+  - 旧键在启动时报错并给出新键（映射表 `renamed-properties.properties` 新增 4 条），`scripts/migrate-config.py` 可直接改写；迁移说明见 `docs/upgrade.md`「2.0.x → 3.0.0 配置迁移」。
+  - Java API：`ChaosAuthorizationProperties` 删除 `Jwt` 内部类与 `getJwt()` / `setJwt()`；`usesRedisJwkStore()` 只看 `jwk.store-type`。
+  - `example-auth-server` 生产配置、CLI 授权服务器模板与相关文档改用 `jwk.*`；框架配置项由 412 个减到 409 个。
+
 ### 修复
 
 - **`chaos-service` 文件任务**：执行中被超时扫描（`stale-after`）判为中断的任务，结束时不再被无条件改回 `SUCCEEDED`。此前用户按提示重新提交后，同一批数据会导入两次。

@@ -15,7 +15,7 @@ python3 scripts/generate-configuration-reference.py
 ## 目录
 
 - [`chaos.audit`](#chaosaudit)（14 项）
-- [`chaos.authorization`](#chaosauthorization)（74 项）
+- [`chaos.authorization`](#chaosauthorization)（71 项）
 - [`chaos.cloud`](#chaoscloud)（9 项）
 - [`chaos.diagnostics`](#chaosdiagnostics)（4 项）
 - [`chaos.feature`](#chaosfeature)（1 项）
@@ -85,13 +85,10 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.authorization.jwk.previous-public-keys` | `List<PreviousKey>` |  | 轮换前的旧公钥，只用于发布到 JWKS 端点和验签，不用于签发。 密钥轮换时把旧公钥放在这里保留到旧 token 全部过期（至少一个 access token TTL）， 避免切换签名密钥的瞬间所有在途 token 验签失败。 |  | `chaos-authorization` |
 | `chaos.authorization.jwk.private-key-location` | `String` |  | RSA 私钥 PEM 文件路径。 |  | `chaos-authorization` |
 | `chaos.authorization.jwk.public-key-location` | `String` |  | RSA 公钥 PEM 文件路径。 |  | `chaos-authorization` |
-| `chaos.authorization.jwk.redis-encryption-key` | `String` |  | Redis JWK 存储的 AES-256-GCM 加密密钥（store-type=redis 时生效，`chaos.authorization.jwt.store-type=redis` 同样使用该配置）。 取值为 Base64 编码的 32 字节随机密钥（推荐，`openssl rand -base64 32`），或至少 32 个字符的口令； 建议通过环境变量注入，例如 `CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY`。所有授权服务器实例必须相同。 配置后新建的 JWKSet 以密文写入 Redis；Redis 中已有的明文 JWKSet 默认保持明文读写（含密钥轮换）， 需要开启 `chaos.authorization.jwk.redis-encryption-migrate` 才迁移为密文。为空时保持明文存储 （兼容旧版本），启动诊断会给出告警。 |  | `chaos-authorization` |
+| `chaos.authorization.jwk.redis-encryption-key` | `String` |  | Redis JWK 存储的 AES-256-GCM 加密密钥（store-type=redis 时生效）。 取值为 Base64 编码的 32 字节随机密钥（推荐，`openssl rand -base64 32`），或至少 32 个字符的口令； 建议通过环境变量注入，例如 `CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY`。所有授权服务器实例必须相同。 配置后新建的 JWKSet 以密文写入 Redis；Redis 中已有的明文 JWKSet 默认保持明文读写（含密钥轮换）， 需要开启 `chaos.authorization.jwk.redis-encryption-migrate` 才迁移为密文。为空时保持明文存储 （兼容旧版本），启动诊断会给出告警。 |  | `chaos-authorization` |
 | `chaos.authorization.jwk.redis-encryption-migrate` | `Boolean` | `false` | 是否把 Redis 中已有的明文 JWKSet 迁移为密文（需同时配置 `redis-encryption-key`），默认关闭。 滚动升级分两步：先让所有实例升级并配置相同的 `redis-encryption-key`（此时明文保持明文， 旧实例仍可读取）；全部实例完成后再开启本开关并重启，下一次加载或密钥轮换时以 CAS 原子迁移为密文。 迁移后未配置密钥的实例将无法读取 JWKSet。 |  | `chaos-authorization` |
 | `chaos.authorization.jwk.redis-key` | `String` | `chaos:authorization:jwk:set` | Redis JWK 存储 key（当 store-type=redis 时生效）。 |  | `chaos-authorization` |
 | `chaos.authorization.jwk.store-type` | `JwkStoreType` | `local` | JWK 存储方式：LOCAL 使用本地 PEM 或启动生成密钥；REDIS 通过 Redis 共享与动态轮换 JWK 集合。 |  | `chaos-authorization` |
-| `chaos.authorization.jwt.cache-ttl` | `Duration` | `1m` | Redis JWK 本地缓存刷新周期。 |  | `chaos-authorization` |
-| `chaos.authorization.jwt.redis-key` | `String` | `chaos:authorization:jwk:set` | Redis 共享 JWKSet 存储 key。 |  | `chaos-authorization` |
-| `chaos.authorization.jwt.store-type` | `JwkStoreType` | `local` | JWK 存储模式：LOCAL 为本地静态/临时密钥，REDIS 为多实例共享 Redis JWK 存储。 |  | `chaos-authorization` |
 | `chaos.authorization.kickout.enabled` | `Boolean` | `false` | 是否启用互踢。 |  | `chaos-authorization` |
 | `chaos.authorization.kickout.max-local-sessions` | `Integer` | `10000` | 本地内存授权会话索引最多保留的会话数。 |  | `chaos-authorization` |
 | `chaos.authorization.kickout.redis-key-prefix` | `String` | `chaos:authorization:kickout` | Redis 授权会话索引 key 前缀。 |  | `chaos-authorization` |

@@ -89,6 +89,18 @@ class ChaosRenamedPropertiesTest {
     }
 
     @Test
+    void shouldRedirectAuthorizationJwtStoreKeysToJwk() {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("chaos.authorization.jwt.store-type", "redis");
+        source.put("chaos.authorization.jwk.store-type", "redis");
+
+        List<String> findings = renamed.find(environment(source));
+
+        assertThat(findings).singleElement().asString()
+                .startsWith("chaos.authorization.jwt.store-type → chaos.authorization.jwk.store-type");
+    }
+
+    @Test
     void shouldIgnoreNewKeysThatShareOldPrefixes() {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("chaos.web.xss-enabled", "true");

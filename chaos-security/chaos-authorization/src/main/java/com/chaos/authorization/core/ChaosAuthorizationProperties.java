@@ -127,13 +127,6 @@ public class ChaosAuthorizationProperties {
     private LoginLock loginLock = new LoginLock();
 
     /**
-     * JWT 签名密钥共享存储配置（兼容 {@code chaos.authorization.jwt.store-type=redis}）。
-     */
-    @Valid
-    @NotNull(message = "chaos.authorization.jwt must not be null")
-    private Jwt jwt = new Jwt();
-
-    /**
      * 短信验证码存储与可选发码端点配置。
      */
     @Valid
@@ -274,14 +267,6 @@ public class ChaosAuthorizationProperties {
         this.loginLock = loginLock == null ? new LoginLock() : loginLock;
     }
 
-    public Jwt getJwt() {
-        return jwt;
-    }
-
-    public void setJwt(Jwt jwt) {
-        this.jwt = jwt == null ? new Jwt() : jwt;
-    }
-
     public Sms getSms() {
         return sms;
     }
@@ -307,11 +292,10 @@ public class ChaosAuthorizationProperties {
     }
 
     /**
-     * 判断是否启用基于 Redis 的集群共享 JWK 存储（兼容 {@code chaos.authorization.jwt.store-type=redis}
-     * 与 {@code chaos.authorization.jwk.store-type=redis}）。
+     * 判断是否启用基于 Redis 的集群共享 JWK 存储（{@code chaos.authorization.jwk.store-type=redis}）。
      */
     public boolean usesRedisJwkStore() {
-        return jwt.getStoreType() == JwkStoreType.REDIS || jwk.getStoreType() == JwkStoreType.REDIS;
+        return jwk.getStoreType() == JwkStoreType.REDIS;
     }
 
     /**
@@ -815,8 +799,7 @@ public class ChaosAuthorizationProperties {
         private Duration cacheTtl = Duration.ofMinutes(1);
 
         /**
-         * Redis JWK 存储的 AES-256-GCM 加密密钥（store-type=redis 时生效，{@code chaos.authorization.jwt.store-type=redis}
-         * 同样使用该配置）。
+         * Redis JWK 存储的 AES-256-GCM 加密密钥（store-type=redis 时生效）。
          *
          * <p>取值为 Base64 编码的 32 字节随机密钥（推荐，{@code openssl rand -base64 32}），或至少 32 个字符的口令；
          * 建议通过环境变量注入，例如 {@code CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY}。所有授权服务器实例必须相同。
@@ -1173,54 +1156,6 @@ public class ChaosAuthorizationProperties {
          * 同一用户所有 client 全局互踢。
          */
         GLOBAL
-    }
-
-    /**
-     * JWT 签名密钥共享存储配置（{@code chaos.authorization.jwt.*}）。
-     */
-    public static class Jwt {
-
-        /**
-         * JWK 存储模式：LOCAL 为本地静态/临时密钥，REDIS 为多实例共享 Redis JWK 存储。
-         */
-        @NotNull(message = "chaos.authorization.jwt.store-type must not be null")
-        private JwkStoreType storeType = JwkStoreType.LOCAL;
-
-        /**
-         * Redis 共享 JWKSet 存储 key。
-         */
-        @NotBlank(message = "chaos.authorization.jwt.redis-key must not be blank")
-        private String redisKey = "chaos:authorization:jwk:set";
-
-        /**
-         * Redis JWK 本地缓存刷新周期。
-         */
-        @NotNull(message = "chaos.authorization.jwt.cache-ttl must not be null")
-        private Duration cacheTtl = Duration.ofMinutes(1);
-
-        public JwkStoreType getStoreType() {
-            return storeType;
-        }
-
-        public void setStoreType(JwkStoreType storeType) {
-            this.storeType = storeType == null ? JwkStoreType.LOCAL : storeType;
-        }
-
-        public String getRedisKey() {
-            return redisKey;
-        }
-
-        public void setRedisKey(String redisKey) {
-            this.redisKey = (redisKey == null || redisKey.isBlank()) ? "chaos:authorization:jwk:set" : redisKey;
-        }
-
-        public Duration getCacheTtl() {
-            return cacheTtl;
-        }
-
-        public void setCacheTtl(Duration cacheTtl) {
-            this.cacheTtl = cacheTtl == null ? Duration.ofMinutes(1) : cacheTtl;
-        }
     }
 
     /**

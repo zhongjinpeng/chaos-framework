@@ -212,8 +212,7 @@ public final class ChaosBuiltInDiagnosticRules {
      * 任何能读 Redis 的人（备份、只读账号、运维脚本）都能伪造任意用户的 token。
      */
     static List<Finding> unencryptedRedisJwkStore(ChaosDiagnosticContext context) {
-        boolean redisStore = "REDIS".equals(normalize(context.property("chaos.authorization.jwk.store-type"), "LOCAL"))
-                || "REDIS".equals(normalize(context.property("chaos.authorization.jwt.store-type"), "LOCAL"));
+        boolean redisStore = "REDIS".equals(normalize(context.property("chaos.authorization.jwk.store-type"), "LOCAL"));
         if (!context.isEnabled("authorization") || !redisStore
                 || !context.property("chaos.authorization.jwk.redis-encryption-key").isEmpty()) {
             return List.of();
