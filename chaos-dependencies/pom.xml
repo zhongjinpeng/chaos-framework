@@ -331,6 +331,11 @@
                 <artifactId>chaos-storage</artifactId>
                 <version>${revision}</version>
             </dependency>
+            <dependency>
+                <groupId>com.chaos</groupId>
+                <artifactId>chaos-ai</artifactId>
+                <version>${revision}</version>
+            </dependency>
             <!-- 统一自动装配模块：业务方通常不直接依赖，优先使用对应 starter。 -->
             <dependency>
                 <groupId>com.chaos</groupId>
@@ -408,6 +413,11 @@
             <dependency>
                 <groupId>com.chaos</groupId>
                 <artifactId>chaos-storage-starter</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.chaos</groupId>
+                <artifactId>chaos-ai-starter</artifactId>
                 <version>${revision}</version>
             </dependency>
             <dependency>

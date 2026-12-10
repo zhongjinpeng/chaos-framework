@@ -40,6 +40,7 @@
         <module>chaos-service</module>
         <module>chaos-gateway</module>
         <module>chaos-storage</module>
+        <module>chaos-ai</module>
         <module>chaos-excel</module>
         <module>chaos-test-support</module>
         <module>chaos-architecture-tests</module>

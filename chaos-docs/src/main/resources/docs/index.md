@@ -17,6 +17,7 @@
 | 跨服务调用 | `+ chaos-cloud-starter` | — | — | [跨服务与模块协作](guides/service-and-module-communication.md) · [chaos-http-client](modules/chaos-http-client.md) |
 | 状态机、流程、Saga | `+ chaos-process-starter` | [addons/process.yml](templates/addons/process.yml) | — | [流程引擎](capabilities/process-engine.md) |
 | 对象存储、Excel | `+ chaos-storage-starter` / `+ chaos-excel-starter` | [addons/storage.yml](templates/addons/storage.yml) | — | [chaos-storage](modules/chaos-storage.md) · [chaos-excel](modules/chaos-excel.md) |
+| 对话模型（国产 / 私有化） | `+ chaos-ai-starter` | [addons/ai.yml](templates/addons/ai.yml) | — | [chaos-ai](modules/chaos-ai.md) |
 
 CLI 模板通过 `scripts/chaos create project <name> --template <模板>` 使用，见 [CLI 手册](guides/cli-guide.md)。
 
@@ -70,7 +71,7 @@ CLI 模板通过 `scripts/chaos create project <name> --template <模板>` 使�
 - Web 与应用：[chaos-web](modules/chaos-web.md) · [chaos-web-reactive](modules/chaos-web-reactive.md) · [chaos-http-client](modules/chaos-http-client.md) · [chaos-service](modules/chaos-service.md) · [chaos-tenant](modules/chaos-tenant.md) · [chaos-process](modules/chaos-process.md)
 - 安全：[chaos-security-api](modules/chaos-security-api.md) · [chaos-security](modules/chaos-security.md) · [chaos-authorization](modules/chaos-authorization.md) · [chaos-security-redis](modules/chaos-security-redis.md)
 - 网关与云：[chaos-gateway](modules/chaos-gateway.md) · [chaos-cloud](modules/chaos-cloud.md) · [chaos-cloud-nacos](modules/chaos-cloud-nacos.md)
-- 数据、消息与文件：[chaos-mybatis](modules/chaos-mybatis.md) · [chaos-redis](modules/chaos-redis.md) · [chaos-mq](modules/chaos-mq.md) · [chaos-storage](modules/chaos-storage.md) · [chaos-excel](modules/chaos-excel.md)
+- 数据、消息与文件：[chaos-mybatis](modules/chaos-mybatis.md) · [chaos-redis](modules/chaos-redis.md) · [chaos-mq](modules/chaos-mq.md) · [chaos-storage](modules/chaos-storage.md) · [chaos-excel](modules/chaos-excel.md) · [chaos-ai](modules/chaos-ai.md)
 - 装配与脚手架：[chaos-autoconfigure](modules/chaos-autoconfigure.md) · [chaos-starters](modules/chaos-starters.md) · [chaos-boot-parent](modules/chaos-boot-parent.md) · [chaos-archetypes](modules/chaos-archetypes.md) · [chaos-dependencies](modules/chaos-dependencies.md)
 - 工具与治理：[chaos-cli](modules/chaos-cli.md) · [chaos-codegen](modules/chaos-codegen.md) · [chaos-benchmarks](modules/chaos-benchmarks.md) · [chaos-test-support](modules/chaos-test-support.md) · [chaos-architecture-tests](modules/chaos-architecture-tests.md) · [chaos-examples](modules/chaos-examples.md) · [chaos-docs](modules/chaos-docs.md)
 

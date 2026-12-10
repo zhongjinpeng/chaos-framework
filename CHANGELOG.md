@@ -2,6 +2,16 @@
 
 所有重要变更都记录在这里。版本格式遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## 未发布
+
+### 新增
+
+- 新模块 `chaos-ai` 与 `chaos-ai-starter`：与厂商无关的对话模型端口（`ChatModel`、`ChatModels`），支持同步、流式、工具调用与能力声明检查；
+  OpenAI 兼容适配器（JDK `HttpClient`，不引入厂商 SDK）覆盖通义千问、DeepSeek、智谱、Kimi、豆包等国产模型和 vLLM、Ollama、
+  Xinference 等私有化部署。统一错误码 `AI_*`（区分可重试的限流、超时、不可用），内容审核拦截映射为 `AI_CONTENT_FORBIDDEN`。
+  配置 `chaos.ai.providers.*` / `chaos.ai.models.*`，业务代码按逻辑名称取模型，换厂商只改配置。
+  生产模式下拒绝通过明文 HTTP 向公网地址发送 API Key。
+
 ## 4.0.0 — 2026-12-10
 
 不兼容版本：底座升级到 Spring Boot 4.2。升级步骤见 `docs/upgrade.md`「3.0.x → 4.0.0（Spring Boot 4.2）」。

@@ -49,7 +49,8 @@ class LayerBoundaryArchitectureTest {
             "chaos-audit/src/main/java",
             "chaos-tenant/src/main/java",
             "chaos-mq/src/main/java",
-            "chaos-storage/src/main/java"
+            "chaos-storage/src/main/java",
+            "chaos-ai/src/main/java"
     );
 
     /**

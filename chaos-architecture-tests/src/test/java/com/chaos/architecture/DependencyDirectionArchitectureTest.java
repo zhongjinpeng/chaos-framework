@@ -98,6 +98,7 @@ class DependencyDirectionArchitectureTest {
             Map.entry("chaos-mq", "com.chaos.mq"),
             Map.entry("chaos-gateway", "com.chaos.gateway"),
             Map.entry("chaos-storage", "com.chaos.storage"),
+            Map.entry("chaos-ai", "com.chaos.ai"),
             Map.entry("chaos-autoconfigure", "com.chaos.autoconfigure"),
             Map.entry("chaos-test-support", "com.chaos.test"),
             Map.entry("chaos-codegen", "com.chaos.codegen"),

@@ -63,6 +63,7 @@ class ArchitectureRulesArchUnitTest {
                         "com.chaos.excel..",
                         "com.chaos.mq..",
                         "com.chaos.storage..",
+                        "com.chaos.ai..",
                         "com.chaos.autoconfigure..",
                         "org.springframework.web..",
                         "org.springframework.http..",

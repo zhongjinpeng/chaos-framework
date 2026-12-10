@@ -188,6 +188,7 @@ BOM 不包含：`chaos-architecture-tests`（仓库内部架构测试，不发�
 | `chaos-redis-starter` | 能力 | `chaos-autoconfigure`、`chaos-redis`、Redisson、Caffeine、Validation | 分布式锁、幂等、集群限流、两级缓存、SSE 转发、单号计数 |
 | `chaos-mq-starter` | 能力 | `chaos-autoconfigure`、`chaos-mq`（含可选 JDBC Outbox / Kafka / RocketMQ 适配器）、Jackson Databind、Validation | 可靠消息 Outbox 投递与消费端幂等 |
 | `chaos-process-starter` | 能力 | `chaos-autoconfigure`、`chaos-process`（内存仅开发 / 可选 JDBC 持久化存储）、Spring Boot Starter、Validation | 状态机、分布式流程引擎与 Saga 编排 |
+| `chaos-ai-starter` | 能力 | `chaos-autoconfigure`、`chaos-ai`（OpenAI 兼容适配器）、Jackson、Validation | 对话模型：国产模型、私有化部署，按逻辑名称取模型 |
 | `chaos-storage-starter` | 能力 | `chaos-autoconfigure`、`chaos-storage`（本地 / 可选 MinIO / OSS 适配器）、Validation | 统一对象存储与上传安全校验 |
 | `chaos-excel-starter` | 能力 | `chaos-autoconfigure`、`chaos-excel`、Validation | Apache POI 流式导入导出、模板下拉、字典映射与错误报告 |
 

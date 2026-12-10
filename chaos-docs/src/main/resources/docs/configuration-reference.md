@@ -14,6 +14,7 @@ python3 scripts/generate-configuration-reference.py
 
 ## 目录
 
+- [`chaos.ai`](#chaosai)（3 项）
 - [`chaos.audit`](#chaosaudit)（14 项）
 - [`chaos.authorization`](#chaosauthorization)（72 项）
 - [`chaos.cloud`](#chaoscloud)（9 项）
@@ -37,6 +38,14 @@ python3 scripts/generate-configuration-reference.py
 - [`chaos.tenant`](#chaostenant)（4 项）
 - [`chaos.time`](#chaostime)（1 项）
 - [`chaos.web`](#chaosweb)（44 项）
+
+## chaos.ai
+
+| 配置项 | 类型 | 默认值 | 说明 | 可选值 | 所属 artifact |
+| --- | --- | --- | --- | --- | --- |
+| `chaos.ai.default-model` | `String` |  | 默认模型名称（`models` 下的 key），`ChatModels.getDefault()` 返回它；只配置了一个模型时可以不填。 |  | `chaos-autoconfigure` |
+| `chaos.ai.models` | `Map<String,Model>` |  | 逻辑模型，key 为业务代码使用的名称（例如 `assistant`）。 |  | `chaos-autoconfigure` |
+| `chaos.ai.providers` | `Map<String,Provider>` |  | 厂商连接，key 为连接名称，被 `models.*.provider` 引用。 |  | `chaos-autoconfigure` |
 
 ## chaos.audit
 

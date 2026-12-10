@@ -24,6 +24,7 @@ com.chaos.autoconfigure.service.ChaosFileTaskAutoConfiguration
 com.chaos.autoconfigure.service.ChaosNotificationAutoConfiguration
 com.chaos.autoconfigure.service.ChaosServiceAutoConfiguration
 com.chaos.autoconfigure.storage.ChaosStorageAutoConfiguration
+com.chaos.autoconfigure.ai.ChaosAiAutoConfiguration
 com.chaos.autoconfigure.tenant.ChaosTenantAutoConfiguration
 com.chaos.autoconfigure.time.ChaosTimeAutoConfiguration
 com.chaos.autoconfigure.trace.ChaosTraceAutoConfiguration

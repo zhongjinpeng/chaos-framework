@@ -1,0 +1,333 @@
+package com.chaos.autoconfigure.ai;
+
+import com.chaos.ai.openai.OpenAiCompatibleOptions;
+import java.net.URI;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.unit.DataSize;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * 对话模型配置：{@code providers} 描述厂商连接，{@code models} 描述业务使用的逻辑模型。
+ *
+ * <pre>
+ * chaos:
+ *   ai:
+ *     default-model: assistant
+ *     providers:
+ *       qwen:
+ *         base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+ *         api-key: ${DASHSCOPE_API_KEY}
+ *       local:
+ *         base-url: http://vllm.internal:8000/v1
+ *     models:
+ *       assistant:
+ *         provider: qwen
+ *         model: qwen-max
+ *       sensitive:
+ *         provider: local
+ *         model: qwen3-32b
+ *         tools: false
+ * </pre>
+ *
+ * @author Michael
+ * @since 4.1.0
+ */
+@Validated
+@ConfigurationProperties(prefix = "chaos.ai")
+public class ChaosAiProperties {
+
+    /**
+     * 默认模型名称（{@code models} 下的 key），{@code ChatModels.getDefault()} 返回它；只配置了一个模型时可以不填。
+     */
+    private String defaultModel;
+
+    /**
+     * 厂商连接，key 为连接名称，被 {@code models.*.provider} 引用。
+     */
+    private Map<String, Provider> providers = new LinkedHashMap<>();
+
+    /**
+     * 逻辑模型，key 为业务代码使用的名称（例如 {@code assistant}）。
+     */
+    private Map<String, Model> models = new LinkedHashMap<>();
+
+    public String getDefaultModel() {
+        return defaultModel;
+    }
+
+    public void setDefaultModel(String defaultModel) {
+        this.defaultModel = defaultModel == null || defaultModel.isBlank() ? null : defaultModel.strip();
+    }
+
+    public Map<String, Provider> getProviders() {
+        return providers;
+    }
+
+    public void setProviders(Map<String, Provider> providers) {
+        this.providers = providers == null ? new LinkedHashMap<>() : providers;
+    }
+
+    public Map<String, Model> getModels() {
+        return models;
+    }
+
+    public void setModels(Map<String, Model> models) {
+        this.models = models == null ? new LinkedHashMap<>() : models;
+    }
+
+    /**
+     * 厂商接口协议。
+     */
+    public enum ProviderType {
+        /**
+         * OpenAI 兼容的 {@code /chat/completions}：通义千问、DeepSeek、智谱、Kimi、豆包，
+         * 以及 vLLM、Ollama、Xinference、SGLang 等私有化部署。
+         */
+        OPENAI_COMPATIBLE
+    }
+
+    /**
+     * 厂商连接。
+     */
+    public static class Provider {
+
+        /**
+         * 接口协议。
+         */
+        private ProviderType type = ProviderType.OPENAI_COMPATIBLE;
+
+        /**
+         * 接口根地址，到版本号为止，例如 {@code https://api.deepseek.com/v1}、{@code http://ollama:11434/v1}。
+         */
+        private URI baseUrl;
+
+        /**
+         * API Key，私有化部署不需要时留空。请通过环境变量或密钥管理注入，不要写进配置文件。
+         */
+        private String apiKey;
+
+        /**
+         * 额外请求头，例如网关要求的租户标识。
+         */
+        private Map<String, String> headers = new LinkedHashMap<>();
+
+        /**
+         * 连接超时。
+         */
+        private Duration connectTimeout = Duration.ofSeconds(10);
+
+        /**
+         * 非流式请求等待完整响应的超时；流式请求等待响应头的超时。推理模型生成长回复较慢，不宜设得过短。
+         */
+        private Duration readTimeout = Duration.ofSeconds(120);
+
+        /**
+         * 流式响应两次数据之间允许的最大间隔，超过即断开并报超时。
+         */
+        private Duration streamIdleTimeout = Duration.ofSeconds(60);
+
+        /**
+         * 非流式响应体上限。
+         */
+        private DataSize maxResponseSize = DataSize.ofMegabytes(8);
+
+        /**
+         * 流式请求是否要求返回用量（{@code stream_options.include_usage}）；旧版服务不识别该字段报错时关闭。
+         */
+        private boolean streamUsage = true;
+
+        /**
+         * 表示“内容审核未通过”的厂商错误码；命中时抛出 {@code AI_CONTENT_FORBIDDEN} 而不是通用错误。
+         */
+        private Set<String> contentFilterCodes = new LinkedHashSet<>(
+                OpenAiCompatibleOptions.DEFAULT_CONTENT_FILTER_CODES);
+
+        public ProviderType getType() {
+            return type;
+        }
+
+        public void setType(ProviderType type) {
+            this.type = type;
+        }
+
+        public URI getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(URI baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public String getApiKey() {
+            return apiKey;
+        }
+
+        public void setApiKey(String apiKey) {
+            this.apiKey = apiKey;
+        }
+
+        public Map<String, String> getHeaders() {
+            return headers;
+        }
+
+        public void setHeaders(Map<String, String> headers) {
+            this.headers = headers == null ? new LinkedHashMap<>() : headers;
+        }
+
+        public Duration getConnectTimeout() {
+            return connectTimeout;
+        }
+
+        public void setConnectTimeout(Duration connectTimeout) {
+            this.connectTimeout = connectTimeout;
+        }
+
+        public Duration getReadTimeout() {
+            return readTimeout;
+        }
+
+        public void setReadTimeout(Duration readTimeout) {
+            this.readTimeout = readTimeout;
+        }
+
+        public Duration getStreamIdleTimeout() {
+            return streamIdleTimeout;
+        }
+
+        public void setStreamIdleTimeout(Duration streamIdleTimeout) {
+            this.streamIdleTimeout = streamIdleTimeout;
+        }
+
+        public DataSize getMaxResponseSize() {
+            return maxResponseSize;
+        }
+
+        public void setMaxResponseSize(DataSize maxResponseSize) {
+            this.maxResponseSize = maxResponseSize;
+        }
+
+        public boolean isStreamUsage() {
+            return streamUsage;
+        }
+
+        public void setStreamUsage(boolean streamUsage) {
+            this.streamUsage = streamUsage;
+        }
+
+        public Set<String> getContentFilterCodes() {
+            return contentFilterCodes;
+        }
+
+        public void setContentFilterCodes(Set<String> contentFilterCodes) {
+            this.contentFilterCodes = contentFilterCodes == null ? new LinkedHashSet<>() : contentFilterCodes;
+        }
+
+        @Override
+        public String toString() {
+            return "Provider[type=" + type + ", baseUrl=" + baseUrl + ", apiKey="
+                    + (apiKey == null || apiKey.isBlank() ? "<none>" : "******") + "]";
+        }
+    }
+
+    /**
+     * 逻辑模型。
+     */
+    public static class Model {
+
+        /**
+         * 使用的厂商连接名称（{@code providers} 下的 key）。
+         */
+        private String provider;
+
+        /**
+         * 厂商侧的模型 ID，例如 {@code qwen-max}、{@code deepseek-chat}、{@code qwen3:8b}。
+         */
+        private String model;
+
+        /**
+         * 默认最大输出 token 数；不填则不发送，由厂商决定。
+         */
+        private Integer maxTokens;
+
+        /**
+         * 是否支持工具调用。私有化部署的小模型通常需要关闭。
+         */
+        private boolean tools = true;
+
+        /**
+         * 是否支持流式输出。
+         */
+        private boolean streaming = true;
+
+        /**
+         * 是否支持图片输入。
+         */
+        private boolean vision;
+
+        /**
+         * 上下文窗口（token 数），0 表示未声明。
+         */
+        private int contextWindow;
+
+        public String getProvider() {
+            return provider;
+        }
+
+        public void setProvider(String provider) {
+            this.provider = provider;
+        }
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+            this.model = model;
+        }
+
+        public Integer getMaxTokens() {
+            return maxTokens;
+        }
+
+        public void setMaxTokens(Integer maxTokens) {
+            this.maxTokens = maxTokens;
+        }
+
+        public boolean isTools() {
+            return tools;
+        }
+
+        public void setTools(boolean tools) {
+            this.tools = tools;
+        }
+
+        public boolean isStreaming() {
+            return streaming;
+        }
+
+        public void setStreaming(boolean streaming) {
+            this.streaming = streaming;
+        }
+
+        public boolean isVision() {
+            return vision;
+        }
+
+        public void setVision(boolean vision) {
+            this.vision = vision;
+        }
+
+        public int getContextWindow() {
+            return contextWindow;
+        }
+
+        public void setContextWindow(int contextWindow) {
+            this.contextWindow = contextWindow;
+        }
+    }
+}

@@ -33,12 +33,13 @@ chaos-framework
 ├── chaos-mq                          消息与可靠投递（outbox）契约及可选 JDBC/Kafka/RocketMQ 适配器
 ├── chaos-gateway                     网关过滤器（只依赖 chaos-security-api）及可选 Nacos 动态路由
 ├── chaos-storage                     对象存储端口（com.chaos.storage）、本地存储及可选 OSS/MinIO 适配器
+├── chaos-ai                          对话模型端口（com.chaos.ai）及 OpenAI 兼容适配器（国产模型、私有化部署）
 ├── chaos-autoconfigure               全部自动装配（com.chaos.autoconfigure.<feature>）与生产安全检查；依赖均为 optional
 ├── chaos-boot-parent                 业务应用推荐 parent（继承 BOM；编译、测试、repackage 约定；不含框架治理插件）
 ├── chaos-starters
 │   ├── 场景 starter                  chaos-web-service-starter、chaos-gateway-starter、chaos-authorization-starter（一个应用选一个）
 │   └── 能力 starter                  application, audit, cloud, cloud-nacos, cloud-reactive, excel, mq, mybatis,
-│                                     observability, process, redis, security, storage, tenant, web
+│                                     observability, process, redis, security, storage, tenant, web, ai
 ├── chaos-codegen                     多模式代码生成器（DDD + 传统分层、JDBC/DDL 双输入、保护区防覆盖合并、单测生成）
 ├── chaos-cli                         开发者命令行工具（11 套项目模板初始化、子模块挂载、代码生成、工程合规体检、K8s 清单生成）
 ├── chaos-benchmarks                  核心热路径微基准压测套件（不发布）
@@ -74,6 +75,7 @@ flowchart TB
         excel["chaos-excel"]
         mq["chaos-mq（含可选 JDBC/Kafka/RocketMQ）"]
         storage["chaos-storage（含可选 OSS/MinIO）"]
+        ai["chaos-ai（OpenAI 兼容适配器）"]
         audit["chaos-audit（含可选 JDBC）"]
         tenant["chaos-tenant"]
         trace["chaos-trace"]
@@ -106,6 +108,7 @@ flowchart TB
     tenant --> core
     mq --> core
     storage --> core
+    ai --> core
     audit --> core
     testSupport -.-> core
 
@@ -174,6 +177,7 @@ flowchart TB
 | chaos-mq | Message envelope, publisher, consumer, idempotent consumer, reliable outbox contracts (`OutboxHealth`), and optional JDBC/Kafka/RocketMQ adapters (`mq.jdbc`, `mq.kafka`, `mq.rocketmq`). |
 | chaos-gateway | Gateway filters for auth, RBAC/ABAC access control, tenant, rate limit, gray, blacklist, access log, trace, and optional Nacos dynamic route repository (`com.chaos.gateway.nacos`). |
 | chaos-storage | Object storage port, argument validation, upload policy, local storage, and optional Aliyun OSS / MinIO adapters (`com.chaos.storage.oss`, `com.chaos.storage.minio`). |
+| chaos-ai | Vendor-neutral chat model port (`ChatModel`, `ChatModels`, streaming, tool calls, capability checks, `AiException`) and an OpenAI-compatible adapter (`com.chaos.ai.openai`) for domestic models and private deployments. |
 | chaos-autoconfigure | All auto-configurations (one package per feature), startup diagnostics (`ChaosBuiltInDiagnosticRules`), runtime health and production safety checks; ArchUnit bytecode checks live in tests; every feature library is optional. |
 | chaos-starters/chaos-cloud-* | OpenFeign + `chaos-http-client` (`chaos-cloud-starter`), reactive load-balanced clients without Feign (`chaos-cloud-reactive-starter`) and Nacos discovery/config conventions (`chaos-cloud-nacos-starter`). |
 | chaos-archetypes | Maven archetypes generating ready-to-run web-service (incl. layered Dockerfile), gateway and auth-server projects on `chaos-boot-parent`; verified end to end by `scripts/verify-generated-projects.sh`. Not in the BOM. |

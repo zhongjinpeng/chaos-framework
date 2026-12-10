@@ -1,0 +1,12 @@
+# 能力：对话模型（chaos-ai-starter）—— 追加到业务服务配置中
+chaos:
+  ai:
+    default-model: assistant
+    providers:
+      qwen:
+        base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+        api-key: ${DASHSCOPE_API_KEY}
+    models:
+      assistant:
+        provider: qwen
+        model: qwen-max
