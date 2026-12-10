@@ -87,7 +87,7 @@
             1.0.0 是首个对外发布版本，没有可比基线；从 1.0.1 起启用检查，compareVersion 设为上一个已发布版本。
         -->
         <chaos.api.check.skip>false</chaos.api.check.skip>
-        <chaos.release.compareVersion>2.0.0</chaos.release.compareVersion>
+        <chaos.release.compareVersion>3.0.0</chaos.release.compareVersion>
         <gpg.skip>true</gpg.skip>
         <!-- 覆盖率门槛：全局默认保持报告模式，核心模块可在各自 pom.xml 中覆盖指令/分支门槛；CI 可用 -Dchaos.coverage.minimum 提高全局线门槛。 -->
         <chaos.coverage.minimum>0.00</chaos.coverage.minimum>

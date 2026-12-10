@@ -51,7 +51,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: auth-server
-          image: ghcr.io/zhongjinpeng/chaos-example-auth-server:3.0.0
+          image: ghcr.io/zhongjinpeng/chaos-example-auth-server:4.0.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

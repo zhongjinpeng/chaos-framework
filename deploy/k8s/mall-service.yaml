@@ -51,7 +51,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: mall-service
-          image: ghcr.io/zhongjinpeng/chaos-example-mall-service:3.0.0
+          image: ghcr.io/zhongjinpeng/chaos-example-mall-service:4.0.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

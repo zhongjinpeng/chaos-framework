@@ -24,7 +24,7 @@
 整个工程使用 Maven CI friendly 版本：
 
 - 所有 POM 的版本（含 `<parent>` 中的版本）写作 `${revision}`。
-- 默认值位于 `.mvn/maven.config`：`-Drevision=3.0.0`。发布新版本只需修改这一处，或临时 `-Drevision=<版本>` 覆盖。
+- 默认值位于 `.mvn/maven.config`：`-Drevision=4.0.0`。发布新版本只需修改这一处，或临时 `-Drevision=<版本>` 覆盖。
 - `flatten-maven-plugin`（`resolveCiFriendliesOnly`）在 `process-resources` 阶段生成 `.flattened-pom.xml`，
   install/deploy 出去的 POM 中 `${revision}` 已被替换为真实版本，下游可以正常解析 parent 和 BOM。
 

@@ -140,7 +140,8 @@ chaos:
   - 5xx 的 `ChaosException` 记录 error 日志和堆栈，响应只返回错误码默认消息，不回显内部信息；
   - 405、415 分别使用 `COMMON_METHOD_NOT_ALLOWED`、`COMMON_UNSUPPORTED_MEDIA_TYPE` 响应码；
   - 所有对外文案统一经 `ErrorMessageResolver` 解析，详见下文"错误文案国际化"。
-- `JacksonCustomizer` 使用 `modulesToInstall` 追加 `JavaTimeModule`，不会覆盖 Boot 注册的模块、`@JsonComponent` 和自定义 Module Bean。
+- `JacksonCustomizer` 是 `JsonMapperBuilderCustomizer`，只追加 `@Sensitive` 脱敏模块并关闭日期时间戳输出（Jackson 3 已内置 `java.time` 支持），
+  不会覆盖 Boot 注册的模块、`@JacksonComponent` 和自定义 Module Bean。
 
 ## 幂等
 

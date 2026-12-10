@@ -50,7 +50,7 @@ starter 分两层：
 <parent>
     <groupId>com.chaos</groupId>
     <artifactId>chaos-boot-parent</artifactId>
-    <version>3.0.0</version>
+    <version>4.0.0</version>
     <relativePath/>
 </parent>
 

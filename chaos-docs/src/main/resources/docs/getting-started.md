@@ -2,7 +2,7 @@
 
 目标：从零得到一个能跑、能测、能看到 Chaos 启动报告的业务服务，并知道下一步该加什么。
 
-前置：JDK 21、Maven 3.9+。以下以 chaos `3.0.0` 为例。
+前置：JDK 21、Maven 3.9+。以下以 chaos `4.0.0` 为例。
 
 ## 方式一：使用 Chaos CLI 生成（推荐，支持 11 套工程模板）
 
@@ -22,7 +22,7 @@ cd todo-service
 mvn archetype:generate -B \
   -DarchetypeGroupId=com.chaos \
   -DarchetypeArtifactId=chaos-archetype-web-service \
-  -DarchetypeVersion=3.0.0 \
+  -DarchetypeVersion=4.0.0 \
   -DgroupId=com.acme -DartifactId=todo-service -Dpackage=com.acme.todo
 cd todo-service
 ```
@@ -47,7 +47,7 @@ cd todo-service
 <parent>
     <groupId>com.chaos</groupId>
     <artifactId>chaos-boot-parent</artifactId>
-    <version>3.0.0</version>
+    <version>4.0.0</version>
     <relativePath/>
 </parent>
 
@@ -59,7 +59,7 @@ cd todo-service
 </dependencies>
 ```
 
-已有公司级 parent 时，改为在 `dependencyManagement` 中 import `com.chaos:chaos-dependencies:3.0.0`（type pom、scope import），
+已有公司级 parent 时，改为在 `dependencyManagement` 中 import `com.chaos:chaos-dependencies:4.0.0`（type pom、scope import），
 并参考 [chaos-boot-parent](modules/chaos-boot-parent.md) 补齐 `-parameters` 与打包插件。
 配置从 [templates/web-service/application.yml](templates/web-service/application.yml) 复制。
 
@@ -100,7 +100,7 @@ Chaos 启动报告 | 应用 todo-service | profile [default] | 生产模式 否 
 
 ```bash
 mvn archetype:generate -B -DarchetypeGroupId=com.chaos -DarchetypeArtifactId=chaos-archetype-auth-server \
-  -DarchetypeVersion=3.0.0 -DgroupId=com.acme -DartifactId=auth-server -Dpackage=com.acme.auth
+  -DarchetypeVersion=4.0.0 -DgroupId=com.acme -DartifactId=auth-server -Dpackage=com.acme.auth
 cd auth-server && mvn spring-boot:run          # 需要本机 Redis（localhost:6379）
 
 curl -u chaos-client:chaos-secret \

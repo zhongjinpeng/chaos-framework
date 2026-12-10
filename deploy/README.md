@@ -32,7 +32,7 @@ archetype 与 `chaos create project` 生成的工程使用另一组键名，套�
 kubectl apply -f deploy/k8s/namespace.yaml
 
 # 滚动部署五大示例服务并在失败时自动回滚
-IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 3.0.0
+IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 4.0.0
 
 # 回到最近一次 deploy 之前的版本（只撤销该次改动过的 Deployment，并恢复 ConfigMap；回滚点用完即清除）
 # 回滚未全部成功时回滚点标记为待完成，修复前 deploy 会拒绝执行，需先重新执行 rollback

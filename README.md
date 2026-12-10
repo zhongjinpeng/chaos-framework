@@ -46,7 +46,7 @@
 mvn archetype:generate -B \
   -DarchetypeGroupId=com.chaos \
   -DarchetypeArtifactId=chaos-archetype-web-service \
-  -DarchetypeVersion=3.0.0 \
+  -DarchetypeVersion=4.0.0 \
   -DgroupId=com.acme -DartifactId=order-service -Dpackage=com.acme.order
 ```
 

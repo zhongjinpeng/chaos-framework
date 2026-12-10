@@ -63,6 +63,9 @@ Spring Framework 7.1 把 `RestTemplate` / `RestTemplateBuilder` 标记为将删�
 - 框架组件（`ServiceHttpClient`、`JdbcProcessStore`、`JdbcOutboxMessageRepository`、`SafeJacksonRedisSerializer` 等）的 `ObjectMapper`
   参数类型变为 Jackson 3 的 `tools.jackson.databind.ObjectMapper`。
 - `chaos.web.max-string-length` 改为通过流工厂设置，并保留 `spring.jackson.factory.constraints.read.*` 的其它取值。
+- `JacksonCustomizer` 改为实现 `JsonMapperBuilderCustomizer`，`customize(Jackson2ObjectMapperBuilder)` 变为 `customize(JsonMapper.Builder)`；
+  继承它的业务类需要同步修改。
+- `ChaosRuntimeHealthIndicator`、`OutboxHealthIndicator` 的 `health()` 返回 Boot 4 的 `org.springframework.boot.health.contributor.Health`。
 - Kafka 发布端同时识别 Spring Kafka 的 `JacksonJsonSerializer`（Jackson 3）与已废弃的 `JsonSerializer`（Jackson 2）。
 
 ### 已知限制

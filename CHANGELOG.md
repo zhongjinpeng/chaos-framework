@@ -2,9 +2,9 @@
 
 所有重要变更都记录在这里。版本格式遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
-## 未发布
+## 4.0.0 — 2026-12-10
 
-不兼容版本（计划 4.0.0）：底座升级到 Spring Boot 4.2。升级步骤见 `docs/upgrade.md`「3.0.x → 4.0.0（Spring Boot 4.2）」。
+不兼容版本：底座升级到 Spring Boot 4.2。升级步骤见 `docs/upgrade.md`「3.0.x → 4.0.0（Spring Boot 4.2）」。
 
 ### 依赖升级（不兼容）
 
