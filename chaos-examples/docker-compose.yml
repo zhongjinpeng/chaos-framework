@@ -87,6 +87,34 @@ services:
       timeout: 5s
       retries: 5
 
+  # CRM 坐席助手使用的本地模型：docker compose --profile ai up -d
+  # 首次启动由 ollama-pull 拉取模型（qwen2.5:3b 约 2 GB），模型保存在 ollama-models 卷中。
+  ollama:
+    image: ollama/ollama:${OLLAMA_IMAGE_TAG:-0.32.6}
+    container_name: chaos-ollama
+    profiles: ["ai"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  ollama-pull:
+    image: ollama/ollama:${OLLAMA_IMAGE_TAG:-0.32.6}
+    container_name: chaos-ollama-pull
+    profiles: ["ai"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${AI_MODEL:-qwen2.5:3b}"]
+    restart: "no"
+
   prometheus:
     image: prom/prometheus:v2.54.1
     container_name: chaos-prometheus
@@ -125,3 +153,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+volumes:
+  ollama-models:

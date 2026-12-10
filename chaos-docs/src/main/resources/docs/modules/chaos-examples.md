@@ -15,7 +15,7 @@ chaos-examples/
 │   └── mall-server           内含 inventory / promotion / checkout 三个业务包（Facade 门面 + 领域事件 + Saga 补偿）
 └── example-crm/              CRM 微服务（LAYERED 传统四层【crm-api + crm-server 多业务包 + 跨服务调 order-api】样板）
     ├── crm-api               对外二方契约（CustomerApiClient OpenFeign 接口、CustomerProfileDTO、CrmErrorCode）
-    └── crm-server            内含 customer / points / ticket 三个业务包（Service 共享本地事务 + REQUIRES_NEW 事件监听 + 事务外远程核验；points 含大额积分发放审批流程：条件分流、总监会签、流程结束回写积分）
+    └── crm-server            内含 customer / points / ticket 三个业务包与 assistant 坐席助手（Service 共享本地事务 + REQUIRES_NEW 事件监听 + 事务外远程核验；points 含大额积分发放审批流程：条件分流、总监会签、流程结束回写积分）
 ```
 
 跨服务与同服务跨模块协作的完整设计规范见 [跨服务远程调用与同服务跨模块协作开发指南](../guides/service-and-module-communication.md)。
@@ -141,6 +141,45 @@ curl -X POST http://localhost:8080/api/crm/points-approvals/complete \
   -H "Authorization: Bearer ${manager_token}" -H 'X-Tenant-Id: tenant-a' -H 'Content-Type: application/json' \
   -d '{"taskId":"<taskId>","requestId":<requestId>,"version":<领取后的 version>,"action":"approve","comment":"同意"}'
 ```
+
+## CRM 坐席助手（chaos-ai）
+
+`example-crm` 的 `assistant` 包演示对话助手：坐席用自然语言查询客户档案、积分余额，并在确认后创建售后工单。
+默认连接本机 Ollama，模型、地址都可通过环境变量切换（`AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY`）。
+
+```bash
+# 启动 Ollama 并拉取 qwen2.5:3b（约 2 GB，只需一次；可用 AI_MODEL 指定其它支持工具调用的模型）
+docker compose -f chaos-examples/docker-compose.yml --profile ai up -d
+
+# 改用通义千问等云端模型时不需要 Ollama：
+# AI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1 AI_API_KEY=sk-... AI_MODEL=qwen-plus
+
+# admin 登录后提问，回复以 SSE 流式返回（事件 text / tool / done / error）
+curl -N -X POST http://localhost:8080/api/crm/assistant/conversations/demo1/messages \
+  -H "Authorization: Bearer ${access_token}" -H 'X-Tenant-Id: tenant-a' -H 'Content-Type: application/json' \
+  -d '{"message":"客户 1 是什么等级？现在有多少积分？"}'
+
+# 要求建单时助手不会直接执行，done 事件里返回 pendingToolCalls，确认后才创建
+curl -N -X POST http://localhost:8080/api/crm/assistant/conversations/demo1/messages \
+  -H "Authorization: Bearer ${access_token}" -H 'X-Tenant-Id: tenant-a' -H 'Content-Type: application/json' \
+  -d '{"message":"客户 1 的订单 <orderNo> 收到的商品破损，帮我建个售后工单"}'
+curl -N -X POST http://localhost:8080/api/crm/assistant/conversations/demo1/confirmations \
+  -H "Authorization: Bearer ${access_token}" -H 'X-Tenant-Id: tenant-a' -H 'Content-Type: application/json' \
+  -d '{"approvedToolCallIds":["<pendingToolCalls[0].id>"]}'
+
+# 历史、待确认操作与删除会话
+curl -H "Authorization: Bearer ${access_token}" -H 'X-Tenant-Id: tenant-a' \
+  http://localhost:8080/api/crm/assistant/conversations/demo1/messages
+```
+
+要点：
+
+- 工具在 `assistant.tool.CrmAssistantTools`，每个方法都带与 REST 接口相同的 `@RequireAccess`：用 manager 账号问客户档案时，
+  工具返回权限不足，助手如实告知，不会绕过权限。
+- 交给模型的客户信息是专门的 `CustomerBriefVO`，不含手机号；`CustomerVO` 上的 `@Sensitive` 只对 HTTP 响应与日志生效。
+- 建单工具 `confirm = true`，工单号由业务单号规则 `after-sale-ticket` 生成。
+- 会话历史在 Redis（已引入 chaos-redis-starter）；`prod` profile 开启每人每日 token 配额与调用审计。
+- 小模型的工具调用不够稳定，演示效果不理想时换 `qwen2.5:7b` 或云端模型。
 
 ## Redis Token 和互踢
 

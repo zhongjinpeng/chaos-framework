@@ -8,13 +8,14 @@
 | `example-auth-server/` | `9000` | OAuth2 统一授权中心（多租户 `password` / `sms_code` 登录、登录锁定、Refresh Token 防重放与会话互踢） |
 | `example-order/` | `8081` | 多模块 DDD 微服务（`order-api` 对外契约：OpenFeign `OrderApiClient` + `@HttpExchange` `OrderHttpApi` + 集成事件；`order-server` 聚合根、幂等、ABAC、多租户与二级缓存） |
 | `example-mall/` | `8082` | DDD 模块化服务（`inventory` / `promotion` / `checkout` 业务包门面与领域事件协作、`SagaCoordinator` 结算编排、跨服务调用 `order-api`） |
-| `example-crm/` | `8083` | 多模块传统四层 CRUD 服务（`crm-api` + `crm-server`：客户管理、积分审批流程引擎、字段加密与盲索引、字典翻译、业务单号、数据变更追踪） |
+| `example-crm/` | `8083` | 多模块传统四层 CRUD 服务（`crm-api` + `crm-server`：客户管理、积分审批流程引擎、字段加密与盲索引、字典翻译、业务单号、数据变更追踪、chaos-ai 坐席助手） |
 
 ## 快速启动与验证
 
 ```bash
 # 1. 启动本地联调基础设施（Redis 7.4、MySQL 8.4、Nacos 2.4.3、Kafka 3.9.2，可选）
 docker compose -f chaos-examples/docker-compose.yml up -d
+#    CRM 坐席助手需要本地模型时加 --profile ai（Ollama + 首次拉取 qwen2.5:3b）
 
 # 2. 编译全部示例工程（在仓库根目录执行）
 ./mvnw -B -pl chaos-examples/example-auth-server,chaos-examples/example-gateway,chaos-examples/example-order/order-server,chaos-examples/example-mall/mall-server,chaos-examples/example-crm/crm-server -am test

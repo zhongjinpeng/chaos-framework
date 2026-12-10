@@ -64,6 +64,14 @@ chaos:
         revocation-check-enabled: true
   number:
     store: redis
+  # 坐席助手：模型地址与模型名来自 configmap（AI_BASE_URL / AI_MODEL）；会话历史与配额计数走 Redis，
+  # 每位坐席每天最多消耗 AI_USER_DAILY_TOKENS 个 token，每次调用写入审计（不含对话内容）。
+  ai:
+    quota:
+      enabled: true
+      user-daily-tokens: ${AI_USER_DAILY_TOKENS:500000}
+    audit:
+      enabled: true
   process:
     engine: jdbc
   mybatis:

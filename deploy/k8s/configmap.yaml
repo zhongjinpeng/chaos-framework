@@ -22,3 +22,7 @@ data:
   # 冻结租户返回 FROZEN，其余视为未知租户（fail-closed 时拒绝）。真实业务应接入租户中心。
   EXAMPLE_TENANTS_ACTIVE: "tenant-a,tenant-b"
   EXAMPLE_TENANTS_FROZEN: "tenant-frozen"
+  # CRM 坐席助手的模型地址（OpenAI 兼容接口）。示例指向集群内私有化部署的 Ollama / vLLM；
+  # 使用云端模型时改为厂商地址，并在 secret.yaml 中提供 AI_API_KEY（生产模式拒绝把 Key 以明文 http 发往公网）。
+  AI_BASE_URL: "http://ollama.chaos-infra.svc.cluster.local:11434/v1"
+  AI_MODEL: "qwen2.5:7b"

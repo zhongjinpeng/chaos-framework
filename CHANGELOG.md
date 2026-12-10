@@ -23,6 +23,9 @@
   会话历史 `ChatMemory`（有 Redisson 时用 Redis，进程内存储在生产模式下配置了助手时拒绝启动）；
   流式输出 `chaos-web` 的 `AssistantSse` 与 `chaos-web-reactive` 的 `AssistantFlux`（`text` / `tool` / `done` / `error` 事件）。
   Claude 适配器把相邻的工具结果与用户消息合并为一条用户消息，确认被拒绝或中断后的历史仍然有效。
+- `example-crm` 新增坐席助手（`/api/crm/assistant/**`）：查询客户档案、积分余额，确认后创建售后工单，工具沿用 `@RequireAccess`；
+  `chaos-examples/docker-compose.yml` 新增 `ai` profile（Ollama + 模型拉取），`deploy/k8s/configmap.yaml` 新增 `AI_BASE_URL` / `AI_MODEL`。
+- `chaos-ai` 集成测试：`RedisAiStoresIT`（Redis 会话历史与配额计数）、`OllamaChatModelIT`（`CHAOS_IT_OLLAMA=true` 时对接真实 Ollama）。
 
 ## 4.0.0 — 2026-12-10
 

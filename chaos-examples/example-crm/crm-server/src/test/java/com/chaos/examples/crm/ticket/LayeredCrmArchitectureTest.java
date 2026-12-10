@@ -41,12 +41,18 @@ class LayeredCrmArchitectureTest {
         LayeredArchitectureAssertions.assertSiblingModuleBoundaries(
                 mainJava.resolve("com/chaos/examples/crm/points"),
                 List.of("com.chaos.examples.crm.customer"));
+        // 坐席助手只通过各业务包的 service 接口与 model 调用业务，不直连 mapper/entity
+        LayeredArchitectureAssertions.assertSiblingModuleBoundaries(
+                mainJava.resolve("com/chaos/examples/crm/assistant"),
+                List.of("com.chaos.examples.crm.customer", "com.chaos.examples.crm.points",
+                        "com.chaos.examples.crm.ticket"));
 
         // 2. 单向无环约束：customer 不得反向依赖 points/ticket；points 不得反向依赖 ticket
         List<String> cycleViolations = new ArrayList<>();
         assertForbiddenImports(
                 mainJava.resolve("com/chaos/examples/crm/customer"),
-                List.of("com.chaos.examples.crm.points.", "com.chaos.examples.crm.ticket."),
+                List.of("com.chaos.examples.crm.points.", "com.chaos.examples.crm.ticket.",
+                        "com.chaos.examples.crm.assistant."),
                 cycleViolations);
         assertForbiddenImports(
                 mainJava.resolve("com/chaos/examples/crm/points"),

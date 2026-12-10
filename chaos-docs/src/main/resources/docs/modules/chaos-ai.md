@@ -322,6 +322,13 @@ public SseEmitter confirm(@PathVariable String id, @RequestBody ConfirmRequest r
 客户端断开时取消模型调用。助手在独立的虚拟线程上运行，发起请求时的租户、用户、链路与 Spring Security 上下文会带过去，
 工具方法上的权限注解按当前用户判断。
 
+### 示例与集成测试
+
+- 完整示例：`example-crm` 的坐席助手（`assistant` 包），见 [chaos-examples](chaos-examples.md#crm-坐席助手chaos-ai)。
+- `RedisAiStoresIT`：真实 Redis 上的会话历史与配额计数，`-Pchaos-integration-test verify` 时运行。
+- `OllamaChatModelIT`：对接真实 Ollama 的同步、流式与助手工具循环冒烟测试，需要下载模型，默认跳过；
+  `CHAOS_IT_OLLAMA=true` 启用，`CHAOS_IT_OLLAMA_MODEL` / `CHAOS_IT_OLLAMA_IMAGE` 覆盖模型与镜像。
+
 ## 错误处理
 
 | 错误码 | HTTP 状态 | 含义 | `retryable()` |

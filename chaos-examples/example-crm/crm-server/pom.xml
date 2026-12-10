@@ -52,6 +52,11 @@
             <groupId>com.chaos</groupId>
             <artifactId>chaos-redis-starter</artifactId>
         </dependency>
+        <!-- 坐席助手：本地默认连接 docker-compose 中的 Ollama（profile ai），换厂商只改 chaos.ai 配置 -->
+        <dependency>
+            <groupId>com.chaos</groupId>
+            <artifactId>chaos-ai-starter</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.chaos</groupId>
             <artifactId>chaos-process-starter</artifactId>

@@ -53,6 +53,31 @@ chaos:
         prefix: PG
         sequence-length: 4
         tenant-scoped: true
+      # 坐席助手创建的售后工单编号：AS + 日期 + 4 位流水
+      after-sale-ticket:
+        prefix: AS
+        sequence-length: 4
+        tenant-scoped: true
+  # 坐席助手：默认连接本机 Ollama（docker compose --profile ai up -d 会启动并拉取模型）。
+  # 换成通义千问等云端模型只需改 providers.local 的 base-url / api-key 与 models.agent.model。
+  ai:
+    default-model: agent
+    providers:
+      local:
+        base-url: ${AI_BASE_URL:http://localhost:11434/v1}
+        api-key: ${AI_API_KEY:}
+        read-timeout: 300s
+    models:
+      agent:
+        provider: local
+        model: ${AI_MODEL:qwen2.5:3b}
+    assistants:
+      crm-agent:
+        system-prompt: >-
+          你是 CRM 系统的坐席助手，帮助客服坐席查询客户档案、积分余额，并在坐席明确要求时创建售后工单。
+          只根据工具返回的数据回答，不要编造客户信息；查不到或没有权限时直接说明。用简体中文简洁回答。
+        tools: [customerProfile, pointsBalance, createAfterSaleTicket]
+        max-tool-rounds: 5
   resilience:
     enabled: true
     failure-rate-threshold-pct: 50
