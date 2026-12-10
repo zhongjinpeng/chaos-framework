@@ -58,7 +58,8 @@ public class GatewayRateLimitKeyResolver {
                     GatewayExchangeAttributes.authenticatedUserId(exchange),
                     exchange.getRequest().getHeaders().getFirst(ChaosHeaders.USER_ID)), "anonymous");
             case TENANT -> normalize(firstNonBlank(
-                    GatewayExchangeAttributes.authenticatedTenantId(exchange),
+                    firstNonBlank(GatewayExchangeAttributes.authenticatedTenantId(exchange),
+                            GatewayExchangeAttributes.selectedTenantId(exchange)),
                     exchange.getRequest().getHeaders().getFirst(ChaosHeaders.TENANT_ID)), "default");
         };
     }

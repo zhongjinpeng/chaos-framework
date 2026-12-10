@@ -799,6 +799,17 @@ public class ChaosAuthorizationProperties {
         private Duration cacheTtl = Duration.ofMinutes(1);
 
         /**
+         * Redis JWK 在线轮换时新签名密钥的启用延迟；为空时取 {@code cache-ttl} 加 30 秒。
+         *
+         * <p>轮换分两步：新密钥立即写入 Redis 并通过 {@code /oauth2/jwks} 发布（只用于验签），延迟到期后才用于签发。
+         * 延迟必须覆盖其他实例的本地 JWK 缓存（{@code cache-ttl}）与资源服务对未知 kid 的 JWKS 拉取节流（30 秒），
+         * 否则新 token 在资源服务拿到新公钥之前会被判为签名无效。新密钥启用后，旧签名私钥在下一次加载时退化为公钥。</p>
+         *
+         * <p>轮换期间集合中有两把私钥，2.0.0 及更早版本的实例会签发失败：所有实例升级完成后再轮换。</p>
+         */
+        private Duration rotationActivationDelay;
+
+        /**
          * Redis JWK 存储的 AES-256-GCM 加密密钥（store-type=redis 时生效）。
          *
          * <p>取值为 Base64 编码的 32 字节随机密钥（推荐，{@code openssl rand -base64 32}），或至少 32 个字符的口令；
@@ -840,6 +851,26 @@ public class ChaosAuthorizationProperties {
 
         public void setCacheTtl(Duration cacheTtl) {
             this.cacheTtl = cacheTtl == null ? Duration.ofMinutes(1) : cacheTtl;
+        }
+
+        public Duration getRotationActivationDelay() {
+            return rotationActivationDelay;
+        }
+
+        public void setRotationActivationDelay(Duration rotationActivationDelay) {
+            this.rotationActivationDelay = rotationActivationDelay;
+        }
+
+        /**
+         * 实际生效的轮换启用延迟：未配置时为 {@code cache-ttl + 30s}。
+         *
+         * @return 启用延迟，不为 {@code null}
+         */
+        public Duration effectiveRotationActivationDelay() {
+            if (rotationActivationDelay != null && !rotationActivationDelay.isNegative()) {
+                return rotationActivationDelay;
+            }
+            return cacheTtl.plusSeconds(30);
         }
 
         public String getRedisEncryptionKey() {

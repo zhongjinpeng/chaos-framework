@@ -7,7 +7,9 @@ import jakarta.validation.constraints.Positive;
 /**
  * 发放客户积分入参 DTO。
  *
- * @param tenantId 租户标识
+ * <p>不含租户字段：积分流水写入当前请求（或消息还原出的）租户，由 {@code PointsService} 从上下文读取，
+ * 客户端无法指定其他租户。</p>
+ *
  * @param customerId 客户主键
  * @param points 发放积分值
  * @param reason 发放事由
@@ -16,7 +18,6 @@ import jakarta.validation.constraints.Positive;
  * @since 1.0.0
  */
 public record GrantPointsDTO(
-        String tenantId,
         @NotNull(message = "客户主键不能为空")
         @Positive(message = "客户主键必须为正数")
         Long customerId,

@@ -659,6 +659,13 @@ public class CodeGenerator {
             } else if ("deleted".equals(colName)) {
                 sb.append("    @TableLogic\n");
             } else if (col.encrypted()) {
+                sb.append("    /**\n     * 加密存储，默认写 v1 密文。需要把密文绑定到 {@code ")
+                        .append(doc(table.tableName())).append('.').append(doc(col.columnName()))
+                        .append("}（v2 格式，解密时校验表名与列名，密文挪到其他列无法解密）时，\n")
+                        .append("     * 新建 {@code EncryptedStringTypeHandler} 子类并在无参构造中调用 {@code super(\"")
+                        .append(doc(table.tableName())).append("\", \"").append(doc(col.columnName()))
+                        .append("\")}，\n     * 再替换此处与 Mapper XML 中的 typeHandler。低于 3.0.0 的实例无法读取 v2 密文。\n")
+                        .append("     */\n");
                 sb.append("    @TableField(typeHandler = EncryptedStringTypeHandler.class)\n");
             }
             if (col.blindIndexSource().isPresent()) {

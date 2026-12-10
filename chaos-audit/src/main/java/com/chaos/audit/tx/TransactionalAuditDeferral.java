@@ -15,8 +15,11 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * <p>重要约束：</p>
  * <ul>
  *     <li>{@code spring-tx} 为可选依赖，调用前须先检查 {@link #isAvailable()}；</li>
- *     <li>当调用本身已处于 {@code afterCommit} 回调栈内时（此时 {@code isSynchronizationActive()} 仍为 {@code true}，
- *     但 Spring 已完成同步器快照遍历），不可再次注册新同步器，否则事件会被静默丢弃；本类通过线程局部重入标记自动识别并交由调用方立即入队。</li>
+ *     <li>在已提交事务的提交后阶段（其他同步回调的 {@code afterCommit}，例如提交后发布的领域事件监听器）登记时，
+ *     Spring 不会再回调新登记同步器的 {@code afterCommit}：本类在 {@code afterCompletion(STATUS_COMMITTED)}
+ *     兜底入队一次，事件不会静默丢失；</li>
+ *     <li>本类自身提交后回调中再次发布的事件立即入队；但回调里经 {@code REQUIRES_NEW} 开启的新事务拥有独立的同步列表，
+ *     其中发布的成功审计登记到新事务，新事务回滚时不留下成功记录。</li>
  * </ul>
  *
  * @author Michael
@@ -26,7 +29,11 @@ public final class TransactionalAuditDeferral {
 
     private static final boolean AVAILABLE = detect();
 
-    private static final ThreadLocal<Boolean> IN_AFTER_COMMIT = new ThreadLocal<>();
+    /**
+     * 正在执行本组件提交后回调的已提交事务标记。标记登记在该事务的同步列表中，借此区分“仍处于已提交事务的回调阶段”
+     * 与“回调里开启的 {@code REQUIRES_NEW} 新事务”（新事务拥有独立的同步列表）。
+     */
+    private static final ThreadLocal<Object> AFTER_COMMIT_MARKER = new ThreadLocal<>();
 
     private TransactionalAuditDeferral() {
     }
@@ -41,32 +48,25 @@ public final class TransactionalAuditDeferral {
     }
 
     /**
-     * 若当前线程处于活跃且尚未进入提交后回调阶段的物理事务中，则注册 {@code afterCommit} 延迟回调。
+     * 若当前线程处于活跃且尚未进入提交后回调阶段的物理事务中，则登记提交后延迟回调。
      *
      * @param event 待发布的审计事件
      * @param afterCommit 事务成功提交后执行的入队回调
-     * @return 已注册延迟回调时返回 {@code true}；无活跃事务或已处于 {@code afterCommit} 阶段时返回 {@code false}
+     * @return 已登记延迟回调时返回 {@code true}；无活跃事务或处于本组件提交后回调中时返回 {@code false}
      */
     public static boolean deferIfInTransaction(AuditEvent event, Consumer<AuditEvent> afterCommit) {
-        if (Boolean.TRUE.equals(IN_AFTER_COMMIT.get())) {
-            return false;
-        }
         if (!TransactionSynchronizationManager.isSynchronizationActive()
-                || !TransactionSynchronizationManager.isActualTransactionActive()) {
+                || !TransactionSynchronizationManager.isActualTransactionActive()
+                || inCommittedTransactionCallback()) {
             return false;
         }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                IN_AFTER_COMMIT.set(Boolean.TRUE);
-                try {
-                    afterCommit.accept(event);
-                } finally {
-                    IN_AFTER_COMMIT.remove();
-                }
-            }
-        });
+        TransactionSynchronizationManager.registerSynchronization(new DeferredAudit(event, afterCommit));
         return true;
+    }
+
+    private static boolean inCommittedTransactionCallback() {
+        Object marker = AFTER_COMMIT_MARKER.get();
+        return marker != null && TransactionSynchronizationManager.getSynchronizations().contains(marker);
     }
 
     private static boolean detect() {
@@ -76,6 +76,54 @@ public final class TransactionalAuditDeferral {
             return true;
         } catch (ClassNotFoundException | LinkageError ex) {
             return false;
+        }
+    }
+
+    /**
+     * 延迟入队的同步回调：正常在 {@code afterCommit} 入队；登记时事务已处于提交后阶段（Spring 不再回调
+     * {@code afterCommit}）则在 {@code afterCompletion(STATUS_COMMITTED)} 兜底入队一次。
+     */
+    private static final class DeferredAudit implements TransactionSynchronization {
+
+        private final AuditEvent event;
+
+        private final Consumer<AuditEvent> afterCommit;
+
+        private boolean executed;
+
+        private DeferredAudit(AuditEvent event, Consumer<AuditEvent> afterCommit) {
+            this.event = event;
+            this.afterCommit = afterCommit;
+        }
+
+        @Override
+        public void afterCommit() {
+            executed = true;
+            Object previous = AFTER_COMMIT_MARKER.get();
+            TransactionSynchronization marker = new TransactionSynchronization() {
+            };
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(marker);
+            }
+            AFTER_COMMIT_MARKER.set(marker);
+            try {
+                afterCommit.accept(event);
+            } finally {
+                if (previous == null) {
+                    AFTER_COMMIT_MARKER.remove();
+                } else {
+                    AFTER_COMMIT_MARKER.set(previous);
+                }
+            }
+        }
+
+        @Override
+        public void afterCompletion(int status) {
+            if (executed || status != STATUS_COMMITTED) {
+                return;
+            }
+            executed = true;
+            afterCommit.accept(event);
         }
     }
 }

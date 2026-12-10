@@ -80,7 +80,13 @@ public class OAuth2ClientAuthenticationGatewayFilterFactory
                         // 授权服务器会解析 multipart 等其他格式，网关按 & 切分的结果与之不一致，只能拒绝。
                         return GatewayErrorResponseWriter.write(exchange, HttpStatus.BAD_REQUEST, CommonErrorCode.BAD_REQUEST);
                     }
-                    Set<String> grantTypes = grantTypes(exchange, body);
+                    Set<String> grantTypes;
+                    try {
+                        grantTypes = grantTypes(exchange, body);
+                    } catch (IllegalArgumentException ex) {
+                        // 非法百分号编码（如 grant_type=%zz）属于客户端错误，不能冒泡成 500。
+                        return GatewayErrorResponseWriter.write(exchange, HttpStatus.BAD_REQUEST, CommonErrorCode.BAD_REQUEST);
+                    }
                     if (grantTypes.size() != 1 || !allowedGrantTypes.contains(grantTypes.iterator().next())) {
                         return GatewayErrorResponseWriter.write(exchange, HttpStatus.BAD_REQUEST, CommonErrorCode.BAD_REQUEST);
                     }

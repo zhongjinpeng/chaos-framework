@@ -79,8 +79,9 @@ TenantDataSourceProvider tenantDataSourceProvider(TenantDataSourceRegistry regis
 
 运行机制：
 - **三种隔离模式混合并存**：`ChaosDynamicRoutingDataSource` 根据 `TenantStatusProvider` 返回的 `TenantDescriptor.isolationMode()` 动态决策——`DATABASE` 租户路由至专属物理连接池；`SCHEMA` 租户复用主连接池并在借出连接时切换至 `<schema-prefix><tenantId>`、归还连接池前自动恢复 `default-schema`；`SHARED_SCHEMA` 租户继续走主库。
-- **自动联动跳过行级改写**：当前租户处于 `DATABASE` 或 `SCHEMA` 模式时，`ChaosTenantLineHandler` 自动跳过 `WHERE tenant_id = ...` 注入，物理隔离表无需冗余 `tenant_id` 列。
-- **按注解切换分析/归档库**：业务内的非租户逻辑库（如报表库）仍可通过 `@DataSourceRoute("analytics")` 显式切换。
+- **自动联动跳过行级改写**：开启 `routing-enabled=true`、当前租户处于 `DATABASE` 或 `SCHEMA` 模式且确实解析出路由键、并且没有显式切到其他数据源时，`ChaosTenantLineHandler` 才跳过 `WHERE tenant_id = ...` 注入，此时物理隔离表无需冗余 `tenant_id` 列。未开启路由时，即使租户隔离模式为 `DATABASE` / `SCHEMA` 也照常追加租户条件（连接落在共享主库）。
+- **按注解切换分析/归档库**：业务内的非租户逻辑库（如报表库）仍可通过 `@DataSourceRoute("analytics")` 显式切换。显式路由期间框架会照常追加 `tenant_id` 条件，这些库的表需要有租户列，或把表加入 `chaos.mybatis.tenant.ignore-tables`。
+- **租户列写入校验**：`TenantColumnGuardInnerInterceptor` 拒绝把 `tenant_id` 写成其他租户的 INSERT / UPDATE（含 `setSql` 写法），跨租户写入用 `@InterceptorIgnore(tenantLine = "true")` 放行，见 [chaos-mybatis](../modules/chaos-mybatis.md#租户列写入校验tenantcolumnguardinnerinterceptor)。
 
 > [!WARNING]
 > **与全局读写分离互斥**：`chaos.mybatis.tenant.routing-enabled=true` 与全局 `chaos.mybatis.read-write.enabled=true` **不可同时开启**（启动期直接报错拦截），避免全局只读副本代理覆盖租户独立物理库路由。同时，Spring 事务在开启瞬间即绑定物理 JDBC 连接，请勿在已开启外层 `@Transactional` 的同一线程内中途切换 `TenantContext`。

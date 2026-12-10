@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @Validated
 @RestController
-@RequestMapping("/api/points-approvals")
+@RequestMapping("/api/crm/points-approvals")
 public class PointsApprovalController {
 
     private final PointsApprovalService pointsApprovalService;

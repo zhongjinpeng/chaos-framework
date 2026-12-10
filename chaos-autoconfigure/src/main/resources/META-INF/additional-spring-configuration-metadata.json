@@ -187,6 +187,14 @@
         },
         {
           "value": "noop-kickout-service"
+        },
+        {
+          "value": "mybatis-encryption-plaintext-fallback",
+          "description": "生产环境仍开启 chaos.mybatis.encryption.plaintext-fallback。"
+        },
+        {
+          "value": "mybatis-encryption-shared-blind-index-key",
+          "description": "盲索引密钥与数据加密密钥相同。"
         }
       ]
     }

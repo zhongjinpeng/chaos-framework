@@ -142,6 +142,28 @@ class AuthorizationManagerBuilderTest {
                 .hasMessageContaining("chaos.gateway.access.policies[0]");
     }
 
+    /**
+     * 只有纯配置策略组装的决策器声明为非阻塞；动态策略来源、自定义策略与直接构造的实例都视为可能阻塞。
+     */
+    @Test
+    void shouldMarkOnlyConfigOnlyManagerAsNonBlocking() {
+        assertThat(AuthorizationManagerBuilder.create().build().nonBlocking()).isTrue();
+        assertThat(AuthorizationManagerBuilder.create().policySource(List::of).build().nonBlocking()).isFalse();
+        AuthorizationPolicy custom = new AuthorizationPolicy() {
+            @Override
+            public String id() {
+                return "custom";
+            }
+
+            @Override
+            public AuthorizationDecision decide(AuthorizationRequest request) {
+                return AuthorizationDecision.deny("custom", "deny");
+            }
+        };
+        assertThat(AuthorizationManagerBuilder.create().policies(List.of(custom)).build().nonBlocking()).isFalse();
+        assertThat(new DefaultAuthorizationManager(List.of(custom)).nonBlocking()).isFalse();
+    }
+
     private AccessSubject subject(Set<String> roles, Set<String> permissions) {
         return new AccessSubject("1001", "alice", "tenant-a", roles, permissions, Map.of());
     }

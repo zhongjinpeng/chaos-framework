@@ -150,4 +150,39 @@ class GlobalExceptionHandlerTest {
             appender.stop();
         }
     }
+
+    /**
+     * 405 必须带 Allow 响应头。
+     */
+    @Test
+    void shouldIncludeAllowHeaderOnMethodNotAllowed() throws Exception {
+        mockMvc.perform(put("/limited"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .exists(HttpHeaders.ALLOW));
+    }
+
+    /**
+     * 客户端断开不是服务端故障：不写响应体、不记 ERROR。
+     */
+    @Test
+    void shouldIgnoreClientAbort() throws Exception {
+        var handler = new GlobalExceptionHandler();
+        org.assertj.core.api.Assertions.assertThat(handler.handleException(
+                new org.springframework.web.context.request.async.AsyncRequestNotUsableException("gone"))).isNull();
+        org.assertj.core.api.Assertions.assertThat(handler.handleException(
+                new RuntimeException(new org.springframework.web.context.request.async.AsyncRequestNotUsableException(
+                        "gone", new java.io.IOException("Broken pipe")))))
+                .isNull();
+        // 服务端依赖（JDBC、Redis、下游 HTTP）的 broken pipe 被包装后仍按 500 处理
+        org.assertj.core.api.Assertions.assertThat(handler.handleException(
+                new RuntimeException(new java.io.IOException("Broken pipe")))).isNotNull();
+        // 顶层 IO 异常只在响应已提交时视为客户端断开
+        org.assertj.core.api.Assertions.assertThat(GlobalExceptionHandler.isClientAbort(
+                new java.io.IOException("Broken pipe"), true)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(GlobalExceptionHandler.isClientAbort(
+                new java.io.IOException("Broken pipe"), false)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(handler.handleException(new IllegalStateException("x")))
+                .isNotNull();
+    }
 }

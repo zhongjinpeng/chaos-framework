@@ -77,7 +77,7 @@ kubectl apply -f deploy/k8s/namespace.yaml
 kubectl apply -f deploy/k8s/secret.yaml      # 仅限本地或测试集群
 ```
 
-之后的发布统一使用 `scripts/deploy-k8s.sh`，它依次应用 `namespace`、`configmap`、`auth-server`、`order-service`、`mall-service`、`crm-service`、`gateway`、`ingress`、`networkpolicy`（自动跳过占位 `secret.yaml`），把 **5 个 Deployment** 切到指定镜像并逐一等待滚动完成；任一服务未在 `ROLLOUT_TIMEOUT`（默认 300s）内就绪时，全部 5 个服务自动回滚到上一个版本并以非 0 退出：
+之后的发布统一使用 `scripts/deploy-k8s.sh`，它依次应用 `namespace`、`configmap`、`auth-server`、`order-service`、`mall-service`、`crm-service`、`gateway`、`ingress`、`networkpolicy`（自动跳过占位 `secret.yaml`），把 **5 个 Deployment** 切到指定镜像并逐一等待滚动完成；任一步骤失败（包括 `kubectl apply` 失败）或任一服务未在 `ROLLOUT_TIMEOUT`（默认 300s）内就绪时，自动恢复到部署前的版本并以非 0 退出。部署开始前脚本把各 Deployment 的 revision 和 `chaos-common-config` 内容记录到集群内的 ConfigMap `chaos-deploy-rollback`（回滚点）；回滚只对 revision 发生变化的 Deployment 执行 `rollout undo --to-revision=<部署前 revision>` 并恢复 ConfigMap，完成后清除回滚点，重复执行 `rollback` 不会把服务又切回去：
 
 ```bash
 IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 2.0.0
@@ -94,7 +94,9 @@ scripts/deploy-k8s.sh rollback
 | --- | --- |
 | 推送 `v*` 标签（需仓库变量 `AUTO_DEPLOY=true`，默认不执行） | 打包全部 **5 个示例服务**，构建多阶段分层镜像推送到 `ghcr.io/<owner>/chaos-example-*:<版本>`（另打 `sha-<短提交>`），部署到 `staging` |
 | 手动触发，`action=deploy` | 同上，可选 `production` 与镜像 tag |
-| 手动触发，`action=rollback` | 不构建，直接调用 `scripts/deploy-k8s.sh rollback` 将全部 5 个 Deployment 回滚到上一个版本 |
+| 手动触发，`action=rollback` | 不构建，直接调用 `scripts/deploy-k8s.sh rollback` 回到最近一次 deploy 之前的版本（Deployment + ConfigMap） |
+
+发布与回滚只允许从 `main` 分支或 `v*` 标签触发（`ref-guard` 作业校验），其它分支手动触发会直接失败。
 
 前置配置：
 

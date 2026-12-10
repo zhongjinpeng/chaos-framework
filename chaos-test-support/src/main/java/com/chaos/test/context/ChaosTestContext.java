@@ -1,5 +1,6 @@
 package com.chaos.test.context;
 
+import com.chaos.core.context.ContextPropagation;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.context.RequestContextSnapshot;
 import java.util.Optional;
@@ -119,9 +120,11 @@ public final class ChaosTestContext {
     }
 
     /**
-     * 立即清理当前线程上的全部 chaos 测试上下文。
+     * 立即清理当前线程上的全部 chaos 上下文：RequestContext、TenantContext，
+     * 以及通过 {@link ContextPropagation} 注册的其他线程上下文（数据权限、数据源路由等），与框架在请求或消息结束时的清理一致。
      */
     public static void clearAll() {
+        ContextPropagation.clearAll();
         RequestContext.clear();
         TenantContextBridge.clear();
     }

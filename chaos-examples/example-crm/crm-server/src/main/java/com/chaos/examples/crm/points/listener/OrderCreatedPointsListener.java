@@ -1,5 +1,6 @@
 package com.chaos.examples.crm.points.listener;
 
+import com.chaos.core.context.RequestContext;
 import com.chaos.core.exception.BizException;
 import com.chaos.examples.crm.customer.service.CustomerService;
 import com.chaos.examples.crm.points.model.dto.GrantPointsDTO;
@@ -21,6 +22,8 @@ import org.springframework.stereotype.Component;
  * CRM 消费后先转换为本地 {@link OrderRewardPointsDTO}，再调用积分服务。本类只包含业务处理逻辑，不绑定具体 MQ：
  * Kafka 监听入口见 {@link OrderCreatedKafkaListener}，它通过 {@code ReliableMessageConsumerFactory}
  * 为本类叠加上游上下文还原与按事件 ID（消息 ID）的消费幂等，重复投递不会重复发放积分。</p>
+ *
+ * <p>积分写入消息头还原出的租户（与事件载荷中的租户不一致时丢弃该消息）。</p>
  *
  * <p>示例约定：订单的 {@code buyerId} 即 CRM 客户主键。买家不是 CRM 客户（非数字或客户不存在）时记录日志并忽略，
  * 不抛异常，避免消息无限重试；其他异常原样抛出，由 MQ 重投。</p>
@@ -63,6 +66,13 @@ public class OrderCreatedPointsListener implements MessageConsumer<OrderCreatedI
         if (reward == null) {
             return;
         }
+        // 积分写入消息头还原出的当前租户；载荷中的租户与之不一致说明消息被篡改或上游传播有误，记录后丢弃，不做重试。
+        String currentTenant = RequestContext.tenantId();
+        if (currentTenant.isBlank() || !currentTenant.equals(reward.tenantId())) {
+            LOGGER.warn("Order {} event tenant does not match the message tenant context, skip order reward points",
+                    reward.orderNo());
+            return;
+        }
         try {
             customerService.getCustomerById(reward.customerId());
         } catch (BizException ex) {
@@ -75,7 +85,7 @@ public class OrderCreatedPointsListener implements MessageConsumer<OrderCreatedI
             return;
         }
         pointsService.grantPoints(new GrantPointsDTO(
-                reward.tenantId(), reward.customerId(), points, REASON_ORDER_REWARD, reward.orderNo()));
+                reward.customerId(), points, REASON_ORDER_REWARD, reward.orderNo()));
     }
 
     /**

@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import logging
 import time
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -64,6 +65,12 @@ class _RequestIdMetadataContext:
         if self._initial_metadata_sent or not self._request_id:
             return
         await self.send_initial_metadata(())
+
+    async def write(self, message: Any) -> None:
+        """Reader/writer API: the first ``write`` implicitly sends initial metadata, so merge first."""
+        await self.ensure_initial_metadata_sent()
+        self._initial_metadata_sent = True
+        await self._delegate.write(message)
 
 
 class _ClientCallDetailsProxy:
@@ -174,33 +181,64 @@ class GrpcClientTraceInterceptor(
         details: Any,
         payload: Any,
     ) -> Any:
+        """Record the stage when the RPC finishes, not when the call object is created.
+
+        ``grpc.aio`` continuations resolve to an in-flight call and sync ``future()`` /
+        streaming continuations return before the RPC ends, so the duration is recorded from
+        the call's ``add_done_callback``. Results without it are treated as already finished.
+        """
         timing = current_request_timing() if self._record_timing else None
-        stage = self._stage_name
-        started_at_ns = time.perf_counter_ns()
+        recorder = _StageRecorder(timing, self._stage_name)
         try:
             result = continuation(details, payload)
         except BaseException:
-            if timing is not None and stage:
-                timing.record(stage, time.perf_counter_ns() - started_at_ns)
+            recorder.record()
             raise
         if inspect.isawaitable(result):
-            return self._await_with_timing(result, timing, stage, started_at_ns)
-        if timing is not None and stage:
-            timing.record(stage, time.perf_counter_ns() - started_at_ns)
+            return self._await_call(result, recorder)
+        _record_on_completion(result, recorder)
         return result
 
     @staticmethod
-    async def _await_with_timing(
-        awaitable: Awaitable[Any],
-        timing: RequestTiming | None,
-        stage: str,
-        started_at_ns: int,
-    ) -> Any:
+    async def _await_call(awaitable: Awaitable[Any], recorder: _StageRecorder) -> Any:
         try:
-            return await awaitable
-        finally:
-            if timing is not None and stage:
-                timing.record(stage, time.perf_counter_ns() - started_at_ns)
+            call = await awaitable
+        except BaseException:
+            recorder.record()
+            raise
+        _record_on_completion(call, recorder)
+        return call
+
+
+class _StageRecorder:
+    """Record one client stage exactly once, whichever completion path fires first."""
+
+    def __init__(self, timing: RequestTiming | None, stage: str) -> None:
+        self._timing = timing
+        self._stage = stage
+        self._started_at_ns = time.perf_counter_ns()
+        self._recorded = False
+        self._lock = threading.Lock()
+
+    def record(self, *_: Any) -> None:
+        if self._timing is None or not self._stage:
+            return
+        with self._lock:
+            if self._recorded:
+                return
+            self._recorded = True
+        self._timing.record(self._stage, time.perf_counter_ns() - self._started_at_ns)
+
+
+def _record_on_completion(call: Any, recorder: _StageRecorder) -> None:
+    add_done_callback = getattr(call, "add_done_callback", None)
+    if not callable(add_done_callback):
+        recorder.record()
+        return
+    try:
+        add_done_callback(recorder.record)
+    except Exception:  # a call that cannot register callbacks is treated as finished
+        recorder.record()
 
 
 class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):
@@ -212,6 +250,9 @@ class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):
         reset_context: ResetContextHook | None = None,
         expose_request_id: bool = True,
         request_timing: RequestTimingOptions | None = None,
+        *,
+        trust_identity_headers: bool = False,
+        trust_gray_header: bool = False,
     ) -> None:
         if (bind_context is None) != (reset_context is None):
             raise ValueError("bind_context and reset_context must be configured together")
@@ -219,6 +260,8 @@ class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):
         self._reset_context = reset_context
         self._expose_request_id = expose_request_id
         self._request_timing = request_timing or RequestTimingOptions()
+        self._trust_identity_headers = trust_identity_headers
+        self._trust_gray_header = trust_gray_header
 
     async def intercept_service(
         self,
@@ -230,7 +273,9 @@ class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):
             return None
 
         trace_context = resolve_inbound_trace_context(
-            handler_call_details.invocation_metadata or ()
+            handler_call_details.invocation_metadata or (),
+            trust_identity_headers=self._trust_identity_headers,
+            trust_gray_header=self._trust_gray_header,
         )
         operation = getattr(handler_call_details, "method", "") or "unknown"
         if handler.unary_unary:
@@ -261,10 +306,52 @@ class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):
 
     def _wrap_unary_unary(
         self,
-        handler: Callable[..., Awaitable[Any]],
+        handler: Callable[..., Any],
         trace_context: TraceContext,
         operation: str,
-    ) -> Callable[..., Awaitable[Any]]:
+    ) -> Callable[..., Any]:
+        return self._wrap_single_response(handler, trace_context, operation)
+
+    def _wrap_stream_unary(
+        self,
+        handler: Callable[..., Any],
+        trace_context: TraceContext,
+        operation: str,
+    ) -> Callable[..., Any]:
+        return self._wrap_single_response(handler, trace_context, operation)
+
+    def _wrap_unary_stream(
+        self,
+        handler: Callable[..., Any],
+        trace_context: TraceContext,
+        operation: str,
+    ) -> Callable[..., Any]:
+        return self._wrap_streaming_response(handler, trace_context, operation)
+
+    def _wrap_stream_stream(
+        self,
+        handler: Callable[..., Any],
+        trace_context: TraceContext,
+        operation: str,
+    ) -> Callable[..., Any]:
+        return self._wrap_streaming_response(handler, trace_context, operation)
+
+    def _wrap_single_response(
+        self,
+        handler: Callable[..., Any],
+        trace_context: TraceContext,
+        operation: str,
+    ) -> Callable[..., Any]:
+        """Wrap a unary-response handler: ``async def`` or a sync function (``migration_thread_pool``)."""
+        if not inspect.iscoroutinefunction(handler):
+            # Sync handlers run on a worker thread: bind the context there; the request id is
+            # not added to initial metadata because the sync servicer API cannot await it.
+            def wrapped_sync(request: Any, context: Any) -> Any:
+                with self._bound_request(trace_context, operation, context):
+                    return handler(request, context)
+
+            return wrapped_sync
+
         async def wrapped(request: Any, context: grpc.aio.ServicerContext) -> Any:
             metadata_context = self._metadata_context(context, trace_context)
             with self._bound_request(trace_context, operation, context):
@@ -274,61 +361,51 @@ class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):
 
         return wrapped
 
-    def _wrap_unary_stream(
+    def _wrap_streaming_response(
         self,
-        handler: Callable[..., AsyncIterator[Any]],
+        handler: Callable[..., Any],
         trace_context: TraceContext,
         operation: str,
-    ) -> Callable[..., AsyncIterator[Any]]:
-        async def wrapped(
-            request: Any,
-            context: grpc.aio.ServicerContext,
-        ) -> AsyncIterator[Any]:
-            metadata_context = self._metadata_context(context, trace_context)
-            with self._bound_request(trace_context, operation, context):
-                async for response in handler(request, metadata_context):
+    ) -> Callable[..., Any]:
+        """Wrap a streaming-response handler of any kind grpc.aio accepts.
+
+        Async generators are re-yielded; ``async def`` handlers using ``await context.write()``
+        are awaited with a context proxy that merges the request id before the first write;
+        sync generators / functions (``migration_thread_pool``) are bound on their worker thread.
+        """
+        if inspect.isasyncgenfunction(handler):
+
+            async def wrapped_generator(
+                request: Any,
+                context: grpc.aio.ServicerContext,
+            ) -> AsyncIterator[Any]:
+                metadata_context = self._metadata_context(context, trace_context)
+                with self._bound_request(trace_context, operation, context):
+                    async for response in handler(request, metadata_context):
+                        await metadata_context.ensure_initial_metadata_sent()
+                        yield response
                     await metadata_context.ensure_initial_metadata_sent()
-                    yield response
-                await metadata_context.ensure_initial_metadata_sent()
 
-        return wrapped
+            return wrapped_generator
 
-    def _wrap_stream_unary(
-        self,
-        handler: Callable[..., Awaitable[Any]],
-        trace_context: TraceContext,
-        operation: str,
-    ) -> Callable[..., Awaitable[Any]]:
-        async def wrapped(
-            request_iterator: AsyncIterator[Any],
-            context: grpc.aio.ServicerContext,
-        ) -> Any:
-            metadata_context = self._metadata_context(context, trace_context)
-            with self._bound_request(trace_context, operation, context):
-                response = await handler(request_iterator, metadata_context)
-                await metadata_context.ensure_initial_metadata_sent()
-                return response
+        if inspect.iscoroutinefunction(handler):
 
-        return wrapped
-
-    def _wrap_stream_stream(
-        self,
-        handler: Callable[..., AsyncIterator[Any]],
-        trace_context: TraceContext,
-        operation: str,
-    ) -> Callable[..., AsyncIterator[Any]]:
-        async def wrapped(
-            request_iterator: AsyncIterator[Any],
-            context: grpc.aio.ServicerContext,
-        ) -> AsyncIterator[Any]:
-            metadata_context = self._metadata_context(context, trace_context)
-            with self._bound_request(trace_context, operation, context):
-                async for response in handler(request_iterator, metadata_context):
+            async def wrapped_writer(request: Any, context: grpc.aio.ServicerContext) -> Any:
+                metadata_context = self._metadata_context(context, trace_context)
+                with self._bound_request(trace_context, operation, context):
+                    result = await handler(request, metadata_context)
                     await metadata_context.ensure_initial_metadata_sent()
-                    yield response
-                await metadata_context.ensure_initial_metadata_sent()
+                    return result
 
-        return wrapped
+            return wrapped_writer
+
+        def wrapped_sync(request: Any, context: Any) -> Iterator[Any]:
+            with self._bound_request(trace_context, operation, context):
+                result = handler(request, context)
+                if result is not None:
+                    yield from result
+
+        return wrapped_sync
 
     def _metadata_context(
         self,
@@ -394,7 +471,7 @@ class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):
         trace_id = trace_context.trace_id if trace_context is not None else ""
         request_id = trace_context.request_id if trace_context is not None else ""
         status = self._status_name(grpc_context, failure)
-        failed = failure is not None or status not in {"OK", "UNKNOWN"}
+        failed = status != "OK"
         slow = snapshot.total_ms >= _SLOW_REQUEST_THRESHOLD_MS
         message = (
             "event=request_timing env=%s service=%s protocol=grpc operation=%s "
@@ -439,8 +516,16 @@ class GrpcServerTraceInterceptor(grpc.aio.ServerInterceptor):
         grpc_context: grpc.aio.ServicerContext,
         failure: BaseException | None,
     ) -> str:
-        if failure is not None:
-            return type(failure).__name__
+        """Return the gRPC status name; ``context.abort()`` reports the aborted status code."""
         code_method = getattr(grpc_context, "code", None)
-        code = code_method() if callable(code_method) else None
-        return getattr(code, "name", "OK") if code is not None else "OK"
+        try:
+            code = code_method() if callable(code_method) else None
+        except Exception:  # status lookup must never break request logging
+            code = None
+        code_name = getattr(code, "name", None) if code is not None else None
+        if failure is None:
+            return code_name or "OK"
+        abort_error = getattr(grpc.aio, "AbortError", None)
+        if isinstance(abort_error, type) and isinstance(failure, abort_error):
+            return code_name or "ABORTED"
+        return type(failure).__name__

@@ -84,6 +84,11 @@ example:
   order-events:
     consumer:
       enabled: false
+  # 大额积分（> 5000）会签总监的用户 ID，由服务端确定，申请人本人会被排除。
+  # 与 example-auth-server 演示账号 director（10004）一致；真实业务替换 PointsApproverService 对接组织架构。
+  points-approval:
+    directors:
+      - "10004"
 
 ---
 # 连接 Kafka 消费订单事件：订单服务需同时以 Kafka 发布器替换示例 LoggingMessagePublisher。

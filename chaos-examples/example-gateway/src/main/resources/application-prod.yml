@@ -42,7 +42,8 @@ spring:
         opaquetoken:
           introspection-uri: ${AUTH_INTROSPECTION_URI:http://example-auth-server.chaos-system.svc.cluster.local:9000/oauth2/introspect}
           client-id: ${OAUTH2_CLIENT_ID:chaos-client}
-          client-secret: ${OAUTH2_CLIENT_SECRET:}
+          # 必填（来自 chaos-platform-secrets）：空口令会让 GATEWAY_TOKEN_TYPE=opaque 时所有内省请求以 401 失败
+          client-secret: ${OAUTH2_CLIENT_SECRET}
 
 chaos:
   production-safety:

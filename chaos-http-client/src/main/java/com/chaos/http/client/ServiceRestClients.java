@@ -29,6 +29,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.AbstractGenericHttpMessageConverter;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.converter.HttpMessageNotWritableException;
+import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.support.RestClientAdapter;
@@ -165,36 +166,41 @@ public final class ServiceRestClients {
         URI validatedBase = ServiceHttpAddress.resolve(baseUrl, "/");
         org.springframework.web.client.RestTemplate template =
                 httpClients.forTimeouts(connectTimeoutMillis, readTimeoutMillis);
+        // 令牌与 trace 拦截器排在熔断拦截器之前：申请 client_credentials 令牌（最长等锁 8 秒）不计入下游调用超时，
+        // 授权服务变慢时不会让下游服务的熔断器误打开
+        ClientHttpRequestInterceptor governance = (request, body, execution) -> {
+            HttpHeaders headers = request.getHeaders();
+            for (Map.Entry<String, String> entry : TraceHeaders.outgoing().entrySet()) {
+                if (!headers.containsKey(entry.getKey())) {
+                    headers.set(entry.getKey(), entry.getValue());
+                }
+            }
+            String sentToken = null;
+            if (tokenProvider != null && !headers.containsKey(HttpHeaders.AUTHORIZATION)) {
+                String token = tokenProvider.token();
+                if (token != null && !token.isBlank()) {
+                    headers.setBearerAuth(token);
+                    sentToken = token;
+                }
+            }
+            var response = execution.execute(request, body);
+            if (sentToken != null && response.getStatusCode().value() == 401) {
+                // 只使本次携带的旧令牌失效，下一次调用重新申请；并发 401 不会清掉其他线程刚刷新的令牌
+                tokenProvider.invalidate(sentToken);
+            }
+            return response;
+        };
         RestClient.Builder builder = RestClient.builder()
                 .requestFactory(template.getRequestFactory())
-                .requestInterceptors(interceptors -> interceptors.addAll(template.getInterceptors()))
+                .requestInterceptors(interceptors -> {
+                    interceptors.add(governance);
+                    interceptors.addAll(template.getInterceptors());
+                })
                 .messageConverters(converters -> {
                     converters.clear();
                     converters.addAll(template.getMessageConverters());
                 })
                 .baseUrl(validatedBase)
-                .requestInterceptor((request, body, execution) -> {
-                    HttpHeaders headers = request.getHeaders();
-                    for (Map.Entry<String, String> entry : TraceHeaders.outgoing().entrySet()) {
-                        if (!headers.containsKey(entry.getKey())) {
-                            headers.set(entry.getKey(), entry.getValue());
-                        }
-                    }
-                    String sentToken = null;
-                    if (tokenProvider != null && !headers.containsKey(HttpHeaders.AUTHORIZATION)) {
-                        String token = tokenProvider.token();
-                        if (token != null && !token.isBlank()) {
-                            headers.setBearerAuth(token);
-                            sentToken = token;
-                        }
-                    }
-                    var response = execution.execute(request, body);
-                    if (sentToken != null && response.getStatusCode().value() == 401) {
-                        // 只使本次携带的旧令牌失效，下一次调用重新申请；并发 401 不会清掉其他线程刚刷新的令牌
-                        tokenProvider.invalidate(sentToken);
-                    }
-                    return response;
-                })
                 .defaultStatusHandler(HttpStatusCode::isError, (request, response) -> {
                     byte[] bodyBytes = readErrorBody(response.getBody());
                     if (bodyBytes.length > 0) {

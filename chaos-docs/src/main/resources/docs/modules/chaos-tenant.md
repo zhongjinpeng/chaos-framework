@@ -66,7 +66,7 @@ WebFlux 注解控制器由 `ReactiveTenantPolicyWebFilter` 执行同样的规则
 
 ### 与物理隔离动态数据源协作（`DATABASE` / `SCHEMA`）
 
-`TenantDescriptor.isolationMode()` 返回的 `TenantIsolationMode`（`SHARED_SCHEMA` / `SCHEMA` / `DATABASE`）已与 `chaos-mybatis` 打通：当开启 `chaos.mybatis.tenant.routing-enabled=true` 并提供 `TenantDataSourceProvider` 时，`ChaosDynamicRoutingDataSource` 会按当前租户隔离模式自动切换独立物理库或执行连接级 Schema 切换，且 `ChaosTenantLineHandler` 会对 `DATABASE` / `SCHEMA` 租户自动跳过行级 `tenant_id` SQL 改写（详见 [多租户与数据权限指南](../guides/multi-tenant-guide.md)）。
+`TenantDescriptor.isolationMode()` 返回的 `TenantIsolationMode`（`SHARED_SCHEMA` / `SCHEMA` / `DATABASE`）已与 `chaos-mybatis` 打通：当开启 `chaos.mybatis.tenant.routing-enabled=true` 并提供 `TenantDataSourceProvider` 时，`ChaosDynamicRoutingDataSource` 会按当前租户隔离模式自动切换独立物理库或执行连接级 Schema 切换，且 `ChaosTenantLineHandler` 会对确实路由到独立库或独立 Schema 的 `DATABASE` / `SCHEMA` 租户跳过行级 `tenant_id` SQL 改写（未开启路由、未解析出路由键或显式切到其他数据源时照常追加租户条件；详见 [多租户与数据权限指南](../guides/multi-tenant-guide.md)）。
 
 ### 线程上下文清理
 

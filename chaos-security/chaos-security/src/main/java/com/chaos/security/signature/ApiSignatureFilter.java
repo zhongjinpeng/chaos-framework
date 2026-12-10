@@ -7,6 +7,7 @@ import com.chaos.audit.AuditSupport;
 import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.context.RequestContextSnapshot;
+import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
@@ -17,18 +18,13 @@ import com.chaos.security.api.signature.ApiSignatureErrorCode;
 import com.chaos.security.api.signature.ApiSignatureVerifier;
 import com.chaos.security.api.signature.ApiSignatures;
 import jakarta.servlet.FilterChain;
-import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
-import jakarta.servlet.ServletInputStream;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletRequestWrapper;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
-import java.io.BufferedReader;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -151,8 +147,25 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
+        return !matches(paths, request);
+    }
+
+    /**
+     * 判断请求是否落在需要签名的路径内（按去掉 context-path 的原始 URI 匹配）。
+     */
+    static boolean matches(List<PathPattern> patterns, HttpServletRequest request) {
         PathContainer path = PathContainer.parsePath(request.getRequestURI().substring(request.getContextPath().length()));
-        return paths.stream().noneMatch(pattern -> pattern.matches(path));
+        return patterns.stream().anyMatch(pattern -> pattern.matches(path));
+    }
+
+    /**
+     * 是否携带全部签名请求头。
+     */
+    static boolean hasSignatureHeaders(HttpServletRequest request) {
+        return !isBlank(request.getHeader(ChaosHeaders.APP_KEY))
+                && !isBlank(request.getHeader(ChaosHeaders.TIMESTAMP))
+                && !isBlank(request.getHeader(ChaosHeaders.NONCE))
+                && !isBlank(request.getHeader(ChaosHeaders.SIGNATURE));
     }
 
     @Override
@@ -176,21 +189,65 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
             reject(request, response, path, appKey, ApiSignatureErrorCode.API_SIGNATURE_INVALID_UNAUTHORIZED, "body_too_large");
             return;
         }
-        byte[] body = readBody(request.getInputStream());
-        if (body == null) {
+        if (request.getAttribute(ApiSignatureBodyCachingFilter.BODY_TOO_LARGE_ATTRIBUTE) != null) {
             reject(request, response, path, appKey, ApiSignatureErrorCode.API_SIGNATURE_INVALID_UNAUTHORIZED, "body_too_large");
             return;
         }
-        ApiSignatureVerifier.Result result = verifier.verify(new ApiSignatureVerifier.SignedRequest(
-                request.getMethod(), path, request.getQueryString(),
-                appKey, timestamp, nonce, signature,
-                ApiSignatures.sha256Hex(body)));
+        // 外层 ApiSignatureBodyCachingFilter 已在 FormContentFilter 之前缓存了请求体时直接复用，
+        // 否则 PUT/PATCH/DELETE 表单请求的请求体已被 FormContentFilter 读走，摘要永远对不上。
+        CachedBodyHttpServletRequest cached = findCached(request);
+        byte[] body;
+        HttpServletRequest downstream;
+        if (cached != null) {
+            body = cached.body();
+            downstream = request;
+        } else {
+            body = readBody(request.getInputStream());
+            if (body == null) {
+                reject(request, response, path, appKey, ApiSignatureErrorCode.API_SIGNATURE_INVALID_UNAUTHORIZED, "body_too_large");
+                return;
+            }
+            downstream = new CachedBodyHttpServletRequest(request, body);
+        }
+        ApiSignatureVerifier.Result result;
+        try {
+            result = verifier.verify(new ApiSignatureVerifier.SignedRequest(
+                    request.getMethod(), path, request.getQueryString(),
+                    appKey, timestamp, nonce, signature,
+                    ApiSignatures.sha256Hex(body)));
+        } catch (RuntimeException ex) {
+            // 凭据或 nonce 存储（如 Redis）故障属于基础设施问题，返回 503 而不是 500 或 401。
+            logger.error("API signature verification unavailable", ex);
+            writeUnavailable(response);
+            return;
+        }
         if (!result.passed()) {
             reject(request, response, path, appKey, result.errorCode(), result.errorCode().code());
             return;
         }
         SecurityContextHolder.getContext().setAuthentication(authentication(result.credential()));
-        filterChain.doFilter(new CachedBodyRequest(request, body), response);
+        filterChain.doFilter(downstream, response);
+    }
+
+    private static CachedBodyHttpServletRequest findCached(ServletRequest request) {
+        ServletRequest current = request;
+        while (current != null) {
+            if (current instanceof CachedBodyHttpServletRequest cached) {
+                return cached;
+            }
+            current = current instanceof ServletRequestWrapper wrapper ? wrapper.getRequest() : null;
+        }
+        return null;
+    }
+
+    private static void writeUnavailable(HttpServletResponse response) throws IOException {
+        SecurityContextHolder.clearContext();
+        response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType("application/json");
+        response.getWriter().write(ApiResultJson.failure(CommonErrorCode.SERVICE_UNAVAILABLE,
+                CommonErrorCode.SERVICE_UNAVAILABLE.message(),
+                RequestContext.current().map(RequestContextSnapshot::traceId).orElse(null)));
     }
 
     private static boolean isBlank(String value) {
@@ -247,6 +304,13 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
      * 读取请求体；超过上限返回 {@code null}（未声明 Content-Length 的分块请求也受上限约束）。
      */
     private byte[] readBody(InputStream input) throws IOException {
+        return readBody(input, maxBodyBytes);
+    }
+
+    /**
+     * 最多读取 {@code maxBodyBytes + 1} 字节；超过上限返回 {@code null}。
+     */
+    static byte[] readBody(InputStream input, long maxBodyBytes) throws IOException {
         byte[] body = input.readNBytes((int) Math.min(maxBodyBytes + 1, Integer.MAX_VALUE - 8));
         return body.length > maxBodyBytes ? null : body;
     }
@@ -291,73 +355,5 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
             }
         }
         return LocaleContextHolder.getLocale();
-    }
-
-    /**
-     * 可重复读取请求体的包装。
-     */
-    private static final class CachedBodyRequest extends HttpServletRequestWrapper {
-
-        private final byte[] body;
-
-        CachedBodyRequest(HttpServletRequest request, byte[] body) {
-            super(request);
-            this.body = body;
-        }
-
-        @Override
-        public ServletInputStream getInputStream() {
-            ByteArrayInputStream input = new ByteArrayInputStream(body);
-            return new ServletInputStream() {
-                @Override
-                public boolean isFinished() {
-                    return input.available() == 0;
-                }
-
-                @Override
-                public boolean isReady() {
-                    return true;
-                }
-
-                @Override
-                public void setReadListener(ReadListener listener) {
-                    throw new UnsupportedOperationException("async read is not supported for signed requests");
-                }
-
-                @Override
-                public int read() {
-                    return input.read();
-                }
-
-                @Override
-                public int read(byte[] buffer, int offset, int length) {
-                    return input.read(buffer, offset, length);
-                }
-            };
-        }
-
-        @Override
-        public BufferedReader getReader() {
-            Charset charset = StandardCharsets.UTF_8;
-            String encoding = getCharacterEncoding();
-            if (encoding != null && !encoding.isBlank()) {
-                try {
-                    charset = Charset.forName(encoding);
-                } catch (RuntimeException ignored) {
-                    charset = StandardCharsets.UTF_8;
-                }
-            }
-            return new BufferedReader(new InputStreamReader(getInputStream(), charset));
-        }
-
-        @Override
-        public int getContentLength() {
-            return body.length;
-        }
-
-        @Override
-        public long getContentLengthLong() {
-            return body.length;
-        }
     }
 }

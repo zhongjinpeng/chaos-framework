@@ -146,8 +146,15 @@ public class FieldReencryptionService {
                 boolean needsCiphertextRotation = !fieldEncryptor.isEncryptedWithPrimaryKey(rawStored);
                 boolean needsBlindIndexBackfill = indexCol != null && (currentIndex == null || currentIndex.isBlank());
                 if (needsCiphertextRotation || needsBlindIndexBackfill) {
-                    String plaintext = fieldEncryptor.decrypt(rawStored);
-                    newValues.put(encCol, needsCiphertextRotation ? fieldEncryptor.encrypt(plaintext) : rawStored);
+                    // v2（列绑定）密文按表名.列名解密并保持 v2 格式重加密，v1 保持 v1，避免轮换时悄悄改变格式。
+                    boolean columnBound = FieldEncryptor.isColumnBound(rawStored);
+                    String plaintext = columnBound
+                            ? fieldEncryptor.decrypt(rawStored, spec.tableName(), encCol)
+                            : fieldEncryptor.decrypt(rawStored);
+                    String rotated = !needsCiphertextRotation ? rawStored
+                            : columnBound ? fieldEncryptor.encrypt(plaintext, spec.tableName(), encCol)
+                            : fieldEncryptor.encrypt(plaintext);
+                    newValues.put(encCol, rotated);
                     if (indexCol != null) {
                         newValues.put(indexCol, fieldEncryptor.blindIndex(plaintext));
                     }

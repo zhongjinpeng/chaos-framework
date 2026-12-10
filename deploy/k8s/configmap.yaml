@@ -18,3 +18,7 @@ data:
   KAFKA_BOOTSTRAP_SERVERS: "chaos-kafka.chaos-infra.svc.cluster.local:9092"
   AUTH_ISSUER_URI: "https://auth.chaos.internal"
   AUTH_JWK_SET_URI: "http://example-auth-server.chaos-system.svc.cluster.local:9000/oauth2/jwks"
+  # 示例服务的租户目录（example.tenants.*）：网关与订单/商城/CRM 只放行这里列出的 ACTIVE 租户，
+  # 冻结租户返回 FROZEN，其余视为未知租户（fail-closed 时拒绝）。真实业务应接入租户中心。
+  EXAMPLE_TENANTS_ACTIVE: "tenant-a,tenant-b"
+  EXAMPLE_TENANTS_FROZEN: "tenant-frozen"

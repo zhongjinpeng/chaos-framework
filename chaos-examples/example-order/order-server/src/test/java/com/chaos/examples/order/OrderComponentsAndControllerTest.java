@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 /**
  * 订单示例各层组件单元测试。
@@ -96,7 +97,7 @@ class OrderComponentsAndControllerTest {
     @Test
     void shouldCoverExampleOrderConfigurationAndLoggingPublisher() {
         ExampleOrderConfiguration config = new ExampleOrderConfiguration();
-        var tenantProvider = config.tenantStatusProvider();
+        var tenantProvider = config.tenantStatusProvider(new MockEnvironment());
         assertThat(tenantProvider.get("tenant-a").status()).isEqualTo(TenantStatus.ACTIVE);
         assertThat(tenantProvider.get("tenant-frozen").status()).isEqualTo(TenantStatus.FROZEN);
         assertThat(tenantProvider.get("other").status()).isEqualTo(TenantStatus.UNKNOWN);

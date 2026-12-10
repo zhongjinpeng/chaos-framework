@@ -153,4 +153,20 @@ class OAuth2ClientAuthenticationGatewayFilterFactoryTest {
         properties.setOauth2Clients(Map.of(registration, client));
         return new OAuth2ClientAuthenticationGatewayFilterFactory(properties);
     }
+
+    /**
+     * 百分号编码非法的表单体返回 400，而不是未处理异常导致 500。
+     */
+    @Test
+    void shouldRejectMalformedFormEncodingWith400() {
+        GatewayFilter filter = webFilter();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/auth/web/token")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .body("grant_type=%zz"));
+
+        filter.filter(exchange, next -> Mono.error(new AssertionError("must be rejected"))).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
 }

@@ -111,7 +111,6 @@ public class AfterSaleTicketServiceImpl implements AfterSaleTicketService {
             int currentTotalPoints;
             if (dto.carePoints() > 0) {
                 PointsBalanceVO balance = pointsService.grantPoints(new GrantPointsDTO(
-                        operator.tenantId(),
                         activeCustomer.id(),
                         dto.carePoints(),
                         REASON_AFTER_SALE_CARE,

@@ -119,7 +119,11 @@ public class TenantGatewayFilter implements GlobalFilter, Ordered {
                     }
                     String validTenantId = decision.tenant().tenantId();
                     if (authenticatedTenantId.isBlank() && validTenantId != null && !validTenantId.isBlank()) {
-                        exchange.getAttributes().put(GatewayExchangeAttributes.AUTHENTICATED_TENANT_ID, validTenantId);
+                        // 已认证主体（开启 allow-authenticated-tenant-selection）选定的租户视为其身份的一部分；
+                        // 匿名请求的租户完全由客户端决定，单独记录，不能被灰度规则、ABAC 当作已认证租户。
+                        exchange.getAttributes().put(GatewayExchangeAttributes.isAuthenticated(exchange)
+                                ? GatewayExchangeAttributes.AUTHENTICATED_TENANT_ID
+                                : GatewayExchangeAttributes.SELECTED_TENANT_ID, validTenantId);
                     }
                     ServerHttpRequest request = exchange.getRequest().mutate()
                             .headers(headers -> {

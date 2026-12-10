@@ -5,6 +5,7 @@ import com.chaos.core.context.RequestContext;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.exception.BizException;
+import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
@@ -39,6 +40,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 异步文件任务（大批量导入、导出）：请求线程提交后立即返回任务 ID，后台线程执行，结果文件上传到对象存储，
@@ -48,6 +51,10 @@ import org.slf4j.LoggerFactory;
  * 只有提交人可以查询和下载自己的任务。线程池有界，排队已满时拒绝提交（{@link FileTaskErrorCode#FILE_TASK_RATE_LIMITED}）。</p>
  *
  * <p>导入任务的上传文件在提交时先复制到临时文件：Servlet 的 multipart 临时文件在请求结束后会被删除。</p>
+ *
+ * <p>在事务内提交时，任务记录随调用方事务写入，后台执行推迟到事务提交之后；事务回滚则不执行并删除暂存的上传文件。
+ * 否则后台线程可能在任务记录提交前就去领取它（PostgreSQL 下看不到未提交的行，任务永远停在排队中；
+ * MySQL 下在行锁上等待，占住工作线程）。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -199,6 +206,26 @@ public class FileTaskService {
      * @return 已提交的任务
      */
     public FileTask submitImport(String taskType, InputStream upload, String resultFileName, FileTaskJob job) {
+        return submitImport(taskType, upload, resultFileName, job, Long.MAX_VALUE);
+    }
+
+    /**
+     * 提交导入任务，并限制上传文件大小：复制到临时文件时超过 {@code maxInputBytes} 立即停止并拒绝，
+     * 不会先把超大上传整份落盘。
+     *
+     * @param taskType 业务类型，如 {@code customer-import}
+     * @param upload 上传文件内容
+     * @param resultFileName 错误报告等结果文件名；任务不写结果时不会产生文件
+     * @param job 导入逻辑
+     * @param maxInputBytes 上传文件大小上限（字节），必须为正数
+     * @return 已提交的任务
+     * @throws BizException 上传文件超过上限（{@link CommonErrorCode#BAD_REQUEST}）
+     */
+    public FileTask submitImport(String taskType, InputStream upload, String resultFileName, FileTaskJob job,
+            long maxInputBytes) {
+        if (maxInputBytes <= 0) {
+            throw new IllegalArgumentException("maxInputBytes must be greater than 0");
+        }
         Objects.requireNonNull(upload, "upload must not be null");
         Objects.requireNonNull(job, "job must not be null");
         // 先粗略检查排队容量，避免整份上传落盘后才因队列已满被拒绝；最终以线程池提交结果为准。
@@ -211,7 +238,7 @@ public class FileTaskService {
         try {
             inputFile = Files.createTempFile("chaos-file-task-input-", ".tmp");
             try (OutputStream output = Files.newOutputStream(inputFile)) {
-                upload.transferTo(output);
+                copyLimited(upload, output, maxInputBytes);
             }
             FileTask task = submit(taskType, resultFileName, inputFile, job);
             submitted = true;
@@ -401,16 +428,78 @@ public class FileTaskService {
         FileTask task = new FileTask(UUID.randomUUID().toString().replace("-", ""), taskType, RequestContext.tenantId(),
                 RequestContext.userId(), FileTaskStatus.PENDING, 0, fileName, null, null, instanceId, now, now);
         repository.save(task);
+        Runnable work = new TraceContextTaskDecorator().decorate(() -> run(task, inputFile, job));
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            // 任务记录随调用方事务提交后才对后台线程可见；用 afterCompletion 而不是 afterCommit，
+            // 在其他同步回调的提交后阶段登记时也能触发。
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_COMMITTED) {
+                        dispatchAfterCommit(task, inputFile, work);
+                    } else {
+                        deleteQuietly(inputFile);
+                        record(taskType, "rolled_back");
+                    }
+                }
+            });
+            return task;
+        }
         try {
-            executor.execute(new TraceContextTaskDecorator().decorate(() -> run(task, inputFile, job)));
+            executor.execute(work);
         } catch (RejectedExecutionException ex) {
-            repository.save(task.with(FileTaskStatus.FAILED, 0, FileTaskErrorCode.FILE_TASK_RATE_LIMITED.message(),
-                    clock.instant()));
-            deleteQuietly(inputFile);
-            record(taskType, "rejected");
+            markRejected(task, inputFile);
             throw new BizException(FileTaskErrorCode.FILE_TASK_RATE_LIMITED);
         }
         return task;
+    }
+
+    /**
+     * 事务提交后派发：调用方已经拿到任务 ID，排队已满时不能再抛给调用方，只能把任务标记为失败。
+     */
+    private void dispatchAfterCommit(FileTask task, Path inputFile, Runnable work) {
+        try {
+            executor.execute(work);
+        } catch (RejectedExecutionException ex) {
+            LOGGER.warn("File task {} ({}) rejected after commit because the queue is full",
+                    task.taskId(), task.taskType());
+            // afterCompletion 阶段原事务已结束但连接仍绑在当前线程：在这里直接写库会落在已结束的事务连接上，
+            // 是否提交取决于事务管理器（JPA 或连接池归还时回滚会丢失）。改到没有绑定事务资源的后台线程上写，
+            // 写入使用独立连接、独立提交，效果等同 REQUIRES_NEW。
+            Runnable markFailed = () -> {
+                try {
+                    markRejected(task, inputFile);
+                } catch (RuntimeException saveFailure) {
+                    LOGGER.warn("Failed to mark rejected file task {} as failed", task.taskId(), saveFailure);
+                }
+            };
+            try {
+                heartbeats.execute(markFailed);
+            } catch (RejectedExecutionException shutdown) {
+                markFailed.run();
+            }
+        }
+    }
+
+    private void markRejected(FileTask task, Path inputFile) {
+        deleteQuietly(inputFile);
+        record(task.taskType(), "rejected");
+        repository.save(task.with(FileTaskStatus.FAILED, 0, FileTaskErrorCode.FILE_TASK_RATE_LIMITED.message(),
+                clock.instant()));
+    }
+
+    private static void copyLimited(InputStream input, OutputStream output, long maxBytes) throws IOException {
+        byte[] buffer = new byte[8192];
+        long total = 0;
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                throw new BizException(CommonErrorCode.BAD_REQUEST, "上传文件超过大小上限 " + maxBytes + " 字节");
+            }
+            output.write(buffer, 0, read);
+        }
     }
 
     private void record(String taskType, String outcome) {
@@ -421,7 +510,17 @@ public class FileTaskService {
         Path outputFile = null;
         ExecutionContext context = new ExecutionContext(submitted.with(FileTaskStatus.RUNNING, 0, null, clock.instant()),
                 inputFile);
-        if (!repository.saveIfStatus(context.task, FileTaskStatus.PENDING)) {
+        boolean claimed;
+        try {
+            claimed = repository.saveIfStatus(context.task, FileTaskStatus.PENDING);
+        } catch (RuntimeException ex) {
+            // 领取失败（数据库不可用等）：任务保持排队状态，由超时扫描判为失败；暂存的上传文件必须删除。
+            LOGGER.error("Failed to start file task {} ({})", submitted.taskId(), submitted.taskType(), ex);
+            deleteQuietly(inputFile);
+            record(submitted.taskType(), "error");
+            return;
+        }
+        if (!claimed) {
             // 排队期间已被超时扫描标记为失败（用户可能已经重新提交），或已被删除：不能再执行，否则会重复导入。
             LOGGER.warn("File task {} ({}) is no longer pending, skipping execution",
                     submitted.taskId(), submitted.taskType());

@@ -15,7 +15,7 @@ import org.springframework.context.annotation.Configuration;
  *
  * <pre>
  * 开始 → 按积分分流
- *          ├─ points > 5000 → 总监会签（申请时指定的全部总监同意才通过，任一驳回即驳回）
+ *          ├─ points > 5000 → 总监会签（服务端确定的全部总监同意才通过，任一驳回即驳回；申请人不参与）
  *          └─ 其他          → 经理审批（crm-manager 角色领取，24 小时未处理发出超时事件）
  *        → approved / rejected
  * </pre>
@@ -52,6 +52,11 @@ public class PointsApprovalProcess {
     public static final String REJECT = "reject";
 
     /**
+     * 超过该积分数的申请走总监会签。
+     */
+    public static final int LARGE_GRANT_THRESHOLD = 5000;
+
+    /**
      * 经理角色。
      */
     public static final String MANAGER_ROLE = "crm-manager";
@@ -73,7 +78,7 @@ public class PointsApprovalProcess {
                         ProcessNode.end(APPROVED),
                         ProcessNode.end("rejected")),
                 List.of(new ProcessTransition("start", "START", "byPoints"),
-                        new ProcessTransition("byPoints", "large", "directorCountersign", "points > 5000"),
+                        new ProcessTransition("byPoints", "large", "directorCountersign", "points > " + LARGE_GRANT_THRESHOLD),
                         new ProcessTransition("byPoints", "normal", "managerReview"),
                         new ProcessTransition("managerReview", APPROVE, APPROVED),
                         new ProcessTransition("managerReview", REJECT, "rejected"),

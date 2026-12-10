@@ -57,19 +57,32 @@ class ReactiveIdempotentPayloadDigestTest {
     }
 
     /**
-     * 超过预读上限的请求体只对前缀做摘要，下游仍能按原顺序读到完整请求体。
+     * 不超过摘要上限的大请求体完整参与摘要，下游仍能按原顺序读到完整请求体。
      */
     @Test
     void shouldPassLargeBodyThroughIntact() {
         ReactiveIdempotentWebFilter filter = filter(new InMemoryReactiveIdempotentRepository(100), false);
         StringBuilder large = new StringBuilder();
-        while (large.length() < ReactivePayloadFingerprinter.MAX_PREFIX_BYTES * 3) {
+        while (large.length() < 64 * 1024 * 3) {
             large.append("0123456789abcdef");
         }
         String body = "{\"data\":\"" + large + "\"}";
 
         assertThat(call(filter, "k-large", body, HttpStatus.OK).getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(receivedBodies).containsExactly(body);
+    }
+
+    /**
+     * 超过摘要上限的请求体明确返回 413，不执行业务，也不只对前缀求摘要。
+     */
+    @Test
+    void shouldRejectBodyExceedingDigestLimit() {
+        properties.getIdempotent().setMaxPayloadDigestSize(org.springframework.util.unit.DataSize.ofBytes(16));
+        ReactiveIdempotentWebFilter filter = filter(new InMemoryReactiveIdempotentRepository(100), false);
+
+        assertThat(call(filter, "k-too-large", "{\"data\":\"0123456789abcdef\"}", HttpStatus.OK).getStatusCode())
+                .isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE);
+        assertThat(executions).hasValue(0);
     }
 
     /**

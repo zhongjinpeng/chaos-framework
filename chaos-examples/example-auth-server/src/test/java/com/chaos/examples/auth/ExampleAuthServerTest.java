@@ -43,6 +43,11 @@ class ExampleAuthServerTest {
         assertThat(operator.userId()).isEqualTo("10002");
         assertThat(operator.tenantId()).isEqualTo("tenant-b");
 
+        LoginUser manager = userService.authenticateByUsername("manager", "123456");
+        assertThat(manager.tenantId()).isEqualTo("tenant-a");
+        assertThat(manager.roles()).containsExactly("crm-manager");
+        assertThat(manager.permissions()).contains("crm:points:approve");
+
         assertThatThrownBy(() -> userService.authenticateByUsername("missing", "123456"))
                 .isInstanceOf(BadCredentialsException.class);
         assertThatThrownBy(() -> userService.authenticateByUsername("admin", "wrong"))

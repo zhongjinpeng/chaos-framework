@@ -44,6 +44,19 @@ class RuleBasedFeatureFlagsTest {
     }
 
     @Test
+    void missingTenantOrUserShouldNotMatchListsInsteadOfThrowing() {
+        FeatureRule rule = enabledRule();
+        rule.setTenants(Set.of("t1"));
+        rules.put("tenant-only", rule);
+        FeatureRule userRule = enabledRule();
+        userRule.setUsers(Set.of("u1"));
+        rules.put("user-only", userRule);
+
+        assertFalse(featureFlags.enabled("tenant-only", null, "u1"));
+        assertFalse(featureFlags.enabled("user-only", "t1", null));
+    }
+
+    @Test
     void percentageShouldBeStableAndRoughlyProportional() {
         FeatureRule rule = enabledRule();
         rule.setPercentage(30);

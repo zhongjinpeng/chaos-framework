@@ -219,12 +219,10 @@ async def trace_async_client_call(
         return await call(prepared_headers)
 
 
-def _headers_from_asgi(scope: Scope) -> dict[str, str]:
+def _headers_from_asgi(scope: Scope) -> list[tuple[str, str]]:
+    """Keep repeated headers so list headers are combined and duplicate traceparent is detected."""
     raw: Iterable[tuple[bytes, bytes]] = scope.get("headers") or ()
-    return {
-        name.decode("latin-1").lower(): value.decode("latin-1")
-        for name, value in raw
-    }
+    return [(name.decode("latin-1").lower(), value.decode("latin-1")) for name, value in raw]
 
 
 def _headers_from_wsgi(environ: MutableMapping[str, Any]) -> dict[str, str]:
@@ -295,7 +293,12 @@ def _log_http_request_timing(
 
 
 class TraceContextASGIMiddleware:
-    """ASGI middleware binding an inbound trace context and request timing for HTTP requests."""
+    """ASGI middleware binding an inbound trace context and request timing for HTTP requests.
+
+    WebSocket connections get the trace context bound for their whole lifetime (no timing log).
+    ``trust_identity_headers`` / ``trust_gray_header`` accept caller-supplied ``x-tenant-id`` /
+    ``x-user-id`` / ``x-gray-tag``; keep them ``False`` unless every caller is a trusted proxy.
+    """
 
     def __init__(
         self,
@@ -304,6 +307,8 @@ class TraceContextASGIMiddleware:
         request_timing: RequestTimingOptions | None = None,
         bind_context: BindContextHook | None = None,
         reset_context: ResetContextHook | None = None,
+        trust_identity_headers: bool = False,
+        trust_gray_header: bool = False,
     ) -> None:
         if (bind_context is None) != (reset_context is None):
             raise ValueError("bind_context and reset_context must be configured together")
@@ -311,13 +316,26 @@ class TraceContextASGIMiddleware:
         self._request_timing = request_timing or RequestTimingOptions()
         self._bind_context = bind_context
         self._reset_context = reset_context
+        self._trust_identity_headers = trust_identity_headers
+        self._trust_gray_header = trust_gray_header
+
+    def _resolve(self, headers: list[tuple[str, str]] | dict[str, str]) -> TraceContext:
+        return resolve_inbound_trace_context(
+            headers,
+            trust_identity_headers=self._trust_identity_headers,
+            trust_gray_header=self._trust_gray_header,
+        )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope.get("type") != "http":
+        scope_type = scope.get("type")
+        if scope_type == "websocket":
+            await self._call_websocket(scope, receive, send)
+            return
+        if scope_type != "http":
             await self.app(scope, receive, send)
             return
 
-        context = resolve_inbound_trace_context(_headers_from_asgi(scope))
+        context = self._resolve(_headers_from_asgi(scope))
         trace_token = bind_trace_context(context)
         hook_token: object | None = None
         timing: RequestTiming | None = None
@@ -378,6 +396,22 @@ class TraceContextASGIMiddleware:
                     reset_trace_context(trace_token)
 
 
+    async def _call_websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
+        context = self._resolve(_headers_from_asgi(scope))
+        trace_token = bind_trace_context(context)
+        hook_token: object | None = None
+        try:
+            if self._bind_context is not None:
+                hook_token = self._bind_context(context)
+            await self.app(scope, receive, send)
+        finally:
+            try:
+                if self._reset_context is not None and hook_token is not None:
+                    self._reset_context(hook_token)
+            finally:
+                reset_trace_context(trace_token)
+
+
 class _StreamingWSGIResponse(Iterator[bytes]):
     """Lazy PEP 3333 WSGI response wrapper preserving streaming/SSE and resetting context on close."""
 
@@ -396,6 +430,8 @@ class _StreamingWSGIResponse(Iterator[bytes]):
         status_getter: Callable[[], int],
     ) -> None:
         self._iterable = iterable
+        # Captured before _keep_file_wrapper may replace the wrapper's close attribute.
+        self._close_fn = getattr(iterable, "close", None)
         self._iterator = iter(iterable)
         self._context = context
         self._trace_token = trace_token
@@ -410,6 +446,10 @@ class _StreamingWSGIResponse(Iterator[bytes]):
 
     def __iter__(self) -> Iterator[bytes]:
         return self
+
+    def __len__(self) -> int:
+        """Expose the wrapped length so servers can still set Content-Length for list bodies."""
+        return len(self._iterable)  # type: ignore[arg-type]
 
     def __next__(self) -> bytes:
         if self._closed:
@@ -431,9 +471,8 @@ class _StreamingWSGIResponse(Iterator[bytes]):
             return
         self._closed = True
         try:
-            close_fn = getattr(self._iterable, "close", None)
-            if callable(close_fn):
-                close_fn()
+            if callable(self._close_fn):
+                self._close_fn()
         finally:
             try:
                 if self._timing is not None and self._timing_token is not None:
@@ -457,7 +496,10 @@ class _StreamingWSGIResponse(Iterator[bytes]):
 
 
 class TraceContextWSGIMiddleware:
-    """WSGI middleware binding an inbound trace context across synchronous and streaming responses."""
+    """WSGI middleware binding an inbound trace context across synchronous and streaming responses.
+
+    ``trust_identity_headers`` / ``trust_gray_header`` have the same meaning as for the ASGI middleware.
+    """
 
     def __init__(
         self,
@@ -466,6 +508,8 @@ class TraceContextWSGIMiddleware:
         request_timing: RequestTimingOptions | None = None,
         bind_context: BindContextHook | None = None,
         reset_context: ResetContextHook | None = None,
+        trust_identity_headers: bool = False,
+        trust_gray_header: bool = False,
     ) -> None:
         if (bind_context is None) != (reset_context is None):
             raise ValueError("bind_context and reset_context must be configured together")
@@ -473,13 +517,19 @@ class TraceContextWSGIMiddleware:
         self._request_timing = request_timing or RequestTimingOptions()
         self._bind_context = bind_context
         self._reset_context = reset_context
+        self._trust_identity_headers = trust_identity_headers
+        self._trust_gray_header = trust_gray_header
 
     def __call__(
         self,
         environ: MutableMapping[str, Any],
         start_response: Callable[..., Any],
     ) -> Iterable[bytes]:
-        context = resolve_inbound_trace_context(_headers_from_wsgi(environ))
+        context = resolve_inbound_trace_context(
+            _headers_from_wsgi(environ),
+            trust_identity_headers=self._trust_identity_headers,
+            trust_gray_header=self._trust_gray_header,
+        )
         trace_token = bind_trace_context(context)
         hook_token: object | None = None
         timing: RequestTiming | None = None
@@ -518,7 +568,7 @@ class TraceContextWSGIMiddleware:
                 timing = RequestTiming()
                 timing_token = bind_request_timing(timing)
             app_iter = self.app(environ, start_response_with_trace)
-            return _StreamingWSGIResponse(
+            response = _StreamingWSGIResponse(
                 app_iter,
                 context=context,
                 trace_token=trace_token,
@@ -530,6 +580,7 @@ class TraceContextWSGIMiddleware:
                 operation=operation,
                 status_getter=lambda: status_code,
             )
+            return _keep_file_wrapper(environ, app_iter, response)
         except BaseException as exc:
             try:
                 if timing is not None and timing_token is not None:
@@ -551,3 +602,23 @@ class TraceContextWSGIMiddleware:
                 finally:
                     reset_trace_context(trace_token)
             raise
+
+
+def _keep_file_wrapper(
+    environ: MutableMapping[str, Any],
+    app_iter: Iterable[bytes],
+    response: _StreamingWSGIResponse,
+) -> Iterable[bytes]:
+    """Return the server's ``wsgi.file_wrapper`` unchanged so sendfile still works.
+
+    The wrapper's ``close`` is replaced by the response finalizer, which closes the original
+    file and resets the trace context. Falls back to the streaming wrapper otherwise.
+    """
+    file_wrapper = environ.get("wsgi.file_wrapper")
+    if not isinstance(file_wrapper, type) or not isinstance(app_iter, file_wrapper):
+        return response
+    try:
+        app_iter.close = response.close  # type: ignore[attr-defined]
+    except (AttributeError, TypeError):
+        return response
+    return app_iter

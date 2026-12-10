@@ -93,8 +93,11 @@ spring:
 自动装配注册的 `OpaqueTokenIntrospector` 由两层组成：
 
 1. 带连接/读取超时的 `NimbusOpaqueTokenIntrospector`（Spring Security 默认构造器使用无超时的 RestTemplate）。
-2. `CachingOpaqueTokenIntrospector`：只缓存成功结果，key 为 token 的 SHA-256，TTL 取 `cache-ttl` 与 token `exp` 的较小值；
-   缓存写满时放弃写入但不影响鉴权。
+2. `CachingOpaqueTokenIntrospector`：缓存成功结果，key 为 token 的 SHA-256，TTL 取 `cache-ttl` 与 token `exp` 的较小值；
+   缓存写满时放弃写入但不影响鉴权。授权服务器明确判定无效（`active=false`）的 token 负缓存 10 秒，期间直接返回 401，
+   不再远程调用；超时、5xx 等基础设施故障不进负缓存。同一 token 的并发未命中合并为一次远程调用。
+   指标 `chaos.security.introspection.cache` 的 `outcome`：`hit`（正缓存命中）、`negative-hit`（负缓存命中）、
+   `miss`（只在实际发起远程内省时计数）。网关 `OpaqueTokenAuthenticationGatewayFilter` 行为一致。
 
 注意：token 撤销后，最多在 `cache-ttl` 内仍可能被本服务接受。对注销/踢人实时性要求高的场景，把 `cache-ttl` 设为 `0`。
 自定义 `OpaqueTokenIntrospector` Bean 会整体替换上述实现。
@@ -209,6 +212,8 @@ chaos:
 ## 注意事项
 
 - `chaos-security-starter` 面向资源服务器；授权服务器继续使用 `chaos-authorization-starter`。
+- JWT 必须携带 `exp` claim，不带 `exp` 的令牌返回 401（与网关、WebFlux 一致）。
+- 开放 API 签名路径由 `ApiSignatureBodyCachingFilter` 在 `FormContentFilter` 之前缓存请求体，签名的表单请求（含 PUT/PATCH/DELETE）可以正常验签；验签时基础设施异常返回 503，见 [开放 API 签名](../capabilities/api-signature.md)。
 - 资源服务器默认使用无状态 session，并关闭 HTTP Basic；迁移期如需 Basic，必须显式设置 `chaos.security.http-basic-enabled=true`。
 - 身份只来自认证结果：匿名路径不要依赖 `RequestContext.userId()`/`tenantId()` 做授权判断，服务不应绕过网关直接暴露。
 - `ChaosSecurityAutoConfiguration` 显式先于 Spring Boot `SecurityAutoConfiguration` 执行，保证资源服务器过滤器链优先于 Boot 默认链注册。

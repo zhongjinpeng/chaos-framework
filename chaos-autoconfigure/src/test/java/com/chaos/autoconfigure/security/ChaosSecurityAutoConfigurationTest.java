@@ -382,4 +382,55 @@ class ChaosSecurityAutoConfigurationTest {
                  .withPropertyValues("chaos.security.token.opaque.cache-max-size=0")
                  .run(context -> assertThat(context).hasFailed());
      }
+ 
+     @Test
+     @SuppressWarnings("unchecked")
+     void shouldRequireExpClaimOnServletJwts() {
+         new org.springframework.boot.test.context.runner.WebApplicationContextRunner()
+                 .withConfiguration(AutoConfigurations.of(
+                         org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration.class,
+                         org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration.class,
+                         ChaosAuditAutoConfiguration.class,
+                         ChaosSecurityAutoConfiguration.class))
+                 .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,
+                         () -> token -> org.springframework.security.oauth2.jwt.Jwt.withTokenValue(token)
+                                 .header("alg", "RS256")
+                                 .subject("gw")
+                                 .build())
+                 .run(context -> {
+                     org.springframework.security.oauth2.core.OAuth2TokenValidator<org.springframework.security.oauth2.jwt.Jwt>
+                             validator = context.getBean("chaosJwtExpirationRequiredValidator",
+                                     org.springframework.security.oauth2.core.OAuth2TokenValidator.class);
+                     org.springframework.security.oauth2.jwt.Jwt.Builder base =
+                             org.springframework.security.oauth2.jwt.Jwt.withTokenValue("t").header("alg", "RS256")
+                                     .subject("1001");
+                     assertThat(validator.validate(base.build()).hasErrors()).isTrue();
+                     assertThat(validator.validate(base.expiresAt(java.time.Instant.now().plusSeconds(60)).build())
+                             .hasErrors()).isFalse();
+                 });
+     }
+
+     @Test
+     void shouldRegisterSignatureBodyCachingFilterBeforeFormContentFilter() {
+         new org.springframework.boot.test.context.runner.WebApplicationContextRunner()
+                 .withConfiguration(AutoConfigurations.of(
+                         org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration.class,
+                         org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration.class,
+                         ChaosAuditAutoConfiguration.class,
+                         ChaosSecurityAutoConfiguration.class))
+                 .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,
+                         () -> token -> org.springframework.security.oauth2.jwt.Jwt.withTokenValue(token)
+                                 .header("alg", "RS256")
+                                 .subject("gw")
+                                 .build())
+                 .withPropertyValues("chaos.security.api-signature.enabled=true")
+                 .run(context -> {
+                     org.springframework.boot.web.servlet.FilterRegistrationBean<?> registration = context.getBean(
+                             "apiSignatureBodyCachingFilter", org.springframework.boot.web.servlet.FilterRegistrationBean.class);
+                     assertThat(registration.getOrder()).isLessThan(
+                             org.springframework.boot.web.servlet.filter.OrderedFormContentFilter.DEFAULT_ORDER);
+                     // XssFilter 排在 Integer.MIN_VALUE + 20，必须包在请求体缓存包装外层
+                     assertThat(registration.getOrder()).isLessThan(Integer.MIN_VALUE + 20);
+                 });
+     }
  }

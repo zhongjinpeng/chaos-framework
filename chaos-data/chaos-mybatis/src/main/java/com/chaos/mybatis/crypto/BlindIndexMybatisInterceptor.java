@@ -4,10 +4,9 @@ import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.Update;
-import com.baomidou.mybatisplus.core.metadata.TableFieldInfo;
 import com.baomidou.mybatisplus.core.metadata.TableInfo;
-import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.chaos.core.annotation.Beta;
+import com.chaos.mybatis.support.UpdateWrapperSets;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -15,15 +14,12 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.apache.ibatis.executor.Executor;
 import org.apache.ibatis.mapping.MappedStatement;
 import org.apache.ibatis.mapping.SqlCommandType;
@@ -52,12 +48,6 @@ import org.apache.ibatis.plugin.Signature;
 public class BlindIndexMybatisInterceptor implements Interceptor {
 
     private static final ConcurrentMap<Class<?>, List<BlindIndexBinding>> BINDING_CACHE = new ConcurrentHashMap<>();
-
-    /**
-     * MyBatis-Plus {@code set(column, val[, mapping])} 生成的片段：{@code 列=#{别名.paramNameValuePairs.MPGENVALn[,映射]}}。
-     */
-    private static final Pattern SET_PARAM_FRAGMENT = Pattern.compile(
-            "^[^=]+=\\s*#\\{\\w+\\.paramNameValuePairs\\.(MPGENVAL\\d+)(?:,[^}]*)?}\\s*$");
 
     private final Supplier<FieldEncryptor> encryptorSupplier;
 
@@ -152,7 +142,7 @@ public class BlindIndexMybatisInterceptor implements Interceptor {
         if (sqlSet == null || sqlSet.isBlank()) {
             return;
         }
-        TableInfo tableInfo = resolveTableInfo(statement, wrapper);
+        TableInfo tableInfo = UpdateWrapperSets.resolveTableInfo(statement, wrapper);
         if (tableInfo == null) {
             return;
         }
@@ -162,41 +152,51 @@ public class BlindIndexMybatisInterceptor implements Interceptor {
         if (bindings.isEmpty()) {
             return;
         }
-        List<String> fragments = splitSetFragments(sqlSet);
+        List<String> fragments = UpdateWrapperSets.splitFragments(sqlSet);
         Set<String> assignedColumns = new HashSet<>();
         for (String fragment : fragments) {
-            String column = assignedColumn(fragment);
+            String column = UpdateWrapperSets.assignedColumn(fragment);
             if (column != null) {
                 assignedColumns.add(column);
             }
         }
         for (BlindIndexBinding binding : bindings) {
-            String sourceColumn = columnOf(tableInfo, binding.sourceField().getName());
-            String targetColumn = columnOf(tableInfo, binding.targetField().getName());
+            String sourceColumn = UpdateWrapperSets.columnOf(tableInfo, binding.sourceField().getName());
+            String targetColumn = UpdateWrapperSets.columnOf(tableInfo, binding.targetField().getName());
             if (sourceColumn == null || targetColumn == null
-                    || !assignedColumns.contains(normalizeColumn(sourceColumn))
-                    || assignedColumns.contains(normalizeColumn(targetColumn))) {
+                    || !assignedColumns.contains(UpdateWrapperSets.normalizeColumn(sourceColumn))
+                    || assignedColumns.contains(UpdateWrapperSets.normalizeColumn(targetColumn))) {
                 // 源字段未被 SET，或业务已显式 SET 盲索引列（含同一 wrapper 重复执行时本拦截器追加的片段）。
                 continue;
             }
             Object sourceValue = null;
             for (String fragment : fragments) {
-                if (!normalizeColumn(sourceColumn).equals(assignedColumn(fragment))) {
+                if (!UpdateWrapperSets.normalizeColumn(sourceColumn).equals(UpdateWrapperSets.assignedColumn(fragment))) {
                     continue;
                 }
-                Matcher matcher = SET_PARAM_FRAGMENT.matcher(fragment);
-                if (!matcher.matches()) {
-                    throw unsupportedWrapperUpdate(tableInfo, binding, fragment);
-                }
-                sourceValue = wrapper.getParamNameValuePairs().get(matcher.group(1));
+                String parameterName = UpdateWrapperSets.parameterName(fragment)
+                        .orElseThrow(() -> unsupportedWrapperUpdate(tableInfo, binding, fragment));
+                sourceValue = wrapper.getParamNameValuePairs().get(parameterName);
             }
-            String blindIndex = sourceValue == null ? null : blindIndexOfWrapperValue(String.valueOf(sourceValue));
+            String blindIndex = sourceValue == null ? null
+                    : blindIndexOfWrapperValue(String.valueOf(sourceValue), tableInfo.getTableName(), sourceColumn);
             ((Update<?, ?>) wrapper).setSql(true, targetColumn + " = {0}", blindIndex);
         }
     }
 
-    private String blindIndexOfWrapperValue(String value) {
+    private String blindIndexOfWrapperValue(String value, String tableName, String sourceColumn) {
         FieldEncryptor encryptor = encryptorSupplier.get();
+        if (FieldEncryptor.isColumnBound(value)) {
+            // v2 密文只能按表名.列名解密；解不开时不能退化为对密文本身算盲索引（索引会静默失效）。
+            String bareColumn = UpdateWrapperSets.normalizeColumn(sourceColumn);
+            try {
+                return encryptor.blindIndex(encryptor.decrypt(value, tableName, bareColumn));
+            } catch (RuntimeException ex) {
+                throw new IllegalStateException("Cannot compute blind index: the value set for column " + sourceColumn
+                        + " is a column-bound (v2) ciphertext that does not decrypt for table " + tableName
+                        + "; set the plaintext instead", ex);
+            }
+        }
         String plaintext = value;
         try {
             // 业务可能先自行加密再 set 到 wrapper：能用当前密钥解密的值按解密后的明文计算盲索引。
@@ -218,102 +218,6 @@ public class BlindIndexMybatisInterceptor implements Interceptor {
                         + binding.sourceField().getName() + "' is updated by an unsupported wrapper SET fragment ["
                         + fragment + "]. Use wrapper.set(column, value) or update the entity instead of "
                         + "setSql/setIncrBy/setDecrBy for blind-indexed fields");
-    }
-
-    private static TableInfo resolveTableInfo(MappedStatement statement, AbstractWrapper<?, ?, ?> wrapper) {
-        Class<?> entityClass = wrapper.getEntityClass();
-        if (entityClass == null && wrapper.getEntity() != null) {
-            entityClass = wrapper.getEntity().getClass();
-        }
-        if (entityClass != null) {
-            TableInfo info = TableInfoHelper.getTableInfo(entityClass);
-            if (info != null) {
-                return info;
-            }
-        }
-        String id = statement.getId();
-        int lastDot = id.lastIndexOf('.');
-        if (lastDot <= 0) {
-            return null;
-        }
-        String namespace = id.substring(0, lastDot);
-        for (TableInfo info : TableInfoHelper.getTableInfos()) {
-            if (namespace.equals(info.getCurrentNamespace())) {
-                return info;
-            }
-        }
-        return null;
-    }
-
-    private static String columnOf(TableInfo tableInfo, String property) {
-        if (property.equals(tableInfo.getKeyProperty())) {
-            return tableInfo.getKeyColumn();
-        }
-        for (TableFieldInfo fieldInfo : tableInfo.getFieldList()) {
-            if (fieldInfo.getProperty().equals(property)) {
-                return fieldInfo.getColumn();
-            }
-        }
-        return null;
-    }
-
-    /**
-     * 返回 SET 片段左侧被赋值的规范化列名；片段不是 {@code 列 = 表达式} 形式时返回 {@code null}。
-     */
-    private static String assignedColumn(String fragment) {
-        int eq = fragment.indexOf('=');
-        if (eq <= 0) {
-            return null;
-        }
-        String left = fragment.substring(0, eq).trim();
-        if (left.isEmpty() || left.chars().anyMatch(Character::isWhitespace)) {
-            return null;
-        }
-        return normalizeColumn(left);
-    }
-
-    private static String normalizeColumn(String column) {
-        String cleaned = column.trim();
-        int dot = cleaned.lastIndexOf('.');
-        if (dot >= 0 && dot < cleaned.length() - 1) {
-            cleaned = cleaned.substring(dot + 1);
-        }
-        return cleaned.replace("`", "").replace("\"", "").replace("[", "").replace("]", "")
-                .trim().toLowerCase(Locale.ROOT);
-    }
-
-    /**
-     * 按顶层逗号拆分 SET 子句，忽略 {@code #{...}}、括号与引号内部的逗号。
-     */
-    private static List<String> splitSetFragments(String sqlSet) {
-        List<String> fragments = new ArrayList<>();
-        int depth = 0;
-        char quote = 0;
-        int start = 0;
-        for (int i = 0; i < sqlSet.length(); i++) {
-            char c = sqlSet.charAt(i);
-            if (quote != 0) {
-                if (c == quote) {
-                    quote = 0;
-                }
-                continue;
-            }
-            switch (c) {
-                case '\'', '"', '`' -> quote = c;
-                case '(', '{', '[' -> depth++;
-                case ')', '}', ']' -> depth = Math.max(0, depth - 1);
-                case ',' -> {
-                    if (depth == 0) {
-                        fragments.add(sqlSet.substring(start, i).trim());
-                        start = i + 1;
-                    }
-                }
-                default -> {
-                }
-            }
-        }
-        fragments.add(sqlSet.substring(start).trim());
-        return fragments;
     }
 
     private static void populateSingleEntity(

@@ -10,7 +10,7 @@
 ## 生产管理端口与安全基线
 
 - **独立内部管理端口（`9090`）**：各服务生产环境统一配置 `management.server.port: 9090`，K8s 三态探针（`startupProbe` / `readinessProbe` / `livenessProbe`）与 Prometheus `ServiceMonitor` 均仅访问容器内部 `9090` 管理端口，并由 `networkpolicy.yaml` 限制来源且严禁经外部 Ingress 暴露；主业务端口与授权中心默认仅开放 `/actuator/health/**`，不对外暴露 `/actuator/prometheus` 或运维端点。
-- **零损滚动与自动回滚**：通过 `scripts/deploy-k8s.sh` 统一部署五大服务（自动跳过占位 `secret.yaml`），任一 Deployment 未在超时窗口内就绪时自动回滚全部服务，公共 ConfigMap 一并恢复；ConfigMap 的内容摘要写入 Pod 模板注解 `chaos.io/config-checksum`，只改配置也会触发滚动。
+- **零损滚动与自动回滚**：通过 `scripts/deploy-k8s.sh` 统一部署五大服务（自动跳过占位 `secret.yaml`），任一步骤失败（含 `kubectl apply`）或任一 Deployment 未在超时窗口内就绪时，自动把 revision 发生变化的 Deployment 回滚到部署前版本（回滚点记录在 ConfigMap `chaos-deploy-rollback`），公共 ConfigMap 一并恢复；ConfigMap 的内容摘要写入 Pod 模板注解 `chaos.io/config-checksum`，只改配置也会触发滚动。
 - **配额**：`namespace.yaml` 的 ResourceQuota 按五个服务 HPA 上限之和加滚动发布余量计算；调整副本上限或资源规格时同步修改。
 
 ## 套用到自己的工程
@@ -34,7 +34,8 @@ kubectl apply -f deploy/k8s/namespace.yaml
 # 滚动部署五大示例服务并在失败时自动回滚
 IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 2.0.0
 
-# 一键回滚全部服务到上一版本
+# 回到最近一次 deploy 之前的版本（只撤销该次改动过的 Deployment，并恢复 ConfigMap；回滚点用完即清除）
+# 回滚未全部成功时回滚点标记为待完成，修复前 deploy 会拒绝执行，需先重新执行 rollback
 scripts/deploy-k8s.sh rollback
 ```
 

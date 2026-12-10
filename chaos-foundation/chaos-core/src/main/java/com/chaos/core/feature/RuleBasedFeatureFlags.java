@@ -31,10 +31,11 @@ public class RuleBasedFeatureFlags implements FeatureFlags {
         if (rule == null || !rule.isEnabled()) {
             return false;
         }
-        if (!rule.getTenants().isEmpty() && !rule.getTenants().contains(tenantId)) {
+        // 规则集合基于 ConcurrentHashMap，contains(null) 会抛 NPE；租户或用户为空时视为不在名单内。
+        if (!rule.getTenants().isEmpty() && (tenantId == null || !rule.getTenants().contains(tenantId))) {
             return false;
         }
-        if (!rule.getUsers().isEmpty() && !rule.getUsers().contains(userId)) {
+        if (!rule.getUsers().isEmpty() && (userId == null || !rule.getUsers().contains(userId))) {
             return false;
         }
         if (rule.getPercentage() >= 100) {

@@ -89,6 +89,8 @@ def test_asgi_middleware_adopts_inbound_traceparent_and_governance_headers(
             request_timing=RequestTimingOptions(
                 enabled=True, service_name="py-api", environment="test"
             ),
+            trust_identity_headers=True,
+            trust_gray_header=True,
         ),
         _asgi_scope(
             [
@@ -195,7 +197,7 @@ def test_wsgi_middleware_binds_echoes_and_hides_span_id(
     def start_response(status: str, headers: list[tuple[str, str]]) -> None:
         captured["headers"] = {k.lower(): v for k, v in headers}
 
-    body = TraceContextWSGIMiddleware(app)(
+    body = TraceContextWSGIMiddleware(app, trust_identity_headers=True)(
         {
             "REQUEST_METHOD": "GET",
             "PATH_INFO": "/customers",
@@ -292,7 +294,7 @@ def test_build_outgoing_headers_and_client_hooks_propagate_and_fallback() -> Non
         await send({"type": "http.response.start", "status": 200, "headers": []})
 
     _run_asgi(
-        TraceContextASGIMiddleware(app),
+        TraceContextASGIMiddleware(app, trust_identity_headers=True, trust_gray_header=True),
         _asgi_scope(
             [
                 (b"traceparent", TRACEPARENT.encode()),
@@ -341,7 +343,7 @@ def test_downstream_http_timing_hooks_and_generic_async_client_helpers() -> None
         await send({"type": "http.response.start", "status": 200, "headers": []})
 
     _run_asgi(
-        TraceContextASGIMiddleware(app),
+        TraceContextASGIMiddleware(app, trust_identity_headers=True, trust_gray_header=True),
         _asgi_scope(
             [
                 (b"traceparent", TRACEPARENT.encode()),
@@ -356,3 +358,82 @@ def test_downstream_http_timing_hooks_and_generic_async_client_helpers() -> None
         "sdk_inventory": 1,
         "sync_order_api": 1,
     }
+
+
+def test_asgi_middleware_ignores_identity_headers_by_default() -> None:
+    seen: dict[str, str] = {}
+
+    async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        context = current_trace_context()
+        assert context is not None
+        seen["tenant_id"] = context.tenant_id
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    _run_asgi(
+        TraceContextASGIMiddleware(app),
+        _asgi_scope([(b"x-tenant-id", b"tenant-a"), (b"x-user-id", b"10001")]),
+    )
+
+    assert seen["tenant_id"] == ""
+
+
+def test_asgi_middleware_binds_context_for_websocket_connections() -> None:
+    seen: dict[str, str] = {}
+
+    async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        context = current_trace_context()
+        assert context is not None
+        seen["trace_id"] = context.trace_id
+        await send({"type": "websocket.close"})
+
+    scope = {
+        "type": "websocket",
+        "path": "/ws",
+        "headers": [(b"traceparent", TRACEPARENT.encode())],
+    }
+    _run_asgi(TraceContextASGIMiddleware(app), scope)
+
+    assert seen["trace_id"] == "4bf92f3577b34da6a3ce929d0e0e4736"
+    assert current_trace_context() is None
+
+
+def test_wsgi_middleware_keeps_file_wrapper_and_closes_it() -> None:
+    events: list[str] = []
+
+    class FileWrapper:
+        def __init__(self, chunks: list[bytes]) -> None:
+            self._chunks = iter(chunks)
+
+        def __iter__(self) -> FileWrapper:
+            return self
+
+        def __next__(self) -> bytes:
+            return next(self._chunks)
+
+        def close(self) -> None:
+            events.append(f"closed:{current_trace_context() is not None}")
+
+    def app(environ: dict[str, Any], start_response: Any) -> Any:
+        start_response("200 OK", [])
+        return environ["wsgi.file_wrapper"]([b"a", b"b"])
+
+    environ = {"REQUEST_METHOD": "GET", "PATH_INFO": "/file", "wsgi.file_wrapper": FileWrapper}
+    body = TraceContextWSGIMiddleware(app)(environ, lambda status, headers: None)
+
+    assert isinstance(body, FileWrapper)
+    assert list(body) == [b"a", b"b"]
+    body.close()
+    assert events == ["closed:True"]
+    assert current_trace_context() is None
+
+
+def test_wsgi_response_exposes_length_of_list_bodies() -> None:
+    def app(environ: dict[str, Any], start_response: Any) -> list[bytes]:
+        start_response("200 OK", [])
+        return [b"{}"]
+
+    body = TraceContextWSGIMiddleware(app)({"REQUEST_METHOD": "GET"}, lambda status, headers: None)
+
+    assert len(body) == 1  # type: ignore[arg-type]
+    assert list(body) == [b"{}"]

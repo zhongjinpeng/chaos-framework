@@ -3,6 +3,7 @@ package com.chaos.storage.oss;
 import com.aliyun.oss.OSS;
 import com.aliyun.oss.model.GeneratePresignedUrlRequest;
 import com.aliyun.oss.model.ObjectMetadata;
+import com.aliyun.oss.model.ResponseHeaderOverrides;
 import com.chaos.storage.FileObject;
 import com.chaos.storage.ObjectStorageArguments;
 import com.chaos.storage.ObjectStorageClient;
@@ -22,11 +23,25 @@ public class OssObjectStorageClient implements ObjectStorageClient {
 
     private final OSS oss;
 
+    private final boolean presignedAttachment;
+
     /**
-     * 创建 OSS 对象存储客户端。
+     * 创建 OSS 对象存储客户端；预签名下载地址强制以附件方式下载。
      */
     public OssObjectStorageClient(OSS oss) {
+        this(oss, true);
+    }
+
+    /**
+     * 创建 OSS 对象存储客户端。
+     *
+     * @param oss OSS 客户端
+     * @param presignedAttachment 预签名 GET 地址是否覆盖响应头 {@code Content-Disposition: attachment}，
+     *                            让浏览器下载而不是在存储域名下直接渲染（防止上传的 HTML/SVG 形成存储型 XSS）
+     */
+    public OssObjectStorageClient(OSS oss, boolean presignedAttachment) {
         this.oss = oss;
+        this.presignedAttachment = presignedAttachment;
     }
 
     /**
@@ -79,6 +94,11 @@ public class OssObjectStorageClient implements ObjectStorageClient {
         Date expiration = Date.from(Instant.now().plus(ttl));
         GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(bucket, objectKey);
         request.setExpiration(expiration);
+        if (presignedAttachment) {
+            ResponseHeaderOverrides overrides = new ResponseHeaderOverrides();
+            overrides.setContentDisposition("attachment");
+            request.setResponseHeaders(overrides);
+        }
         return oss.generatePresignedUrl(request);
     }
 }

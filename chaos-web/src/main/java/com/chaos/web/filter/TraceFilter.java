@@ -7,6 +7,7 @@ import com.chaos.core.context.RequestContextAttributes;
 import com.chaos.trace.log.MdcKeys;
 import com.chaos.trace.log.MdcSupport;
 import com.chaos.trace.TraceContext;
+import com.chaos.trace.TraceContextSnapshot;
 import com.chaos.trace.TraceHeaders;
 import com.chaos.web.support.ClientIpResolver;
 import jakarta.servlet.FilterChain;
@@ -37,6 +38,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * <p>未满足时身份只能来自认证结果（例如 chaos-security 的 SecurityContextRequestFilter）。
  * 灰度路由标签 {@code X-Gray-Tag} 在请求来自可信代理或显式开启 {@code trustGrayHeader} 时采纳。</p>
  *
+ * <p>异步接口（{@code CompletableFuture}、{@code DeferredResult}、{@code Callable} 等）的返回值在 {@code ASYNC}
+ * 再派发阶段才被包装和序列化，此时首次派发已经清理了线程上下文。过滤器在首次派发时把上下文快照存入请求属性，
+ * {@code ASYNC} 派发时原样恢复（不重新生成 traceId），并补上认证阶段写入请求属性的用户与租户，
+ * 保证 {@code Result.traceId}、字典翻译的租户与异常日志在异步接口上与同步接口一致。注册时需要包含 {@code ASYNC} 派发类型。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
@@ -44,6 +50,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class TraceFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(TraceFilter.class);
+
+    /**
+     * 请求属性：首次派发建立的上下文快照，供 {@code ASYNC} 再派发恢复。
+     */
+    static final String SNAPSHOT_ATTRIBUTE = TraceFilter.class.getName() + ".SNAPSHOT";
 
     private final String appName;
 
@@ -109,8 +120,17 @@ public class TraceFilter extends OncePerRequestFilter {
      * 初始化请求级 trace 上下文并继续执行过滤器链。
      */
     @Override
+    protected boolean shouldNotFilterAsyncDispatch() {
+        return false;
+    }
+
+    @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
+        if (isAsyncDispatch(request)) {
+            doFilterAsyncDispatch(request, response, filterChain);
+            return;
+        }
         try {
             boolean trustedProxy = clientIpResolver.isTrustedProxy(request);
             boolean identityTrusted = trustIdentityHeaders && trustedProxy;
@@ -162,11 +182,48 @@ public class TraceFilter extends OncePerRequestFilter {
             MdcSupport.putIfNotBlank(MdcKeys.URI, request.getRequestURI());
             MdcSupport.putIfNotBlank(MdcKeys.IP, clientIpResolver.resolve(request));
             TraceHeaders.current().forEach(response::setHeader);
+            request.setAttribute(SNAPSHOT_ATTRIBUTE, TraceContext.capture());
             filterChain.doFilter(request, response);
         } finally {
             TraceContext.clear();
             // 兜底清理租户、数据权限、耗时统计等其他模块注册的 ThreadLocal，防止线程复用串号。
             ContextPropagation.clearAll();
         }
+    }
+
+    /**
+     * {@code ASYNC} 再派发：恢复首次派发的上下文快照，并补上认证后写入请求属性的用户与租户。
+     */
+    private void doFilterAsyncDispatch(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+        Object snapshot = request.getAttribute(SNAPSHOT_ATTRIBUTE);
+        // 快照恢复会整体替换 MDC（含首次派发时的非框架字段）；结束时还原进入前的 MDC，
+        // 只清框架字段会把快照里的其他字段留在池化线程上
+        java.util.Map<String, String> previousMdc = MdcSupport.copy();
+        try {
+            if (snapshot instanceof TraceContextSnapshot traceSnapshot) {
+                TraceContext.restore(traceSnapshot);
+                String tenantId = attribute(request, RequestContextAttributes.TENANT_ID);
+                if (!tenantId.isBlank()) {
+                    RequestContext.setTenantId(tenantId);
+                    MdcSupport.putIfNotBlank(MdcKeys.TENANT_ID, RequestContext.tenantId());
+                }
+                String userId = attribute(request, RequestContextAttributes.USER_ID);
+                if (!userId.isBlank()) {
+                    RequestContext.setUserId(userId);
+                    MdcSupport.putIfNotBlank(MdcKeys.USER_ID, RequestContext.userId());
+                }
+            }
+            filterChain.doFilter(request, response);
+        } finally {
+            TraceContext.clear();
+            ContextPropagation.clearAll();
+            MdcSupport.restore(previousMdc);
+        }
+    }
+
+    private static String attribute(HttpServletRequest request, String name) {
+        Object value = request.getAttribute(name);
+        return value == null ? "" : value.toString();
     }
 }

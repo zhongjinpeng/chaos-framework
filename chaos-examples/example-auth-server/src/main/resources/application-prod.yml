@@ -34,6 +34,9 @@ chaos:
     jwk:
       store-type: redis
       redis-key: chaos:auth:jwk:set
+      # Redis 中的 JWK 私钥用 AES-256-GCM 加密（openssl rand -base64 32，所有实例相同，来自 chaos-platform-secrets）。
+      # 不配置时私钥明文存放，能读 Redis 的人即可伪造任意 token。已有明文 JWKSet 需配合 redis-encryption-migrate 迁移。
+      redis-encryption-key: ${CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY}
     client:
       store-type: redis
       registrations:

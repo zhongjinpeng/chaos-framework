@@ -35,8 +35,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * {@link FileTaskService} 测试：使用 H2 任务表与本地文件对象存储。
@@ -57,11 +59,13 @@ class FileTaskServiceTest {
 
     private JdbcTemplate jdbcTemplate;
 
+    private DriverManagerDataSource dataSource;
+
     private final List<String> recordedMetrics = new CopyOnWriteArrayList<>();
 
     @BeforeEach
     void setUp() {
-        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+        dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:file_task_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
         ResourceDatabasePopulator populator =
                 new ResourceDatabasePopulator(new ClassPathResource("db/chaos-file-task-schema-h2.sql"));
@@ -109,6 +113,54 @@ class FileTaskServiceTest {
             assertThat(new String(result.readAllBytes(), StandardCharsets.UTF_8)).isEqualTo("tenant=tenant-a");
         }
         awaitMetric("chaos.file.tasks:type,order-export,outcome,succeeded");
+    }
+
+    @Test
+    void submitInsideTransactionShouldRunOnlyAfterCommit() throws Exception {
+        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        CountDownLatch started = new CountDownLatch(1);
+
+        FileTask submitted = transaction.execute(status -> {
+            FileTask task = fileTaskService.submitExport("order-export", "a.csv", context -> {
+                started.countDown();
+                context.output().write('x');
+            });
+            try {
+                // 提交前后台线程不能开始执行（否则领取不到未提交的任务记录）
+                assertThat(started.await(300, TimeUnit.MILLISECONDS)).isFalse();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            return task;
+        });
+
+        assertThat(awaitFinished(submitted.taskId()).status()).isEqualTo(FileTaskStatus.SUCCEEDED);
+    }
+
+    @Test
+    void submitInsideRolledBackTransactionShouldNeverRun() throws Exception {
+        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        CountDownLatch started = new CountDownLatch(1);
+
+        FileTask submitted = transaction.execute(status -> {
+            FileTask task = fileTaskService.submitImport("customer-import",
+                    new ByteArrayInputStream("a,b".getBytes(StandardCharsets.UTF_8)), null,
+                    context -> started.countDown());
+            status.setRollbackOnly();
+            return task;
+        });
+
+        assertThat(started.await(300, TimeUnit.MILLISECONDS)).isFalse();
+        assertThat(repository.findById(submitted.taskId())).isEmpty();
+        awaitMetric("chaos.file.tasks:type,customer-import,outcome,rolled_back");
+    }
+
+    @Test
+    void importLargerThanLimitShouldBeRejectedWhileBuffering() {
+        assertThatThrownBy(() -> fileTaskService.submitImport("customer-import",
+                new ByteArrayInputStream(new byte[10_000]), null, context -> { }, 4_096))
+                .isInstanceOf(BizException.class).hasMessageContaining("4096");
+        assertThat(fileTaskService.findMyTasks(new PageQuery(1, 10)).records()).isEmpty();
     }
 
     @Test

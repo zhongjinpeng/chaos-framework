@@ -20,6 +20,8 @@ public class DefaultAuthorizationManager implements AuthorizationManager {
 
     private final PolicyCombiningAlgorithm combiningAlgorithm;
 
+    private final boolean nonBlocking;
+
     /**
      * 创建默认授权决策服务，使用拒绝优先算法。
      */
@@ -33,9 +35,20 @@ public class DefaultAuthorizationManager implements AuthorizationManager {
     public DefaultAuthorizationManager(
             List<AuthorizationPolicy> policies,
             PolicyCombiningAlgorithm combiningAlgorithm) {
+        this(policies, combiningAlgorithm, false);
+    }
+
+    /**
+     * 创建固定策略集合的授权决策服务，并声明决策是否不阻塞（由 {@link AuthorizationManagerBuilder} 使用）。
+     */
+    DefaultAuthorizationManager(
+            List<AuthorizationPolicy> policies,
+            PolicyCombiningAlgorithm combiningAlgorithm,
+            boolean nonBlocking) {
         List<AuthorizationPolicy> copied = copy(policies);
         this.policies = () -> copied;
         this.combiningAlgorithm = defaultAlgorithm(combiningAlgorithm);
+        this.nonBlocking = nonBlocking;
     }
 
     /**
@@ -47,6 +60,16 @@ public class DefaultAuthorizationManager implements AuthorizationManager {
         Objects.requireNonNull(policySource, "policySource must not be null");
         this.policies = () -> copy(policySource.policies());
         this.combiningAlgorithm = defaultAlgorithm(combiningAlgorithm);
+        this.nonBlocking = false;
+    }
+
+    /**
+     * 只有 {@link AuthorizationManagerBuilder} 用纯配置策略构造的实例返回 {@code true}；公开构造器一律返回
+     * {@code false}，因为传入的策略可能访问外部存储。
+     */
+    @Override
+    public boolean nonBlocking() {
+        return nonBlocking;
     }
 
     @Override

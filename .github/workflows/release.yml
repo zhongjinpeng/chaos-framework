@@ -5,6 +5,9 @@ name: chaos-examples-release
 # 部署前置：
 #   - 在仓库 Settings → Environments 中创建 staging / production 环境，production 配置人工审批；
 #   - 每个环境配置 Secret KUBE_CONFIG（kubeconfig 的 base64）；
+#   - 必须在 staging / production 环境的 Deployment branches and tags 规则中只放行 main 与 v* 标签：
+#     workflow_dispatch 运行的是所选分支上的工作流文件，分支可以删掉下面的 ref-guard 作业，它只是兜底提示，
+#     真正阻止未合并代码拿到 KUBE_CONFIG 的是环境规则；
 #   - 集群中的 chaos-platform-secrets 由 ExternalSecrets / Vault 等单独管理，流水线不会应用 deploy/k8s/secret.yaml。
 # 本工作流只发布示例服务；业务项目可复制本文件与 scripts/deploy-k8s.sh，替换服务清单。
 
@@ -15,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: deploy 构建并部署；rollback 回滚到上一个版本（不构建镜像）
+        description: deploy 构建并部署；rollback 回到最近一次 deploy 之前的版本（含 ConfigMap，不构建镜像）
         type: choice
         options: [deploy, rollback]
         default: deploy
@@ -40,8 +43,25 @@ env:
   CHAOS_MAVEN_SETTINGS: -gs .mvn/settings-central.xml -s .mvn/settings-central.xml
 
 jobs:
+  ref-guard:
+    name: Verify Release Ref
+    # workflow_dispatch 可以选任意分支运行：未合并分支的代码不能拿着环境的 KUBE_CONFIG 部署或回滚集群。
+    # 分支上的工作流文件可以删掉本作业，强制约束靠环境的 Deployment branches 规则（见文件头）。
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require main branch or v* tag
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [[ "${REF}" != "refs/heads/main" && "${REF}" != refs/tags/v* ]]; then
+            echo "::error::只允许从 main 分支或 v* 标签发布/回滚，当前 ref: ${REF}"
+            exit 1
+          fi
+
   images:
     name: Build And Push Images
+    needs: ref-guard
     # 推送标签默认只用于 GitHub Release；仓库变量 AUTO_DEPLOY=true 时才构建镜像并部署，手动触发不受影响。
     if: inputs.action == 'deploy' || (github.event_name == 'push' && vars.AUTO_DEPLOY == 'true')
     runs-on: ubuntu-latest
@@ -148,6 +168,7 @@ jobs:
 
   rollback:
     name: Rollback (${{ inputs.environment }})
+    needs: ref-guard
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -167,5 +188,7 @@ jobs:
           echo "${KUBE_CONFIG}" | base64 -d > ~/.kube/config
           chmod 600 ~/.kube/config
 
-      - name: Roll back to previous revision
+      # 回到最近一次 deploy 之前的版本：只撤销该次部署改动过的 Deployment（按记录的 revision），并恢复 ConfigMap；
+      # 回滚点用完即清除，重复触发不会把服务又切回去。
+      - name: Roll back to the state before the last deploy
         run: scripts/deploy-k8s.sh rollback

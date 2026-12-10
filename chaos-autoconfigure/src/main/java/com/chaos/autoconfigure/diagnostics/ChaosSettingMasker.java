@@ -39,6 +39,12 @@ public final class ChaosSettingMasker {
 
     private static final Pattern RAW_JWT = Pattern.compile("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b");
 
+    /**
+     * 其下条目一律视为密钥的容器段名（不是最后一段时生效，{@code max-local-keys} 这类计数配置不受影响）。
+     */
+    private static final java.util.Set<String> SENSITIVE_CONTAINERS =
+            java.util.Set.of("keys", "secrets", "credentials", "passwords", "tokens");
+
     private static final Pattern LOCATION_KEY = Pattern.compile("(?i).*(url|uri)$");
 
     private ChaosSettingMasker() {
@@ -91,12 +97,22 @@ public final class ChaosSettingMasker {
         if (SENSITIVE_WORD.matcher(normalized).find() || SENSITIVE_KEY_PAIR.matcher(normalized).find()) {
             return true;
         }
-        String[] segments = normalized.split("[._-]");
+        String[] segments = normalized.replace('[', '.').replace("]", "").split("[._-]");
         if (segments.length == 0) {
             return false;
         }
         String last = segments[segments.length - 1];
-        return "token".equals(last) || "key".equals(last);
+        if ("token".equals(last) || "key".equals(last)) {
+            return true;
+        }
+        // Map 型密钥容器下的条目：chaos.mybatis.encryption.keys.<keyId>、环境变量 CHAOS_MYBATIS_ENCRYPTION_KEYS_K1、
+        // 以及 secrets.<名称> 等，最后一段是用户自定义的名称，必须按容器段名判断
+        for (int i = 0; i < segments.length - 1; i++) {
+            if (SENSITIVE_CONTAINERS.contains(segments[i])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String maskEmbeddedSecrets(String value) {

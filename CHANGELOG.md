@@ -27,6 +27,91 @@
 - **`chaos-web-reactive` 服务令牌申请**：`ReactiveClientCredentialsTokenProvider` 申请失败后按 1 秒起、上限 30 秒指数退避，退避期内直接失败，与 Servlet 端一致。
 - **自动装配**：`traceFilter`、`accessLogFilter`、`xssFilter`、`idempotentResponseReplayFilter`、`tenantAccessServletFilter` 按 Bean 名称、`PasswordGrantAuthenticationHandler` / `SmsCodeGrantAuthenticationHandler` 按类型加 `@ConditionalOnMissingBean`，业务可以用同名或同类型 Bean 替换。此前定义同名 Bean 会因禁止覆盖而启动失败。
 
+### 审查第 7 轮：行为变更（升级前请逐条确认）
+
+- **`chaos-mybatis` 租户隔离**：
+  - DATABASE/SCHEMA 租户只有在 `chaos.mybatis.tenant.routing-enabled=true`、当前租户确实解析出路由键且没有显式切到其他数据源时，才跳过 `tenant_id` 条件；此前只看隔离模式，未开路由时会在共享库上去掉租户条件。
+  - 新增 `TenantColumnGuardInnerInterceptor`：有当前租户时，INSERT 写入或 UPDATE `SET` 的 `tenant_id` 不等于当前租户即拒绝（`FORBIDDEN`），`setSql` 等无法校验的写法同样拒绝；值为 null 时放行，由框架补全。数值型租户列按数值比较；`update(entity, wrapper)` 中 wrapper 自带的 WHERE 实体不检查。
+  - 平台开通租户、数据迁移等合法的跨租户写入：在 Mapper 方法上标注 `@InterceptorIgnore(tenantLine = "true")` 放行；也可用 `chaos.mybatis.tenant.column-guard-enabled=false`（默认 `true`）整体关闭。
+- **`chaos-process`**：
+  - 流程定义中没有候选用户或候选角色的单人用户任务，以及既没有审批人变量也没有候选用户的会签节点，**注册时即失败**（`ChaosDiagnosticException`）；已在运行的此类任务领取返回 `PROCESS_TASK_FORBIDDEN`。
+  - `saga.store=jdbc` 时 Saga 状态在独立事务（`REQUIRES_NEW`）中写入，业务事务回滚后进度仍保留，崩溃恢复可见；容器中有多个事务管理器时记录 WARN 并退回原行为。在事务内执行 Saga 时每个请求需要第二个数据库连接，启动时会提示连接池容量。
+  - 新增索引 `chaos_process_task_tenant_status_ix (tenant_id, status, created_at)`，待办查询改为 `UNION ALL`（只对 id 排序分页，再取 `task_json`）。**已有库需手工建索引**，DDL 见 `process-engine.md`。
+- **`chaos-mq` Kafka**：
+  - 缺少 `message-id` 头时，幂等键由 record key 改为 `kafka:<topic>-<partition>@<offset>`。此前同一 key 的后续消息被当作重复丢弃，key 为 null 时消息无法消费。
+  - 挂载 Chaos 拦截器的容器设置 `interceptBeforeTx=false`，拦截器异常在事务内正常回滚重投。此前开启 Kafka 事务时，拦截器异常会让本次 poll 剩余消息丢失。
+- **`chaos-authorization`**：
+  - 轮换模式（`reuse-refresh-tokens=false`）下，刷新成功后被替换的旧 access token 写入撤销黑名单。
+  - `reuse-refresh-tokens=false` 时，同一 refresh token 的并发刷新只放行一个，其余返回 `invalid_grant` 并记审计 `AUTH_REFRESH_REPLAY`（`refreshTokenStatus=concurrent_use`）；占用存储故障时返回 `server_error`。新增 SPI 默认方法 `RefreshTokenTombstoneStore.tryClaim` / `releaseClaim` 与 Redis key `<prefix>:claim:<hash>`。
+  - JWK 两阶段轮换：`rotate()` 先发布新公钥，经 `chaos.authorization.jwk.rotation-activation-delay`（默认 `cache-ttl + 30s`）后才用于签名；新密钥启用后，旧私钥在下一次加载时降级为公钥。新增 `SigningKeySource`。**轮换前所有授权服务器实例必须已升级**，否则 2.0.0 实例会因找到多把私钥而签发失败。
+  - 登录锁定 key 改为 `t:<tenant>:<user>` 与 `a:<user>`（此前 tenant 为 `*` 时两类 key 重合）。**升级后现有失败计数与锁定状态重置**。
+- **`chaos-security`**：
+  - Servlet 资源服务拒绝不带 `exp` 的 JWT，与网关、WebFlux 一致。
+  - API 签名：新增 `ApiSignatureBodyCachingFilter`（顺序 `Integer.MIN_VALUE + 10`，排在 `XssFilter` 与 `FormContentFilter` 之前，表单字段同样经过 XSS 转义；只有 POST 由框架合并请求体参数），签名的表单 POST 能读到参数，签名的 PUT/PATCH/DELETE 表单可以通过验签；验签时基础设施异常返回 503。
+  - `JwtRevocationFilter` 错误响应改用统一结构（带 traceId）。
+- **`chaos-gateway`**：
+  - 匿名请求自选的租户记为 `SELECTED_TENANT_ID`，不再写入 `AUTHENTICATED_TENANT_ID`，不再满足灰度或 ABAC 的租户条件；访问日志和 TENANT 维度限流仍回退使用它。
+  - opaque 令牌内省：无效 token 负缓存 10 秒（新增指标 outcome `negative-hit`），同一 token 并发未命中合并为一次远程调用（默认 5 秒超时）；`outcome=miss` 只在真正发起远程调用时记录。Servlet 端 `CachingOpaqueTokenIntrospector` 一致。
+  - 新增 `chaos.gateway.rate-limit.pre-auth-permits-per-second`（默认 0 关闭），开启后在鉴权之前按 IP 限流（不计 OPTIONS 预检；部署在负载均衡后必须配置 `chaos.web.forwarding.trusted-proxies`）。
+  - Bearer 前缀大小写不敏感；`OAuth2ClientAuthentication` 遇到非法百分号编码返回 400（此前 500）。
+  - `chaos-security-api` 新增 SPI 默认方法 `AuthorizationManager.nonBlocking()`（默认 `false`）；只有框架按纯配置策略组装的决策器返回 `true`，网关对它在当前线程直接判定，不再切到 boundedElastic。
+- **`chaos-web` / `chaos-web-reactive`**：
+  - `TraceFilter` 也处理 ASYNC 派发：返回 `CompletableFuture` / `DeferredResult` 的接口在异步阶段能拿到 traceId、tenantId 和 userId。
+  - WebFlux 限流 key 改为"用户（或 IP）+ 路由"：注解控制器按处理方法、函数式路由按路由模式（`fn:`）、未匹配的请求按归一化路径模板（`path:`，数字、UUID 等段归一为 `{id}`），`/orders/1` 与 `/orders/2` 共用一个桶；新增可替换的 `ReactiveRateLimitRouteResolver` Bean；拒绝指标的 `dimension` 标签从 `ip-path` 改为 `user` / `ip`。
+  - 幂等请求体指纹覆盖完整请求体；新增 `chaos.web.idempotent.max-payload-digest-size`（默认 1MB，Servlet 与 WebFlux 共用），开启 `include-payload-digest` 时超限返回 413（Servlet 端按 `Content-Length` 提前拒绝）。此前只对前 64 KiB 求摘要。
+  - 客户端断开（`AsyncRequestNotUsableException`、Tomcat `ClientAbortException`、Jetty `EofException`，或响应已提交时顶层的 broken pipe / connection reset）只记 DEBUG，不再按 500 记 ERROR；数据库、Redis、下游调用的连接断开仍按 500 处理。
+  - ASYNC 派发阶段保留服务委托调用传入的租户与操作人，结束时还原进入前的 MDC。
+  - 405 / 415 等错误响应带上 `Allow` / `Accept` 等协议头。
+  - 参数校验失败的 `field` 只返回叶子字段名（如 `create.arg0.name` → `name`）。
+- **`chaos-storage`**：允许列表为空时也拒绝 HTML、SVG、所有 `*+xml`、JS/ECMAScript、XSL 等可执行内容类型，`contentType` 为空时按对象 key 扩展名推断（新增 `StoragePolicy.allowsUpload(String, String)`）；MinIO / OSS 预签名下载默认带 `Content-Disposition: attachment`（`chaos.storage.presigned-attachment`，默认 `true`）。
+- **`deploy-k8s.sh`**：部署前把各 Deployment 的 revision 与公共 ConfigMap 写入回滚点 ConfigMap `chaos-deploy-rollback`；任一步骤失败（含 `kubectl apply`）都会自动恢复，且只撤销 revision 有变化的 Deployment。`rollback` 命令使用同一回滚点，没有回滚点时拒绝执行，成功后清除；回滚未完成时回滚点带标签 `chaos.io/rollback-pending=true`，`deploy` 拒绝执行，需先成功 `rollback`。脚本可在 macOS 上运行。`release.yml` 新增 `ref-guard`；环境必须配置 Deployment branches 规则，`ref-guard` 只是兜底。
+
+### 审查第 7 轮：修复
+
+- **`chaos-service`**：
+  - 在事务内提交的文件任务改到事务提交后才执行（回滚时删除暂存文件，指标 outcome `rolled_back`）；线程池满时任务在独立连接上标记为 FAILED（outcome `rejected`）。新增 `submitImport(..., maxInputBytes)` 重载，上传落盘时就按大小上限拒绝。
+  - `TransactionMarks.markRollbackOnly()` 在内层 `REQUIRES_NEW` 事务中标记当前事务，不再误标外层模板事务；无法标记时记录 WARN。
+- **`chaos-audit`**：`TransactionalAuditDeferral` 在其他同步回调的 afterCommit 中登记的成功审计不再丢失；`REQUIRES_NEW` 新事务回滚时不再留下"成功"记录。
+- **`chaos-process`**：
+  - 多实例并发注册同一流程定义时，内容一致视为已注册，内容不同抛 `PROCESS_DEFINITION_CONFLICT`。此前后启动的实例因唯一键冲突启动失败。
+  - Saga 恢复/重试与超时扫描逐条清理并恢复线程上下文，避免租户串用。
+  - 新增 `chaos.process.retention.{enabled,keep,interval,batch-size}`（默认关闭），开启后定期清理已结束的流程与 Saga 记录；每轮按批循环，直到清完或用完时间预算（间隔的一半，最多 5 分钟）。
+  - 文档更正：运维端点 `retry` 不会重置重试计数。
+- **`chaos-core`**：`RuleBasedFeatureFlags` 的租户或用户为 null 时视为不匹配，不再抛 NPE；`BusinessNumberGenerator` 缓存日期格式器；生产模式下未配置 `chaos.number.zone` 时启动记录 WARN。
+- **`chaos-mybatis` 字段加密**：
+  - 新增 v2 密文格式 `v2:<keyId>:<b64>`，AAD 绑定 `table.column`（不绑定行），通过 `EncryptedStringTypeHandler` 子类 `super("t_user", "phone")` 显式启用；v1 密文仍可解密。v2 密文不走 `plaintext-fallback`，密钥未知或载荷损坏直接报错；盲索引同步遇到 v2 密文时按表名、列名解密后计算。**低于 3.0.0 的实例无法读取 v2 密文**。
+  - 生产模式下 `plaintext-fallback=true`、或盲索引密钥与数据密钥相同会被拒绝启动，放行名称 `mybatis-encryption-plaintext-fallback`、`mybatis-encryption-shared-blind-index-key`。
+- **`chaos-mq` Outbox**：清理改为独立的 `PeriodicTask`（线程 `chaos-outbox-cleanup`），大批量删除时不再阻塞派发。`OutboxDispatchScheduler.start()` 不再启动清理，直接使用该类的代码需通过新 API `cleanupTask()` 自行启动。
+- **`chaos-excel`**：单元格超过 32767 字符、单个 Sheet 超过 1048576 行时，抛出带 Sheet、行、列定位的 `ExcelProcessingException`（导出与模板示例单元格）；导入错误报告中的超长文本截断并标注 `…(truncated)`。
+- **诊断**：`ChaosSettingMasker` 对 `keys`/`secrets`/`credentials`/`passwords`/`tokens` 下的所有子键（含环境变量写法）脱敏。此前 `/actuator/health` 会输出 `chaos.mybatis.encryption.keys.<keyId>` 的明文数据密钥。`chaosRuntime` 诊断报告缓存 1 分钟。
+- **SSE 推送**：投递改用虚拟线程；单次写出超过 `max(30s, 3×心跳间隔)` 的连接被摘除并关闭（丢弃原因 `stalled`），慢客户端不再拖住其他用户的推送。
+- **`chaos-http-client`**：服务令牌和 trace 拦截器排在熔断拦截器之前，申请令牌的耗时不再计入下游超时与熔断统计。
+- **幂等过滤器**：请求体只在需要摘要时预读，响应只在需要回放时缓存，不再包装所有写请求。
+- **`chaos-redis` 两级缓存**：修复 L1 不透明 key 索引的竞态。同一 key 被替换时，异步移除通知会短暂把它移出索引，并发的远端淘汰在这期间读取索引就会漏删 L1，留下旧值（偶发的 `TwoLevelCacheAndTemplateTest` 失败即由此引起）。
+- **重复代码**：两份 `JwkSetFetchThrottle` 的核心逻辑合并到 `chaos-security-api` 的 `RemoteFetchThrottle`，网关与 WebFlux 只保留适配层。
+- 框架配置项由 409 个增加到 418 个。
+
+### 审查第 7 轮：可观测性、Python、示例与文档
+
+- **告警与看板**（`deploy/observability`）：
+  - 新增 `ChaosAuthDependencyUnavailable`（critical，鉴权依赖故障返回 503）、`ChaosRevocationCheckFailOpen`（撤销检查失败后放行）、`ChaosSagaRecoveryErrors`；`ChaosSagaCompensationFailed` 覆盖 `attempts_exhausted`、`context_undecodable`；`ChaosAuthFailureSpike` 不再计入基础设施故障。
+  - 新增 Outbox 批次放回、文件任务中断（`abandoned`）、SSE 慢连接（`stalled`）、网关鉴权前限流告警；`ChaosFileTaskRejected` 提为 warning。新增"SSE 推送丢弃"面板。
+  - 内省缓存命中率按 `outcome=~"hit|negative-hit"` 计算。
+- **`chaos-tracing`（Python）**：
+  - **默认不再采信入站的 `x-tenant-id`、`x-user-id`、`x-gray-tag`**，需要透传时显式开启 `trust_identity_headers=True` / `trust_gray_header=True`。
+  - traceparent：高版本只要不少于 4 段即接受，`00` 必须恰好 4 段，`ff` 与全零 id 无效，多个不同值视为无效。
+  - baggage 限制 64 条、8192 字节，值只允许可打印 ASCII；入站含非 ASCII 的 tracestate / baggage 整段丢弃。
+  - gRPC：aio 与流式客户端在 RPC 结束时记录耗时；服务端拦截器支持 `context.write()` 写法、同步 handler 与同步生成器；显式 `UNKNOWN` 记为失败。WebSocket 连接绑定 trace 上下文；WSGI 保留 `wsgi.file_wrapper`。
+- **示例**：
+  - `example-crm`：积分发放不再接受请求体中的 `tenantId`，租户取自登录上下文；订单事件消费者跳过租户不一致的消息；审批接口改为 `/api/crm/points-approvals`（经网关可访问），总监名单由 `example.points-approval.directors` 决定，申请人不能审批自己的申请，领取和办理需带 `requestId`。
+  - `example-auth-server`：新增演示账号 `manager`（`crm-manager`）、`director`（`crm-director`）；生产配置要求 `CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY`，`deploy/k8s/secret.yaml` 新增该键（占位值必须替换）。
+  - `example-mall`：结算 Saga 改为注册的 `SagaDefinition`，`saga.store=jdbc` 下崩溃后可恢复补偿；库存按租户隔离（`InventoryFacade.availableQuantity(tenantId, sku)`）。
+  - `example-order`：`LoggingMessagePublisher` 只在非生产 profile 注册；示例租户目录可通过 `example.tenants.*` 配置（k8s ConfigMap 提供）。
+  - `example-gateway` 生产环境必须提供 `OAUTH2_CLIENT_SECRET`；`init-mysql.sql` 补齐审计与流程索引。
+- **CLI 与代码生成**：授权服务器模板的生产配置要求 JWK 加密密钥；生成的 k8s Deployment 引用 `<app>-secrets` Secret；使用数据库的模板在生产配置中要求 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`；加密字段生成 v2 用法提示。
+- **`chaos-test-support`**：`ChaosTestContext.clearAll()` 同时清理所有 `ContextPropagation` 访问器。
+- **文档**：更正内省缓存、JWK 轮换、DATABASE/SCHEMA 租户跳过条件、字段加密、文件任务、指标清单等与代码矛盾的描述；新增 TenantColumnGuard 说明；`upgrade.md` 新增「2.0.x → 3.0.0 需要确认的行为变化」。
+
 ### 依赖与发布
 
 - **传递依赖安全版本**：`chaos-dependencies` 钉住 `commons-lang3` 3.18.0（CVE-2025-48924，来自 minio）、`commons-beanutils` 1.11.0（CVE-2025-48734）与 `protobuf-java` 3.25.5（CVE-2022-3171、CVE-2024-7254），后两者来自 rocketmq-acl。

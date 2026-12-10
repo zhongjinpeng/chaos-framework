@@ -60,11 +60,21 @@ public final class ChaosRuntimeHealthIndicator implements HealthIndicator {
     }
 
     /**
+     * 报告缓存时长：构建报告要执行全部诊断规则并扫描配置源，探针与监控频繁访问 health 时不能每次重算。
+     */
+    static final Duration REPORT_CACHE_TTL = Duration.ofMinutes(1);
+
+    /**
+     * 最近一次构建的报告；并发过期时可能重复构建，结果等价，无需加锁。
+     */
+    private volatile CachedReport cached;
+
+    /**
      * 返回应用身份、运行地址以及已脱敏的配置明细。
      */
     @Override
     public Health health() {
-        ChaosFeatureReport report = reporter.build();
+        ChaosFeatureReport report = currentReport();
         return Health.up().withDetails(details(report)).build();
     }
 
@@ -154,5 +164,19 @@ public final class ChaosRuntimeHealthIndicator implements HealthIndicator {
 
     private static boolean hasText(String value) {
         return value != null && !value.isBlank();
+    }
+
+    private ChaosFeatureReport currentReport() {
+        Instant now = clock.instant();
+        CachedReport current = cached;
+        if (current != null && now.isBefore(current.expiresAt())) {
+            return current.report();
+        }
+        ChaosFeatureReport report = reporter.build();
+        cached = new CachedReport(report, now.plus(REPORT_CACHE_TTL));
+        return report;
+    }
+
+    private record CachedReport(ChaosFeatureReport report, Instant expiresAt) {
     }
 }

@@ -12,11 +12,17 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.core.DefaultOAuth2AuthenticatedPrincipal;
 import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
 import org.springframework.security.oauth2.server.resource.introspection.BadOpaqueTokenException;
+import org.springframework.security.oauth2.server.resource.introspection.OAuth2IntrospectionException;
 import org.springframework.security.oauth2.server.resource.introspection.OpaqueTokenIntrospector;
 
 /**
@@ -47,23 +53,80 @@ class CachingOpaqueTokenIntrospectorTest {
     }
 
     /**
-     * 失败结果不缓存，token 无效或授权服务器异常后下次请求必须重新校验。
+     * 授权服务器判定无效的 token 进入短期负缓存，不重复调用授权服务器，也不进入成功缓存。
      */
     @Test
-    void shouldNotCacheFailures() {
+    void shouldNegativeCacheInvalidTokens() {
         AtomicInteger calls = new AtomicInteger();
+        MutableClock clock = new MutableClock(NOW);
         OpaqueTokenIntrospector delegate = token -> {
             calls.incrementAndGet();
             throw new BadOpaqueTokenException("inactive");
         };
         CachingOpaqueTokenIntrospector introspector =
+                new CachingOpaqueTokenIntrospector(delegate, Duration.ofSeconds(30), 10, clock);
+
+        assertThatThrownBy(() -> introspector.introspect("bad")).isInstanceOf(BadOpaqueTokenException.class);
+        assertThatThrownBy(() -> introspector.introspect("bad")).isInstanceOf(BadOpaqueTokenException.class);
+        assertThat(calls).hasValue(1);
+        assertThat(introspector.cacheSize()).isZero();
+
+        clock.now = NOW.plusSeconds(11);
+        assertThatThrownBy(() -> introspector.introspect("bad")).isInstanceOf(BadOpaqueTokenException.class);
+        assertThat(calls).hasValue(2);
+    }
+
+    /**
+     * 授权服务器故障（非 token 无效）不缓存，下次请求必须重新校验。
+     */
+    @Test
+    void shouldNotCacheInfrastructureFailures() {
+        AtomicInteger calls = new AtomicInteger();
+        OpaqueTokenIntrospector delegate = token -> {
+            calls.incrementAndGet();
+            throw new OAuth2IntrospectionException("unavailable");
+        };
+        CachingOpaqueTokenIntrospector introspector =
                 new CachingOpaqueTokenIntrospector(delegate, Duration.ofSeconds(30), 10, fixedClock(NOW));
 
-        assertThatThrownBy(() -> introspector.introspect("bad")).isInstanceOf(BadOpaqueTokenException.class);
-        assertThatThrownBy(() -> introspector.introspect("bad")).isInstanceOf(BadOpaqueTokenException.class);
+        assertThatThrownBy(() -> introspector.introspect("t")).isInstanceOf(OAuth2IntrospectionException.class);
+        assertThatThrownBy(() -> introspector.introspect("t")).isInstanceOf(OAuth2IntrospectionException.class);
 
         assertThat(calls).hasValue(2);
-        assertThat(introspector.cacheSize()).isZero();
+    }
+
+    /**
+     * 同一 token 的并发未命中合并为一次远程调用。
+     */
+    @Test
+    void shouldCoalesceConcurrentIntrospections() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        OpaqueTokenIntrospector delegate = token -> {
+            calls.incrementAndGet();
+            entered.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            return principal(NOW.plusSeconds(3600));
+        };
+        CachingOpaqueTokenIntrospector introspector =
+                new CachingOpaqueTokenIntrospector(delegate, Duration.ZERO, 10, fixedClock(NOW));
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<OAuth2AuthenticatedPrincipal> first = executor.submit(() -> introspector.introspect("shared"));
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<OAuth2AuthenticatedPrincipal> second = executor.submit(() -> introspector.introspect("shared"));
+            Thread.sleep(100);
+            release.countDown();
+            assertThat(first.get(5, TimeUnit.SECONDS)).isSameAs(second.get(5, TimeUnit.SECONDS));
+            assertThat(calls).hasValue(1);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     /**

@@ -14,6 +14,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -29,6 +30,14 @@ import java.util.stream.Collectors;
  */
 @Beta
 public class BusinessNumberGenerator {
+
+    private static final DateTimeFormatter MONTH_FORMATTER = DateTimeFormatter.ofPattern("yyyyMM");
+
+    /**
+     * 规则日期格式的解析缓存：DateTimeFormatter 不可变且线程安全，避免每次取号都重新解析模式串。
+     */
+    private static final Map<String, DateTimeFormatter> FORMATTERS = new ConcurrentHashMap<>();
+
 
     private final Map<String, BusinessNumberRule> rules;
 
@@ -101,7 +110,8 @@ public class BusinessNumberGenerator {
         // 日期部分允许时分秒字段，按本地日期时间格式化；周期标识只取日期。
         LocalDateTime now = LocalDateTime.now(clock.withZone(zone));
         LocalDate today = now.toLocalDate();
-        String datePart = rule.datePattern().isEmpty() ? "" : DateTimeFormatter.ofPattern(rule.datePattern()).format(now);
+        String datePart = rule.datePattern().isEmpty() ? ""
+                : FORMATTERS.computeIfAbsent(rule.datePattern(), DateTimeFormatter::ofPattern).format(now);
         String key = "bizno:" + rule.code() + (rule.tenantScoped() ? ":" + tenantId : "") + ":" + period(rule, today);
         long sequence;
         try {
@@ -120,7 +130,7 @@ public class BusinessNumberGenerator {
         return switch (rule.reset()) {
             case NEVER -> "all";
             case DAILY -> DateTimeFormatter.BASIC_ISO_DATE.format(today);
-            case MONTHLY -> DateTimeFormatter.ofPattern("yyyyMM").format(today);
+            case MONTHLY -> MONTH_FORMATTER.format(today);
             case YEARLY -> String.valueOf(today.getYear());
         };
     }

@@ -57,6 +57,22 @@ class ExcelExportFeaturesTest {
         assertThat(output.size()).isGreaterThan(0);
     }
 
+    /**
+     * 单元格文本超过 XLSX 上限（32767 字符）时给出带 Sheet / 行 / 列定位的明确错误，而不是笼统的导出失败。
+     */
+    @Test
+    void shouldRejectCellTextOverXlsxLimitWithLocation() {
+        String tooLong = "x".repeat(32_768);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ExcelExports.write("export", List.of(
+                        ExportSheet.of("A", ExportRow.class, List.of(List.of(
+                                new ExportRow("ok", 1), new ExportRow(tooLong, 2))))),
+                        ExportOptions.defaults()))
+                .isInstanceOf(ExcelProcessingException.class)
+                .hasMessageContaining("sheet 'A', row 3")
+                .hasMessageContaining("32768 characters");
+    }
+
     private static final class TrackingOutputStream extends ByteArrayOutputStream {
         private boolean closed;
 

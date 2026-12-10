@@ -72,14 +72,15 @@ public class BlacklistFilter implements GlobalFilter, Ordered {
 
     private CompiledBlacklist resolveCompiled(List<String> currentRules) {
         CompiledBlacklist cached = compiledBlacklist;
-        if (cached != null && cached.rawRules().equals(currentRules)) {
+        // 配置刷新（Binder 重新绑定）总会设置新的 List 实例，引用相同即可直接命中，不必每个请求逐项 equals。
+        if (cached != null && (cached.source() == currentRules || cached.rawRules().equals(currentRules))) {
             return cached;
         }
         List<String> snapshot = List.copyOf(currentRules);
         List<CompiledRule> entries = snapshot.stream()
                 .map(rule -> new CompiledRule(rule, CidrMatcher.lenient(List.of(rule))))
                 .toList();
-        CompiledBlacklist updated = new CompiledBlacklist(snapshot, entries);
+        CompiledBlacklist updated = new CompiledBlacklist(currentRules, snapshot, entries);
         compiledBlacklist = updated;
         return updated;
     }
@@ -87,7 +88,7 @@ public class BlacklistFilter implements GlobalFilter, Ordered {
     private record CompiledRule(String rule, CidrMatcher matcher) {
     }
 
-    private record CompiledBlacklist(List<String> rawRules, List<CompiledRule> entries) {
+    private record CompiledBlacklist(List<String> source, List<String> rawRules, List<CompiledRule> entries) {
 
         String match(String clientIp) {
             for (CompiledRule entry : entries) {

@@ -124,7 +124,8 @@ public class ReactiveGlobalExceptionHandler {
             ConstraintViolationException ex, ServerWebExchange exchange) {
         String detail = ex.getConstraintViolations().stream()
                 .map(v -> {
-                    String path = String.valueOf(v.getPropertyPath());
+                    // 只返回叶子节点名：完整路径形如 createOrder.arg0.amount，会暴露方法名与参数位置
+                    String path = leafName(v);
                     String text = v.getMessage();
                     if (text == null || text.isBlank()) {
                         return "";
@@ -170,7 +171,8 @@ public class ReactiveGlobalExceptionHandler {
             HttpStatus status = resolved == null ? HttpStatus.INTERNAL_SERVER_ERROR : resolved;
             // 与 Servlet 栈共用同一映射：404 / 405 / 415 等返回对应的 COMMON_* 错误码，而不是一律 BAD_REQUEST
             ErrorCode code = ErrorCodeConventions.forHttpStatus(status.value(), status.name(), status.getReasonPhrase());
-            return Mono.just(ResponseEntity.status(status).body(
+            // 保留框架异常自带的协议响应头（Allow、Accept 等）
+            return Mono.just(ResponseEntity.status(status).headers(errorResponse.getHeaders()).body(
                     failure(code, ReactiveErrorResponseWriter.localize(code, exchange, messageSource), exchange)));
         }
         // 与 Servlet 栈相同：只记录安全堆栈（类型与堆栈帧），不把异常对象交给日志框架，避免消息原文中的 SQL 与参数落盘
@@ -220,5 +222,22 @@ public class ReactiveGlobalExceptionHandler {
             current = current.getSuperclass();
         }
         return false;
+    }
+
+    /**
+     * 返回约束违规路径的最后一个节点名。
+     */
+    static String leafName(jakarta.validation.ConstraintViolation<?> violation) {
+        jakarta.validation.Path path = violation.getPropertyPath();
+        String leaf = "";
+        if (path != null) {
+            for (jakarta.validation.Path.Node node : path) {
+                // 容器元素节点名形如 <list element>、<map value>，取其所属的属性名
+                if (node.getName() != null && !node.getName().isBlank() && !node.getName().startsWith("<")) {
+                    leaf = node.getName();
+                }
+            }
+        }
+        return leaf;
     }
 }

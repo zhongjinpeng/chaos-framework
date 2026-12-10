@@ -186,6 +186,9 @@ class ChaosRefreshTokenAuthenticationProviderTest {
         assertThat(refreshed.getAccessToken().getTokenValue()).startsWith("access-rotated-");
         assertThat(principalSeenByTokenGenerator.get().roles()).containsExactly("manager");
         assertThat(principalSeenByTokenGenerator.get().permissions()).containsExactly("order:approve");
+        // 被新 token 覆盖的旧 access token 必须进入黑名单，否则注销/踢人后旧 token 仍可用到过期
+        assertThat(revocationService.isRevoked(
+                com.chaos.security.api.token.JwtTokenIds.resolve(null, "access-initial"))).isTrue();
 
         // 2) 重放旧 refresh-initial：命中墓碑 -> 整个 auth-family-1 被移除，且最新活跃 access token 同步写入 JWT 黑名单！
         String activeAccessTokenValue = refreshed.getAccessToken().getTokenValue();
@@ -216,6 +219,32 @@ class ChaosRefreshTokenAuthenticationProviderTest {
         assertThatThrownBy(() -> provider.authenticate(
                 new OAuth2RefreshTokenAuthenticationToken("refresh-2", clientAuth, Set.of("read"), Map.of())))
                 .isInstanceOf(OAuth2AuthenticationException.class);
+
+        // 4) 轮换模式下同一 refresh token 正被另一个请求使用（并发刷新）时拒绝，不签发第二套令牌
+        loadFailure.set(null);
+        assertThat(tombstoneStore.tryClaim(
+                ChaosRefreshTokenAuthenticationProvider.hashToken("refresh-2"), Duration.ofMinutes(1))).isTrue();
+        assertThatThrownBy(() -> provider.authenticate(
+                new OAuth2RefreshTokenAuthenticationToken("refresh-2", clientAuth, Set.of("read"), Map.of())))
+                .isInstanceOfSatisfying(OAuth2AuthenticationException.class, ex -> assertThat(ex.getError().getDescription())
+                        .isEqualTo("refresh token is already being used"));
+        assertThat(authService.findById("auth-family-2").getRefreshToken().getToken().getTokenValue())
+                .isEqualTo("refresh-2");
+
+        // 5) 占用存储（如 Redis）故障时按 OAuth2 server_error 返回，而不是原始异常
+        RefreshTokenTombstoneStore failingStore = new InMemoryRefreshTokenTombstoneStore(16) {
+            @Override
+            public boolean tryClaim(String tokenHash, Duration ttl) {
+                throw new IllegalStateException("redis down");
+            }
+        };
+        ChaosRefreshTokenAuthenticationProvider failingProvider = new ChaosRefreshTokenAuthenticationProvider(
+                authService, tokenGenerator, sessionRegistry, revocationService, userService, failingStore,
+                publisher, properties);
+        assertThatThrownBy(() -> failingProvider.authenticate(
+                new OAuth2RefreshTokenAuthenticationToken("refresh-2", clientAuth, Set.of("read"), Map.of())))
+                .isInstanceOfSatisfying(OAuth2AuthenticationException.class, ex -> assertThat(ex.getError().getErrorCode())
+                        .isEqualTo(org.springframework.security.oauth2.core.OAuth2ErrorCodes.SERVER_ERROR));
     }
 
     private static void bindAuthorizationServerContext() {

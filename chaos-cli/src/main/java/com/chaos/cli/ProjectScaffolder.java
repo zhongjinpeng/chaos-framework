@@ -780,6 +780,9 @@ public final class ProjectScaffolder {
                           type: jwt
                         jwk:
                           store-type: redis
+                          # Redis 中的 JWK 私钥用 AES-256-GCM 加密（openssl rand -base64 32，所有实例相同，从 Secret 注入）；
+                          # 不配置时私钥明文存放，能读 Redis 的人即可伪造任意 token。已有明文 JWKSet 需配合 redis-encryption-migrate 迁移。
+                          redis-encryption-key: ${CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY}
                         client:
                           store-type: redis
                           registrations:
@@ -898,6 +901,12 @@ public final class ProjectScaffolder {
                             port: 9090
 
                         spring:
+                          # 生产数据库：生成的 pom 只在 test 范围引入 H2，上线前须在 pom 中加入数据库 JDBC 驱动
+                          # （如 com.mysql:mysql-connector-j，runtime 范围），并按驱动调整 url
+                          datasource:
+                            url: ${DB_URL}
+                            username: ${DB_USERNAME}
+                            password: ${DB_PASSWORD}
                           data:
                             redis:
                               host: ${REDIS_HOST}

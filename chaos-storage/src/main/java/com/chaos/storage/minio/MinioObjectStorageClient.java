@@ -15,6 +15,7 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 
 /**
  * MinIO 对象存储客户端实现。
@@ -32,11 +33,25 @@ public class MinioObjectStorageClient implements ObjectStorageClient {
 
     private final MinioClient minioClient;
 
+    private final boolean presignedAttachment;
+
     /**
-     * 创建 MinIO 对象存储客户端。
+     * 创建 MinIO 对象存储客户端；预签名下载地址强制以附件方式下载。
      */
     public MinioObjectStorageClient(MinioClient minioClient) {
+        this(minioClient, true);
+    }
+
+    /**
+     * 创建 MinIO 对象存储客户端。
+     *
+     * @param minioClient MinIO 客户端
+     * @param presignedAttachment 预签名 GET 地址是否附带 {@code response-content-disposition=attachment}，
+     *                            让浏览器下载而不是在存储域名下直接渲染（防止上传的 HTML/SVG 形成存储型 XSS）
+     */
+    public MinioObjectStorageClient(MinioClient minioClient, boolean presignedAttachment) {
         this.minioClient = minioClient;
+        this.presignedAttachment = presignedAttachment;
     }
 
     /**
@@ -98,12 +113,15 @@ public class MinioObjectStorageClient implements ObjectStorageClient {
         ObjectStorageArguments.requireObjectKey(objectKey);
         ObjectStorageArguments.requirePresignedTtl(ttl);
         try {
-            String url = minioClient.getPresignedObjectUrl(GetPresignedObjectUrlArgs.builder()
+            GetPresignedObjectUrlArgs.Builder args = GetPresignedObjectUrlArgs.builder()
                     .method(Method.GET)
                     .bucket(bucket)
                     .object(objectKey)
-                    .expiry(Math.toIntExact(ttl.toSeconds()))
-                    .build());
+                    .expiry(Math.toIntExact(ttl.toSeconds()));
+            if (presignedAttachment) {
+                args.extraQueryParams(Map.of("response-content-disposition", "attachment"));
+            }
+            String url = minioClient.getPresignedObjectUrl(args.build());
             return new URL(url);
         } catch (MalformedURLException ex) {
             throw new IllegalStateException("Invalid MinIO presigned URL: " + objectKey, ex);

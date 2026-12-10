@@ -62,7 +62,6 @@ public class CustomerRegistrationPointsListener {
     public void onCustomerRegistered(CustomerRegisteredEvent event) {
         int welcomePoints = LEVEL_VIP.equalsIgnoreCase(event.level()) ? WELCOME_POINTS_VIP : WELCOME_POINTS_STANDARD;
         pointsService.grantPoints(new GrantPointsDTO(
-                event.tenantId(),
                 event.customerId(),
                 welcomePoints,
                 REASON_NEW_CUSTOMER_WELCOME,

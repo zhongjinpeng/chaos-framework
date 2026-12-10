@@ -57,6 +57,8 @@ chaos:
       fail-open: true
       default-permits-per-second: 100
       max-local-keys: 10000
+      # 鉴权之前按客户端 IP 限流（每秒许可数），0 关闭（默认）；防止随机 token 洪水打到授权服务器
+      pre-auth-permits-per-second: 0
       # 与鉴权白名单相互独立，登录接口虽然免鉴权但仍会被限流
       skip-paths:
         - /actuator/health
@@ -277,9 +279,10 @@ curl -H 'Authorization: Bearer eyJ...' \
 | +1 | `GatewayAccessLogFilter` | 访问日志（`X-Request-Id` 只记录合法格式） |
 | +5 | `GatewayRequestSanitizeFilter` | 拒绝歧义路径、无条件剥离 `internal-headers`（`X-User-Id`/`X-Tenant-Id`/`X-Gray-Tag`，原始值暂存交换属性）、按可信代理解析客户端 IP |
 | +10 | `BlacklistFilter` | IP / CIDR 黑名单拦截并发布审计事件 |
+| +20 | `GatewayPreAuthRateLimitFilter` | 鉴权前按客户端 IP 限流（`rate-limit.pre-auth-permits-per-second` 大于 0 时生效，拒绝指标 `dimension=pre-auth`） |
 | +30 | `JwtAuthenticationGatewayFilter` / `OpaqueTokenAuthenticationGatewayFilter` | 验签（强制要求 `exp`）或 introspection，以可信 claim 重写身份头 |
 | +34 | `TenantGatewayFilter` | 租户状态 fail-closed 校验与租户身份一致性校验 |
-| +35 | `AccessControlGatewayFilter` | 粗粒度鉴权：按路径+方法映射动作，脱离 Netty I/O 线程执行 RBAC/ABAC 判定（支持 Redis 动态策略源） |
+| +35 | `AccessControlGatewayFilter` | 粗粒度鉴权：按路径+方法映射动作执行 RBAC/ABAC 判定：使用框架默认 `AuthorizationManager` 且没有动态策略源时在当前线程直接判定，配置 Redis 动态策略源或自定义 `AuthorizationManager` 时切到 boundedElastic，避免阻塞 Netty I/O 线程 |
 | +40 | `GatewayRateLimitFilter` | 全局与路径级限流 |
 | +45 | `GrayTagFilter` | 灰度防伪与规则染色（位于认证与租户校验之后、路由负载均衡之前） |
 | 10100 | `GatewayResilienceFilter` | 路由级断路器、并发舱壁（SSE / WebSocket 长连接自动豁免）与超时预算 |
@@ -317,17 +320,18 @@ curl -H 'Authorization: Bearer eyJ...' \
 
 1. **Token 含租户 claim**：以 token 中的租户为唯一可信来源，客户端请求头声明的租户与 token 不一致时直接返回 403。
 2. **已认证但 Token 不含租户 claim**（如平台管理员、`client_credentials` 服务令牌）：默认 `chaos.gateway.tenant.allow-authenticated-tenant-selection=false`，若请求携带 `X-Tenant-Id` 请求头**默认直接返回 403**，防止无租户令牌任意伪造切换下游租户；确需支持平台管理员在网关切换租户时，需在确认下游具备跨租户权限核验的前提下显式开启 `allow-authenticated-tenant-selection=true`。
-3. **匿名公开请求**（白名单外未认证且允许匿名）：才按请求头租户做状态校验并重写 `X-Tenant-Id`。
+3. **匿名公开请求**（白名单外未认证且允许匿名）：才按请求头租户做状态校验并重写 `X-Tenant-Id`。这个租户是调用方自选的，记为 `SELECTED_TENANT_ID`，不写入 `AUTHENTICATED_TENANT_ID`，因此**不满足灰度规则或 ABAC 策略中的租户条件**；访问日志和 `TENANT` 维度限流仍回退使用它。
 
 ### Opaque token 错误分级
 
-- token 无效（`BadOpaqueTokenException`）→ 401；
-- 授权服务器超时、宕机等 → 503，避免客户端误以为登录失效而清空登录态。
+- token 无效（`BadOpaqueTokenException`）→ 401；无效 token 负缓存 10 秒，期间重复请求直接 401，不再调用授权服务器（指标 outcome `negative-hit`）；
+- 授权服务器超时、宕机等 → 503，避免客户端误以为登录失效而清空登录态；这类失败不进负缓存；
+- 同一 token 的并发缓存未命中合并为一次远程 introspection；
 - 开启缓存后 token 撤销最多延迟 `cache-ttl` 生效。
 
 ### 粗粒度鉴权与动态 Redis 策略源
 
-`chaos.gateway.access.enabled=true` 后，按 `rules` 把路径 + 方法映射成动作，交给 `AuthorizationManager` 判定（支持 `policy-source: redis` 从 `chaos:security:access:policies` 动态加载 ABAC 策略，且将可能阻塞的策略拉取移出 Netty 事件循环线程）：
+`chaos.gateway.access.enabled=true` 后，按 `rules` 把路径 + 方法映射成动作，交给 `AuthorizationManager` 判定（支持 `policy-source: redis` 从 `chaos:security:access:policies` 动态加载 ABAC 策略，且将可能阻塞的策略拉取移出 Netty 事件循环线程；纯内存的默认判定直接在当前线程完成）：
 
 ```yaml
 chaos:
@@ -384,7 +388,7 @@ groups:
 
 ## 注意事项
 
-- JWT 校验错误分级：令牌本身无效（`BadJwtException`：格式、签名、过期、已撤销）返回 401；JWKS 拉取失败等其他 `JwtException` 返回 503，避免授权服务器抖动时客户端被迫清空登录态。opaque 模式在 introspection（含本地缓存命中）后同样检查撤销黑名单（复用 `chaos.security.token.jwt.revocation-check-enabled` / `revocation-fail-open`），命中时返回 401 并剔除本地缓存。
+- JWT 校验错误分级：令牌本身无效（`BadJwtException`：格式、签名、过期、已撤销）返回 401；JWKS 拉取失败等其他 `JwtException` 返回 503，避免授权服务器抖动时客户端被迫清空登录态。未知 `kid` 触发的 JWKS 重新拉取有 30 秒最短间隔、并发合并与 5 秒超时，拉取失败后 30 秒内直接 503（指标 `chaos.security.auth.failed{reason="auth-unavailable"}`）。`Authorization` 头的 `Bearer` 前缀大小写不敏感。opaque 模式在 introspection（含本地缓存命中）后同样检查撤销黑名单（复用 `chaos.security.token.jwt.revocation-check-enabled` / `revocation-fail-open`），命中时返回 401 并剔除本地缓存。
 - 生产环境必须配置 `jwk-set-uri`、`jwt.issuer-uri`、`jwt.audiences` 并提供 Redis JWT 黑名单（配置 `spring.data.redis.*`）：JWT 必须携带 `exp` claim，且在生产模式下未配置 `issuer-uri`/`audiences` 或仍使用 `NoopJwtRevocationService` 时**默认阻断启动**（可通过 `chaos.production-safety.*` 在迁移期临时降级为告警）。
 - opaque token 模式必须配置 introspection URI 和客户端凭证；开启后 Gateway 会通过 introspection claim 透传 `X-User-Id` 与 `X-Tenant-Id`。
 - 引入 Redis JWT 黑名单实现后，网关会检查已撤销 JWT，并在通过后向下游透传 `X-User-Id` 与 `X-Tenant-Id`。

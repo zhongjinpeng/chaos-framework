@@ -66,7 +66,11 @@ import com.chaos.web.reactive.push.ReactivePushTicketWebFilter;
 import com.chaos.web.reactive.push.ReactiveSseConnectionRegistry;
 import com.chaos.web.reactive.ratelimit.InMemoryReactiveRateLimiter;
 import com.chaos.web.reactive.ratelimit.RateLimiterReactiveAdapter;
+import com.chaos.web.reactive.ratelimit.HandlerMethodRateLimitRouteResolver;
+import com.chaos.web.reactive.ratelimit.ReactiveRateLimitRouteResolver;
 import com.chaos.web.reactive.ratelimit.ReactiveRateLimitWebFilter;
+import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
+import org.springframework.web.reactive.function.server.support.RouterFunctionMapping;
 import com.chaos.web.reactive.ratelimit.ReactiveRateLimiter;
 import com.chaos.web.reactive.ratelimit.RedisReactiveRateLimiter;
 import com.chaos.web.reactive.result.ReactiveResultHandler;
@@ -450,9 +454,17 @@ public class ChaosWebReactiveAutoConfiguration {
             ChaosWebReactiveProperties properties,
             ReactiveRateLimiter rateLimiter,
             ObjectProvider<ChaosMetrics> metricsProvider,
-            ObjectProvider<MessageSource> messageSourceProvider) {
+            ObjectProvider<MessageSource> messageSourceProvider,
+            ObjectProvider<ReactiveRateLimitRouteResolver> routeResolverProvider,
+            ObjectProvider<RequestMappingHandlerMapping> handlerMappings,
+            ObjectProvider<RouterFunctionMapping> routerFunctionMappings) {
+        // 默认按命中的处理方法 / 函数式路由模式 / 路径模板计数；按原始路径计数会被路径变量绕过。映射列表首次使用时解析并缓存
+        ReactiveRateLimitRouteResolver routeResolver = routeResolverProvider.getIfAvailable(
+                () -> new HandlerMethodRateLimitRouteResolver(() -> handlerMappings.orderedStream().toList(),
+                        () -> routerFunctionMappings.orderedStream().toList()));
         return new ReactiveRateLimitWebFilter(
-                properties, rateLimiter, metricsProvider.getIfAvailable(), messageSourceProvider.getIfAvailable());
+                properties, rateLimiter, metricsProvider.getIfAvailable(), messageSourceProvider.getIfAvailable(),
+                routeResolver);
     }
 
     /**

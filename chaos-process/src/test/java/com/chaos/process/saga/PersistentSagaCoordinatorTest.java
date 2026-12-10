@@ -18,8 +18,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 持久化 Saga 的执行与崩溃恢复测试，使用 H2 与真实建表脚本。
@@ -41,6 +44,30 @@ class PersistentSagaCoordinatorTest {
                 "jdbc:h2:mem:saga_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
         new ResourceDatabasePopulator(new ClassPathResource("db/chaos-process-schema-h2.sql")).execute(dataSource);
         repository = new JdbcSagaStateRepository(new JdbcTemplate(dataSource));
+    }
+
+    /**
+     * 在业务事务里执行 Saga：配置了独立事务模板时，进度不随业务事务回滚，崩溃恢复与人工重试仍能看到实例。
+     */
+    @Test
+    void shouldKeepProgressWhenCallerTransactionRollsBack() {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:saga_tx_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
+        new ResourceDatabasePopulator(new ClassPathResource("db/chaos-process-schema-h2.sql")).execute(dataSource);
+        DataSourceTransactionManager transactionManager = new DataSourceTransactionManager(dataSource);
+        TransactionTemplate requiresNew = new TransactionTemplate(transactionManager);
+        requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        repository = new JdbcSagaStateRepository(new JdbcTemplate(dataSource), "chaos_saga_instance", requiresNew);
+        SagaDefinition<String> definition = definition("checkout", step("reserve"), failingStep("pay"));
+        SagaCoordinator coordinator = coordinator(Clock.fixed(START, ZoneOffset.UTC), definition);
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            coordinator.execute(definition, "order-1");
+            status.setRollbackOnly();
+        });
+
+        assertThat(coordinator.findByStatus(SagaStatus.COMPENSATED, 0, 10)).singleElement()
+                .satisfies(stored -> assertThat(stored.compensatedSteps()).containsExactly("pay", "reserve"));
     }
 
     @Test

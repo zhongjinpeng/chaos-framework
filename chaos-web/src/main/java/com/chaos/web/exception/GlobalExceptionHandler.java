@@ -11,7 +11,11 @@ import com.chaos.web.i18n.ErrorMessageResolver;
 import com.chaos.web.i18n.MessageSourceErrorMessageResolver;
 import com.chaos.web.result.Result;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Path;
+import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -31,6 +35,7 @@ import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -170,8 +175,9 @@ public class GlobalExceptionHandler {
                 .map(violation -> String.valueOf(violation.getPropertyPath()))
                 .distinct()
                 .toList());
+        // 对外只返回叶子节点名：完整路径形如 createOrder.arg0.amount，会暴露方法名与参数位置
         String message = ex.getConstraintViolations().stream()
-                .map(violation -> validationField(String.valueOf(violation.getPropertyPath()), violation.getMessage()))
+                .map(violation -> validationField(leafName(violation), violation.getMessage()))
                 .collect(Collectors.joining(VALIDATION_SEPARATOR));
         return ResponseEntity.badRequest().body(badRequest(message));
     }
@@ -225,8 +231,10 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Result<Void>> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
         String message = messageResolver.resolve(ChaosMessageKeys.METHOD_NOT_SUPPORTED,
                 "Request method not supported: " + ex.getMethod(), ex.getMethod());
+        // 带上 Allow 响应头（RFC 9110 要求 405 必须携带）
         return ResponseEntity
                 .status(HttpStatus.METHOD_NOT_ALLOWED)
+                .headers(ex.getHeaders())
                 .body(Result.failure(CommonErrorCode.METHOD_NOT_ALLOWED, message));
     }
 
@@ -238,8 +246,10 @@ public class GlobalExceptionHandler {
         String contentType = ex.getContentType() != null ? ex.getContentType().toString() : "<unknown>";
         String message = messageResolver.resolve(ChaosMessageKeys.MEDIA_TYPE_NOT_SUPPORTED,
                 "Content-Type not supported: " + contentType, contentType);
+        // 带上 Accept / Accept-Patch 响应头，告诉客户端可用的媒体类型
         return ResponseEntity
                 .status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+                .headers(ex.getHeaders())
                 .body(Result.failure(CommonErrorCode.UNSUPPORTED_MEDIA_TYPE, message));
     }
 
@@ -264,17 +274,37 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 处理未被业务显式捕获的异常（无响应对象时按"响应未提交"判断客户端断开）。
+     *
+     * @param ex 异常
+     * @return 统一错误响应；客户端已断开时为 {@code null}
+     * @throws Exception Spring Security 异常原样抛出
+     */
+    public ResponseEntity<Result<Void>> handleException(Exception ex) throws Exception {
+        return handleException(ex, null);
+    }
+
+    /**
      * 处理未被业务显式捕获的异常。
+     *
+     * <p>客户端断开（返回 {@code null}、不写响应体）只认明确的断开类型；消息为 Broken pipe / Connection reset
+     * 的 IO 异常只在它本身就是顶层异常且响应已开始写出时才算客户端断开——数据库、Redis、下游 HTTP 的
+     * 同类错误被包装后不会被误判，仍按 500 返回并记 ERROR。</p>
      *
      * @throws Exception Spring Security 异常原样抛出，交由安全过滤器链处理
      */
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<Result<Void>> handleException(Exception ex) throws Exception {
+    public ResponseEntity<Result<Void>> handleException(Exception ex, HttpServletResponse response) throws Exception {
         if (isSecurityException(ex)) {
             throw ex;
         }
+        if (isClientAbort(ex, response != null && response.isCommitted())) {
+            // 客户端已断开：不是服务端故障，也无法再写出响应，返回 null 表示已处理且不写响应体
+            log.debug("Client aborted the connection: type={}", ex.getClass().getName());
+            return null;
+        }
         if (ex instanceof ErrorResponse errorResponse) {
-            return handleErrorResponse(ex, errorResponse.getStatusCode());
+            return handleErrorResponse(ex, errorResponse);
         }
         if (matchesExceptionType(ex, DATA_CONFLICT_TYPES)) {
             // 不打印异常消息或 cause：其中可能包含 SQL、用户名、邮箱和绑定参数。
@@ -290,14 +320,69 @@ public class GlobalExceptionHandler {
     /**
      * 按 Spring {@link ErrorResponse} 自带的状态码返回，4xx 不打 error 日志且不回显异常原文。
      */
-    private ResponseEntity<Result<Void>> handleErrorResponse(Exception ex, HttpStatusCode statusCode) {
+    private ResponseEntity<Result<Void>> handleErrorResponse(Exception ex, ErrorResponse errorResponse) {
+        HttpStatusCode statusCode = errorResponse.getStatusCode();
         ErrorCode errorCode = errorCodeFor(statusCode);
         if (statusCode.is5xxServerError()) {
             log.error("Framework server error: status={} diagnostic={}", statusCode.value(), SafeExceptionDiagnostics.describe(ex));
         } else {
             log.debug("Framework client error: status={}, exception={}", statusCode.value(), ex.toString());
         }
-        return ResponseEntity.status(statusCode).body(failure(errorCode));
+        // 保留框架异常自带的协议响应头（Allow、Accept、Retry-After 等）
+        return ResponseEntity.status(statusCode).headers(errorResponse.getHeaders()).body(failure(errorCode));
+    }
+
+    /**
+     * 判断异常是否由客户端断开连接引起。
+     *
+     * <ul>
+     *     <li>cause 链中出现 Spring {@link AsyncRequestNotUsableException}、Tomcat {@code ClientAbortException}
+     *     或 Jetty {@code EofException}：这些类型只在写出 Servlet 响应时抛出；</li>
+     *     <li>消息为 Broken pipe / Connection reset by peer 的 {@link IOException}：只检查顶层异常，且要求响应已提交。
+     *     沿 cause 链按消息判断会把 JDBC、Redis、下游 HTTP 连接断开误判为客户端断开，返回 200 空响应。</li>
+     * </ul>
+     *
+     * @param ex 异常
+     * @param responseCommitted 响应是否已提交
+     * @return 是否客户端断开
+     */
+    static boolean isClientAbort(Throwable ex, boolean responseCommitted) {
+        int depth = 0;
+        for (Throwable current = ex; current != null && depth < 16; current = current.getCause(), depth++) {
+            if (current instanceof AsyncRequestNotUsableException) {
+                return true;
+            }
+            String name = current.getClass().getName();
+            if ("org.apache.catalina.connector.ClientAbortException".equals(name)
+                    || "org.eclipse.jetty.io.EofException".equals(name)) {
+                return true;
+            }
+            if (current.getCause() == current) {
+                break;
+            }
+        }
+        if (responseCommitted && ex instanceof IOException && ex.getMessage() != null) {
+            String message = ex.getMessage().toLowerCase(java.util.Locale.ROOT);
+            return message.contains("broken pipe") || message.contains("connection reset by peer");
+        }
+        return false;
+    }
+
+    /**
+     * 返回约束违规路径的最后一个节点名，不对外暴露方法名与参数位置。
+     */
+    static String leafName(ConstraintViolation<?> violation) {
+        Path path = violation.getPropertyPath();
+        String leaf = "";
+        if (path != null) {
+            for (Path.Node node : path) {
+                // 容器元素节点名形如 <list element>、<map value>，取其所属的属性名
+                if (node.getName() != null && !node.getName().isBlank() && !node.getName().startsWith("<")) {
+                    leaf = node.getName();
+                }
+            }
+        }
+        return leaf;
     }
 
     private static ErrorCode errorCodeFor(HttpStatusCode statusCode) {
@@ -346,6 +431,9 @@ public class GlobalExceptionHandler {
      */
     private String validationField(String field, String message) {
         String text = message == null ? "" : message;
+        if (field == null || field.isBlank()) {
+            return text;
+        }
         return messageResolver.resolve(ChaosMessageKeys.VALIDATION_FIELD, field + " " + text, field, text);
     }
 

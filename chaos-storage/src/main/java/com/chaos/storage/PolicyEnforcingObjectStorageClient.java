@@ -53,7 +53,7 @@ public class PolicyEnforcingObjectStorageClient implements ObjectStorageClient {
      */
     @Override
     public FileObject put(String bucket, String objectKey, InputStream inputStream, long size, String contentType) {
-        if (!policy.allowsContentType(contentType)) {
+        if (!policy.allowsUpload(contentType, objectKey)) {
             throw new IllegalArgumentException("contentType is not allowed: " + contentType);
         }
         if (policy.limitsSize() && size > policy.maxObjectSize()) {

@@ -26,10 +26,11 @@ import reactor.core.publisher.Mono;
 /**
  * 响应式幂等载荷指纹计算器，语义与 Servlet 栈 {@code IdempotentInterceptor} 的载荷摘要一致。
  *
- * <p>指纹为查询串、表单参数与请求体前缀的 SHA-256：</p>
+ * <p>指纹为查询串、表单参数与完整请求体的 SHA-256：</p>
  * <ul>
- *     <li>JSON / XML / {@code text/*} 请求体最多预读 {@value #MAX_PREFIX_BYTES} 字节参与摘要；预读的数据块与剩余
- *     请求体按原顺序重新拼接后交给下游，超大请求体不会被整体缓存；</li>
+ *     <li>JSON / XML / {@code text/*} 请求体最多预读"上限 + 1"字节；不超过上限时摘要覆盖完整请求体，
+ *     预读的数据块按原顺序交给下游；超过上限（{@code chaos.web.idempotent.max-payload-digest-size}）时
+ *     交给 {@code onOverflow} 明确拒绝，不再只对前缀求摘要；</li>
  *     <li>{@code application/x-www-form-urlencoded} 通过 {@link ServerWebExchange#getFormData()} 读取（结果被缓存，
  *     下游仍可读取表单）；</li>
  *     <li>{@code multipart/} 与其他二进制类型只对查询串做摘要，不读取请求体。</li>
@@ -40,22 +41,14 @@ import reactor.core.publisher.Mono;
  */
 final class ReactivePayloadFingerprinter {
 
-    /**
-     * 参与摘要的请求体前缀上限，与 Servlet 栈一致。
-     */
-    static final int MAX_PREFIX_BYTES = 64 * 1024;
-
     private ReactivePayloadFingerprinter() {
     }
 
-    /**
-     * 计算指纹后以（可能替换了请求体的）exchange 与指纹继续处理。
-     *
-     * @param exchange 当前请求
-     * @param next 后续处理，参数为替换后的 exchange 与十六进制指纹
-     * @return 处理完成信号
-     */
-    static Mono<Void> fingerprint(ServerWebExchange exchange, BiFunction<ServerWebExchange, String, Mono<Void>> next) {
+    static Mono<Void> fingerprint(
+            ServerWebExchange exchange,
+            int maxBodyBytes,
+            BiFunction<ServerWebExchange, String, Mono<Void>> next,
+            Function<ServerWebExchange, Mono<Void>> onOverflow) {
         ServerHttpRequest request = exchange.getRequest();
         String query = request.getURI().getRawQuery();
         MediaType contentType = request.getHeaders().getContentType();
@@ -66,21 +59,32 @@ final class ReactivePayloadFingerprinter {
         if (!isBodyCacheable(contentType)) {
             return next.apply(exchange, digest(query, null, new byte[0]));
         }
-        return Flux.defer(() -> request.getBody().bufferUntil(new PrefixBoundary()))
+        int limit = Math.max(1, maxBodyBytes);
+        if (request.getHeaders().getContentLength() > limit) {
+            return onOverflow.apply(exchange);
+        }
+        return Flux.defer(() -> request.getBody().bufferUntil(new PrefixBoundary(limit)))
                 .switchOnFirst((signal, chunks) -> {
                     if (signal.isOnError()) {
                         return Mono.error(signal.getThrowable());
                     }
                     List<DataBuffer> first = signal.hasValue() ? signal.get() : List.of();
-                    byte[] prefix = copyPrefix(first);
-                    Flux<DataBuffer> body = chunks.concatMapIterable(Function.identity());
+                    if (byteCount(first) > limit) {
+                        // 取走首块后取消剩余请求体并释放，然后明确拒绝
+                        return chunks.next()
+                                .doOnNext(ReactivePayloadFingerprinter::releaseAll)
+                                .then(onOverflow.apply(exchange));
+                    }
+                    // 未超限时首块就是完整请求体
+                    byte[] body = copyAll(first);
+                    Flux<DataBuffer> replay = chunks.concatMapIterable(Function.identity());
                     ServerHttpRequest decorated = new ServerHttpRequestDecorator(request) {
                         @Override
                         public Flux<DataBuffer> getBody() {
-                            return body;
+                            return replay;
                         }
                     };
-                    return next.apply(exchange.mutate().request(decorated).build(), digest(query, null, prefix));
+                    return next.apply(exchange.mutate().request(decorated).build(), digest(query, null, body));
                 })
                 .doOnDiscard(DataBuffer.class, DataBufferUtils::release)
                 .doOnDiscard(List.class, ReactivePayloadFingerprinter::releaseAll)
@@ -99,20 +103,24 @@ final class ReactivePayloadFingerprinter {
         return subtype.contains("json") || "text".equals(type) || subtype.contains("xml");
     }
 
-    private static byte[] copyPrefix(List<DataBuffer> buffers) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(MAX_PREFIX_BYTES, 1024));
+    private static long byteCount(List<DataBuffer> buffers) {
+        long total = 0;
         for (DataBuffer buffer : buffers) {
-            if (out.size() >= MAX_PREFIX_BYTES) {
-                break;
-            }
+            total += buffer.readableByteCount();
+        }
+        return total;
+    }
+
+    private static byte[] copyAll(List<DataBuffer> buffers) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(byteCount(buffers), 1024L * 1024L));
+        for (DataBuffer buffer : buffers) {
             // readableByteBuffers 返回只读视图，不移动数据块读指针，下游仍能完整读取
             try (DataBuffer.ByteBufferIterator iterator = buffer.readableByteBuffers()) {
-                while (iterator.hasNext() && out.size() < MAX_PREFIX_BYTES) {
+                while (iterator.hasNext()) {
                     ByteBuffer view = iterator.next();
-                    int length = Math.min(view.remaining(), MAX_PREFIX_BYTES - out.size());
-                    byte[] chunk = new byte[length];
+                    byte[] chunk = new byte[view.remaining()];
                     view.get(chunk);
-                    out.write(chunk, 0, length);
+                    out.write(chunk, 0, chunk.length);
                 }
             }
         }
@@ -158,12 +166,18 @@ final class ReactivePayloadFingerprinter {
      */
     private static final class PrefixBoundary implements Predicate<DataBuffer> {
 
+        private final int limit;
+
         private long total;
+
+        private PrefixBoundary(int limit) {
+            this.limit = limit;
+        }
 
         @Override
         public boolean test(DataBuffer buffer) {
             total += buffer.readableByteCount();
-            return total >= MAX_PREFIX_BYTES;
+            return total > limit;
         }
     }
 }

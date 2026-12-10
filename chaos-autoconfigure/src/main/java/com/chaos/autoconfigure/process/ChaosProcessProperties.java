@@ -54,6 +54,13 @@ public class ChaosProcessProperties {
     @NotNull(message = "chaos.process.ops-endpoint must not be null")
     private OpsEndpoint opsEndpoint = new OpsEndpoint();
 
+    /**
+     * 已结束流程实例与终态 Saga 记录的定期清理（默认关闭）。
+     */
+    @Valid
+    @NotNull(message = "chaos.process.retention must not be null")
+    private Retention retention = new Retention();
+
     public boolean isStrictVariableWrites() {
         return strictVariableWrites;
     }
@@ -147,6 +154,76 @@ public class ChaosProcessProperties {
 
     public void setOpsEndpoint(OpsEndpoint opsEndpoint) {
         this.opsEndpoint = opsEndpoint == null ? new OpsEndpoint() : opsEndpoint;
+    }
+
+    public Retention getRetention() {
+        return retention;
+    }
+
+    public void setRetention(Retention retention) {
+        this.retention = retention == null ? new Retention() : retention;
+    }
+
+    /**
+     * 历史数据清理配置：开启后定期删除结束时间早于保留期的流程实例（连同任务、候选人、流转历史与幂等请求），
+     * 以及更新时间早于保留期的 {@code COMPLETED} / {@code COMPENSATED} Saga 记录。
+     */
+    public static class Retention {
+
+        /**
+         * 是否开启定期清理；默认关闭，历史数据只能通过运维端点手工归档。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 保留期：结束（Saga 为最后更新）早于该时长的记录会被删除。
+         */
+        @NotNull(message = "chaos.process.retention.keep must not be null")
+        private Duration keep = Duration.ofDays(180);
+
+        /**
+         * 两轮清理之间的间隔。
+         */
+        @NotNull(message = "chaos.process.retention.interval must not be null")
+        private Duration interval = Duration.ofHours(1);
+
+        /**
+         * 单批删除的流程实例数与 Saga 记录数（分别计算）；每轮按批循环，直到清完或用完时间预算（间隔的一半，最多 5 分钟）。
+         */
+        @Min(value = 1, message = "chaos.process.retention.batch-size must be positive")
+        private int batchSize = 500;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getKeep() {
+            return keep;
+        }
+
+        public void setKeep(Duration keep) {
+            this.keep = keep;
+        }
+
+        public Duration getInterval() {
+            return interval;
+        }
+
+        public void setInterval(Duration interval) {
+            this.interval = interval;
+        }
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
     }
 
     /**

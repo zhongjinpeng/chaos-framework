@@ -154,4 +154,23 @@ class MinioObjectStorageClientTest {
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(minioClient);
     }
+
+    /**
+     * 预签名下载地址默认附带 response-content-disposition=attachment，可按需关闭。
+     */
+    @Test
+    void shouldForceAttachmentDispositionOnPresignedUrlByDefault() throws Exception {
+        when(minioClient.getPresignedObjectUrl(any(GetPresignedObjectUrlArgs.class)))
+                .thenReturn("https://minio.local/bucket/a.html?sig=1");
+
+        new MinioObjectStorageClient(minioClient).presignedGetUrl("bucket", "a.html", Duration.ofMinutes(1));
+        new MinioObjectStorageClient(minioClient, false).presignedGetUrl("bucket", "a.html", Duration.ofMinutes(1));
+
+        org.mockito.ArgumentCaptor<GetPresignedObjectUrlArgs> captor =
+                org.mockito.ArgumentCaptor.forClass(GetPresignedObjectUrlArgs.class);
+        org.mockito.Mockito.verify(minioClient, org.mockito.Mockito.times(2)).getPresignedObjectUrl(captor.capture());
+        assertThat(captor.getAllValues().get(0).extraQueryParams().get("response-content-disposition"))
+                .containsExactly("attachment");
+        assertThat(captor.getAllValues().get(1).extraQueryParams().containsKey("response-content-disposition")).isFalse();
+    }
 }

@@ -11,6 +11,7 @@ import java.io.PrintWriter;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 
 /**
  * 带内存上限与流式媒体类型熔断保护的 HTTP 响应包装器。
@@ -20,7 +21,8 @@ import java.util.Locale;
  *     <li>所有输出字节直接写往底层响应输出流，不再把完整响应攒在堆内存里等过滤器结束再拷贝；</li>
  *     <li>当响应 {@code Content-Type} 属于二进制下载流（{@code application/octet-stream}、
  *     {@code application/vnd.openxmlformats*}）或服务端事件流（{@code text/event-stream}）时，立即关闭并释放堆缓冲；</li>
- *     <li>当累计写出字节数超过 {@code maxBodySize} 时，立即停止堆内存拷贝并释放已分配缓冲，彻底消除大文件 POST 导出 OOM 风险。</li>
+ *     <li>当累计写出字节数超过 {@code maxBodySize} 时，立即停止堆内存拷贝并释放已分配缓冲，彻底消除大文件 POST 导出 OOM 风险；</li>
+ *     <li>是否采集在首次写出时按 {@code captureEnabled} 决定一次：非幂等接口的响应不分配缓冲、不拷贝。</li>
  * </ul>
  *
  * @author Michael
@@ -38,18 +40,31 @@ final class BoundedBodyCaptureResponseWrapper extends HttpServletResponseWrapper
 
     private boolean streaming;
 
+    /**
+     * 本次响应不需要采集（例如没有标注 {@code @Idempotent} 的接口）。
+     */
+    private boolean disabled;
+
     private ServletOutputStream teeOutputStream;
 
     private PrintWriter writer;
 
+    private final BooleanSupplier captureEnabled;
+
+    /**
+     * 是否已在首次写出时决定采集与否。
+     */
+    private boolean captureDecided;
+
     BoundedBodyCaptureResponseWrapper(HttpServletResponse response, long maxBodySize) {
+        this(response, maxBodySize, () -> true);
+    }
+
+    BoundedBodyCaptureResponseWrapper(HttpServletResponse response, long maxBodySize, BooleanSupplier captureEnabled) {
         super(response);
         this.maxBodySize = Math.max(0L, maxBodySize);
+        this.captureEnabled = captureEnabled == null ? () -> true : captureEnabled;
         this.streaming = isStreamingContentType(response.getContentType());
-        if (!this.streaming && this.maxBodySize > 0) {
-            int initialCapacity = (int) Math.min(1024L, this.maxBodySize);
-            this.captureBuffer = new ByteArrayOutputStream(initialCapacity);
-        }
     }
 
     @Override
@@ -168,11 +183,29 @@ final class BoundedBodyCaptureResponseWrapper extends HttpServletResponseWrapper
         this.totalWrittenBytes = 0L;
         this.overflowed = false;
         this.streaming = isStreamingContentType(getContentType());
-        if (!this.streaming && this.maxBodySize > 0) {
-            this.captureBuffer = new ByteArrayOutputStream((int) Math.min(1024L, this.maxBodySize));
-        } else {
-            this.captureBuffer = null;
+        this.captureBuffer = null;
+        this.captureDecided = false;
+        this.disabled = false;
+    }
+
+    /**
+     * 首次写出时决定是否采集：未开启采集的响应直接视为不保存，不分配缓冲。
+     */
+    private void decideCapture() {
+        if (captureDecided) {
+            return;
         }
+        captureDecided = true;
+        // 媒体类型由 setContentType/setHeader 实时跟踪，这里只在首次写出时兜底检查一次，不再逐次写出做字符串匹配
+        if (!streaming && isStreamingContentType(getContentType())) {
+            markStreaming();
+        }
+        if (streaming || !captureEnabled.getAsBoolean() || maxBodySize <= 0) {
+            captureBuffer = null;
+            disabled = true;
+            return;
+        }
+        captureBuffer = new ByteArrayOutputStream((int) Math.min(1024L, maxBodySize));
     }
 
     private void captureBytes(byte[] bytes, int off, int len) {
@@ -180,10 +213,8 @@ final class BoundedBodyCaptureResponseWrapper extends HttpServletResponseWrapper
             return;
         }
         totalWrittenBytes += len;
-        if (!streaming && isStreamingContentType(getContentType())) {
-            markStreaming();
-        }
-        if (streaming || overflowed) {
+        decideCapture();
+        if (streaming || overflowed || disabled) {
             return;
         }
         if (maxBodySize <= 0 || totalWrittenBytes > maxBodySize || captureBuffer == null) {
@@ -195,10 +226,8 @@ final class BoundedBodyCaptureResponseWrapper extends HttpServletResponseWrapper
 
     private void captureSingleByte(int b) {
         totalWrittenBytes += 1L;
-        if (!streaming && isStreamingContentType(getContentType())) {
-            markStreaming();
-        }
-        if (streaming || overflowed) {
+        decideCapture();
+        if (streaming || overflowed || disabled) {
             return;
         }
         if (maxBodySize <= 0 || totalWrittenBytes > maxBodySize || captureBuffer == null) {

@@ -14,9 +14,12 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.core.DefaultOAuth2AuthenticatedPrincipal;
+import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
 import org.springframework.security.oauth2.server.resource.introspection.BadOpaqueTokenException;
+import org.springframework.security.oauth2.server.resource.introspection.OAuth2IntrospectionException;
 import org.springframework.security.oauth2.server.resource.introspection.ReactiveOpaqueTokenIntrospector;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 /**
@@ -44,10 +47,10 @@ class CachingReactiveOpaqueTokenIntrospectorTest {
     }
 
     /**
-     * 失败结果不能缓存。
+     * 无效 token 进入负缓存，不进入成功缓存。
      */
     @Test
-    void shouldNotCacheFailures() {
+    void shouldNegativeCacheInvalidTokens() {
         AtomicInteger calls = new AtomicInteger();
         ReactiveOpaqueTokenIntrospector delegate = token -> {
             calls.incrementAndGet();
@@ -59,8 +62,50 @@ class CachingReactiveOpaqueTokenIntrospectorTest {
         StepVerifier.create(introspector.introspect("token")).expectError(BadOpaqueTokenException.class).verify();
         StepVerifier.create(introspector.introspect("token")).expectError(BadOpaqueTokenException.class).verify();
 
-        assertThat(calls).hasValue(2);
+        assertThat(calls).hasValue(1);
         assertThat(introspector.cacheSize()).isZero();
+    }
+
+    /**
+     * 基础设施故障不缓存。
+     */
+    @Test
+    void shouldNotCacheInfrastructureFailures() {
+        AtomicInteger calls = new AtomicInteger();
+        ReactiveOpaqueTokenIntrospector delegate = token -> {
+            calls.incrementAndGet();
+            return Mono.error(new OAuth2IntrospectionException("unavailable"));
+        };
+        CachingReactiveOpaqueTokenIntrospector introspector =
+                new CachingReactiveOpaqueTokenIntrospector(delegate, Duration.ofSeconds(30), 10, Duration.ofSeconds(1));
+
+        StepVerifier.create(introspector.introspect("token")).expectError(OAuth2IntrospectionException.class).verify();
+        StepVerifier.create(introspector.introspect("token")).expectError(OAuth2IntrospectionException.class).verify();
+
+        assertThat(calls).hasValue(2);
+    }
+
+    /**
+     * 同一 token 的并发未命中共享一次远程调用。
+     */
+    @Test
+    void shouldCoalesceConcurrentIntrospections() {
+        AtomicInteger calls = new AtomicInteger();
+        Sinks.One<OAuth2AuthenticatedPrincipal> remote = Sinks.one();
+        ReactiveOpaqueTokenIntrospector delegate = token -> {
+            calls.incrementAndGet();
+            return remote.asMono();
+        };
+        CachingReactiveOpaqueTokenIntrospector introspector =
+                new CachingReactiveOpaqueTokenIntrospector(delegate, Duration.ZERO, 10, Duration.ofSeconds(5));
+
+        Mono<OAuth2AuthenticatedPrincipal> first = introspector.introspect("token");
+        Mono<OAuth2AuthenticatedPrincipal> second = introspector.introspect("token");
+        StepVerifier.create(Mono.zip(first, second))
+                .then(() -> remote.tryEmitValue(new DefaultOAuth2AuthenticatedPrincipal(Map.of("sub", "1001"), null)))
+                .assertNext(pair -> assertThat(pair.getT1()).isSameAs(pair.getT2()))
+                .verifyComplete();
+        assertThat(calls).hasValue(1);
     }
 
     /**
@@ -116,5 +161,26 @@ class CachingReactiveOpaqueTokenIntrospectorTest {
                 ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,miss",
                 ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,hit",
                 ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,miss");
+    }
+
+    /**
+     * 负缓存命中只记 negative-hit，不记 miss；miss 只在真正发起远程调用时记录。
+     */
+    @Test
+    void shouldNotCountNegativeHitAsMiss() {
+        List<String> recorded = new ArrayList<>();
+        CachingReactiveOpaqueTokenIntrospector introspector = new CachingReactiveOpaqueTokenIntrospector(
+                token -> Mono.error(new BadOpaqueTokenException("inactive")),
+                Duration.ofSeconds(30),
+                10,
+                Duration.ofSeconds(1),
+                (name, tags) -> recorded.add(name + ":" + String.join(",", tags)));
+
+        StepVerifier.create(introspector.introspect("bad")).expectError(BadOpaqueTokenException.class).verify();
+        StepVerifier.create(introspector.introspect("bad")).expectError(BadOpaqueTokenException.class).verify();
+
+        assertThat(recorded).containsExactly(
+                ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,miss",
+                ChaosMeterNames.SECURITY_INTROSPECTION_CACHE + ":outcome,negative-hit");
     }
 }

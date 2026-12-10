@@ -7,6 +7,7 @@ create index if not exists idx_process_instance_status_ended on chaos_process_in
 create table if not exists chaos_process_task (task_id varchar(64) primary key, instance_id varchar(64) not null, tenant_id varchar(128) not null, node_key varchar(128) not null, group_id varchar(64), status varchar(16) not null, assignee_id varchar(128), claim_expires_at timestamp, due_at timestamp, overdue boolean not null, created_at timestamp not null, completed_at timestamp, version bigint not null, task_json clob not null);
 create index if not exists chaos_process_task_instance_ix on chaos_process_task(instance_id, status);
 create index if not exists chaos_process_task_assignee_ix on chaos_process_task(tenant_id, assignee_id, status);
+create index if not exists chaos_process_task_tenant_status_ix on chaos_process_task(tenant_id, status, created_at);
 create index if not exists chaos_process_task_group_ix on chaos_process_task(group_id);
 create index if not exists chaos_process_task_due_ix on chaos_process_task(status, overdue, due_at);
 create table if not exists chaos_process_task_candidate (task_id varchar(64) not null, tenant_id varchar(128) not null, candidate_type char(1) not null, candidate_id varchar(128) not null, primary key (task_id, candidate_type, candidate_id));

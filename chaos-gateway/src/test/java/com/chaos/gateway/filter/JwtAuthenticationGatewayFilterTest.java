@@ -318,4 +318,23 @@ class JwtAuthenticationGatewayFilterTest {
         );
     }
 
+
+    /**
+     * Bearer 方案名大小写不敏感（RFC 7235），小写 bearer 也应能通过认证。
+     */
+    @Test
+    void shouldAcceptCaseInsensitiveBearerScheme() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        properties.shared().getJwt().setRevocationCheckEnabled(false);
+        ReactiveJwtDecoder decoder = token -> "access-token".equals(token)
+                ? Mono.just(jwt()) : Mono.error(new AssertionError(token));
+        JwtAuthenticationGatewayFilter filter = new JwtAuthenticationGatewayFilter(properties, decoder, null);
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
+                .header(HttpHeaders.AUTHORIZATION, "bearer  access-token "));
+
+        StepVerifier.create(filter.filter(exchange, next -> {
+            assertThat(GatewayExchangeAttributes.isAuthenticated(next)).isTrue();
+            return Mono.empty();
+        })).verifyComplete();
+    }
 }

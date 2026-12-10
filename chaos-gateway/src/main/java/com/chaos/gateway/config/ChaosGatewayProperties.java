@@ -665,6 +665,26 @@ public class ChaosGatewayProperties {
         private int maxLocalKeys = 10_000;
 
         /**
+         * 鉴权前按客户端 IP 的每秒许可数，0 表示关闭（默认）。
+         *
+         * <p>全局限流排在鉴权之后，鉴权失败（401）的请求不计数；开启后在验签与 introspection 之前先按 IP 限流，
+         * 防止随机 token 洪水打到授权服务器。与 {@code enabled} 相互独立，同样跳过 {@code skip-paths}，不计 OPTIONS 预检。</p>
+         *
+         * <p>网关位于负载均衡或 Ingress 之后时必须同时配置 {@code chaos.web.forwarding.trusted-proxies}：
+         * 否则客户端 IP 全部解析为代理地址，所有用户共用一个桶。</p>
+         */
+        @Min(value = 0, message = "chaos.gateway.rate-limit.pre-auth-permits-per-second must not be negative")
+        private int preAuthPermitsPerSecond = 0;
+
+        public int getPreAuthPermitsPerSecond() {
+            return preAuthPermitsPerSecond;
+        }
+
+        public void setPreAuthPermitsPerSecond(int preAuthPermitsPerSecond) {
+            this.preAuthPermitsPerSecond = preAuthPermitsPerSecond;
+        }
+
+        /**
          * 跳过限流的路径（Ant 风格）。
          *
          * <p>与鉴权白名单相互独立：登录、验证码等接口通常在鉴权白名单中，但恰恰最需要限流。</p>

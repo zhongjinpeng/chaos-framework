@@ -198,4 +198,20 @@ class TenantGatewayFilterTest {
                 .header("X-Forwarded-For", "10.0.0.1")
                 .header("X-Tenant-Id", tenantId));
     }
+
+    /**
+     * 匿名请求的租户头只是“选择的租户”，不能写成已认证租户（否则可满足灰度/ABAC 的租户条件）。
+     */
+    @Test
+    void shouldRecordAnonymousTenantAsSelectedNotAuthenticated() {
+        ChaosGatewayProperties properties = new ChaosGatewayProperties();
+        TenantGatewayFilter filter = new TenantGatewayFilter(properties,
+                new TenantAccessValidator(TenantDescriptor::active, true));
+        MockServerWebExchange exchange = exchange("/api/orders", "tenant-vip");
+
+        StepVerifier.create(filter.filter(exchange, next -> Mono.empty())).verifyComplete();
+
+        assertThat(GatewayExchangeAttributes.authenticatedTenantId(exchange)).isEmpty();
+        assertThat(GatewayExchangeAttributes.selectedTenantId(exchange)).isEqualTo("tenant-vip");
+    }
 }

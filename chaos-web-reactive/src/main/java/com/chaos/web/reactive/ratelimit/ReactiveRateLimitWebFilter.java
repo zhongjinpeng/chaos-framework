@@ -8,6 +8,8 @@ import com.chaos.web.reactive.config.ChaosWebReactiveProperties;
 import com.chaos.web.reactive.filter.ReactiveErrorResponseWriter;
 import com.chaos.core.net.ForwardedClientIpResolver;
 import com.chaos.web.reactive.filter.ReactiveForwardedRequests;
+import com.chaos.web.reactive.filter.ReactiveRequestContext;
+import com.chaos.core.context.RequestContextSnapshot;
 import java.util.Locale;
 import java.util.Objects;
 import org.slf4j.Logger;
@@ -25,7 +27,10 @@ import reactor.core.publisher.Mono;
  * WebFlux 响应式全局限流过滤器。
  *
  * <p>执行顺序位于响应式认证（+12）与租户准入（+15）之后、幂等（+20）之前。
- * 按"客户端 IP + 请求路径"计数。客户端 IP 通过 {@code chaos.web.forwarding.trusted-proxies}
+ * 按"主体 + 路由"计数：已认证请求的主体是租户与用户，匿名请求是客户端 IP；路由由
+ * {@link ReactiveRateLimitRouteResolver} 解析为与路径变量无关的标识（默认依次为处理方法签名、函数式路由模式、
+ * 归一化的路径模板），解析器返回空时同一主体共用一个兜底桶，不再按原始路径分桶——否则换一个路径变量就能绕过限流。
+ * 未提供解析器时（直接 new 的旧用法）保持按原始路径计数。客户端 IP 通过 {@code chaos.web.forwarding.trusted-proxies}
  * 解析：部署在网关或负载均衡之后时，必须配置可信代理，否则所有请求都会落到代理 IP 的同一个桶里。
  * 客户端自带的 {@code X-Forwarded-For} 只有在直连地址属于可信代理时才会被采信，无法用来伪造或稀释限流。</p>
  *
@@ -43,6 +48,12 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
     private final ChaosMetrics metrics;
     private final ForwardedClientIpResolver clientIpResolver;
     private final MessageSource messageSource;
+    private final ReactiveRateLimitRouteResolver routeResolver;
+
+    /**
+     * 无法解析路由时使用的兜底桶标识。
+     */
+    static final String FALLBACK_ROUTE = "*";
 
     /**
      * 创建响应式限流过滤器。
@@ -62,6 +73,21 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
             ReactiveRateLimiter rateLimiter,
             ChaosMetrics metrics,
             MessageSource messageSource) {
+        this(properties, rateLimiter, metrics, messageSource, null);
+    }
+
+    /**
+     * 创建按路由标识计数的响应式限流过滤器。
+     *
+     * @param routeResolver 路由标识解析器；为 {@code null} 时按原始请求路径计数
+     */
+    public ReactiveRateLimitWebFilter(
+            ChaosWebReactiveProperties properties,
+            ReactiveRateLimiter rateLimiter,
+            ChaosMetrics metrics,
+            MessageSource messageSource,
+            ReactiveRateLimitRouteResolver routeResolver) {
+        this.routeResolver = routeResolver;
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
         this.rateLimiter = Objects.requireNonNull(rateLimiter, "rateLimiter must not be null");
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
@@ -79,7 +105,14 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
         if (shouldSkip(exchange, config, path)) {
             return chain.filter(exchange);
         }
-        String key = resolveKey(exchange, path);
+        return resolveKey(exchange, path).flatMap(key -> limit(exchange, chain, config, key));
+    }
+
+    private Mono<Void> limit(
+            ServerWebExchange exchange,
+            WebFilterChain chain,
+            ChaosWebReactiveProperties.RateLimit config,
+            String key) {
         return rateLimiter.tryAcquire(key, config.getDefaultPermitsPerSecond())
                 .onErrorResume(ex -> {
                     log.warn("Reactive rate limiter error for key={}: {}", key, ex.getMessage());
@@ -100,7 +133,7 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
                     }
                     metrics.increment(ChaosMeterNames.RATE_LIMIT_REJECTED,
                             ChaosMeterNames.TAG_SOURCE, "web-reactive",
-                            ChaosMeterNames.TAG_DIMENSION, "ip-path");
+                            ChaosMeterNames.TAG_DIMENSION, key.startsWith("user:") ? "user" : "ip");
                     return ReactiveErrorResponseWriter.write(
                             exchange, HttpStatus.TOO_MANY_REQUESTS, CommonErrorCode.TOO_MANY_REQUESTS, messageSource);
                 });
@@ -141,8 +174,25 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
         return FILTER_ORDER;
     }
 
-    private String resolveKey(ServerWebExchange exchange, String path) {
+    private Mono<String> resolveKey(ServerWebExchange exchange, String path) {
+        String principal = principal(exchange);
+        if (routeResolver == null) {
+            return Mono.just(principal + ":" + path);
+        }
+        return routeResolver.resolve(exchange)
+                .onErrorResume(ex -> Mono.empty())
+                .filter(route -> !route.isBlank())
+                .defaultIfEmpty(FALLBACK_ROUTE)
+                .map(route -> principal + ":" + route);
+    }
+
+    private String principal(ServerWebExchange exchange) {
+        RequestContextSnapshot context = ReactiveRequestContext.fromExchange(exchange);
+        if (context != null && context.userId() != null && !context.userId().isBlank()) {
+            String tenant = context.tenantId() == null ? "" : context.tenantId();
+            return "user:" + tenant + ":" + context.userId();
+        }
         String client = ReactiveForwardedRequests.clientIp(exchange, clientIpResolver);
-        return (client.isBlank() ? "unknown" : client) + ":" + path;
+        return "ip:" + (client.isBlank() ? "unknown" : client);
     }
 }

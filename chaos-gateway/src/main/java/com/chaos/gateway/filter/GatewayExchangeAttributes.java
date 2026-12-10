@@ -34,6 +34,14 @@ public final class GatewayExchangeAttributes {
     public static final String AUTHENTICATED_TENANT_ID = GatewayExchangeAttributes.class.getName() + ".tenantId";
 
     /**
+     * 未认证请求通过请求头选定、并已通过租户状态校验的租户 ID。
+     *
+     * <p>与 {@link #AUTHENTICATED_TENANT_ID} 分开记录：该值由客户端决定，只能用于日志、按租户限流等非授权用途，
+     * 不能参与 ABAC 判定或灰度规则。</p>
+     */
+    public static final String SELECTED_TENANT_ID = GatewayExchangeAttributes.class.getName() + ".selectedTenantId";
+
+    /**
      * 认证成功后 token 中携带的角色集合。
      */
     public static final String AUTHENTICATED_ROLES = GatewayExchangeAttributes.class.getName() + ".roles";
@@ -80,6 +88,14 @@ public final class GatewayExchangeAttributes {
      */
     public static String authenticatedTenantId(ServerWebExchange exchange) {
         String value = exchange.getAttribute(AUTHENTICATED_TENANT_ID);
+        return value == null ? "" : value;
+    }
+
+    /**
+     * 读取未认证请求选定的租户 ID（客户端可控，不可用于授权）；没有时返回空字符串。
+     */
+    public static String selectedTenantId(ServerWebExchange exchange) {
+        String value = exchange.getAttribute(SELECTED_TENANT_ID);
         return value == null ? "" : value;
     }
 

@@ -40,12 +40,17 @@ class KafkaMessageConsumerAdapterTest {
     }
 
     @Test
-    void shouldFallBackToRecordKeyWhenMessageIdHeaderMissing() {
+    void shouldFallBackToPartitionOffsetWhenMessageIdHeaderMissing() {
         ConsumerRecord<String, String> record = new ConsumerRecord<>("order.paid", 0, 10L, "key-1", "body");
+        ConsumerRecord<String, String> sameKey = new ConsumerRecord<>("order.paid", 0, 11L, "key-1", "body-2");
+        ConsumerRecord<String, String> noKey = new ConsumerRecord<>("order.paid", 3, 7L, null, "body-3");
 
         MessageEnvelope<String> envelope = KafkaMessageConsumerAdapter.toEnvelope(record);
 
-        assertThat(envelope.messageId()).isEqualTo("key-1");
+        // record key 是分区 / 顺序键，同 key 的不同消息必须得到不同的消息 ID，key 为空时也要能消费。
+        assertThat(envelope.messageId()).isEqualTo("kafka:order.paid-0@10");
+        assertThat(KafkaMessageConsumerAdapter.toEnvelope(sameKey).messageId()).isEqualTo("kafka:order.paid-0@11");
+        assertThat(KafkaMessageConsumerAdapter.toEnvelope(noKey).messageId()).isEqualTo("kafka:order.paid-3@7");
         assertThat(envelope.tag()).isNull();
         assertThat(envelope.createdAt()).isBeforeOrEqualTo(Instant.now());
     }

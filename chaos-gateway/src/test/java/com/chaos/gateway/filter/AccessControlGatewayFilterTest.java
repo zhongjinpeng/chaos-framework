@@ -272,4 +272,25 @@ class AccessControlGatewayFilterTest {
         exchange.getAttributes().put(GatewayExchangeAttributes.AUTHENTICATED_TENANT_ID, "tenant-a");
         GatewayExchangeAttributes.putAuthenticatedAuthorities(exchange, roles, permissions);
     }
+
+    /**
+     * 纯内存策略（offloadDecisions=false）在当前线程直接判定，不切换到 boundedElastic。
+     */
+    @Test
+    void shouldDecideInlineWhenOffloadDisabled() {
+        ChaosGatewayProperties properties = properties(rule("/api/orders/**", List.of("GET"), "order:read"));
+        java.util.concurrent.atomic.AtomicReference<Thread> decidedOn = new java.util.concurrent.atomic.AtomicReference<>();
+        AuthorizationManager manager = request -> {
+            decidedOn.set(Thread.currentThread());
+            return com.chaos.security.api.access.AuthorizationDecision.allow("test", "inline");
+        };
+        AccessControlGatewayFilter filter = new AccessControlGatewayFilter(
+                properties, manager, new CapturingAuditEventPublisher(), null, null, false);
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders").build());
+        authenticate(exchange, Set.of("user"), Set.of());
+
+        filter.filter(exchange, next -> Mono.empty()).block();
+
+        assertThat(decidedOn.get()).isSameAs(Thread.currentThread());
+    }
 }

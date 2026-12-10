@@ -2,7 +2,10 @@ package com.chaos.process;
 
 import com.chaos.core.annotation.Beta;
 import com.chaos.core.context.RequestContext;
-import com.chaos.core.context.RequestContextSnapshot;
+import com.chaos.core.context.ContextPropagation;
+import com.chaos.core.context.ContextSnapshot;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
@@ -117,20 +120,77 @@ public class DefaultProcessEngine implements ProcessEngine {
                 throw new IllegalArgumentException("Service task " + node.serviceTask() + " used by node " + node.key()
                         + " of process " + definition.code() + " is not registered");
             }
+            requireCandidates(definition, node);
         }
-        store.inTransaction(() -> {
-            Optional<ProcessDefinition> existing =
-                    store.findDefinition(definition.tenantId(), definition.code(), definition.version());
-            if (existing.isPresent()) {
-                if (!existing.get().equals(definition)) {
-                    throw new ProcessException(ProcessErrorCode.PROCESS_DEFINITION_CONFLICT,
-                            definition.code() + " v" + definition.version());
+        try {
+            store.inTransaction(() -> {
+                if (sameDefinitionRegistered(definition)) {
+                    return null;
                 }
+                store.insertDefinition(definition);
                 return null;
+            });
+        } catch (ProcessException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            // 多个实例同时启动并注册同一个新版本时，后插入的一方撞上主键冲突。冲突方的事务已回滚
+            // （PostgreSQL 下事务已不可用），在新事务里重新读取：内容一致视为已注册，否则按定义冲突处理。
+            boolean registered;
+            try {
+                registered = store.inTransaction(() -> sameDefinitionRegistered(definition));
+            } catch (ProcessException conflict) {
+                throw conflict;
+            } catch (RuntimeException rereadFailure) {
+                ex.addSuppressed(rereadFailure);
+                throw ex;
             }
-            store.insertDefinition(definition);
-            return null;
-        });
+            if (!registered) {
+                throw ex;
+            }
+        }
+    }
+
+    /**
+     * 单人用户任务必须配置候选用户或候选角色：没有候选人的任务谁都不能领取，也不会出现在任何人的待办里，
+     * 流程会静默卡住；会签节点不使用审批人变量时同样要求候选用户。在注册时（通常是启动期）失败，而不是运行到该节点才暴露。
+     */
+    private static void requireCandidates(ProcessDefinition definition, ProcessNode node) {
+        if (node.type() != ProcessNodeType.USER_TASK) {
+            return;
+        }
+        boolean noCandidates = node.candidateUserIds().isEmpty() && node.candidateRoleCodes().isEmpty();
+        if (node.multiInstance() == null && noCandidates) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "流程 " + definition.code() + " v" + definition.version() + " 的用户任务节点 " + node.key()
+                            + " 没有配置候选用户或候选角色",
+                    "没有候选人的任务任何人都不能领取，也不会进入任何人的待办，流程会停在该节点",
+                    "用 ProcessNode.userTask(key, candidateUserIds, candidateRoleCodes) 至少配置一个候选用户或角色，"
+                            + "或改为会签节点 withMultiInstance(...) 并提供审批人"));
+        }
+        if (node.multiInstance() != null && node.multiInstance().assigneesVariable() == null
+                && node.candidateUserIds().isEmpty()) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "流程 " + definition.code() + " v" + definition.version() + " 的会签节点 " + node.key()
+                            + " 既没有审批人变量也没有候选用户",
+                    "会签节点按审批人变量或候选用户创建任务，两者都为空时运行到该节点会抛出 PROCESS_ASSIGNEE_MISSING",
+                    "在 MultiInstance 中指定审批人流程变量，或在 userTask(...) 中配置候选用户"));
+        }
+    }
+
+    /**
+     * 同一租户、编码与版本的定义已存在时：内容一致返回 {@code true}，内容不同抛出定义冲突；不存在返回 {@code false}。
+     */
+    private boolean sameDefinitionRegistered(ProcessDefinition definition) {
+        Optional<ProcessDefinition> existing =
+                store.findDefinition(definition.tenantId(), definition.code(), definition.version());
+        if (existing.isEmpty()) {
+            return false;
+        }
+        if (!existing.get().equals(definition)) {
+            throw new ProcessException(ProcessErrorCode.PROCESS_DEFINITION_CONFLICT,
+                    definition.code() + " v" + definition.version());
+        }
+        return true;
     }
 
     @Override
@@ -354,8 +414,11 @@ public class DefaultProcessEngine implements ProcessEngine {
     public int markOverdueTasks(Instant now, int limit) {
         int marked = 0;
         for (ProcessTask candidate : store.findOverdueCandidates(now, Math.max(limit, 1))) {
-            RequestContextSnapshot previousContext = RequestContext.current().orElse(null);
+            // 逐个任务隔离全部线程上下文（租户、数据权限等）：超时策略会执行服务任务和监听器，
+            // 上一个任务残留的上下文不能带到下一个租户的任务里。
+            ContextSnapshot previousContext = ContextPropagation.capture();
             try {
+                ContextPropagation.clearAll();
                 RequestContext.setTenantId(candidate.tenantId());
                 boolean updated;
                 try {
@@ -378,11 +441,8 @@ public class DefaultProcessEngine implements ProcessEngine {
                     marked++;
                 }
             } finally {
-                if (previousContext != null) {
-                    RequestContext.set(previousContext);
-                } else {
-                    RequestContext.clear();
-                }
+                ContextPropagation.clearAll();
+                ContextPropagation.restore(previousContext);
             }
         }
         return marked;
@@ -788,10 +848,11 @@ public class DefaultProcessEngine implements ProcessEngine {
         }
     }
 
+    /**
+     * 是否为任务候选人。未配置任何候选用户和角色的任务没有人能领取（与待办查询一致），
+     * 防止定义漏配候选人时同租户任何用户都能领取并办理、绕过审批。
+     */
     private static boolean isCandidate(ProcessTask task, String operatorId, Set<String> roleCodes) {
-        if (task.candidateUserIds().isEmpty() && task.candidateRoleCodes().isEmpty()) {
-            return true;
-        }
         return task.candidateUserIds().contains(operatorId)
                 || roleCodes.stream().anyMatch(task.candidateRoleCodes()::contains);
     }

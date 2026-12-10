@@ -113,7 +113,8 @@ public class IdempotentResponseReplayFilter extends OncePerRequestFilter {
                 && properties.getIdempotent().isIncludePayloadDigest()
                 && !(request instanceof BoundedPrefixRequestWrapper)
                 && IdempotentPayloadCachingFilter.isCacheableRequest(request)) {
-            effectiveRequest = new BoundedPrefixRequestWrapper(request);
+            effectiveRequest = new BoundedPrefixRequestWrapper(
+                    request, properties.getIdempotent().maxPayloadDigestBytes());
         }
         if (!properties.getIdempotent().getReplay().isEnabled()) {
             chain.doFilter(effectiveRequest, response);
@@ -122,7 +123,8 @@ public class IdempotentResponseReplayFilter extends OncePerRequestFilter {
         long maxBodySize = properties.getIdempotent().getReplay().getMaxBodySize().toBytes();
         BoundedBodyCaptureResponseWrapper wrapper = response instanceof BoundedBodyCaptureResponseWrapper existing
                 ? existing
-                : new BoundedBodyCaptureResponseWrapper(response, maxBodySize);
+                : new BoundedBodyCaptureResponseWrapper(response, maxBodySize,
+                        () -> request.getAttribute(IdempotentInterceptor.REPLAY_CAPTURE_ENABLED_ATTR) != null);
         chain.doFilter(effectiveRequest, wrapper);
         wrapper.flushCapture();
         if (effectiveRequest.isAsyncStarted()) {

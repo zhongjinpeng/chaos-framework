@@ -210,7 +210,7 @@ public final class PoiTemplateWriter {
             return;
         }
         if (value instanceof String text) {
-            cell.setCellValue(text);
+            cell.setCellValue(checkedText(cell, column, text));
             cell.setCellStyle(styles.body);
             return;
         }
@@ -244,8 +244,20 @@ public final class PoiTemplateWriter {
             cell.setCellStyle(styles.body);
             return;
         }
-        cell.setCellValue(value.toString());
+        cell.setCellValue(checkedText(cell, column, value.toString()));
         cell.setCellStyle(styles.body);
+    }
+
+    /**
+     * 示例单元格文本不能超过 XLSX 上限（32767 字符），超出时给出 Sheet / 行 / 列定位，而不是 POI 笼统的异常。
+     */
+    private static String checkedText(Cell cell, ColumnBinding column, String text) {
+        if (text.length() > PoiWorkbookWriter.MAX_TEXT_LENGTH) {
+            throw new ExcelProcessingException("Sample cell text in sheet '" + cell.getSheet().getSheetName() + "', row "
+                    + (cell.getRowIndex() + 1) + ", column '" + column.name() + "' has " + text.length()
+                    + " characters, exceeding the XLSX limit of " + PoiWorkbookWriter.MAX_TEXT_LENGTH);
+        }
+        return text;
     }
 
     private static int width(ColumnBinding column) {

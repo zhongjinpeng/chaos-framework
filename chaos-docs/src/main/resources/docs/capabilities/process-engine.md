@@ -31,7 +31,19 @@ chaos:
 `engine=jdbc` 需要应用已有 `DataSource` 与事务管理器，并按方言执行 `db/chaos-process-schema-{mysql,postgresql,h2}.sql`
 （引擎不自动建表）。生产模式下使用内存存储会在启动时被生产安全检查拒绝。`engine=none` 时不注册引擎。
 
-超时扫描和 Saga 恢复是框架后台任务：容器中存在 `DistributedLock`（引入 `chaos-redis-starter` 即有）时，每一轮只有拿到锁的实例执行，
+已完结流程（实例、任务、历史、幂等记录）与终态 Saga 默认不自动清理。需要按保留期归档时开启定期清理（默认关闭）：
+
+```yaml
+chaos:
+  process:
+    retention:
+      enabled: true         # 默认 false
+      keep: 180d            # 完结超过该时长的流程与终态 Saga 被删除
+      interval: 1h          # 清理间隔
+      batch-size: 500       # 每轮每类最多删除条数
+```
+
+超时扫描、Saga 恢复和保留期清理是框架后台任务：容器中存在 `DistributedLock`（引入 `chaos-redis-starter` 即有）时，每一轮只有拿到锁的实例执行，
 其他实例跳过；没有分布式锁时每个实例都执行。两种情况下结果都正确（更新都带版本号条件），锁只是避免多实例重复扫描。
 
 ## 状态机
@@ -85,7 +97,7 @@ ProcessDefinition expenseApproval() {
 | 节点 | 行为 |
 | --- | --- |
 | `START` | 唯一，只有一条事件为 `START` 的出线 |
-| `USER_TASK` | 单人任务：候选用户或角色领取后办理；可设领取租约 `withClaimLease`、办理时限 `withDueIn` 与超时自动处置策略 `withTimeoutPolicy`。会签：见下文 |
+| `USER_TASK` | 单人任务：候选用户或角色领取后办理，**必须至少配置一个候选用户或候选角色**，否则注册流程定义时抛出 `ChaosDiagnosticException`（通常表现为启动失败）；会签节点没有审批人变量时必须配置候选用户。可设领取租约 `withClaimLease`、办理时限 `withDueIn` 与超时自动处置策略 `withTimeoutPolicy`。会签：见下文 |
 | `SERVICE_TASK` | 到达时同步执行按名称注册的 `ProcessServiceTask` Bean，可读写流程变量，然后沿唯一出线继续 |
 | `EXCLUSIVE_GATEWAY` | 按定义顺序对出线条件求值，第一条成立的生效；没有条件的出线是默认分支（至多一条）；都不成立且没有默认分支时操作失败（`PROCESS_BRANCH_UNMATCHED`） |
 | `END` | 可以有多个；到达的结束节点记在实例的 `endNodeKey`，业务据此判断结果 |
@@ -160,13 +172,13 @@ ProcessNode.userTask("managerReview", Set.of(), Set.of("manager"))
 | 方法 | 说明 |
 | --- | --- |
 | `start` | 发起；同一业务对象同一流程只能有一个未结束的实例（409），`requestId` 幂等 |
-| `claim` | 候选人领取单人任务；租约过期后其他候选人可重新领取 |
+| `claim` | 候选人领取单人任务；租约过期后其他候选人可重新领取。没有候选人的单人任务在注册流程定义时即被拒绝；运行中遇到存量的无候选人任务（例如旧版本定义发起的实例）时任何人都不能领取（`PROCESS_TASK_FORBIDDEN`） |
 | `complete` | 办理人办理并推进流程，可同时写入节点白名单允许的流程变量（见 [办理人可写变量](#办理人可写变量withwritablevariables)）；`requestId` 幂等 |
 | `transfer` | 转办：任务交给他人办理，原办理人退出 |
 | `delegate` | 委派：任务交给他人处理，对方“办理”后任务回到委派人，由委派人继续办理 |
 | `withdraw` | 发起人撤回（非发起人 403） |
 | `cancel` / `suspend` / `resume` | 管理操作，调用方负责权限校验；挂起期间任务不能领取、办理、转办 |
-| `todoTasks` | 我的待办：指派给我的任务 + 我或我的角色可领取的任务（未配置候选人的任务不进入任何人的待办） |
+| `todoTasks` | 我的待办：指派给我的任务 + 我或我的角色可领取的任务（无候选人的存量任务不进入任何人的待办） |
 | `doneTasks` / `startedInstances` | 我的已办 / 我发起的 |
 | `activeTasks` / `history` | 实例的当前任务 / 流转历史（发起、领取、办理、转办、委派、网关分支、服务任务、超时、撤回、结束） |
 
@@ -220,11 +232,20 @@ public void onCompleted(ProcessCompletedEvent event) {
 | --- | --- |
 | `chaos_process_definition` | 定义 JSON 快照，主键 `(tenant_id, process_code, definition_version)` |
 | `chaos_process_instance` | 实例；唯一索引 `(tenant_id, process_code, business_type, business_id, running_marker)` 保证同一业务对象只有一个未结束实例 |
-| `chaos_process_task` | 任务：状态、办理人、会签分组、租约、时限、版本 |
+| `chaos_process_task` | 任务：状态、办理人、会签分组、租约、时限、版本；索引 `(tenant_id, assignee_id, status)` 与 `(tenant_id, status, created_at)` 分别服务待办查询的“指派给我”与“可领取”两个分支 |
 | `chaos_process_task_candidate` | 任务候选用户与角色，待办查询按它走索引 |
 | `chaos_process_activity` | 流转历史 |
 | `chaos_process_request` | 发起与办理的幂等记录 |
 | `chaos_saga_instance` | Saga 实例进度（`chaos.process.saga.store=jdbc` 时使用） |
+
+从旧版本升级的已有库需要补建可领取任务索引（待办查询改为 `UNION ALL` 分支查询后依赖它）：
+
+```sql
+-- MySQL
+ALTER TABLE chaos_process_task ADD KEY chaos_process_task_tenant_status_ix (tenant_id, status, created_at);
+-- PostgreSQL / H2
+CREATE INDEX IF NOT EXISTS chaos_process_task_tenant_status_ix ON chaos_process_task (tenant_id, status, created_at);
+```
 
 ## 指标
 
@@ -277,15 +298,19 @@ chaos:
       recovery-interval: 30s
 ```
 
+`chaos.process.saga.store=jdbc` 时，Saga 进度在独立事务（`REQUIRES_NEW`）中写入，不加入调用方的业务事务：
+即使在 `@Transactional` 方法里执行 Saga、随后业务事务回滚，已执行步骤与补偿进度仍然保留，恢复任务和运维端点能看到它。
+容器中没有唯一的 `PlatformTransactionManager` 时退回到加入调用方事务并记录 WARN，此时不要在业务事务中执行可恢复 Saga。
+
 恢复规则：
 
 - `RUNNING` 超过 `stale-after` 未更新：执行进程视为已崩溃。崩溃时正在执行的那一步可能已经生效，也会被补偿，因此**每一步的补偿都必须幂等，并能处理正向没有发生的情况**。
 - `COMPENSATING` 超过 `stale-after` 未更新：继续补偿未完成的步骤。
 - `COMPENSATION_FAILED`：按 `max-attempts` 重试失败的补偿；超过后记录 ERROR，需要人工处理。
-- **多租户上下文持久化与恢复**：`SagaCoordinator` 在持久化 Saga 实例时一并保存发起时的 `tenantId`、`userId` 与 `traceId`，崩溃恢复线程执行逆序补偿前自动还原到 `RequestContext` 与 MDC，避免补偿 SQL 被多租户拦截器拒绝。
+- **多租户上下文持久化与恢复**：`SagaCoordinator` 在持久化 Saga 实例时一并保存发起时的 `tenantId`、`userId` 与 `traceId`，崩溃恢复线程执行逆序补偿前先清空线程上已有的上下文（含其他传播器登记的上下文），再还原到 `RequestContext` 与 MDC，避免补偿 SQL 被多租户拦截器拒绝，也不会沿用上一条实例或调用线程的上下文；处理完后恢复线程原有上下文。超时扫描同样按任务逐条隔离租户上下文。
 - 多实例部署时恢复任务每轮只在拿到分布式锁的节点执行（没有 `DistributedLock` 时每个节点都执行），并以 `version` 乐观锁保证同一实例只被一个节点处理；执行进程发现实例已被接管时停止推进，结果的 `failure` 为 “taken over”。
 - 实例对应的 `SagaDefinition` 未注册（改名或下线）时非阻塞跳过并记录 WARN，不会造成队头阻塞影响同库其他正常 Saga 的恢复；Saga 名称和步骤名称一旦上线不要修改。
-- **运维端点（`/actuator/chaosProcessOps`）**：在独立内部管理端口（`management.server.port: 9090`）按需开启 `chaos.process.ops-endpoint.enabled=true` 后，可通过 `GET /actuator/chaosProcessOps` 分页查看 `COMPENSATION_FAILED` 异常 Saga，调用 `POST` 执行 `retry`（重置重试计数再次触发补偿）或 `resolve`（线下核销后人工标记结单），或调用 `DELETE` 归档清理过期终态 Saga 与已完结流程历史。
+- **运维端点（`/actuator/chaosProcessOps`）**：在独立内部管理端口（`management.server.port: 9090`）按需开启 `chaos.process.ops-endpoint.enabled=true` 后，可通过 `GET /actuator/chaosProcessOps` 分页查看 `COMPENSATION_FAILED` 异常 Saga，调用 `POST` 执行 `retry`（立即再触发一次补偿，不受 `max-attempts` 限制；不会重置重试计数，失败时计数继续累加，实例仍为 `COMPENSATION_FAILED`）或 `resolve`（线下核销后人工标记结单），或调用 `DELETE` 归档清理过期终态 Saga 与已完结流程历史。
 - 涉及资金的流程在补偿之外仍应有对账。
 
 指标：`chaos.process.saga.executions`（outcome：`completed`、`compensated`、`compensation_failed`、`taken_over`）、

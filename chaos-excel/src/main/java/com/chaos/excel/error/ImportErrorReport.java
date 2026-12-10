@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -129,6 +130,13 @@ public final class ImportErrorReport {
         header.setHeightInPoints(30);
     }
 
+    /**
+     * XLSX 单元格文本上限（32767 字符）。
+     */
+    private static final int MAX_TEXT_LENGTH = SpreadsheetVersion.EXCEL2007.getMaxTextLength();
+
+    private static final String TRUNCATED_MARK = "…(truncated)";
+
     private static void writeHeader(Row row, int column, String value, Styles styles) {
         writeText(row.createCell(column), value, styles.header, styles.headerQuotePrefixed);
     }
@@ -138,6 +146,10 @@ public final class ImportErrorReport {
      */
     private static void writeText(Cell cell, String value, CellStyle plain, CellStyle quotePrefixed) {
         String text = value == null ? "" : value;
+        if (text.length() > MAX_TEXT_LENGTH) {
+            // 错误报告不能因为某个原始值或错误信息过长而整体生成失败：截断到 XLSX 单元格上限并标注。
+            text = text.substring(0, MAX_TEXT_LENGTH - TRUNCATED_MARK.length()) + TRUNCATED_MARK;
+        }
         cell.setCellValue(text);
         cell.setCellStyle(isFormulaLike(text) ? quotePrefixed : plain);
     }

@@ -1,5 +1,7 @@
 package com.chaos.process.saga;
 
+import com.chaos.core.context.ContextPropagation;
+import com.chaos.core.context.ContextSnapshot;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.core.metrics.ChaosMeterNames;
@@ -347,7 +349,7 @@ public class SagaCoordinator {
     }
 
     private <C> boolean recoverOneWithContext(SagaDefinition<C> definition, SagaInstance candidate) {
-        RequestContextSnapshot previous = RequestContext.current().orElse(null);
+        ContextSnapshot previous = ContextPropagation.capture();
         try {
             restoreInstanceContext(candidate);
             return recoverOne(definition, candidate);
@@ -357,7 +359,7 @@ public class SagaCoordinator {
     }
 
     private <C> boolean retryOneWithContext(SagaDefinition<C> definition, SagaInstance candidate) {
-        RequestContextSnapshot previous = RequestContext.current().orElse(null);
+        ContextSnapshot previous = ContextPropagation.capture();
         try {
             restoreInstanceContext(candidate);
             // 先解码再认领：解码失败时异常直接抛给人工调用方，实例保持 COMPENSATION_FAILED，不会卡在 COMPENSATING。
@@ -380,7 +382,12 @@ public class SagaCoordinator {
         }
     }
 
+    /**
+     * 清空当前线程的全部上下文（租户、数据权限等）后只还原发起时的请求上下文：同一批恢复的上一个实例在补偿中
+     * 残留的租户上下文不能带到下一个实例。
+     */
     private static void restoreInstanceContext(SagaInstance instance) {
+        ContextPropagation.clearAll();
         RequestContext.set(new RequestContextSnapshot(
                 instance.traceId(),
                 "",
@@ -390,12 +397,9 @@ public class SagaCoordinator {
                 ""));
     }
 
-    private static void restorePreviousContext(RequestContextSnapshot previous) {
-        if (previous != null) {
-            RequestContext.set(previous);
-        } else {
-            RequestContext.clear();
-        }
+    private static void restorePreviousContext(ContextSnapshot previous) {
+        ContextPropagation.clearAll();
+        ContextPropagation.restore(previous);
     }
 
     private <C> boolean recoverOne(SagaDefinition<C> definition, SagaInstance candidate) {

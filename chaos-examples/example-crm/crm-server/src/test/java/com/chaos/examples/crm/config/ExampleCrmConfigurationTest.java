@@ -9,6 +9,7 @@ import com.chaos.tenant.TenantStatusProvider;
 import feign.RequestTemplate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -31,7 +32,7 @@ class ExampleCrmConfigurationTest {
         ExampleCrmConfiguration configuration = new ExampleCrmConfiguration();
         RequestBearerTokenProvider tokenProvider = configuration.crmRequestBearerTokenProvider();
         ServiceTokenFeignInterceptor interceptor = configuration.crmServiceTokenFeignInterceptor(tokenProvider);
-        TenantStatusProvider tenantStatusProvider = configuration.crmTenantStatusProvider();
+        TenantStatusProvider tenantStatusProvider = configuration.crmTenantStatusProvider(new MockEnvironment());
 
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer crm-user-jwt");

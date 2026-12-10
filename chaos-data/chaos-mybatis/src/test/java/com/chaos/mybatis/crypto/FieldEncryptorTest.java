@@ -116,6 +116,72 @@ class FieldEncryptorTest {
                 .hasMessageContaining("primary key id");
     }
 
+    /**
+     * v2 密文绑定表名.列名：换列解密失败，v1 密文仍能读取，单参数解密拒绝 v2。
+     */
+    @Test
+    void columnBoundCiphertextShouldOnlyDecryptForItsOwnColumn() {
+        FieldEncryptor encryptor = new FieldEncryptor(Map.of("k1", KEY_1), "k1", null, false);
+
+        String v2 = encryptor.encrypt("110101199001011234", "t_user", "id_card");
+        String v1 = encryptor.encrypt("13800000000");
+
+        assertThat(v2).startsWith("v2:k1:");
+        assertThat(FieldEncryptor.isColumnBound(v2)).isTrue();
+        assertThat(FieldEncryptor.isColumnBound(v1)).isFalse();
+        assertThat(encryptor.isEncryptedWithPrimaryKey(v2)).isTrue();
+        assertThat(encryptor.decrypt(v2, "T_USER", "ID_CARD")).isEqualTo("110101199001011234");
+        assertThat(encryptor.decrypt(v1, "t_user", "mobile")).isEqualTo("13800000000");
+        assertThatThrownBy(() -> encryptor.decrypt(v2, "t_user", "mobile")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> encryptor.decrypt(v2)).isInstanceOf(IllegalStateException.class);
+        // 去掉 v2 前缀伪装成 v1 也无法解密：附加认证数据不同
+        assertThatThrownBy(() -> encryptor.decrypt(v2.substring(3))).isInstanceOf(IllegalStateException.class);
+        // keyId 恰好为 v2 的 v1 密文不能被误判
+        FieldEncryptor v2Named = new FieldEncryptor(Map.of("v2", KEY_2), "v2", null, false);
+        String legacy = v2Named.encrypt("x");
+        assertThat(FieldEncryptor.isColumnBound(legacy)).isFalse();
+        assertThat(v2Named.decrypt(legacy)).isEqualTo("x");
+    }
+
+    /**
+     * 开启明文兜底时，v2 格式的值（密钥已下线或载荷损坏）不能被去掉前缀后当作明文返回。
+     */
+    @Test
+    void columnBoundCiphertextShouldNotUsePlaintextFallback() {
+        String v2 = new FieldEncryptor(Map.of("old", KEY_1), "old", null, false).encrypt("secret", "t_user", "phone");
+        FieldEncryptor migrating = new FieldEncryptor(Map.of("k2", KEY_2), "k2", null, true);
+
+        assertThatThrownBy(() -> migrating.decrypt(v2, "t_user", "phone")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> migrating.decrypt("v2:k2:not-base64!", "t_user", "phone"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(migrating.decrypt("plain text")).isEqualTo("plain text");
+    }
+
+    @Test
+    void columnBoundTypeHandlerShouldWriteV2AndReadLegacyV1() throws Exception {
+        FieldEncryptor encryptor = new FieldEncryptor(Map.of("k1", KEY_1), "k1", null, false);
+        FieldEncryptors.install(encryptor);
+        EncryptedStringTypeHandler handler = new EncryptedStringTypeHandler("customer", "mobile") { };
+        try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:crypto_" + UUID.randomUUID(), "sa", "")) {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("create table customer (id int primary key, mobile varchar(256))");
+                statement.execute("insert into customer values (2, '" + encryptor.encrypt("legacy") + "')");
+            }
+            try (PreparedStatement insert = connection.prepareStatement("insert into customer values (1, ?)")) {
+                handler.setParameter(insert, 1, "13800000000", null);
+                insert.executeUpdate();
+            }
+            try (Statement statement = connection.createStatement();
+                    ResultSet rows = statement.executeQuery("select mobile from customer order by id")) {
+                rows.next();
+                assertThat(rows.getString(1)).startsWith("v2:k1:");
+                assertThat(handler.getResult(rows, "mobile")).isEqualTo("13800000000");
+                rows.next();
+                assertThat(handler.getResult(rows, "mobile")).isEqualTo("legacy");
+            }
+        }
+    }
+
     @Test
     void typeHandlerShouldStoreCiphertextAndReadPlaintext() throws Exception {
         FieldEncryptors.install(new FieldEncryptor(Map.of("k1", KEY_1), "k1", null, false));
@@ -198,6 +264,32 @@ class FieldEncryptorTest {
                     "select mobile_index from customer_profile where id = ?", String.class, updated.getId());
             assertThat(clearedIndex).isNull();
         }
+    }
+
+    /**
+     * 重加密时 v2 密文按表名.列名解密并保持 v2，v1 保持 v1。
+     */
+    @Test
+    void fieldReencryptionServiceShouldKeepCiphertextFormat() {
+        FieldEncryptor key1Encryptor = new FieldEncryptor(Map.of("k1", KEY_1), "k1", null, false);
+        FieldEncryptor rotating = new FieldEncryptor(Map.of("k1", KEY_1, "k2", KEY_2), "k2", null, false);
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:reencrypt_v2_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("create table bound_customer (id bigint primary key, mobile varchar(256))");
+        jdbc.update("insert into bound_customer values (?, ?)", 1L, key1Encryptor.encrypt("a", "bound_customer", "mobile"));
+        jdbc.update("insert into bound_customer values (?, ?)", 2L, key1Encryptor.encrypt("b"));
+
+        FieldReencryptionService.ReencryptionResult result = new FieldReencryptionService(dataSource, rotating)
+                .reencryptTable("bound_customer", "id", List.of("mobile"), 10);
+
+        assertThat(result.updatedRows()).isEqualTo(2L);
+        String bound = jdbc.queryForObject("select mobile from bound_customer where id = 1", String.class);
+        String legacy = jdbc.queryForObject("select mobile from bound_customer where id = 2", String.class);
+        assertThat(bound).startsWith("v2:k2:");
+        assertThat(rotating.decrypt(bound, "bound_customer", "mobile")).isEqualTo("a");
+        assertThat(legacy).startsWith("k2:");
+        assertThat(rotating.decrypt(legacy)).isEqualTo("b");
     }
 
     @Test

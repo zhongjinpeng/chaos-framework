@@ -153,17 +153,96 @@ class ApiSignatureFilterTest {
                 .contains(ApiSignatureErrorCode.API_SIGNATURE_MISSING_UNAUTHORIZED.message());
     }
 
+    @Test
+    void shouldExposeSignedFormBodyAsRequestParameters() throws Exception {
+        MockHttpServletRequest request = signedRequest("/open/orders/create", "a=1&b=x%20y", "nonce-form-01");
+        request.setContentType("application/x-www-form-urlencoded");
+        request.addParameter("source", "partner");
+        AtomicReference<HttpServletRequest> downstream = new AtomicReference<>();
+        MockFilterChain chain = new MockFilterChain(new jakarta.servlet.http.HttpServlet() {
+            @Override
+            protected void service(HttpServletRequest req, jakarta.servlet.http.HttpServletResponse res) {
+                downstream.set(req);
+            }
+        });
+
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+
+        assertThat(downstream.get().getParameter("a")).isEqualTo("1");
+        assertThat(downstream.get().getParameter("b")).isEqualTo("x y");
+        assertThat(downstream.get().getParameter("source")).isEqualTo("partner");
+    }
+
+    @Test
+    void shouldVerifySignedFormPutWhenBodyIsCachedBeforeFormContentFilter() throws Exception {
+        MockHttpServletRequest request = signedRequest("PUT", "/open/orders/update", "a=1", "nonce-form-02");
+        request.setContentType("application/x-www-form-urlencoded");
+        AtomicReference<String> param = new AtomicReference<>();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain(new jakarta.servlet.http.HttpServlet() {
+            @Override
+            protected void service(HttpServletRequest req, jakarta.servlet.http.HttpServletResponse res) {
+                param.set(req.getParameter("a"));
+            }
+        }, new ApiSignatureBodyCachingFilter(List.of("/open/**"), 1024),
+                new org.springframework.web.filter.FormContentFilter(), filter);
+
+        chain.doFilter(request, response);
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(param.get()).isEqualTo("1");
+    }
+
+    @Test
+    void shouldReturn503WhenCredentialStoreFails() throws Exception {
+        ApiSignatureFilter failing = new ApiSignatureFilter(
+                new ApiSignatureVerifier(appKey -> {
+                    throw new IllegalStateException("redis down");
+                }, new InMemoryNonceStore(), Duration.ofMinutes(5), Clock.systemUTC()),
+                List.of("/open/**"), 1024);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        failing.doFilter(signedRequest("/open/orders/detail", "{}", "nonce-0503"), response, new MockFilterChain());
+
+        assertThat(response.getStatus()).isEqualTo(503);
+    }
+
     private static MockHttpServletRequest signedRequest(String path, String body, String nonce) {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
+        return signedRequest("POST", path, body, nonce);
+    }
+
+    private static MockHttpServletRequest signedRequest(String method, String path, String body, String nonce) {
+        MockHttpServletRequest request = new MockHttpServletRequest(method, path);
         request.setQueryString("source=partner");
         request.setContent(body.getBytes(StandardCharsets.UTF_8));
         String timestamp = String.valueOf(System.currentTimeMillis());
-        String canonical = ApiSignatures.canonicalString("POST", path, "source=partner", "partner-a", timestamp, nonce,
+        String canonical = ApiSignatures.canonicalString(method, path, "source=partner", "partner-a", timestamp, nonce,
                 ApiSignatures.sha256Hex(body.getBytes(StandardCharsets.UTF_8)));
         request.addHeader(ChaosHeaders.APP_KEY, "partner-a");
         request.addHeader(ChaosHeaders.TIMESTAMP, timestamp);
         request.addHeader(ChaosHeaders.NONCE, nonce);
         request.addHeader(ChaosHeaders.SIGNATURE, ApiSignatures.sign(SECRET, canonical));
         return request;
+    }
+
+    @Test
+    void cachedBodyShouldMergeFormBodyParametersOnlyForPost() {
+        byte[] body = "amount=100".getBytes(StandardCharsets.UTF_8);
+        MockHttpServletRequest put = new MockHttpServletRequest("PUT", "/open/orders");
+        put.setContentType("application/x-www-form-urlencoded");
+        put.setQueryString("v=1");
+        put.addParameter("v", "1");
+        // PUT 表单由外层 FormContentFilter 解析，本包装只返回查询串参数，避免重复
+        CachedBodyHttpServletRequest cachedPut = new CachedBodyHttpServletRequest(put, body);
+        assertThat(cachedPut.getParameterValues("amount")).isNull();
+        assertThat(cachedPut.getParameter("v")).isEqualTo("1");
+
+        MockHttpServletRequest post = new MockHttpServletRequest("POST", "/open/orders");
+        post.setContentType("application/x-www-form-urlencoded");
+        post.setQueryString("v=1");
+        post.addParameter("v", "1");
+        CachedBodyHttpServletRequest cachedPost = new CachedBodyHttpServletRequest(post, body);
+        assertThat(cachedPost.getParameterValues("amount")).containsExactly("100");
+        assertThat(cachedPost.getParameterValues("v")).containsExactly("1");
     }
 }

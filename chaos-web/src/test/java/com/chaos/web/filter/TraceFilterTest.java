@@ -10,6 +10,7 @@ import com.chaos.core.context.RequestContextAttributes;
 import com.chaos.trace.TraceContext;
 import com.chaos.trace.log.MdcKeys;
 import com.chaos.web.support.ClientIpResolver;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import java.util.List;
 import java.util.Optional;
@@ -221,5 +222,35 @@ class TraceFilterTest {
                 }
             };
         }
+    }
+
+    @Test
+    void shouldRestoreContextOnAsyncDispatch() throws Exception {
+        TraceFilter filter = new TraceFilter("order-service");
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/orders");
+        request.addHeader(ChaosHeaders.TRACEPARENT, TRACEPARENT);
+        request.setAsyncSupported(true);
+        filter.doFilter(request, new MockHttpServletResponse(), (servletRequest, servletResponse) -> {
+            // 认证阶段写入的身份请求属性
+            servletRequest.setAttribute(RequestContextAttributes.USER_ID, "u-1");
+            servletRequest.setAttribute(RequestContextAttributes.TENANT_ID, "t-1");
+        });
+        assertThat(TraceContext.traceId()).isEmpty();
+
+        request.setDispatcherType(DispatcherType.ASYNC);
+        AtomicReference<String> traceId = new AtomicReference<>();
+        AtomicReference<String> tenantId = new AtomicReference<>();
+        AtomicReference<String> userId = new AtomicReference<>();
+        filter.doFilter(request, new MockHttpServletResponse(), (servletRequest, servletResponse) -> {
+            traceId.set(TraceContext.traceId());
+            tenantId.set(RequestContext.tenantId());
+            userId.set(RequestContext.userId());
+        });
+
+        assertThat(traceId.get()).isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736");
+        assertThat(tenantId.get()).isEqualTo("t-1");
+        assertThat(userId.get()).isEqualTo("u-1");
+        assertThat(TraceContext.traceId()).isEmpty();
+        assertThat(RequestContext.current()).isEmpty();
     }
 }

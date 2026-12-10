@@ -25,6 +25,8 @@ import com.chaos.process.statemachine.StateMachineEngine;
 import com.chaos.process.support.InMemoryProcessStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
@@ -45,6 +47,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.ClassUtils;
 
@@ -68,6 +71,11 @@ import org.springframework.util.ClassUtils;
 public class ChaosProcessAutoConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ChaosProcessAutoConfiguration.class);
+
+    /**
+     * 历史数据清理单轮最长耗时；实际预算取它与清理间隔一半中的较小者。
+     */
+    private static final Duration MAX_RETENTION_ROUND = Duration.ofMinutes(5);
 
     /**
      * 注册接入统一治理指标的无状态状态机引擎。
@@ -243,6 +251,51 @@ public class ChaosProcessAutoConfiguration {
     }
 
     /**
+     * 开启 {@code chaos.process.retention.enabled=true} 时定期清理已结束的流程实例与终态 Saga 记录；
+     * 有分布式锁时同一时刻只有一个实例清理。
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "chaos.process.retention", name = "enabled", havingValue = "true")
+    @ConditionalOnMissingBean(name = "chaosProcessRetentionTask")
+    public PeriodicTaskLifecycle chaosProcessRetentionTask(ObjectProvider<ProcessEngine> processEngine,
+            SagaCoordinator sagaCoordinator, ChaosProcessProperties properties, ObjectProvider<Clock> clock,
+            ObjectProvider<DistributedLock> distributedLock) {
+        ChaosProcessProperties.Retention retention = properties.getRetention();
+        Clock effectiveClock = clock.getIfAvailable(Clock::systemUTC);
+        return new PeriodicTaskLifecycle(new PeriodicTask("process-retention", retention.getInterval(),
+                retention.getInterval(), () -> {
+                    Instant before = effectiveClock.instant().minus(retention.getKeep());
+                    ProcessEngine engine = processEngine.getIfAvailable();
+                    int batchSize = retention.getBatchSize();
+                    // 每轮按批循环直到清完或用完时间预算（间隔的一半，最多 5 分钟）：每轮只删一批时，
+                    // 每天新增超过 batch-size × 24 条的系统永远清不完积压
+                    Duration budget = retention.getInterval().dividedBy(2).compareTo(MAX_RETENTION_ROUND) > 0
+                            ? MAX_RETENTION_ROUND : retention.getInterval().dividedBy(2);
+                    long deadline = System.nanoTime() + budget.toNanos();
+                    int processes = 0;
+                    int sagas = 0;
+                    boolean processesLeft = engine != null;
+                    boolean sagasLeft = true;
+                    while ((processesLeft || sagasLeft) && System.nanoTime() < deadline) {
+                        if (processesLeft) {
+                            int purged = engine.purgeCompletedBefore(before, batchSize);
+                            processes += purged;
+                            processesLeft = purged >= batchSize;
+                        }
+                        if (sagasLeft) {
+                            int purged = sagaCoordinator.deleteTerminalBefore(before, batchSize);
+                            sagas += purged;
+                            sagasLeft = purged >= batchSize;
+                        }
+                    }
+                    if (processes > 0 || sagas > 0) {
+                        LOGGER.info("Purged {} ended process instance(s) and {} terminal saga(s) before {}",
+                                processes, sagas, before);
+                    }
+                }, distributedLock.getIfAvailable(), retention.getInterval()));
+    }
+
+    /**
      * 内存存储，仅用于开发和测试。
      */
     @Configuration(proxyBeanMethods = false)
@@ -280,16 +333,37 @@ public class ChaosProcessAutoConfiguration {
      * {@code chaos.process.saga.store=jdbc} 时注册 JDBC Saga 状态存储。
      */
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass({JdbcOperations.class, JdbcSagaStateRepository.class})
+    @ConditionalOnClass({JdbcOperations.class, JdbcSagaStateRepository.class, TransactionTemplate.class})
     @ConditionalOnProperty(prefix = "chaos.process.saga", name = "store", havingValue = "jdbc")
     static class JdbcSagaStoreConfiguration {
 
+        /**
+         * 存在唯一事务管理器时，Saga 进度在独立事务（{@code REQUIRES_NEW}）中提交，在 {@code @Transactional}
+         * 方法里执行 Saga 时进度不会随业务事务回滚，崩溃后也能被恢复任务看到。
+         *
+         * <p>代价：在事务方法里执行的 Saga 每次写进度都要在外层事务占着的连接之外再借一个连接。并发执行的此类 Saga
+         * 数接近连接池上限时，所有线程都握着一个连接等第二个，直到借连接超时。连接池容量应大于并发执行的事务内 Saga 数，
+         * 启动时会记录一次 WARN 提示。</p>
+         */
         @Bean
         @ConditionalOnBean(JdbcOperations.class)
         @ConditionalOnMissingBean(SagaStateRepository.class)
         JdbcSagaStateRepository jdbcSagaStateRepository(JdbcOperations jdbcOperations,
-                ChaosProcessProperties properties) {
-            return new JdbcSagaStateRepository(jdbcOperations, properties.getSaga().getTableName());
+                ChaosProcessProperties properties, ObjectProvider<PlatformTransactionManager> transactionManager) {
+            PlatformTransactionManager manager = transactionManager.getIfUnique();
+            TransactionTemplate writeTransaction = null;
+            if (manager != null) {
+                writeTransaction = new TransactionTemplate(manager);
+                writeTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                LOGGER.warn("Saga progress is written in REQUIRES_NEW transactions: a saga executed inside a "
+                        + "@Transactional method holds two connections at once. Size the connection pool above the "
+                        + "number of concurrent sagas run in transactions, or the pool can be exhausted and requests "
+                        + "time out waiting for a second connection");
+            } else {
+                LOGGER.warn("No unique PlatformTransactionManager found, saga progress joins the caller's transaction; "
+                        + "do not execute persistent sagas inside @Transactional methods");
+            }
+            return new JdbcSagaStateRepository(jdbcOperations, properties.getSaga().getTableName(), writeTransaction);
         }
     }
 

@@ -27,9 +27,17 @@ public class ChaosStorageProperties {
     private DataSize maxObjectSize;
 
     /**
-     * 允许上传的 contentType 白名单，支持 {@code image/*} 通配；为空表示不限制。
+     * 允许上传的 contentType 白名单，支持 {@code image/*} 通配；为空表示不限制普通类型。HTML、XML 与所有 {@code *+xml}
+     * （含 SVG）、JavaScript 等浏览器会执行脚本的类型只有在这里逐项列出才允许上传（通配符与空白名单都不放行）；
+     * 上传未给出 contentType 时按对象 key 的扩展名推断。
      */
     private List<String> allowedContentTypes = new ArrayList<>();
+
+    /**
+     * MinIO / OSS 预签名下载地址是否强制 {@code Content-Disposition: attachment}，让浏览器下载而不是在存储域名下直接渲染。
+     * 需要在浏览器中内联预览（如图片直链在新标签打开）时可关闭；{@code <img>} 等嵌入方式不受影响。
+     */
+    private boolean presignedAttachment = true;
 
     /**
      * 当 {@code chaos.storage.provider=local} 时使用的本地可信存储根目录路径。
@@ -58,6 +66,14 @@ public class ChaosStorageProperties {
 
     public void setAllowedContentTypes(List<String> allowedContentTypes) {
         this.allowedContentTypes = allowedContentTypes == null ? new ArrayList<>() : allowedContentTypes;
+    }
+
+    public boolean isPresignedAttachment() {
+        return presignedAttachment;
+    }
+
+    public void setPresignedAttachment(boolean presignedAttachment) {
+        this.presignedAttachment = presignedAttachment;
     }
 
     public Provider getProvider() {

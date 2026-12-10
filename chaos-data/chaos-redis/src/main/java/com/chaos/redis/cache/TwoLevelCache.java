@@ -554,10 +554,10 @@ public class TwoLevelCache implements Cache {
             return;
         }
         opaqueKeyIndex.computeIfPresent(String.valueOf(key), (text, keys) -> {
-            keys.remove(key);
-            if (l1Cache.asMap().containsKey(key)) {
-                // 移除通知晚于同 key 的重新写入（或 REPLACED）时保留索引。
-                keys.add(key);
+            // 移除通知晚于同 key 的重新写入（或 REPLACED）时保留索引。先判断再删除：
+            // evictLocal 不加锁读取同一集合，"先删后加"会让并发的远端淘汰短暂看不到该 key 而漏删 L1。
+            if (!l1Cache.asMap().containsKey(key)) {
+                keys.remove(key);
             }
             return keys.isEmpty() ? null : keys;
         });

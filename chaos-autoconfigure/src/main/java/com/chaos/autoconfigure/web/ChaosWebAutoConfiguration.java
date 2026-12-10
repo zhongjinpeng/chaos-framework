@@ -555,6 +555,8 @@ public class ChaosWebAutoConfiguration {
                 spanProvider
         ));
         registration.setOrder(spanProvider == null ? Ordered.HIGHEST_PRECEDENCE : TRACE_FILTER_ORDER_WITH_TRACING);
+        // 异步接口在 ASYNC 再派发阶段写出响应，需要恢复首次派发的上下文
+        registration.setDispatcherTypes(jakarta.servlet.DispatcherType.REQUEST, jakarta.servlet.DispatcherType.ASYNC);
         return registration;
     }
 

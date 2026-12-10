@@ -66,6 +66,11 @@ import org.springframework.util.ReflectionUtils;
  */
 public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationProvider {
 
+    /**
+     * 轮换模式下单个 refresh token 刷新名额的占用时长：覆盖一次刷新的处理时间，之后旧 token 已被轮换、由墓碑兜底。
+     */
+    private static final Duration CLAIM_TTL = Duration.ofMinutes(1);
+
     private static final Logger LOGGER = LoggerFactory.getLogger(ChaosRefreshTokenAuthenticationProvider.class);
 
     private final OAuth2AuthorizationService authorizationService;
@@ -161,22 +166,68 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
                 refreshAuthentication.getRefreshToken(),
                 OAuth2TokenType.REFRESH_TOKEN
         );
-        OAuth2Authorization effectivePrevious = isClientAuthorizedFor(refreshAuthentication, previousAuthorization)
-                ? refreshUserPrincipalIfAvailable(previousAuthorization)
-                : previousAuthorization;
-        if (effectivePrevious != null && effectivePrevious != previousAuthorization) {
-            refreshedAuthorizationOverride.set(effectivePrevious);
+        boolean clientAuthorized = isClientAuthorizedFor(refreshAuthentication, previousAuthorization);
+        String claimedHash = null;
+        boolean rotating = rotatesRefreshToken(refreshAuthentication);
+        if (clientAuthorized && rotating) {
+            String tokenHash = hashToken(refreshAuthentication.getRefreshToken());
+            if (!tryClaim(tokenHash)) {
+                auditConcurrentRefresh(refreshAuthentication, previousAuthorization);
+                throw new OAuth2AuthenticationException(new OAuth2Error(
+                        OAuth2ErrorCodes.INVALID_GRANT, "refresh token is already being used", null));
+            }
+            claimedHash = tokenHash;
         }
+        boolean succeeded = false;
         try {
+            OAuth2Authorization effectivePrevious = clientAuthorized
+                    ? refreshUserPrincipalIfAvailable(previousAuthorization)
+                    : previousAuthorization;
+            if (effectivePrevious != null && effectivePrevious != previousAuthorization) {
+                refreshedAuthorizationOverride.set(effectivePrevious);
+            }
             Authentication result = delegate.authenticate(authentication);
+            succeeded = true;
             auditSuccess(result, effectivePrevious);
             refreshSessionIndex(result);
+            if (rotating) {
+                // 复用 refresh token 时多个客户端（多标签页）共享同一授权，撤销旧 token 会让它们互相踢掉对方。
+                revokeReplacedAccessToken(previousAuthorization, result);
+            }
             return result;
         } catch (OAuth2AuthenticationException ex) {
             auditReplayIfNecessary(refreshAuthentication, previousAuthorization, ex);
             throw ex;
         } finally {
             refreshedAuthorizationOverride.remove();
+            if (claimedHash != null && !succeeded) {
+                // 刷新失败（账号禁用、存储故障等）时释放占用，允许客户端立即重试；成功时旧 token 已轮换，占用自然过期。
+                releaseClaimQuietly(claimedHash);
+            }
+        }
+    }
+
+    /**
+     * 占用刷新名额；存储（如 Redis）故障按 OAuth2 {@code server_error} 返回，而不是让原始异常冒泡成 500。
+     *
+     * <p>实例在占用之后、释放之前崩溃时，该 refresh token 在 {@link #CLAIM_TTL}（1 分钟）内只能得到
+     * {@code invalid_grant}，之后占用自动过期。</p>
+     */
+    private boolean tryClaim(String tokenHash) {
+        try {
+            return tombstoneStore.tryClaim(tokenHash, CLAIM_TTL);
+        } catch (RuntimeException ex) {
+            LOGGER.error("Refresh token claim store unavailable", ex);
+            throw new OAuth2AuthenticationException(new OAuth2Error(
+                    OAuth2ErrorCodes.SERVER_ERROR, "refresh token store is temporarily unavailable", null), ex);
+        }
+    }
+
+    private void releaseClaimQuietly(String tokenHash) {
+        try {
+            tombstoneStore.releaseClaim(tokenHash);
+        } catch (RuntimeException ex) {
+            LOGGER.warn("Failed to release refresh token claim, retry is possible after it expires: {}", ex.toString());
         }
     }
 
@@ -186,6 +237,35 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
     @Override
     public boolean supports(Class<?> authentication) {
         return OAuth2RefreshTokenAuthenticationToken.class.isAssignableFrom(authentication);
+    }
+
+    /**
+     * 当前客户端是否在每次刷新时轮换 refresh token（{@code reuse-refresh-tokens=false}）。
+     */
+    private boolean rotatesRefreshToken(OAuth2RefreshTokenAuthenticationToken refreshAuthentication) {
+        OAuth2ClientAuthenticationToken clientAuth = clientAuthentication(refreshAuthentication);
+        return clientAuth != null && clientAuth.getRegisteredClient() != null
+                && !clientAuth.getRegisteredClient().getTokenSettings().isReuseRefreshTokens();
+    }
+
+    private void auditConcurrentRefresh(
+            OAuth2RefreshTokenAuthenticationToken refreshAuthentication,
+            OAuth2Authorization previousAuthorization) {
+        if (!properties.getRefreshToken().isAuditReplayEnabled()) {
+            return;
+        }
+        OAuth2ClientAuthenticationToken clientAuth = clientAuthentication(refreshAuthentication);
+        auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_REFRESH_REPLAY, AuditOutcome.DENIED)
+                .principalId(previousAuthorization.getPrincipalName())
+                .tenantId(AuthorizationSession.resolveTenantId(previousAuthorization))
+                .clientId(clientAuth == null || clientAuth.getRegisteredClient() == null
+                        ? "" : clientAuth.getRegisteredClient().getClientId())
+                .reason(OAuth2ErrorCodes.INVALID_GRANT)
+                .attributes(AuditAttributes.create()
+                        .put("refreshTokenStatus", "concurrent_use")
+                        .put("familyRevoked", false)
+                        .build())
+                .build());
     }
 
     private boolean isClientAuthorizedFor(
@@ -277,6 +357,30 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
                 .ip(loginContext.ip())
                 .attributes(auditAttributes(loginContext, wasRotated))
                 .build());
+    }
+
+    /**
+     * 刷新后旧 access token 已从授权记录中被新 token 覆盖：注销、互踢和家族吊销只能定位到新 token，
+     * 旧 token 在剩余有效期内仍能通过资源服务。这里把旧 token 写入撤销黑名单。
+     *
+     * <p>只在轮换模式（{@code reuse-refresh-tokens=false}）下调用：轮换模式有并发占用保护，每次刷新只有一个请求成功；
+     * 复用模式下多个客户端共享 refresh token，撤销会让它们互相踢掉对方的 access token。</p>
+     */
+    private void revokeReplacedAccessToken(OAuth2Authorization previousAuthorization, Authentication result) {
+        if (previousAuthorization == null || previousAuthorization.getAccessToken() == null
+                || !(result instanceof OAuth2AccessTokenAuthenticationToken tokenAuthentication)) {
+            return;
+        }
+        String previousValue = previousAuthorization.getAccessToken().getToken().getTokenValue();
+        if (previousValue == null || previousValue.equals(tokenAuthentication.getAccessToken().getTokenValue())) {
+            return;
+        }
+        try {
+            tokenRevoker.revokeAccessToken(previousAuthorization);
+        } catch (RuntimeException ex) {
+            // 新 token 已签发成功，黑名单写入失败不应让本次刷新失败；旧 token 最迟在自身过期时失效。
+            LOGGER.warn("Failed to revoke access token replaced by refresh_token grant: {}", ex.toString());
+        }
     }
 
     private void refreshSessionIndex(Authentication result) {

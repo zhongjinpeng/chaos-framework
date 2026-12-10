@@ -163,6 +163,10 @@ public class CatalogController {
 
 ## 注意事项
 
+- 限流 key 为"认证用户（未认证时为客户端 IP）+ 处理方法"：`/orders/1` 与 `/orders/2` 共用一个桶，换路径变量无法绕过限流，随机路径也不会撑爆计数 key。路由标识由 `ReactiveRateLimitRouteResolver` Bean 解析（默认 `HandlerMethodRateLimitRouteResolver` 取处理方法签名，无法解析时归入同一个兜底桶），可以声明同类型 Bean 替换。拒绝指标 `chaos.ratelimit.rejected` 的 `dimension` 为 `user` 或 `ip`。
+- 只有令牌本身无效（`BadJwtException`）才返回 401；JWKS 拉取失败、超时等返回 503（指标 reason `auth-unavailable`）。未知 `kid` 触发的 JWKS 重新拉取有 30 秒最短间隔、并发合并与 5 秒超时。
+- 不带终端用户的 `client_credentials` 服务令牌以客户端身份认证，不覆盖可信代理透传的租户与用户（与 Servlet 端一致）。
+
 - 在 Spring Cloud Gateway 进程中（类路径存在 `GlobalFilter` 时），`ChaosWebReactiveAutoConfiguration` 自动让位给 Gateway 自带的鉴权/限流/降级链，避免双栈过滤器冲突。
 - 未提供响应式 Redis 或 Redisson 时回退注册内存版限流器、内存幂等仓储与 `NoopJwtRevocationService`，在生产模式下会被 `ProductionSafetyEnforcer` 拦截阻断启动。
 - `@Permission` / `@RequireAccess` / `@DataScope` AOP 切面依赖线程绑定的安全上下文，不要在 WebFlux 响应式链路中使用；响应式服务通过网关粗粒度鉴权、`ReactiveBearerAuthenticationWebFilter` 与显式 `ReactiveRequestContext.current()` 完成授权校验。

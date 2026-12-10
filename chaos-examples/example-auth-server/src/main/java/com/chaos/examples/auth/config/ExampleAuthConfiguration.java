@@ -57,6 +57,26 @@ public class ExampleAuthConfiguration {
                     "tenant-b",
                     Set.of("operator"),
                     Set.of("order:read")
+            ),
+            // CRM 积分审批演示：经理领取普通申请（crm-manager 角色），总监参与大额会签
+            // （用户 ID 与 example-crm 的 example.points-approval.directors 一致）。申请人不能审批自己的申请。
+            "manager", new ExampleUser(
+                    "10003",
+                    "manager",
+                    "123456",
+                    "13600000001",
+                    "tenant-a",
+                    Set.of("crm-manager"),
+                    Set.of("crm:points:read", "crm:points:approve")
+            ),
+            "director", new ExampleUser(
+                    "10004",
+                    "director",
+                    "123456",
+                    "13600000002",
+                    "tenant-a",
+                    Set.of("crm-director"),
+                    Set.of("crm:points:read", "crm:points:approve")
             )
     );
 

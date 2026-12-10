@@ -48,7 +48,7 @@ public class PointsApprovalListener {
             return;
         }
         if (PointsApprovalProcess.APPROVED.equals(event.instance().endNodeKey())) {
-            pointsService.grantPoints(new GrantPointsDTO(request.getTenantId(), request.getCustomerId(),
+            pointsService.grantPoints(new GrantPointsDTO(request.getCustomerId(),
                     request.getPoints(), request.getReason(), request.getRefBizNo()));
             request.setStatus("APPROVED");
         } else {

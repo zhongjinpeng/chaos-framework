@@ -163,8 +163,8 @@ java -javaagent:/opt/skywalking/agent/skywalking-agent.jar \
 
 | 文件 | 内容 |
 | --- | --- |
-| `grafana/chaos-overview.json` | 服务总览看板：QPS、5xx、P99、限流、熔断、outbox 积压、Saga、缓存命中率、认证与租户拒绝、JVM |
-| `prometheus/chaos-alerts.yml` | 告警规则：5xx 比例、限流 fail-open、断路器打开、outbox 积压与死信、Saga 补偿失败、缓存命中率、认证失败 |
+| `grafana/chaos-overview.json` | 服务总览看板：QPS、5xx、P99、限流、熔断、幂等与锁、outbox 积压与派发、Saga、流程引擎、缓存命中率、认证与租户拒绝、内省缓存、审计、文件任务、通知、单号、SSE 连接与推送丢弃、慢 SQL、JVM |
+| `prometheus/chaos-alerts.yml` | 告警规则：5xx 比例、限流 fail-open / fail-closed、鉴权前 IP 限流、断路器与舱壁、慢 SQL、outbox 积压、批次放回与死信、Saga 转人工与恢复出错、状态机动作异常、缓存与内省缓存命中率、鉴权依赖不可用（503）、撤销检查降级放行、认证失败、租户拒绝、审计丢失、幂等快照异常、单号失败、文件任务异常 / 拒绝 / 中断、通知失败率、SSE 连接写出超时 |
 
 看板按 Prometheus 的 `job` 标签筛选服务，导入时选择 Prometheus 数据源；P99 面板需要开启
 `management.metrics.distribution.percentiles-histogram.http.server.requests=true`。告警阈值是示例值，按业务量调整后再上线。

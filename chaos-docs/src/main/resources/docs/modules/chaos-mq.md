@@ -159,7 +159,7 @@ chaos:
 ## 消费端
 
 监听器把原生消息交给适配器，适配器还原 `MessageEnvelope` 后交给 `ReliableMessageConsumerFactory` 包装的消费者。
-消息头约定与发布端一致：消息 ID 取 `message-id`（缺失时 Kafka 取 record key、RocketMQ 取 broker 消息 ID），标签取 `message-tag` / RocketMQ tag。
+消息头约定与发布端一致：消息 ID 取 `message-id`（缺失时 Kafka 取 `kafka:<topic>-<partition>@<offset>`、RocketMQ 取 broker 消息 ID；Kafka 不用 record key，因为同一业务键的多条消息共用一个 key），标签取 `message-tag` / RocketMQ tag。
 
 Kafka：
 

@@ -67,10 +67,26 @@ public class KafkaMessageConsumerAdapter<T> implements MessageListener<String, T
         }
         String messageId = headers.remove(MessageHeaders.MESSAGE_ID);
         if (messageId == null || messageId.isBlank()) {
-            messageId = record.key();
+            messageId = fallbackMessageId(record);
         }
         String tag = headers.remove(MessageHeaders.MESSAGE_TAG);
         Instant createdAt = record.timestamp() > 0 ? Instant.ofEpochMilli(record.timestamp()) : null;
         return new MessageEnvelope<>(messageId, record.topic(), tag, record.value(), headers, createdAt);
+    }
+
+    /**
+     * 没有 {@code message-id} 头（非框架生产者，如第三方系统、CDC）时的消息标识：{@code kafka:<topic>-<partition>@<offset>}。
+     *
+     * <p>不能用 record key：key 是分区 / 顺序键，同一业务键的多条消息共用一个 key，用它做幂等键会把后续消息当作重复静默丢弃，
+     * key 为空时又无法消费。分区位移对同一条消息的重投保持不变，且在 topic 内唯一。</p>
+     *
+     * <p>注意：topic 删除重建、分区数据被截断后位移会从头复用，此时幂等记录尚未过期的位移上的新消息会被当作重复丢弃。
+     * 重建 topic 后应清理对应的幂等记录（或等其过期）再恢复消费；需要跨重建稳定的标识时，由生产者写入 {@code message-id} 头。</p>
+     *
+     * @param record Kafka 消息
+     * @return 消息标识
+     */
+    static String fallbackMessageId(ConsumerRecord<?, ?> record) {
+        return "kafka:" + record.topic() + "-" + record.partition() + "@" + record.offset();
     }
 }

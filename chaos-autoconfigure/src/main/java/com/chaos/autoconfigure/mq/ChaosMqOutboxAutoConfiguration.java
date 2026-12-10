@@ -9,6 +9,7 @@ import com.chaos.mq.reliable.FixedRetryBackoffStrategy;
 import com.chaos.mq.reliable.LoggingDeadLetterMessageHandler;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.autoconfigure.support.PeriodicTaskLifecycle;
 import com.chaos.mq.reliable.ExponentialRetryBackoffStrategy;
 import com.chaos.mq.reliable.OutboxDispatchScheduler;
 import com.chaos.mq.reliable.OutboxHealth;
@@ -323,27 +324,37 @@ public class ChaosMqOutboxAutoConfiguration {
     }
 
     /**
-     * 把 outbox 调度器接入 Spring 生命周期。
+     * 把 outbox 调度器接入 Spring 生命周期：派发由调度器自身线程执行，已发送消息清理是框架周期任务，
+     * 经 {@link PeriodicTaskLifecycle} 随同启动和停止。
      */
     public static class OutboxDispatchLifecycle implements SmartLifecycle {
 
         private final OutboxDispatchScheduler scheduler;
 
+        private final PeriodicTaskLifecycle cleanupLifecycle;
+
         /**
          * 创建生命周期适配器。
          */
         public OutboxDispatchLifecycle(OutboxDispatchScheduler scheduler) {
-            this.scheduler = scheduler;
+            this.scheduler = Objects.requireNonNull(scheduler, "scheduler must not be null");
+            this.cleanupLifecycle = scheduler.cleanupTask().map(PeriodicTaskLifecycle::new).orElse(null);
         }
 
         @Override
         public void start() {
             scheduler.start();
+            if (cleanupLifecycle != null) {
+                cleanupLifecycle.start();
+            }
         }
 
         @Override
         public void stop() {
             scheduler.stop();
+            if (cleanupLifecycle != null) {
+                cleanupLifecycle.stop();
+            }
         }
 
         @Override

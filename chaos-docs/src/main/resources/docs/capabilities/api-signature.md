@@ -11,6 +11,7 @@
 | `ApiCredentialProvider` | chaos-security-api / chaos-security-redis | 按 AppKey 查凭据；支持 `StaticApiCredentialProvider`（配置）与 `RedisApiCredentialProvider`（Redis 动态凭据） |
 | `NonceStore` | chaos-security-api / chaos-security-redis | 默认 `InMemoryNonceStore`（仅开发）；引入 `chaos-redis-starter` 后为 `RedisNonceStore` |
 | `ApiSignatureFilter` | chaos-security | 资源服务器过滤器，加在 `BearerTokenAuthenticationFilter` 之前 |
+| `ApiSignatureBodyCachingFilter` | chaos-security | 自动注册，排在 Spring Boot `FormContentFilter` 之前：只对签名路径上带齐签名头的请求缓存请求体（不超过 `max-body-bytes`），签名过滤器复用缓存字节。签名的表单 POST 仍能读到参数，签名的 PUT/PATCH/DELETE 表单不会因请求体被 `FormContentFilter` 先读走而验签失败 |
 
 ## 签名规则
 
@@ -83,6 +84,8 @@ chaos:
 | `API_SIGNATURE_REPLAYED_UNAUTHORIZED` | nonce 已使用 |
 
 ## 生产要求与边界
+
+- 验签时 nonce 存储、凭据源等基础设施异常返回 503，不按签名错误返回 401，调用方应按可重试错误处理。
 
 - 必须引入 `chaos-redis-starter`：内存 nonce 存储无法阻止请求被转发到另一个实例后重放，生产模式下开启签名而只有内存实现时启动失败。
 - 签名在业务服务内校验，网关只需把签名路径加入 `chaos.gateway.whitelist`（不做 JWT 校验）直接转发。不要在网关和服务两处同时校验：

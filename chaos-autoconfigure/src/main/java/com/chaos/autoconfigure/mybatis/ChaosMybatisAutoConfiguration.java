@@ -45,6 +45,7 @@ import com.chaos.mybatis.id.SnowflakeIdGenerator;
 import com.chaos.mybatis.observability.RequestTimingMybatisInterceptor;
 import com.chaos.mybatis.observability.SlowSqlMybatisInterceptor;
 import com.chaos.mybatis.tenant.ChaosTenantLineHandler;
+import com.chaos.mybatis.tenant.TenantColumnGuardInnerInterceptor;
 import com.chaos.mybatis.tenant.RequestContextTenantIdProvider;
 import com.chaos.mybatis.tenant.TenantIdProvider;
 import com.chaos.security.api.auth.LoginUserProvider;
@@ -92,6 +93,10 @@ import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
 @ConditionalOnClass(value = MybatisPlusInterceptor.class, name = "com.chaos.mybatis.config.ChaosMybatisProperties")
 @EnableConfigurationProperties(ChaosMybatisProperties.class)
 public class ChaosMybatisAutoConfiguration {
+
+    static final String PLAINTEXT_FALLBACK_ALLOW_NAME = "mybatis-encryption-plaintext-fallback";
+
+    static final String SHARED_BLIND_INDEX_KEY_ALLOW_NAME = "mybatis-encryption-shared-blind-index-key";
 
     @org.springframework.beans.factory.annotation.Autowired
     private ObjectProvider<Environment> environmentProvider;
@@ -430,8 +435,50 @@ public class ChaosMybatisAutoConfiguration {
                             new String[]{beanName}));
                 }
             }
+            violations.addAll(encryptionViolations(environment, properties.getEncryption()));
             ProductionSafety.report(environment, violations);
         };
+    }
+
+    /**
+     * 字段加密的生产配置检查：迁移用的明文兜底仍开启、盲索引密钥与数据密钥相同。
+     *
+     * <p>明文兜底开启时，列里任何不是密文格式的值都会被原样当作明文返回，存量明文迁移完成后应关闭；
+     * 盲索引密钥与数据加密密钥相同会让一把密钥同时承担两种用途，任一用途泄漏都波及另一用途。</p>
+     */
+    static List<String> encryptionViolations(Environment environment, ChaosMybatisProperties.Encryption encryption) {
+        if (encryption == null || !encryption.isEnabled()) {
+            return List.of();
+        }
+        List<String> violations = new ArrayList<>();
+        if (encryption.isPlaintextFallback()
+                && !ProductionSafety.isAllowed(environment, PLAINTEXT_FALLBACK_ALLOW_NAME)) {
+            violations.add("chaos-mybatis: 生产环境开启了 chaos.mybatis.encryption.plaintext-fallback，"
+                    + "非密文格式的列值会被原样当作明文读取；存量数据用 FieldReencryptionService 加密完成后关闭"
+                    + "（放行名称：" + PLAINTEXT_FALLBACK_ALLOW_NAME + "）");
+        }
+        byte[] blindIndexKey = decodeQuietly(encryption.getBlindIndexKey());
+        if (blindIndexKey != null
+                && encryption.getKeys().values().stream()
+                        .map(ChaosMybatisAutoConfiguration::decodeQuietly)
+                        .anyMatch(key -> key != null && java.security.MessageDigest.isEqual(key, blindIndexKey))
+                && !ProductionSafety.isAllowed(environment, SHARED_BLIND_INDEX_KEY_ALLOW_NAME)) {
+            violations.add("chaos-mybatis: chaos.mybatis.encryption.blind-index-key 与某个数据加密密钥相同，"
+                    + "请为盲索引单独生成密钥（盲索引密钥更换后需要用 FieldReencryptionService 重算整列）"
+                    + "（放行名称：" + SHARED_BLIND_INDEX_KEY_ALLOW_NAME + "）");
+        }
+        return violations;
+    }
+
+    private static byte[] decodeQuietly(String base64) {
+        if (base64 == null || base64.isBlank()) {
+            return null;
+        }
+        try {
+            return Base64.getDecoder().decode(base64);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     /**
@@ -445,12 +492,18 @@ public class ChaosMybatisAutoConfiguration {
     public MybatisPlusInterceptor mybatisPlusInterceptor(
             TenantIdProvider tenantIdProvider,
             DataScopeProvider dataScopeProvider,
-            ChaosMybatisProperties properties) {
+            ChaosMybatisProperties properties,
+            ObjectProvider<TenantRouteResolver> tenantRouteResolver) {
         DbType effectiveDbType = resolveEffectiveDbType(properties);
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
         if (properties.getTenant().isEnabled()) {
-            interceptor.addInnerInterceptor(
-                    new TenantLineInnerInterceptor(new ChaosTenantLineHandler(tenantIdProvider, properties, effectiveDbType)));
+            // 与动态路由数据源使用同一个路由键解析器，判断"连接是否确实落在租户独立库"时口径一致。
+            ChaosTenantLineHandler tenantLineHandler = new ChaosTenantLineHandler(tenantIdProvider, properties,
+                    effectiveDbType, tenantRouteResolver.getIfAvailable(TenantRouteResolver::defaultResolver));
+            interceptor.addInnerInterceptor(new TenantLineInnerInterceptor(tenantLineHandler));
+            if (properties.getTenant().isColumnGuardEnabled()) {
+                interceptor.addInnerInterceptor(new TenantColumnGuardInnerInterceptor(tenantLineHandler));
+            }
         }
         if (properties.getDataScope().isEnabled()) {
             interceptor.addInnerInterceptor(

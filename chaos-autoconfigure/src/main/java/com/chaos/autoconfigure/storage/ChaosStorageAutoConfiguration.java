@@ -109,7 +109,8 @@ public class ChaosStorageAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean(ObjectStorageClient.class)
         public ObjectStorageClient ossObjectStorageClient(OSS oss, ChaosStorageProperties storageProperties) {
-            return withPolicy(new OssObjectStorageClient(oss), storageProperties);
+            return withPolicy(new OssObjectStorageClient(oss, storageProperties.isPresignedAttachment()),
+                    storageProperties);
         }
     }
 
@@ -137,7 +138,8 @@ public class ChaosStorageAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean(ObjectStorageClient.class)
         public ObjectStorageClient minioObjectStorageClient(MinioClient minioClient, ChaosStorageProperties storageProperties) {
-            return withPolicy(new MinioObjectStorageClient(minioClient), storageProperties);
+            return withPolicy(new MinioObjectStorageClient(minioClient, storageProperties.isPresignedAttachment()),
+                    storageProperties);
         }
     }
 

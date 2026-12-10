@@ -53,7 +53,7 @@ CLI 不进入任何运行时依赖，完整帮助以 `./scripts/chaos --help` �
 | `microservice` | `chaos-web-service-starter`、`chaos-mybatis-starter`、`chaos-redis-starter`（位于 `-service` 子模块） | `-api` 契约模块（依赖 `chaos-core`，OpenFeign 为 optional，配合 `chaos generate api`）+ `-service` DDD 实现模块 |
 | `mq-consumer` | `chaos-application-starter`、`chaos-mq-starter`、`chaos-redis-starter`、`spring-kafka` | `messaging/SampleEventConsumer`（Kafka 监听 + 上下文恢复 + 消费幂等）与非 Web Worker `Dockerfile` |
 | `gateway` | `chaos-gateway-starter`、`chaos-redis-starter` | 路由、JWT 验签、Redis 黑名单与限流配置 |
-| `auth-server` | `chaos-authorization-starter`、`chaos-redis-starter` | `token.type: jwt` + `jwt.store-type: redis` 共享密钥轮换与生产安全配置 |
+| `auth-server` | `chaos-authorization-starter`、`chaos-redis-starter` | `token.type: jwt` + `jwk.store-type: redis` 共享密钥轮换与生产安全配置 |
 
 在已有聚合父工程下追加新业务子模块示例：
 

@@ -1,5 +1,6 @@
 package com.chaos.autoconfigure.number;
 
+import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
@@ -13,6 +14,8 @@ import com.chaos.service.number.JdbcSequenceStore;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
@@ -28,6 +31,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcOperations;
@@ -54,6 +58,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Conditional(ChaosNumberAutoConfiguration.OnNumberConfiguredCondition.class)
 @EnableConfigurationProperties(ChaosNumberProperties.class)
 public class ChaosNumberAutoConfiguration {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ChaosNumberAutoConfiguration.class);
 
     /**
      * 仅在应用实际配置了单号规则或显式选择了计数器存储时启用自动装配。
@@ -83,7 +89,7 @@ public class ChaosNumberAutoConfiguration {
     @ConditionalOnMissingBean
     public BusinessNumberGenerator businessNumberGenerator(ChaosNumberProperties properties,
             ObjectProvider<SequenceStore> sequenceStore, ObjectProvider<Clock> clock,
-            ObjectProvider<ChaosMetrics> metrics) {
+            ObjectProvider<ChaosMetrics> metrics, Environment environment) {
         SequenceStore store = sequenceStore.getIfAvailable();
         if (store == null) {
             throw new ChaosDiagnosticException(ChaosDiagnostic.of(
@@ -91,8 +97,14 @@ public class ChaosNumberAutoConfiguration {
                     "redis 需要 chaos-redis-starter 与 Redis 连接；jdbc 需要 DataSource、事务管理器与 chaos-service",
                     "引入对应依赖并配置连接，或改为可用的存储"));
         }
-        ZoneId zone = properties.getZone() == null || properties.getZone().isBlank()
-                ? ZoneId.systemDefault() : ZoneId.of(properties.getZone());
+        boolean zoneUnset = properties.getZone() == null || properties.getZone().isBlank();
+        ZoneId zone = zoneUnset ? ZoneId.systemDefault() : ZoneId.of(properties.getZone());
+        if (zoneUnset && ProductionSafety.isProductionEnvironment(environment)) {
+            // 默认跟随 JVM 时区（保持兼容）；容器镜像常为 UTC，多实例时区不一致时日期段与按日/月重置周期会错位。
+            LOGGER.warn("chaos.number.zone is not set; business numbers use the JVM default time zone {}. "
+                    + "Set chaos.number.zone (e.g. Asia/Shanghai) so every instance cuts dates and reset periods "
+                    + "in the same zone.", zone);
+        }
         return new BusinessNumberGenerator(properties.toRules(), store, clock.getIfAvailable(Clock::systemUTC), zone,
                 metrics.getIfAvailable());
     }

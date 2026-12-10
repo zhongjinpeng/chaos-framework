@@ -16,7 +16,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *
  * <p>当开启 {@code chaos.web.idempotent.include-payload-digest=true} 时，对可能触发幂等保护的变更请求
  * （且非 {@code multipart/} 文件上传）包装有界可重读输入流，使 {@link IdempotentInterceptor} 能在不消耗
- * {@code @RequestBody} 流的前提下将请求体摘要纳入幂等键。</p>
+ * {@code @RequestBody} 流的前提下计算请求体摘要。包装是惰性的：只有幂等拦截器真正需要摘要时才预读请求体，
+ * 其他接口不产生额外的内存拷贝。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -48,7 +49,7 @@ public class IdempotentPayloadCachingFilter extends OncePerRequestFilter {
             FilterChain filterChain) throws ServletException, IOException {
         HttpServletRequest effectiveRequest = request instanceof BoundedPrefixRequestWrapper
                 ? request
-                : new BoundedPrefixRequestWrapper(request);
+                : new BoundedPrefixRequestWrapper(request, properties.getIdempotent().maxPayloadDigestBytes());
         filterChain.doFilter(effectiveRequest, response);
     }
 

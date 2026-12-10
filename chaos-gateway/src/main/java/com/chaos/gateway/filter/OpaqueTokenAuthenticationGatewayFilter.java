@@ -152,14 +152,13 @@ public class OpaqueTokenAuthenticationGatewayFilter implements GlobalFilter, Ord
                 || GatewayWhitelistMatcher.isWhitelisted(exchange, properties)) {
             return chain.filter(exchange);
         }
-        String authorization = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        if (authorization == null || !authorization.startsWith("Bearer ")) {
+        String token = BearerTokens.resolve(exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+        if (token == null) {
             return unauthorized(exchange, "missing bearer token", "missing-token");
         }
         if (opaqueTokenIntrospector == null) {
             return unauthorized(exchange, "opaque token introspector is missing", "no-introspector");
         }
-        String token = authorization.substring("Bearer ".length());
         RequestTiming timing = exchange.getAttribute(RequestTiming.ATTRIBUTE_NAME);
         Mono<OAuth2AuthenticatedPrincipal> introspection = GatewayRequestTimingSupport.time(
                 opaqueTokenIntrospector.introspect(token), timing, "auth");

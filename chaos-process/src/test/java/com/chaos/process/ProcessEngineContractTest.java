@@ -92,6 +92,20 @@ abstract class ProcessEngineContractTest {
                 .extracting(ProcessStore.ProcessRequest::entityId).isEqualTo("task-a");
     }
 
+    /**
+     * 未配置候选人的单人任务谁都不能领取，流程会卡住：注册时直接拒绝。
+     */
+    @Test
+    void taskWithoutCandidatesShouldBeRejectedAtRegistration() {
+        assertThatThrownBy(() -> engine.register(new ProcessDefinition("open-task", 1,
+                List.of(ProcessNode.start("start"), ProcessNode.userTask("review", Set.of(), Set.of()),
+                        ProcessNode.end("done")),
+                List.of(new ProcessTransition("start", "START", "review"),
+                        new ProcessTransition("review", "approve", "done")))))
+                .isInstanceOf(com.chaos.core.diagnostic.ChaosDiagnosticException.class)
+                .hasMessageContaining("review");
+    }
+
     @Test
     void linearApprovalShouldFlowThroughTodoClaimCompleteAndPublishCompletion() {
         ProcessInstance instance = start("leave", "L-1", Map.of(), "alice");

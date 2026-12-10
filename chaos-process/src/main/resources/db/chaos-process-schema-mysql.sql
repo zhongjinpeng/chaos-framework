@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS chaos_process_task (
     PRIMARY KEY (task_id),
     KEY chaos_process_task_instance_ix (instance_id, status),
     KEY chaos_process_task_assignee_ix (tenant_id, assignee_id, status),
+    KEY chaos_process_task_tenant_status_ix (tenant_id, status, created_at),
     KEY chaos_process_task_group_ix (group_id),
     KEY chaos_process_task_due_ix (status, overdue, due_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='流程任务';

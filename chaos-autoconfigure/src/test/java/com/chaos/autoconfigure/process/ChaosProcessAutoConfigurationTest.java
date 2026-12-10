@@ -26,6 +26,7 @@ import com.chaos.process.saga.SagaStep;
 import com.chaos.process.statemachine.StateMachineDefinition;
 import com.chaos.process.statemachine.StateMachineEngine;
 import com.chaos.process.support.InMemoryProcessStore;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,20 @@ class ChaosProcessAutoConfigurationTest {
             assertThat(context).hasSingleBean(StateMachineEngine.class);
             assertThat(context).hasBean("chaosProcessOverdueTask");
         });
+    }
+
+    @Test
+    void shouldRegisterRetentionTaskOnlyWhenEnabled() {
+        contextRunner.run(context -> assertThat(context).doesNotHaveBean("chaosProcessRetentionTask"));
+        contextRunner.withPropertyValues("chaos.process.retention.enabled=true", "chaos.process.retention.keep=30d",
+                "chaos.process.retention.batch-size=100")
+                .run(context -> {
+                    assertThat(context).hasBean("chaosProcessRetentionTask");
+                    ChaosProcessProperties.Retention retention =
+                            context.getBean(ChaosProcessProperties.class).getRetention();
+                    assertThat(retention.getKeep()).isEqualTo(Duration.ofDays(30));
+                    assertThat(retention.getBatchSize()).isEqualTo(100);
+                });
     }
 
     @Test

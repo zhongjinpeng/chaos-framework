@@ -21,7 +21,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.job }} 限流器故障，请求被降级放行"
-          description: "chaos.gateway.rate-limit.fail-open=true 时 Redis 不可用会放行全部请求，限流实际失效。"
+          description: "限流存储（Redis）不可用且 fail-open=true（chaos.web.rate-limit.fail-open 或 chaos.gateway.rate-limit.fail-open）时请求被全部放行，限流实际失效。"
 
       - alert: ChaosRateLimiterFailClosed
         expr: sum by (job, source) (rate(chaos_ratelimit_errors_total{outcome="fail-closed"}[5m])) > 0
@@ -81,6 +81,15 @@ groups:
         annotations:
           summary: "{{ $labels.job }} outbox 新增死信，消息已停止重试"
 
+      - alert: ChaosOutboxBatchReleased
+        expr: sum by (job) (rate(chaos_mq_outbox_dispatched_total{outcome="released"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} outbox 批次发送超时，剩余消息被放回队列"
+          description: "单批逐条发送耗时超过 claim-timeout 的一半（outcome=released），说明 broker 变慢；持续出现会推迟投递并可能发展为死信，检查 MQ 延迟或调小 batch-size。"
+
       - alert: ChaosOutboxDeadLetterStock
         expr: max by (job) (chaos_mq_outbox_dead_letter) > 0
         for: 5m
@@ -92,13 +101,22 @@ groups:
 
       - alert: ChaosSagaCompensationFailed
         expr: |
-          sum by (job, saga) (increase(chaos_process_saga_executions_total{outcome="compensation_failed"}[15m]))
-            + sum by (job, saga) (increase(chaos_process_saga_recoveries_total{outcome="compensation_failed"}[15m])) > 0
+          sum by (job, saga) (increase(chaos_process_saga_executions_total{outcome="compensation_failed"}[15m])) > 0
+            or sum by (job, saga) (increase(chaos_process_saga_recoveries_total{outcome=~"compensation_failed|attempts_exhausted|context_undecodable"}[15m])) > 0
         labels:
           severity: critical
         annotations:
-          summary: "{{ $labels.job }} Saga {{ $labels.saga }} 补偿失败"
-          description: "查询 chaos_saga_instance 中 status=COMPENSATION_FAILED 的实例；超过 max-attempts 后需人工处理。"
+          summary: "{{ $labels.job }} Saga {{ $labels.saga }} 补偿失败，已转人工处理"
+          description: "包括补偿失败（compensation_failed）、恢复次数耗尽（attempts_exhausted）与上下文无法解码（context_undecodable）。查询 chaos_saga_instance 中 status=COMPENSATION_FAILED 的实例，修复后通过运维端点 retry 或 resolve。"
+
+      - alert: ChaosSagaRecoveryErrors
+        expr: sum by (job, saga) (increase(chaos_process_saga_recoveries_total{outcome="error"}[15m])) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} Saga {{ $labels.saga }} 崩溃恢复持续出错"
+          description: "恢复任务每轮都失败（outcome=error），实例会在后续轮次重试；持续 30 分钟说明依赖或数据有问题，按 ERROR 日志中的 sagaId 排查。"
 
       - alert: ChaosSagaDefinitionMissing
         expr: sum by (job, saga) (increase(chaos_process_saga_recoveries_total{outcome="definition_missing"}[15m])) > 0
@@ -128,7 +146,7 @@ groups:
 
       - alert: ChaosIntrospectionCacheHitRatioLow
         expr: |
-          sum by (job) (rate(chaos_security_introspection_cache_total{outcome="hit"}[15m]))
+          sum by (job) (rate(chaos_security_introspection_cache_total{outcome=~"hit|negative-hit"}[15m]))
             / sum by (job) (rate(chaos_security_introspection_cache_total[15m])) < 0.6
           and sum by (job) (rate(chaos_security_introspection_cache_total[15m])) > 1
         for: 15m
@@ -136,10 +154,27 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.job }} Opaque Token 内省缓存命中率低于 60%"
-          description: "内省缓存命中率过低会放大授权中心 /oauth2/introspect 负载，检查 cache-ttl / cache-max-size 或客户端令牌复用策略。"
+          description: "miss 只在实际发起远程内省时计数，命中包括无效 token 的负缓存（negative-hit）。命中率过低会放大授权中心 /oauth2/introspect 负载，检查 cache-ttl / cache-max-size 或客户端令牌复用策略。"
+
+      - alert: ChaosAuthDependencyUnavailable
+        expr: sum by (job, source, reason) (increase(chaos_security_auth_failed_total{reason=~"auth-unavailable|revocation-unavailable|introspection-error"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} 鉴权依赖不可用，请求返回 503（{{ $labels.source }} / {{ $labels.reason }}）"
+          description: "auth-unavailable：JWKS 拉取失败或超时；revocation-unavailable：撤销黑名单（Redis）不可用且 fail-closed；introspection-error：opaque 内省失败。与流量大小无关，一旦出现即影响已登录用户。"
+
+      - alert: ChaosRevocationCheckFailOpen
+        expr: sum by (job, source) (increase(chaos_security_auth_failed_total{reason="revocation-error-fail-open"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 撤销检查失败已降级放行（{{ $labels.source }}）"
+          description: "revocation-fail-open=true 时撤销黑名单不可用会放行请求，已注销或被踢下线的 token 在此期间仍可访问；尽快恢复 Redis。"
 
       - alert: ChaosAuthFailureSpike
-        expr: sum by (job, source) (rate(chaos_security_auth_failed_total[5m])) > 5
+        expr: sum by (job, source) (rate(chaos_security_auth_failed_total{reason!~"auth-unavailable|revocation-unavailable|introspection-error|revocation-error-fail-open"}[5m])) > 5
         for: 5m
         labels:
           severity: warning
@@ -188,12 +223,20 @@ groups:
           description: "outcome=error 是程序或存储异常（业务校验失败为 failed，不告警）；按任务 ID 查 ERROR 日志。"
 
       - alert: ChaosFileTaskRejected
-        expr: sum by (job) (increase(chaos_file_tasks_total{outcome="rejected"}[15m])) > 10
+        expr: sum by (job, type) (increase(chaos_file_tasks_total{outcome="rejected"}[15m])) > 0
         labels:
-          severity: info
+          severity: warning
         annotations:
-          summary: "{{ $labels.job }} 文件任务排队已满，提交被拒绝"
-          description: "调整 chaos.service.file-task.concurrency / queue-capacity，或把大任务拆分。"
+          summary: "{{ $labels.job }} 文件任务排队已满，任务被拒绝（{{ $labels.type }}）"
+          description: "在事务内提交的任务在提交后才派发，排队已满时调用方已拿到任务 ID，任务被直接标记为 FAILED；调整 chaos.service.file-task.concurrency / queue-capacity，或把大任务拆分。"
+
+      - alert: ChaosFileTaskAbandoned
+        expr: sum by (job, type) (increase(chaos_file_tasks_total{outcome="abandoned"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 执行中的文件任务被判为中断（{{ $labels.type }}）"
+          description: "任务执行期间被超时扫描（stale-after）判定失败，结果已丢弃，用户需要重新提交。检查 stale-after 是否过短、心跳是否因数据库异常未能刷新，或实例是否长时间 GC 停顿。"
 
       - alert: ChaosNotificationFailureRatioHigh
         expr: |
@@ -204,3 +247,21 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.job }} 通知渠道 {{ $labels.channel }} 失败率超过 10%"
+
+      - alert: ChaosPushConnectionsStalled
+        expr: sum by (job) (increase(chaos_push_dropped_total{reason="stalled"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} SSE 推送写出超时，连接被摘除"
+          description: "单次写出超过 max(30s, 3×心跳间隔) 的连接被摘除（reason=stalled）；持续出现说明客户端网络差或中间代理缓冲 SSE，检查 Ingress 的 proxy-buffering 设置。"
+
+      - alert: ChaosGatewayPreAuthRateLimited
+        expr: sum by (job) (rate(chaos_ratelimit_rejected_total{source="gateway", dimension="pre-auth"}[5m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} 网关鉴权前 IP 限流持续拒绝请求"
+          description: "chaos.gateway.rate-limit.pre-auth-permits-per-second 触发，常见于撞库或伪造 token 洪泛；结合访问日志确认来源 IP，必要时在 WAF 层封禁。"

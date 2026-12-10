@@ -4,10 +4,13 @@ import com.chaos.audit.AuditAction;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.AuditOutcome;
 import com.chaos.audit.AuditSupport;
+import com.chaos.core.context.RequestContext;
+import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.metrics.NoopChaosMetrics;
+import com.chaos.core.result.ApiResultJson;
 import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.JwtTokenIds;
@@ -17,7 +20,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.Map;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
@@ -202,8 +204,9 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
         response.setStatus(status);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json");
-        response.getWriter().write("{\"code\":\"%s\",\"message\":\"%s\",\"data\":null,\"timestamp\":%d}"
-                .formatted(errorCode.code(), errorCode.message(), Instant.now().toEpochMilli()));
+        // 与其他过滤器一致使用统一错误结构（含 traceId），不再手工拼接 JSON。
+        response.getWriter().write(ApiResultJson.failure(errorCode, errorCode.message(),
+                RequestContext.current().map(RequestContextSnapshot::traceId).orElse(null)));
     }
 
     /**

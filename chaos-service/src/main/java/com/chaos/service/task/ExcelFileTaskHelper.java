@@ -227,7 +227,7 @@ public class ExcelFileTaskHelper {
                 throw new BizException(FileTaskErrorCode.FILE_TASK_RESULT_CONFLICT,
                         "导入文件解析失败：" + ex.getMessage());
             }
-        });
+        }, maxImportBytes);
     }
 
     private static String ensureXlsxExtension(String fileName, String fallback) {

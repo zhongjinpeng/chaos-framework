@@ -181,8 +181,21 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
         if (!config.isIncludePayloadDigest()) {
             return proceed(exchange, chain, scopedKey, null);
         }
-        return ReactivePayloadFingerprinter.fingerprint(exchange,
-                (fingerprinted, fingerprint) -> proceed(fingerprinted, chain, scopedKey, fingerprint));
+        return ReactivePayloadFingerprinter.fingerprint(exchange, config.maxPayloadDigestBytes(),
+                (fingerprinted, fingerprint) -> proceed(fingerprinted, chain, scopedKey, fingerprint),
+                this::rejectPayloadTooLarge);
+    }
+
+    /**
+     * 请求体超过摘要上限时返回 413：只对前缀求摘要会把后半段不同的载荷误判为同一请求。
+     */
+    private Mono<Void> rejectPayloadTooLarge(ServerWebExchange exchange) {
+        metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web-reactive");
+        HttpStatus status = HttpStatus.PAYLOAD_TOO_LARGE;
+        return ReactiveErrorResponseWriter.write(exchange, status,
+                com.chaos.core.exception.ErrorCodeConventions.forHttpStatus(
+                        status.value(), status.name(), status.getReasonPhrase()),
+                messageSource);
     }
 
     /**

@@ -225,8 +225,12 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
             throw new ServletException(ex);
         } finally {
             SecurityContextHolder.getContext().setAuthentication(authentication);
-            restoreAttribute(request, RequestContextAttributes.TENANT_ID, previousTenantAttr);
-            restoreAttribute(request, RequestContextAttributes.USER_ID, previousUserAttr);
+            if (!request.isAsyncStarted()) {
+                // 异步接口在 ASYNC 再派发阶段由 TraceFilter 按请求属性恢复身份，本过滤器不参与 ASYNC 派发：
+                // 此时保留委托身份，否则异步阶段会拿到委托前的租户与用户
+                restoreAttribute(request, RequestContextAttributes.TENANT_ID, previousTenantAttr);
+                restoreAttribute(request, RequestContextAttributes.USER_ID, previousUserAttr);
+            }
             MDC.clear();
             if (previousMdc != null && !previousMdc.isEmpty()) {
                 MDC.setContextMap(previousMdc);

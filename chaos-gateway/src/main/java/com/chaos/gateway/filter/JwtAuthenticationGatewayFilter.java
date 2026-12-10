@@ -122,14 +122,13 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
                 || isWhitelisted(exchange)) {
             return chain.filter(exchange);
         }
-        String authorization = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        if (authorization == null || !authorization.startsWith("Bearer ")) {
+        String token = BearerTokens.resolve(exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+        if (token == null) {
             return unauthorized(exchange, "missing bearer token", "missing-token");
         }
         if (jwtDecoder == null) {
             return unauthorized(exchange, "jwt decoder is missing", "no-decoder");
         }
-        String token = authorization.substring("Bearer ".length());
         RequestTiming timing = exchange.getAttribute(RequestTiming.ATTRIBUTE_NAME);
         Mono<org.springframework.security.oauth2.jwt.Jwt> authentication = jwtDecoder.decode(token)
                 .flatMap(jwt -> {

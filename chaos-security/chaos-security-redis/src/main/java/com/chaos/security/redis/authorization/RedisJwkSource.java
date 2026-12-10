@@ -1,5 +1,6 @@
 package com.chaos.security.redis.authorization;
 
+import com.chaos.authorization.token.SigningKeySource;
 import com.nimbusds.jose.KeySourceException;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSelector;
@@ -12,8 +13,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
@@ -31,7 +34,11 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
  *     <li>首次启动时通过 {@code SETNX} 原子协商初始签名密钥集（{@code JWKSet.toString(false)} 保留当前签名私钥），
  *     确保所有副本收敛到同一把签名私钥而互不覆盖；</li>
  *     <li>读取侧内置短期本地缓存（{@code cacheTtl}），避免每次签发与 {@code /oauth2/jwks} 请求都穿透 Redis；</li>
- *     <li>支持调用 {@link #rotate(RSAKey)} 在线切换新签名密钥，旧私钥自动退化为仅验签的公钥保留在集合中；</li>
+ *     <li>支持调用 {@link #rotate(RSAKey)} 两阶段在线轮换：新密钥立即写入集合并通过 JWKS 发布（只用于验签），
+ *     {@link #setRotationActivationDelay(Duration) 启用延迟}到期后才用于签发；期间仍用原签名密钥签发。
+ *     启用时间以 {@value #ACTIVATION_MEMBER} 成员保存在 JWKSet 中，各实例按本地时钟判定，不依赖缓存刷新。
+ *     新密钥启用后，下一次从 Redis 加载（本地缓存过期或轮换）时以 CAS 把被取代的旧私钥退化为仅验签的公钥，
+ *     旧私钥不会长期留在 Redis 中；</li>
  *     <li>写入 Redis 前经 {@link JwkSetProtector} 保护：配置 {@link AesGcmJwkSetProtector} 后新建的 JWKSet
  *     以 AES-256-GCM 密文存储；未配置时保持明文存储（兼容旧版本）。</li>
  *     <li>Redis 中已有历史明文 JWKSet 时，默认<strong>保持明文格式</strong>读写（包括密钥轮换），不会自动迁移：
@@ -39,10 +46,19 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
  *     {@link #setMigratePlaintext(boolean)} 显式开启迁移，由下一次加载或轮换以 CAS 原子替换为密文。</li>
  * </ul>
  *
+ * <p><strong>升级要求</strong>：两阶段轮换期间集合中同时存在两把私钥（当前签名密钥与待启用的新密钥）。
+ * 2.0.0 及更早版本的实例只按"带私钥"挑选签名密钥，会因匹配到多把密钥而签发失败。调用 {@link #rotate(RSAKey)}
+ * 之前，必须确认所有授权服务器实例都已升级到支持 {@link SigningKeySource} 的版本。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
-public class RedisJwkSource implements JWKSource<SecurityContext> {
+public class RedisJwkSource implements JWKSource<SecurityContext>, SigningKeySource {
+
+    /**
+     * JWKSet 中记录待启用签名密钥启用时间（kid → epoch 毫秒）的附加成员名，不会出现在 JWKS 端点响应中。
+     */
+    public static final String ACTIVATION_MEMBER = "chaos_activate_at";
 
     private static final Logger log = LoggerFactory.getLogger(RedisJwkSource.class);
 
@@ -78,6 +94,8 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
     private volatile boolean migratePlaintext;
 
     private volatile CachedJwkSet cached;
+
+    private volatile Duration rotationActivationDelay;
 
     /**
      * 创建 Redis 共享 JWK 源。
@@ -147,6 +165,7 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
         this.cacheTtl = cacheTtl == null ? Duration.ZERO : cacheTtl;
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.maxRetainedKeys = Math.max(1, maxRetainedKeys);
+        this.rotationActivationDelay = this.cacheTtl.plusSeconds(30);
     }
 
     @Override
@@ -156,16 +175,63 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
     }
 
     /**
-     * 在线轮换为新的 RSA 签名密钥：原有私钥自动降级为仅含公钥的验签密钥保留在集合中，
-     * 并使用 Redis CAS 避免多实例并发轮换互相覆盖，同时裁剪超出上限的历史公钥。
+     * 返回当前签发用的密钥：带私钥、启用时间已到的密钥中启用时间最晚的一把。
+     */
+    @Override
+    public List<JWK> getSigningKeys(JWKSelector jwkSelector, SecurityContext context) throws KeySourceException {
+        JWK signing = currentSigningKey(currentJwkSet(), clock.instant());
+        return signing == null ? List.of() : jwkSelector.select(new JWKSet(signing));
+    }
+
+    /**
+     * 设置轮换后新签名密钥的启用延迟（默认 {@code cacheTtl + 30s}）。
+     *
+     * @param rotationActivationDelay 启用延迟，{@code null} 或负数时按 0 处理（立即启用）
+     */
+    public void setRotationActivationDelay(Duration rotationActivationDelay) {
+        this.rotationActivationDelay = rotationActivationDelay == null || rotationActivationDelay.isNegative()
+                ? Duration.ZERO
+                : rotationActivationDelay;
+    }
+
+    /**
+     * 返回轮换启用延迟。
+     *
+     * @return 启用延迟
+     */
+    public Duration getRotationActivationDelay() {
+        return rotationActivationDelay;
+    }
+
+    /**
+     * 两阶段在线轮换：新 RSA 签名密钥立即发布，{@link #getRotationActivationDelay() 启用延迟}到期后用于签发。
+     *
+     * <p>当前签名密钥保留私钥继续签发直到新密钥启用，启用后在下一次加载时退化为公钥；更早的私钥立即退化为
+     * 仅验签的公钥。使用 Redis CAS 避免多实例并发轮换互相覆盖，同时裁剪超出上限的历史公钥。</p>
+     *
+     * <p>调用前所有授权服务器实例必须已升级到支持两阶段轮换的版本（见类说明）。</p>
      *
      * @param newSigningKey 新的包含私钥的 RSA JWK
      */
     public void rotate(RSAKey newSigningKey) {
+        rotate(newSigningKey, rotationActivationDelay);
+    }
+
+    /**
+     * 两阶段在线轮换，使用指定的启用延迟。
+     *
+     * @param newSigningKey 新的包含私钥的 RSA JWK
+     * @param activationDelay 启用延迟，{@code null} 或负数表示立即启用
+     */
+    public void rotate(RSAKey newSigningKey, Duration activationDelay) {
         Objects.requireNonNull(newSigningKey, "newSigningKey must not be null");
         if (!newSigningKey.isPrivate()) {
             throw new IllegalArgumentException("newSigningKey must include private key material");
         }
+        if (newSigningKey.getKeyID() == null || newSigningKey.getKeyID().isBlank()) {
+            throw new IllegalArgumentException("newSigningKey must have a key id");
+        }
+        Duration delay = activationDelay == null || activationDelay.isNegative() ? Duration.ZERO : activationDelay;
         lock.lock();
         try {
             for (int attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
@@ -177,38 +243,47 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
                     existing = loadOrInitializeFromRedis();
                     previousJson = redisTemplate.opsForValue().get(redisKey);
                 }
+                Instant now = clock.instant();
+                JWK currentSigning = currentSigningKey(existing, now);
                 List<JWK> updated = new ArrayList<>();
                 updated.add(newSigningKey);
                 Set<String> seenKids = new LinkedHashSet<>();
-                if (newSigningKey.getKeyID() != null) {
-                    seenKids.add(newSigningKey.getKeyID());
+                seenKids.add(newSigningKey.getKeyID());
+                if (currentSigning != null && (currentSigning.getKeyID() == null || seenKids.add(currentSigning.getKeyID()))) {
+                    // 新密钥启用前仍由当前密钥签发，必须保留私钥。
+                    updated.add(currentSigning);
                 }
                 for (JWK key : existing.getKeys()) {
                     if (updated.size() >= maxRetainedKeys) {
                         break;
+                    }
+                    if (key == currentSigning) {
+                        continue;
                     }
                     JWK publicOnly = key.toPublicJWK();
                     if (publicOnly != null && (publicOnly.getKeyID() == null || seenKids.add(publicOnly.getKeyID()))) {
                         updated.add(publicOnly);
                     }
                 }
-                JWKSet rotatedSet = mergeAdditionalPublicKeys(new JWKSet(updated));
+                Map<String, Object> members = new LinkedHashMap<>();
+                members.put(ACTIVATION_MEMBER, Map.of(newSigningKey.getKeyID(), now.plus(delay).toEpochMilli()));
+                JWKSet rotatedSet = new JWKSet(updated, members);
                 String updatedJson = encodeForStore(rotatedSet, previousJson);
                 if (previousJson != null && !previousJson.isBlank()) {
                     Long casResult = redisTemplate.execute(CAS_SET_SCRIPT, List.of(redisKey), previousJson, updatedJson);
                     if (casResult == null) {
                         redisTemplate.opsForValue().set(redisKey, updatedJson);
-                        updateCache(rotatedSet);
+                        updateCache(mergeAdditionalPublicKeys(rotatedSet));
                         return;
                     }
                     if (casResult == 1L) {
-                        updateCache(rotatedSet);
+                        updateCache(mergeAdditionalPublicKeys(rotatedSet));
                         return;
                     }
                     continue;
                 }
                 redisTemplate.opsForValue().set(redisKey, updatedJson);
-                updateCache(rotatedSet);
+                updateCache(mergeAdditionalPublicKeys(rotatedSet));
                 return;
             }
             throw new IllegalStateException("Concurrent JWK rotation conflict exceeded retries for key: " + redisKey);
@@ -217,6 +292,105 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * 选出当前签名密钥：带私钥且启用时间不晚于 {@code now} 的密钥中启用时间最晚的一把（未记录启用时间视为早已启用，
+     * 同等条件取集合中靠前的一把）。没有已启用的私钥时退回第一把私钥，保证始终可以签发。
+     */
+    static JWK currentSigningKey(JWKSet jwkSet, Instant now) {
+        Map<String, Long> activations = activations(jwkSet);
+        JWK best = null;
+        long bestActivation = Long.MIN_VALUE;
+        JWK firstPrivate = null;
+        long nowMillis = now.toEpochMilli();
+        for (JWK key : jwkSet.getKeys()) {
+            if (!key.isPrivate()) {
+                continue;
+            }
+            if (firstPrivate == null) {
+                firstPrivate = key;
+            }
+            long activation = key.getKeyID() == null ? 0L : activations.getOrDefault(key.getKeyID(), 0L);
+            if (activation <= nowMillis && activation > bestActivation) {
+                best = key;
+                bestActivation = activation;
+            }
+        }
+        return best != null ? best : firstPrivate;
+    }
+
+    /**
+     * 新签名密钥启用后，把被它取代的旧私钥（启用时间已到、但不是当前签名密钥）退化为公钥，并用 CAS 写回 Redis。
+     *
+     * <p>尚未到启用时间的新密钥保留私钥。CAS 失败（并发轮换或另一实例已完成退化）或 Redis 异常时返回 {@code null}，
+     * 调用方沿用原集合：签名密钥选择不受影响，下一次加载再试。</p>
+     *
+     * @return 写回成功后的新集合；无需退化或写回失败时返回 {@code null}
+     */
+    private JWKSet retireSupersededPrivateKeys(String stored, JWKSet jwkSet) {
+        Instant now = clock.instant();
+        JWK signing = currentSigningKey(jwkSet, now);
+        if (signing == null) {
+            return null;
+        }
+        Map<String, Long> activations = activations(jwkSet);
+        long nowMillis = now.toEpochMilli();
+        List<JWK> updated = new ArrayList<>();
+        Set<String> retiredKids = new LinkedHashSet<>();
+        boolean changed = false;
+        for (JWK key : jwkSet.getKeys()) {
+            long activation = key.getKeyID() == null ? 0L : activations.getOrDefault(key.getKeyID(), 0L);
+            if (key != signing && key.isPrivate() && activation <= nowMillis) {
+                JWK publicOnly = key.toPublicJWK();
+                if (publicOnly != null) {
+                    updated.add(publicOnly);
+                    changed = true;
+                    if (key.getKeyID() != null) {
+                        retiredKids.add(key.getKeyID());
+                    }
+                    continue;
+                }
+            }
+            updated.add(key);
+        }
+        if (!changed) {
+            return null;
+        }
+        Map<String, Object> members = new LinkedHashMap<>(jwkSet.getAdditionalMembers());
+        Map<String, Long> remaining = new LinkedHashMap<>(activations);
+        remaining.keySet().removeAll(retiredKids);
+        if (remaining.isEmpty()) {
+            members.remove(ACTIVATION_MEMBER);
+        } else {
+            members.put(ACTIVATION_MEMBER, remaining);
+        }
+        JWKSet retiredSet = new JWKSet(updated, members);
+        try {
+            Long result = redisTemplate.execute(CAS_SET_SCRIPT, List.of(redisKey), stored, encodeForStore(retiredSet, stored));
+            if (result != null && result == 1L) {
+                log.info("Redis JWKSet（key={}）新签名密钥 {} 已启用，旧私钥 {} 已退化为仅验签公钥",
+                        redisKey, signing.getKeyID(), retiredKids);
+                return retiredSet;
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Redis JWKSet（key={}）旧签名私钥退化失败，下次加载时重试：{}", redisKey, ex.toString());
+        }
+        return null;
+    }
+
+    private static Map<String, Long> activations(JWKSet jwkSet) {
+        Object raw = jwkSet.getAdditionalMembers().get(ACTIVATION_MEMBER);
+        if (!(raw instanceof Map<?, ?> map)) {
+            return Map.of();
+        }
+        Map<String, Long> result = new LinkedHashMap<>();
+        map.forEach((kid, value) -> {
+            if (kid != null && value instanceof Number number) {
+                result.put(kid.toString(), number.longValue());
+            }
+        });
+        return result;
     }
 
     /**
@@ -270,6 +444,10 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
         String stored = redisTemplate.opsForValue().get(redisKey);
         if (stored != null && !stored.isBlank()) {
             JWKSet jwkSet = parseStored(stored);
+            JWKSet retired = retireSupersededPrivateKeys(stored, jwkSet);
+            if (retired != null) {
+                return retired;
+            }
             if (migratePlaintext) {
                 migrateToProtected(stored, jwkSet);
             }
@@ -351,7 +529,7 @@ public class RedisJwkSource implements JWKSource<SecurityContext> {
                 merged.add(publicOnly);
             }
         }
-        return new JWKSet(merged);
+        return new JWKSet(merged, base.getAdditionalMembers());
     }
 
     private void updateCache(JWKSet jwkSet) {

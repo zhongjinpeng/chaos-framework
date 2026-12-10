@@ -368,6 +368,7 @@ class CodeGeneratorTest {
         assertThat(poSource)
                 .contains("@TableName(value = \"biz_customer_profile\", autoResultMap = true)")
                 .contains("@TableField(typeHandler = EncryptedStringTypeHandler.class)")
+                .contains("super(\"biz_customer_profile\", \"")
                 .contains("@BlindIndex(sourceField = \"mobile\")");
 
         String mapperXml = Files.readString(

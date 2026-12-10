@@ -44,6 +44,7 @@ import com.chaos.authorization.token.ChaosTokenCustomizer;
 import com.chaos.authorization.token.ChaosTokenRevocationAuthenticationProvider;
 import com.chaos.authorization.token.InMemoryRefreshTokenTombstoneStore;
 import com.chaos.authorization.token.RefreshTokenTombstoneStore;
+import com.chaos.authorization.token.SigningKeySource;
 import com.chaos.autoconfigure.redis.RedisSerializationSupport;
 import com.chaos.autoconfigure.security.ChaosSecurityAutoConfiguration;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
@@ -873,6 +874,10 @@ public class ChaosAuthorizationAutoConfiguration {
      * 否则 Nimbus 编码器会因匹配到多把密钥而拒绝签名。</p>
      */
     static JWKSource<SecurityContext> signingKeySource(JWKSource<SecurityContext> jwkSource) {
+        if (jwkSource instanceof SigningKeySource signingKeys) {
+            // 两阶段轮换：已发布但未到启用时间的新密钥不参与签发。
+            return signingKeys::getSigningKeys;
+        }
         return (selector, context) -> jwkSource.get(selector, context)
                 .stream()
                 .filter(JWK::isPrivate)

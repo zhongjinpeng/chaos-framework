@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -39,6 +40,16 @@ public final class PoiWorkbookWriter {
 
     private static final int DEFAULT_COLUMN_WIDTH = 20;
     private static final int MAX_COLUMN_WIDTH = 255;
+
+    /**
+     * XLSX 单个 Sheet 的最大行数（1048576 行，含表头）。
+     */
+    static final int MAX_ROWS = SpreadsheetVersion.EXCEL2007.getMaxRows();
+
+    /**
+     * XLSX 单元格文本的最大字符数（32767）。
+     */
+    static final int MAX_TEXT_LENGTH = SpreadsheetVersion.EXCEL2007.getMaxTextLength();
 
     private PoiWorkbookWriter() {
     }
@@ -111,12 +122,23 @@ public final class PoiWorkbookWriter {
             Objects.requireNonNull(batch, "batch must not be null");
             for (Object rowValue : batch) {
                 Objects.requireNonNull(rowValue, "row must not be null");
+                if (rowIndex >= MAX_ROWS) {
+                    // POI 越界只抛笼统的 IllegalArgumentException，这里给出 Sheet 名和处理建议
+                    throw new ExcelProcessingException("Sheet '" + definition.sheetName() + "' exceeds the XLSX limit of "
+                            + MAX_ROWS + " rows; split the data into multiple sheets or files");
+                }
                 Row row = sheet.createRow(rowIndex++);
                 List<Object> values = mapper.values(castRow(rowValue));
                 for (int index = 0; index < columns.size(); index++) {
                     ColumnBinding column = columns.get(index);
                     Cell cell = row.createCell(index);
-                    writeCell(workbook, styles, cell, values.get(index), column, options);
+                    try {
+                        writeCell(workbook, styles, cell, values.get(index), column, options);
+                    } catch (CellTextTooLongException exception) {
+                        throw new ExcelProcessingException("Cell text in sheet '" + definition.sheetName() + "', row "
+                                + (row.getRowNum() + 1) + ", column '" + column.name() + "' has "
+                                + exception.length + " characters, exceeding the XLSX limit of " + MAX_TEXT_LENGTH);
+                    }
                 }
                 lastRow = rowIndex - 1;
             }
@@ -146,6 +168,7 @@ public final class PoiWorkbookWriter {
             return;
         }
         if (value instanceof String text) {
+            checkTextLength(text);
             cell.setCellValue(text);
             cell.setCellStyle(options.formulaSanitize() && startsWithFormulaTrigger(text)
                     ? styles.bodyQuotePrefixed()
@@ -182,8 +205,29 @@ public final class PoiWorkbookWriter {
             cell.setCellStyle(styles.body);
             return;
         }
-        cell.setCellValue(value.toString());
+        String text = value.toString();
+        checkTextLength(text);
+        cell.setCellValue(text);
         cell.setCellStyle(styles.body);
+    }
+
+    private static void checkTextLength(String text) {
+        if (text.length() > MAX_TEXT_LENGTH) {
+            throw new CellTextTooLongException(text.length());
+        }
+    }
+
+    /**
+     * 单元格文本超长；由调用方补充 Sheet / 行 / 列定位信息后转换为 {@link ExcelProcessingException}。
+     */
+    private static final class CellTextTooLongException extends RuntimeException {
+
+        private final int length;
+
+        private CellTextTooLongException(int length) {
+            super(null, null, false, false);
+            this.length = length;
+        }
     }
 
     /**

@@ -97,4 +97,21 @@ class OssObjectStorageClientTest {
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(oss);
     }
+
+    /**
+     * 预签名下载地址默认覆盖 Content-Disposition 为 attachment，可按需关闭。
+     */
+    @Test
+    void shouldForceAttachmentDispositionOnPresignedUrlByDefault() throws Exception {
+        when(oss.generatePresignedUrl(any(GeneratePresignedUrlRequest.class)))
+                .thenReturn(new URL("https://oss.local/bucket/a.html"));
+
+        new OssObjectStorageClient(oss).presignedGetUrl("bucket", "a.html", Duration.ofMinutes(1));
+        new OssObjectStorageClient(oss, false).presignedGetUrl("bucket", "a.html", Duration.ofMinutes(1));
+
+        ArgumentCaptor<GeneratePresignedUrlRequest> captor = ArgumentCaptor.forClass(GeneratePresignedUrlRequest.class);
+        verify(oss, org.mockito.Mockito.times(2)).generatePresignedUrl(captor.capture());
+        assertThat(captor.getAllValues().get(0).getResponseHeaders().getContentDisposition()).isEqualTo("attachment");
+        assertThat(captor.getAllValues().get(1).getResponseHeaders().getContentDisposition()).isNull();
+    }
 }

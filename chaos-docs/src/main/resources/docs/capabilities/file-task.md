@@ -101,7 +101,10 @@ public String downloadUrl(@RequestParam("taskId") String taskId) {
 - 只有提交人能查询和下载任务（同租户同用户）；其他人查询返回 `FILE_TASK_NOT_FOUND`，不区分“不存在”和“无权限”。
 - 任务抛出 `BizException` 时失败原因为其消息；其他异常记录 ERROR 日志，失败原因为通用提示，不把内部错误暴露给用户。
 - 导入的上传文件在提交时复制到临时文件（multipart 临时文件在请求结束后会被删除），任务结束后删除。
+- 在事务内提交时，任务记录随调用方事务写入，后台执行推迟到事务提交之后；事务回滚则任务不执行、暂存的上传文件被删除（指标 outcome `rolled_back`）。提交后线程池排队已满时无法再向调用方抛出 `FILE_TASK_RATE_LIMITED`，任务直接标记为失败（outcome `rejected`）。
+- `submitImport(..., maxInputBytes)` 在复制上传文件时限制大小，超过上限立即停止复制并返回 `COMMON_BAD_REQUEST`；`ExcelFileTaskHelper` 使用 `max-import-bytes` 作为上限。
 - 结果文件名只作为展示名保存，对象 key 为 `file-tasks/<日期>/<任务ID>/result.<扩展名>`；框架后台定时任务会按 `chaos.service.file-task.retention`（默认 `7d`）自动清理过期终态任务记录并联动删除对象存储中的结果文件（对象存储桶仍可配置生命周期规则作为兜底）。
-- 任务在进程内执行：进程重启会中断正在执行的任务，后台巡检与启动巡检会将超过 `stale-after` 未刷新心跳的 `RUNNING` 任务和超过 `pending-stale-after` 未消费的僵尸 `PENDING` 任务标记为失败，用户需要重新提交。长任务应定期调用 `progress()`，它同时刷新任务的最近更新时间（至少每分钟一次），避免被其他实例误判为中断。
-- **监控与运维**：框架自动上报 `chaos.file.tasks` 指标（标签 `type`、`outcome`：`succeeded`/`failed`/`error`/`rejected`）；在内部管理端口（`management.server.port: 9090`）按需开启 `chaos.service.file-task.ops-endpoint.enabled=true` 后，可通过 `/actuator/chaosFileTasks` 查询跨租户任务积压并手动触发 `sweep`（清理僵尸任务）或 `purge`（归档过期任务）。
+- 任务在进程内执行：进程重启会中断正在执行的任务，后台巡检与启动巡检会将超过 `stale-after` 未刷新心跳的 `RUNNING` 任务和超过 `pending-stale-after` 未消费的僵尸 `PENDING` 任务标记为失败，用户需要重新提交。执行中的任务由框架后台心跳每分钟刷新一次最近更新时间，业务代码长时间不调用 `progress()` 也不会被误判为中断；`stale-after` 只需覆盖实例宕机后的发现时间。
+- 执行期状态写入（进度、结束）要求库内仍是 `RUNNING`：任务已被超时扫描判为失败（例如实例长时间停顿导致心跳中断）时，下一次 `progress()` 会终止执行，已上传的结果文件被删除，任务保持失败（outcome `abandoned`），不会再被改回 `SUCCEEDED`，避免用户重新提交后同一批数据导入两次。
+- **监控与运维**：框架自动上报 `chaos.file.tasks` 指标（标签 `type`、`outcome`：`succeeded`/`failed`/`error`/`rejected`/`rolled_back`/`abandoned`/`skipped`，`skipped` 表示排队期间任务已被判失败或删除、不再执行；告警规则见仓库 `deploy/observability/prometheus/chaos-alerts.yml`）；在内部管理端口（`management.server.port: 9090`）按需开启 `chaos.service.file-task.ops-endpoint.enabled=true` 后，可通过 `/actuator/chaosFileTasks` 查询跨租户任务积压并手动触发 `sweep`（清理僵尸任务）或 `purge`（归档过期任务）。
 - 不适合需要跨实例调度、失败自动重试的任务，这类需求使用 MQ 或调度平台。

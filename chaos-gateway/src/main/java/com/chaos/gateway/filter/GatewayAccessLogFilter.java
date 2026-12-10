@@ -85,7 +85,7 @@ public class GatewayAccessLogFilter implements GlobalFilter, Ordered {
                 MdcSupport.putIfNotBlank(
                         MdcKeys.USER_ID, GatewayExchangeAttributes.authenticatedUserId(exchange));
                 MdcSupport.putIfNotBlank(
-                        MdcKeys.TENANT_ID, GatewayExchangeAttributes.authenticatedTenantId(exchange));
+                        MdcKeys.TENANT_ID, tenantForLog(exchange));
                 MdcSupport.putIfNotBlank(
                         MdcKeys.GRAY_TAG, GatewayExchangeAttributes.grayTag(exchange));
                 if (failed || slow) {
@@ -110,5 +110,10 @@ public class GatewayAccessLogFilter implements GlobalFilter, Ordered {
     private boolean isExcluded(ServerWebExchange exchange) {
         String path = exchange.getRequest().getURI().getRawPath();
         return EXCLUDED_PATHS.stream().anyMatch(pattern -> pathMatcher.match(pattern, path));
+    }
+
+    private static String tenantForLog(ServerWebExchange exchange) {
+        String tenantId = GatewayExchangeAttributes.authenticatedTenantId(exchange);
+        return tenantId.isBlank() ? GatewayExchangeAttributes.selectedTenantId(exchange) : tenantId;
     }
 }

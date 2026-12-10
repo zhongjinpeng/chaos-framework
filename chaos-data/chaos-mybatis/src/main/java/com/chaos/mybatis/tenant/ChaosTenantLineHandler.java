@@ -26,8 +26,10 @@ import net.sf.jsqlparser.expression.Expression;
  *
  * <p>当当前租户处于物理库（{@code DATABASE}）或独立 Schema（{@code SCHEMA}）隔离模式、且本次 SQL 确实走租户路由时，
  * {@link #ignoreTable(String)} 自动返回 {@code true}，避免在无 {@code tenant_id} 列的独立库/Schema 表上重复拼接行级过滤条件。
- * 若线程上存在显式数据源路由（{@code @DataSourceRoute} / {@link DataSourceContextHolder}）且不等于当前租户路由键，
- * 动态数据源会优先走该显式路由（通常是共享库，如报表库），此时仍保留 {@code tenant_id} 条件，防止跨租户读写。</p>
+ * "确实走租户路由"要求同时满足：开启了 {@code chaos.mybatis.tenant.routing-enabled}（否则连接一定落在共享主库）、
+ * 动态数据源使用的 {@link TenantRouteResolver} 为当前线程解析出非空路由键，并且线程上没有与之不同的显式数据源路由
+ * （{@code @DataSourceRoute} / {@link DataSourceContextHolder}，动态数据源会优先走显式路由，通常是共享库）。
+ * 任一条件不满足都保留 {@code tenant_id} 条件，防止跨租户读写。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -42,6 +44,8 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
 
     private final Pattern tenantIdPattern;
 
+    private final TenantRouteResolver tenantRouteResolver;
+
     /**
      * 创建多租户 SQL 改写处理器。
      */
@@ -54,6 +58,24 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
      */
     public ChaosTenantLineHandler(
             TenantIdProvider tenantIdProvider, ChaosMybatisProperties properties, DbType effectiveDbType) {
+        this(tenantIdProvider, properties, effectiveDbType, null);
+    }
+
+    /**
+     * 创建多租户 SQL 改写处理器，并指定动态数据源实际使用的租户路由键解析器。
+     *
+     * @param tenantIdProvider 当前租户提供者
+     * @param properties MyBatis 配置
+     * @param effectiveDbType 自动识别后的有效数据库方言，可为 {@code null}
+     * @param tenantRouteResolver 与 {@code ChaosDynamicRoutingDataSource} 相同的路由键解析器，
+     *                            为 {@code null} 时使用 {@link TenantRouteResolver#defaultResolver()}
+     */
+    public ChaosTenantLineHandler(
+            TenantIdProvider tenantIdProvider,
+            ChaosMybatisProperties properties,
+            DbType effectiveDbType,
+            TenantRouteResolver tenantRouteResolver) {
+        this.tenantRouteResolver = tenantRouteResolver == null ? TenantRouteResolver.defaultResolver() : tenantRouteResolver;
         this.tenantIdProvider = Objects.requireNonNull(tenantIdProvider, "tenantIdProvider must not be null");
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
         this.effectiveDbType = effectiveDbType;
@@ -102,12 +124,12 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
 
     /**
      * 判断指定表是否跳过多租户 {@code tenant_id} SQL 改写：
-     * 物理隔离模式（{@code DATABASE}/{@code SCHEMA}）且未被显式数据源路由覆盖、缺失租户且策略为 {@code IGNORE}、
+     * 物理隔离模式（{@code DATABASE}/{@code SCHEMA}）且连接确实走租户自己的路由、缺失租户且策略为 {@code IGNORE}、
      * 或规范化表名命中忽略列表/前缀时均返回 {@code true}。
      */
     @Override
     public boolean ignoreTable(String tableName) {
-        if (TenantIsolationSupport.isPhysicalIsolationActive() && !explicitRouteOverridesTenantRoute()) {
+        if (routedToTenantPhysicalStore()) {
             return true;
         }
         ChaosMybatisProperties.Tenant tenant = properties.getTenant();
@@ -127,15 +149,22 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
     }
 
     /**
-     * 显式路由优先于租户路由（见 {@code ChaosDynamicRoutingDataSource}）：栈顶显式路由键存在且不是当前租户自身的路由键时，
-     * 连接并未落在租户独立库/Schema 上，不能跳过行级租户条件。
+     * 本次 SQL 的连接是否落在当前租户自己的独立库 / Schema 上。
+     *
+     * <p>未开启 {@code routing-enabled} 时没有动态路由数据源，连接一定来自共享主库；路由键为空（例如隔离模式是
+     * {@code DATABASE} 但租户 ID 为空）时动态数据源回落到主库；显式路由键存在且不是当前租户自身的路由键时，
+     * 动态数据源优先走显式路由（见 {@code ChaosDynamicRoutingDataSource}）。这些情况都不能跳过行级租户条件。</p>
      */
-    private static boolean explicitRouteOverridesTenantRoute() {
-        Optional<String> explicit = DataSourceContextHolder.peek();
-        if (explicit.isEmpty()) {
+    private boolean routedToTenantPhysicalStore() {
+        if (!properties.getTenant().isRoutingEnabled() || !TenantIsolationSupport.isPhysicalIsolationActive()) {
             return false;
         }
-        return !explicit.equals(TenantRouteResolver.defaultResolver().resolveRouteKey());
+        Optional<String> tenantRoute = tenantRouteResolver.resolveRouteKey().filter(key -> !key.isBlank());
+        if (tenantRoute.isEmpty()) {
+            return false;
+        }
+        Optional<String> explicit = DataSourceContextHolder.peek();
+        return explicit.isEmpty() || explicit.equals(tenantRoute);
     }
 
     static String normalizeTableName(String rawName) {
@@ -150,7 +179,10 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
         return cleaned.replace("`", "").replace("\"", "").trim();
     }
 
-    private String currentTenantId() {
+    /**
+     * 当前租户 ID（去除首尾空白），没有租户时返回空串。
+     */
+    String currentTenantId() {
         String tenantId = tenantIdProvider.currentTenantId();
         return tenantId == null ? "" : tenantId.trim();
     }

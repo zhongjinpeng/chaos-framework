@@ -46,7 +46,7 @@ class ChaosTenantLineHandlerTest {
      */
     @Test
     void shouldSkipTenantColumnWhenDatabaseOrSchemaIsolationActive() throws Exception {
-        ChaosTenantLineHandler handler = new ChaosTenantLineHandler(new RequestContextTenantIdProvider(), new ChaosMybatisProperties());
+        ChaosTenantLineHandler handler = new ChaosTenantLineHandler(new RequestContextTenantIdProvider(), routingProperties());
 
         TenantContext.set(new TenantDescriptor(
                 "tenant_db", TenantStatus.ACTIVE, TenantPlan.empty(), TenantIsolationMode.DATABASE));
@@ -70,7 +70,7 @@ class ChaosTenantLineHandlerTest {
      */
     @Test
     void shouldKeepTenantConditionWhenExplicitRouteOverridesTenantRoute() throws Exception {
-        ChaosTenantLineHandler handler = new ChaosTenantLineHandler(new RequestContextTenantIdProvider(), new ChaosMybatisProperties());
+        ChaosTenantLineHandler handler = new ChaosTenantLineHandler(new RequestContextTenantIdProvider(), routingProperties());
         RequestContext.setTenantId("tenant_db");
         TenantContext.set(new TenantDescriptor(
                 "tenant_db", TenantStatus.ACTIVE, TenantPlan.empty(), TenantIsolationMode.DATABASE));
@@ -87,6 +87,60 @@ class ChaosTenantLineHandlerTest {
             assertThat(handler.ignoreTable("biz_order")).isTrue();
         }
         assertThat(handler.ignoreTable("biz_order")).isTrue();
+    }
+
+    /**
+     * 未开启 routing-enabled 时连接一定落在共享主库：即使租户描述是 DATABASE / SCHEMA，也必须保留 tenant_id 条件。
+     */
+    @Test
+    void shouldKeepTenantConditionWhenRoutingDisabled() throws Exception {
+        ChaosTenantLineHandler handler = new ChaosTenantLineHandler(new RequestContextTenantIdProvider(), new ChaosMybatisProperties());
+        RequestContext.setTenantId("tenant_db");
+        TenantContext.set(new TenantDescriptor(
+                "tenant_db", TenantStatus.ACTIVE, TenantPlan.empty(), TenantIsolationMode.DATABASE));
+
+        assertThat(handler.ignoreTable("biz_order")).isFalse();
+        assertThat(rewrite(handler, "select * from biz_order"))
+                .isEqualTo("SELECT * FROM biz_order WHERE tenant_id = 'tenant_db'");
+    }
+
+    /**
+     * 路由解析器没有给出路由键（例如自定义解析器把该租户放回共享库）时，连接落在主库，不能跳过租户条件。
+     */
+    @Test
+    void shouldKeepTenantConditionWhenResolverYieldsNoRoute() {
+        ChaosTenantLineHandler handler = new ChaosTenantLineHandler(
+                new RequestContextTenantIdProvider(), routingProperties(), null, java.util.Optional::empty);
+        RequestContext.setTenantId("tenant_db");
+        TenantContext.set(new TenantDescriptor(
+                "tenant_db", TenantStatus.ACTIVE, TenantPlan.empty(), TenantIsolationMode.DATABASE));
+
+        assertThat(handler.ignoreTable("biz_order")).isFalse();
+    }
+
+    /**
+     * 自定义路由解析器给出的路由键与显式路由一致时，连接走租户自己的库，跳过租户条件。
+     */
+    @Test
+    void shouldCompareExplicitRouteWithConfiguredResolver() {
+        ChaosTenantLineHandler handler = new ChaosTenantLineHandler(
+                new RequestContextTenantIdProvider(), routingProperties(), null,
+                () -> java.util.Optional.of("vip-db"));
+        TenantContext.set(new TenantDescriptor(
+                "tenant_db", TenantStatus.ACTIVE, TenantPlan.empty(), TenantIsolationMode.DATABASE));
+
+        try (DataSourceContextHolder.RouteScope ignored = DataSourceContextHolder.push("vip-db")) {
+            assertThat(handler.ignoreTable("biz_order")).isTrue();
+        }
+        try (DataSourceContextHolder.RouteScope ignored = DataSourceContextHolder.push("tenant:tenant_db")) {
+            assertThat(handler.ignoreTable("biz_order")).isFalse();
+        }
+    }
+
+    private static ChaosMybatisProperties routingProperties() {
+        ChaosMybatisProperties properties = new ChaosMybatisProperties();
+        properties.getTenant().setRoutingEnabled(true);
+        return properties;
     }
 
     /**

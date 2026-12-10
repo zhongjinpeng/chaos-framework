@@ -107,6 +107,39 @@ class OutboxDispatchSchedulerTest {
         assertThatCode(unlockErrorScheduler::cleanupSafely).doesNotThrowAnyException();
     }
 
+    /**
+     * 清理任务卡住（大批量删除）时派发仍要继续：两者不能共用一个线程。
+     */
+    @Test
+    void shouldKeepDispatchingWhileCleanupIsBlocked() throws Exception {
+        java.util.concurrent.CountDownLatch cleanupStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseCleanup = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch dispatchedWhileBlocked = new java.util.concurrent.CountDownLatch(2);
+        when(dispatcher.purgeSentMessages(any(), anyInt())).thenAnswer(invocation -> {
+            cleanupStarted.countDown();
+            releaseCleanup.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            return 0;
+        });
+        when(dispatcher.dispatchDueMessages(anyInt())).thenAnswer(invocation -> {
+            if (cleanupStarted.getCount() == 0) {
+                dispatchedWhileBlocked.countDown();
+            }
+            return 0;
+        });
+        OutboxDispatchScheduler scheduler = new OutboxDispatchScheduler(dispatcher,
+                new OutboxDispatchScheduler.Settings(Duration.ZERO, Duration.ofMillis(10), 10, 1,
+                        true, Duration.ofMillis(10), Duration.ofDays(7), 100));
+        try {
+            scheduler.start();
+            scheduler.cleanupTask().orElseThrow().start();
+            assertThat(cleanupStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(dispatchedWhileBlocked.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        } finally {
+            releaseCleanup.countDown();
+            scheduler.close();
+        }
+    }
+
     private static OutboxDispatchScheduler.Settings settings() {
         return new OutboxDispatchScheduler.Settings(Duration.ofHours(1), Duration.ofSeconds(1), 10, 5,
                 true, Duration.ofHours(1), Duration.ofDays(7), 100);

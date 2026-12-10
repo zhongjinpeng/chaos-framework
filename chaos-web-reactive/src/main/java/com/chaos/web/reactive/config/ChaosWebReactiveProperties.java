@@ -410,6 +410,13 @@ public class ChaosWebReactiveProperties {
         private boolean includePayloadDigest = false;
 
         /**
+         * 开启载荷指纹时请求体的最大摘要长度。指纹覆盖完整请求体，不做截断：超过该大小的幂等请求直接返回 413
+         * （COMMON_PAYLOAD_TOO_LARGE），而不是只对前缀求摘要后把不同载荷误判为同一请求。请求体在校验前会整段缓存在内存中。
+         */
+        @NotNull(message = "chaos.web.idempotent.max-payload-digest-size must not be null")
+        private DataSize maxPayloadDigestSize = DataSize.ofMegabytes(1);
+
+        /**
          * 重复请求响应回放配置。
          */
         @Valid
@@ -480,6 +487,24 @@ public class ChaosWebReactiveProperties {
 
         public void setIncludePayloadDigest(boolean includePayloadDigest) {
             this.includePayloadDigest = includePayloadDigest;
+        }
+
+        public DataSize getMaxPayloadDigestSize() {
+            return maxPayloadDigestSize;
+        }
+
+        public void setMaxPayloadDigestSize(DataSize maxPayloadDigestSize) {
+            this.maxPayloadDigestSize = maxPayloadDigestSize == null ? DataSize.ofMegabytes(1) : maxPayloadDigestSize;
+        }
+
+        /**
+         * 返回限定在 int 范围内的最大摘要字节数。
+         *
+         * @return 最大摘要字节数，至少 1
+         */
+        public int maxPayloadDigestBytes() {
+            long bytes = maxPayloadDigestSize.toBytes();
+            return (int) Math.max(1L, Math.min(bytes, Integer.MAX_VALUE - 8L));
         }
     }
 

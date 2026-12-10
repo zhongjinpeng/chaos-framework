@@ -322,7 +322,9 @@ def test_client_interceptor_injects_metadata_and_records_timing_sync_and_async(
             "x-tenant-id": "tenant-a",
             "x-user-id": "10001",
             "x-gray-tag": "canary",
-        }
+        },
+        trust_identity_headers=True,
+        trust_gray_header=True,
     )
     trace_token = bind_trace_context(context)
     timing = RequestTiming()
@@ -387,3 +389,142 @@ def test_client_interceptor_injects_metadata_and_records_timing_sync_and_async(
     finally:
         reset_request_timing(timing_token)
         reset_trace_context(trace_token)
+
+
+class WritableServicerContext(StrictServicerContext):
+    """Mimics grpc.aio reader/writer API: the first write implicitly sends initial metadata."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.written: list[str] = []
+
+    async def write(self, message: str) -> None:
+        if not self.sent_count:
+            await self.send_initial_metadata(())
+        self.written.append(message)
+
+
+def test_streaming_handler_using_context_write_is_supported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grpc_lib, grpc_mod = _load_grpc_and_module(monkeypatch)
+    observed: list[Any] = []
+
+    async def service(request: Any, context: Any) -> None:
+        observed.append(current_trace_context())
+        await context.write("first")
+        await context.write("second")
+
+    handler = grpc_lib.unary_stream_rpc_method_handler(service)
+
+    async def continuation(details: Any) -> Any:
+        return handler
+
+    details = SimpleNamespace(
+        invocation_metadata=(("traceparent", f"00-{TRACE_ID}-{UPSTREAM_SPAN_ID}-01"),)
+    )
+    fake_context = WritableServicerContext()
+
+    async def _run() -> None:
+        wrapped_handler = await grpc_mod.GrpcServerTraceInterceptor().intercept_service(
+            continuation, details
+        )
+        await wrapped_handler.unary_stream("payload", fake_context)
+
+    asyncio.run(_run())
+
+    assert observed[0].trace_id == TRACE_ID
+    assert fake_context.written == ["first", "second"]
+    assert fake_context.sent_count == 1
+    assert fake_context.initial_metadata == (("x-request-id", TRACE_ID),)
+    assert current_trace_context() is None
+
+
+def test_sync_handlers_are_wrapped_without_awaiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grpc_lib, grpc_mod = _load_grpc_and_module(monkeypatch)
+    observed: list[Any] = []
+
+    def unary(request: Any, context: Any) -> Any:
+        observed.append(current_trace_context())
+        return request
+
+    def streaming(request: Any, context: Any) -> Any:
+        observed.append(current_trace_context())
+        yield "a"
+        yield "b"
+
+    details = SimpleNamespace(
+        invocation_metadata=(("traceparent", f"00-{TRACE_ID}-{UPSTREAM_SPAN_ID}-01"),)
+    )
+    interceptor = grpc_mod.GrpcServerTraceInterceptor()
+
+    async def _wrap(handler: Any) -> Any:
+        async def continuation(_: Any) -> Any:
+            return handler
+
+        return await interceptor.intercept_service(continuation, details)
+
+    unary_handler = asyncio.run(_wrap(grpc_lib.unary_unary_rpc_method_handler(unary)))
+    stream_handler = asyncio.run(_wrap(grpc_lib.unary_stream_rpc_method_handler(streaming)))
+
+    assert unary_handler.unary_unary("payload", FakeServicerContext()) == "payload"
+    assert list(stream_handler.unary_stream("payload", FakeServicerContext())) == ["a", "b"]
+    assert [context.trace_id for context in observed] == [TRACE_ID, TRACE_ID]
+    assert current_trace_context() is None
+
+
+def test_server_logs_aborted_status_code_instead_of_exception_name(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, grpc_mod = _load_grpc_and_module(monkeypatch)
+    caplog.set_level(logging.INFO, logger="chaos_tracing.grpc")
+    interceptor = grpc_mod.GrpcServerTraceInterceptor()
+
+    class UnknownContext:
+        def code(self) -> Any:
+            return SimpleNamespace(name="UNKNOWN")
+
+    interceptor._log_request_timing("/svc/Get", UnknownContext(), RequestTiming(), None)
+
+    assert "status=UNKNOWN" in caplog.text
+    assert caplog.records[-1].levelno == logging.WARNING
+
+
+def test_client_timing_waits_for_call_completion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, grpc_mod = _load_grpc_and_module(monkeypatch)
+    timing = RequestTiming()
+    timing_token = bind_request_timing(timing)
+    try:
+        interceptor = grpc_mod.GrpcClientTraceInterceptor(stage_name="downstream")
+
+        class InFlightCall:
+            def __init__(self) -> None:
+                self.callbacks: list[Callable[..., Any]] = []
+
+            def add_done_callback(self, callback: Callable[..., Any]) -> None:
+                self.callbacks.append(callback)
+
+            def finish(self) -> None:
+                for callback in self.callbacks:
+                    callback(self)
+
+        call = InFlightCall()
+
+        async def aio_continuation(details: Any, request: Any) -> InFlightCall:
+            return call
+
+        details = SimpleNamespace(method="/svc/Get", metadata=None)
+        returned = asyncio.run(interceptor.intercept_unary_unary(aio_continuation, details, "req"))
+
+        assert returned is call
+        assert "downstream" not in timing.snapshot().stage_counts
+        call.finish()
+        call.finish()
+        assert timing.snapshot().stage_counts["downstream"] == 1
+    finally:
+        reset_request_timing(timing_token)

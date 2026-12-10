@@ -64,6 +64,26 @@ public class RedisRefreshTokenTombstoneStore implements RefreshTokenTombstoneSto
         return decode(raw);
     }
 
+    /**
+     * 用 {@code SET NX PX} 占用刷新名额，多实例共享。
+     */
+    @Override
+    public boolean tryClaim(String tokenHash, Duration ttl) {
+        if (tokenHash == null || tokenHash.isBlank()) {
+            return true;
+        }
+        Duration effectiveTtl = (ttl == null || ttl.isNegative() || ttl.isZero()) ? Duration.ofMinutes(1) : ttl;
+        return Boolean.TRUE.equals(redisTemplate.opsForValue()
+                .setIfAbsent(prefix + ":claim:" + tokenHash.trim(), "1", effectiveTtl));
+    }
+
+    @Override
+    public void releaseClaim(String tokenHash) {
+        if (tokenHash != null && !tokenHash.isBlank()) {
+            redisTemplate.delete(prefix + ":claim:" + tokenHash.trim());
+        }
+    }
+
     private String key(String tokenHash) {
         return prefix + ":" + tokenHash.trim();
     }

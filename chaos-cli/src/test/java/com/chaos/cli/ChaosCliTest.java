@@ -117,6 +117,8 @@ class ChaosCliTest {
             } else {
                 assertThat(prodYml)
                         .contains("mybatis:")
+                        .contains("url: ${DB_URL}")
+                        .contains("mysql-connector-j")
                         .contains("type: jwt")
                         .contains("revocation-check-enabled: true")
                         .contains("port: 9090")
@@ -135,6 +137,7 @@ class ChaosCliTest {
                 assertThat(prodYml)
                         .contains("type: jwt")
                         .contains("store-type: redis")
+                        .contains("redis-encryption-key: ${CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY}")
                         .contains("port: 9090")
                         .contains("shutdown: graceful");
                 assertThat(createdDir.resolve(
@@ -374,7 +377,9 @@ class ChaosCliTest {
                 .contains("name: management")
                 .contains("containerPort: 9090")
                 .contains("prometheus.io/port: \"9090\"")
-                .contains("port: management");
+                .contains("port: management")
+                .contains("name: invoice-service-secrets")
+                .contains("CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY");
     }
 
     @Test

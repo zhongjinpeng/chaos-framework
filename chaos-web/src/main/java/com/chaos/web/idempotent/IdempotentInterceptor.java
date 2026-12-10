@@ -19,18 +19,22 @@ import com.chaos.web.i18n.ErrorMessageResolver;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.util.ContentCachingRequestWrapper;
@@ -70,6 +74,11 @@ public class IdempotentInterceptor implements HandlerInterceptor {
      * 请求成功且需要保存响应快照时写入的请求属性，由 {@link IdempotentResponseReplayFilter} 读取。
      */
     static final String REPLAY_CAPTURE_ATTR = IdempotentInterceptor.class.getName() + ".CAPTURE";
+
+    /**
+     * 请求属性：本次请求占位成功且开启了回放，响应体需要采集，由 {@link IdempotentResponseReplayFilter} 读取。
+     */
+    static final String REPLAY_CAPTURE_ENABLED_ATTR = IdempotentInterceptor.class.getName() + ".CAPTURE_ENABLED";
 
     /**
      * 请求属性：本次请求的载荷指纹标记 key。
@@ -208,7 +217,7 @@ public class IdempotentInterceptor implements HandlerInterceptor {
         }
         boolean replayEnabled = isReplayEnabled(annotation);
         String fingerprint = properties.getIdempotent().isIncludePayloadDigest()
-                ? computeRequestDigest(request)
+                ? computeRequestDigest(request, properties.getIdempotent().getMaxPayloadDigestSize())
                 : null;
         String fingerprintKey = fingerprint != null ? key + FINGERPRINT_SEGMENT + fingerprint : null;
         // 先查快照再抢占位：占位与快照是两次写入，占位先过期时若只看占位就会重新执行业务，
@@ -244,6 +253,10 @@ public class IdempotentInterceptor implements HandlerInterceptor {
         }
         request.setAttribute(IDEMPOTENT_KEY_ATTR, key);
         request.setAttribute(IDEMPOTENT_OWNER_ATTR, ownerToken);
+        if (replayEnabled) {
+            // 只有需要保存快照的请求才让采集过滤器缓存响应体
+            request.setAttribute(REPLAY_CAPTURE_ENABLED_ATTR, Boolean.TRUE);
+        }
         return true;
     }
 
@@ -394,13 +407,17 @@ public class IdempotentInterceptor implements HandlerInterceptor {
         return key == null ? "" : key;
     }
 
-    private static String computeRequestDigest(HttpServletRequest request) {
-        ByteArrayOutputStream material = new ByteArrayOutputStream(256);
+    /**
+     * 查询串、表单参数与请求体直接流式写入 SHA-256，不再拼接中间字节数组：
+     * 1MB 请求体原先要额外复制 clone、拼接缓冲扩容与 toByteArray 三份。
+     */
+    private static String computeRequestDigest(HttpServletRequest request, org.springframework.util.unit.DataSize limit) {
+        MessageDigest digest = sha256();
         String query = request.getQueryString();
         if (query != null && !query.isEmpty()) {
-            writeUtf8(material, "q=");
-            writeUtf8(material, query);
-            writeUtf8(material, ";");
+            updateUtf8(digest, "q=");
+            updateUtf8(digest, query);
+            updateUtf8(digest, ";");
         }
         String contentType = request.getContentType();
         boolean isMultipart = contentType != null && contentType.toLowerCase(java.util.Locale.ROOT).startsWith("multipart/");
@@ -409,38 +426,63 @@ public class IdempotentInterceptor implements HandlerInterceptor {
             if (params != null && !params.isEmpty()) {
                 Map<String, String[]> sorted = new TreeMap<>(params);
                 sorted.forEach((k, v) -> {
-                    writeUtf8(material, "p:");
-                    writeUtf8(material, k);
-                    writeUtf8(material, "=");
-                    writeUtf8(material, v == null ? "" : Arrays.toString(v));
-                    writeUtf8(material, ";");
+                    updateUtf8(digest, "p:");
+                    updateUtf8(digest, k);
+                    updateUtf8(digest, "=");
+                    updateUtf8(digest, v == null ? "" : Arrays.toString(v));
+                    updateUtf8(digest, ";");
                 });
             }
         }
-        byte[] bodyBytes = extractCachedBody(request);
-        if (bodyBytes.length > 0) {
-            writeUtf8(material, "b=");
-            material.write(bodyBytes, 0, bodyBytes.length);
-        }
-        return DefaultIdempotentKeyGenerator.sha256Hex(material.toByteArray());
+        updateWithBody(request, limit, digest);
+        return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static byte[] extractCachedBody(HttpServletRequest request) {
+    private static void updateWithBody(HttpServletRequest request, org.springframework.util.unit.DataSize limit,
+            MessageDigest digest) {
         BoundedPrefixRequestWrapper bounded =
                 org.springframework.web.util.WebUtils.getNativeRequest(request, BoundedPrefixRequestWrapper.class);
         if (bounded != null) {
-            return bounded.getCachedPrefix();
+            // 声明的长度已超限时不读取请求体，直接拒绝
+            if (request.getContentLengthLong() > limit.toBytes()) {
+                throw payloadTooLarge(limit);
+            }
+            try {
+                if (bounded.isOverflowed()) {
+                    // 只对前缀求摘要会把后半段不同的载荷误判为同一请求，超限时明确拒绝
+                    throw payloadTooLarge(limit);
+                }
+                bounded.updateDigest(digest, "b=".getBytes(StandardCharsets.UTF_8));
+            } catch (IOException ex) {
+                throw new UncheckedIOException("Failed to read request body for idempotent payload digest", ex);
+            }
+            return;
         }
         ContentCachingRequestWrapper caching =
                 org.springframework.web.util.WebUtils.getNativeRequest(request, ContentCachingRequestWrapper.class);
         if (caching != null) {
-            return caching.getContentAsByteArray();
+            byte[] body = caching.getContentAsByteArray();
+            if (body.length > 0) {
+                updateUtf8(digest, "b=");
+                digest.update(body);
+            }
         }
-        return new byte[0];
     }
 
-    private static void writeUtf8(ByteArrayOutputStream out, String text) {
-        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        out.write(bytes, 0, bytes.length);
+    private static ResponseStatusException payloadTooLarge(org.springframework.util.unit.DataSize limit) {
+        return new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
+                "Request body exceeds chaos.web.idempotent.max-payload-digest-size (" + limit + ")");
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 algorithm is not available", ex);
+        }
+    }
+
+    private static void updateUtf8(MessageDigest digest, String text) {
+        digest.update(text.getBytes(StandardCharsets.UTF_8));
     }
 }

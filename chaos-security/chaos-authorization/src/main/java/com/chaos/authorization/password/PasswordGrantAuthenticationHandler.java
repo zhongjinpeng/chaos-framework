@@ -152,9 +152,12 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
 
     /**
      * 按"租户 + 用户名"生成锁定 key，用户名忽略大小写，避免通过大小写变体绕过计数。
+     *
+     * <p>两类 key 使用不同前缀：否则客户端传 {@code tenant_id=*} 时租户 key 与账号 key 相同，
+     * 一次失败被计两次，锁定阈值减半。</p>
      */
-    private String lockKey(String tenant, String username) {
-        return tenant + ":" + username.trim().toLowerCase(Locale.ROOT);
+    static String lockKey(String tenant, String username) {
+        return "t:" + tenant + ":" + username.trim().toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -164,8 +167,8 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
      * "租户 + 用户名"计数器，单租户部署或业务身份服务宽松处理租户时锁定完全失效。同时累计用户名维度的失败次数，
      * 任一维度达到阈值都会锁定。</p>
      */
-    private String accountLockKey(String username) {
-        return "*:" + username.trim().toLowerCase(Locale.ROOT);
+    static String accountLockKey(String username) {
+        return "a:" + username.trim().toLowerCase(Locale.ROOT);
     }
 
     private void verifyCaptcha(Map<String, Object> parameters) {

@@ -30,4 +30,27 @@ public interface RefreshTokenTombstoneStore {
      * @return 命中且未过期时返回墓碑摘要，否则返回 {@code null}
      */
     RefreshTokenTombstone consume(String tokenHash);
+
+    /**
+     * 原子占用一次 refresh token 的刷新名额，用于在轮换模式下拒绝同一 refresh token 的并发刷新。
+     *
+     * <p>授权记录的读取与写回不是原子操作：两个请求（可能在不同实例上）同时提交同一 refresh token 时都能通过校验、
+     * 各自拿到新令牌，墓碑检测也不会触发。占用失败的请求按重放拒绝。默认实现总是返回 {@code true}（不做并发保护），
+     * 内置内存与 Redis 实现均已覆盖。</p>
+     *
+     * @param tokenHash 提交的 refresh token SHA-256 十六进制摘要
+     * @param ttl 占用保留时长
+     * @return 首次占用返回 {@code true}，已被占用返回 {@code false}
+     */
+    default boolean tryClaim(String tokenHash, Duration ttl) {
+        return true;
+    }
+
+    /**
+     * 释放 {@link #tryClaim(String, Duration)} 的占用（刷新失败时调用，允许客户端立即重试）。
+     *
+     * @param tokenHash refresh token 哈希
+     */
+    default void releaseClaim(String tokenHash) {
+    }
 }

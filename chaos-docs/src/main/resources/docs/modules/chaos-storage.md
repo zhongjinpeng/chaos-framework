@@ -58,12 +58,12 @@ chaos:
 chaos:
   storage:
     max-object-size: 20MB          # 为空不限制；大小未知的流式上传读取超限即中断
-    allowed-content-types:         # contentType 白名单，支持通配；为空不限制
+    allowed-content-types:         # contentType 白名单，支持通配；为空不限制普通类型（HTML/SVG 等仍拒绝）
       - image/*
       - application/pdf
 ```
 
-> **可执行内容防存储型 XSS 保护**：即使 `allowed-content-types` 配置了 `image/*` 或 `text/*` 通配符，`StoragePolicy` 仍会**强制拦截** `image/svg+xml`、`text/html`、`application/xhtml+xml`、`text/javascript`、`application/javascript` 等可内嵌脚本的高危 MIME 类型（除非业务显式精确配置该完整 MIME 类型并自行隔离域名）。
+> **可执行内容防存储型 XSS 保护**：即使 `allowed-content-types` 配置了 `image/*` 或 `text/*` 通配符，`StoragePolicy` 仍会**强制拦截** `image/svg+xml`、`text/html`、`application/xhtml+xml`、`text/javascript`、`application/javascript` 等可内嵌脚本的高危 MIME 类型（除非业务显式精确配置该完整 MIME 类型并自行隔离域名）。白名单为空时同样拒绝这些类型。MinIO / OSS 的预签名下载地址默认附带 `Content-Disposition: attachment`（`chaos.storage.presigned-attachment=true`），浏览器下载而不是在存储域名下渲染；需要内联预览时可关闭。
 
 ## 参数校验规则
 

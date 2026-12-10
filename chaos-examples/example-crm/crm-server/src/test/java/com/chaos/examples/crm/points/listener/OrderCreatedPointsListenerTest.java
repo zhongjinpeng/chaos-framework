@@ -58,7 +58,6 @@ class OrderCreatedPointsListenerTest {
 
         ArgumentCaptor<GrantPointsDTO> grant = ArgumentCaptor.forClass(GrantPointsDTO.class);
         verify(pointsService, times(1)).grantPoints(grant.capture());
-        assertThat(grant.getValue().tenantId()).isEqualTo("tenant-a");
         assertThat(grant.getValue().customerId()).isEqualTo(1001L);
         assertThat(grant.getValue().points()).isEqualTo(188);
         assertThat(grant.getValue().reason()).isEqualTo(OrderCreatedPointsListener.REASON_ORDER_REWARD);
@@ -89,6 +88,19 @@ class OrderCreatedPointsListenerTest {
         kafkaListener.onMessage(record(event("evt-5", "buyer-alice", "99.00")));
         kafkaListener.onMessage(record(event("evt-6", "404", "99.00")));
         kafkaListener.onMessage(record(event("evt-7", "1001", "0.50")));
+
+        verify(pointsService, never()).grantPoints(any());
+    }
+
+    @Test
+    void shouldSkipEventWhoseTenantDiffersFromMessageTenant() {
+        OrderCreatedIntegrationEvent event = event("evt-9", "1001", "99.00");
+        ConsumerRecord<String, OrderCreatedIntegrationEvent> record =
+                new ConsumerRecord<>(OrderCreatedIntegrationEvent.TOPIC, 0, 0L, event.aggregateId(), event);
+        record.headers().add(MessageHeaders.MESSAGE_ID, event.eventId().getBytes(StandardCharsets.UTF_8));
+        record.headers().add("X-Tenant-Id", "tenant-b".getBytes(StandardCharsets.UTF_8));
+
+        kafkaListener.onMessage(record);
 
         verify(pointsService, never()).grantPoints(any());
     }

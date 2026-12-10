@@ -309,4 +309,36 @@ class IdempotentInterceptorTest {
             logger.detachAppender(appender);
         }
     }
+
+    /**
+     * 载荷指纹覆盖完整请求体：只在 64 KiB 之后不同的两份 JSON 也返回 422；超过摘要上限的请求体返回 413。
+     */
+    @Test
+    void fingerprintCoversWholeBodyAndRejectsOversizedBody() throws Exception {
+        ChaosWebProperties properties = new ChaosWebProperties();
+        properties.getIdempotent().setIncludePayloadDigest(true);
+        properties.getIdempotent().setMaxPayloadDigestSize(org.springframework.util.unit.DataSize.ofKilobytes(256));
+        MockMvc fingerprinted = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler(), new ResultResponseBodyAdvice())
+                .addInterceptors(new IdempotentInterceptor(
+                        repository, new DefaultIdempotentKeyGenerator(), properties))
+                .addFilters(new IdempotentPayloadCachingFilter(properties))
+                .build();
+        String padding = "x".repeat(100 * 1024);
+
+        fingerprinted.perform(post("/orders/json").contentType("application/json")
+                        .content("{\"pad\":\"" + padding + "\",\"item\":\"A\"}")
+                        .header("Idempotency-Key", "fp-big"))
+                .andExpect(status().isOk());
+        fingerprinted.perform(post("/orders/json").contentType("application/json")
+                        .content("{\"pad\":\"" + padding + "\",\"item\":\"B\"}")
+                        .header("Idempotency-Key", "fp-big"))
+                .andExpect(status().isUnprocessableEntity());
+        fingerprinted.perform(post("/orders/json").contentType("application/json")
+                        .content("{\"pad\":\"" + "x".repeat(300 * 1024) + "\"}")
+                        .header("Idempotency-Key", "fp-huge"))
+                .andExpect(status().isPayloadTooLarge());
+
+        assertThat(controller.created).hasValue(1);
+    }
 }

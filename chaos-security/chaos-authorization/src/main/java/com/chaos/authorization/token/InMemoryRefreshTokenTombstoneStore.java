@@ -22,6 +22,8 @@ public class InMemoryRefreshTokenTombstoneStore implements RefreshTokenTombstone
 
     private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
 
+    private final ConcurrentHashMap<String, Instant> claims = new ConcurrentHashMap<>();
+
     /**
      * 创建默认容量的内存墓碑存储。
      */
@@ -77,6 +79,30 @@ public class InMemoryRefreshTokenTombstoneStore implements RefreshTokenTombstone
             return null;
         }
         return removed.tombstone();
+    }
+
+    @Override
+    public boolean tryClaim(String tokenHash, Duration ttl) {
+        if (tokenHash == null || tokenHash.isBlank()) {
+            return true;
+        }
+        Instant now = clock.instant();
+        Instant expiresAt = now.plus(ttl == null || ttl.isNegative() || ttl.isZero() ? Duration.ofMinutes(1) : ttl);
+        if (claims.size() >= maxEntries) {
+            claims.entrySet().removeIf(entry -> !entry.getValue().isAfter(now));
+        }
+        Instant previous = claims.putIfAbsent(tokenHash, expiresAt);
+        if (previous == null) {
+            return true;
+        }
+        return !previous.isAfter(now) && claims.replace(tokenHash, previous, expiresAt);
+    }
+
+    @Override
+    public void releaseClaim(String tokenHash) {
+        if (tokenHash != null) {
+            claims.remove(tokenHash);
+        }
     }
 
     private record Entry(RefreshTokenTombstone tombstone, Instant expiresAt) {

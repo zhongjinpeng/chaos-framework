@@ -240,8 +240,23 @@ chaos:
 
 并注册 `TenantDataSourceProvider` Bean（为 `DATABASE` 模式租户解析目标 `DataSource`；`SCHEMA` 模式使用主数据源并在借出/归还连接时自动切换与重置连接级 Schema）：
 
-- 当当前租户的 `TenantDescriptor.isolationMode()` 为 `DATABASE` 或 `SCHEMA` 时，`ChaosTenantLineHandler` **自动跳过行级 `tenant_id = ...` SQL 改写**；`SHARED_SCHEMA` 租户仍走默认主库并自动追加 `tenant_id` 条件，三种隔离模式可在同一集群混合并存。
+- `ChaosTenantLineHandler` 只有在 SQL **确实落在租户独立库或独立 Schema** 时才跳过行级 `tenant_id = ...` 改写，需要同时满足：
+  1. 开启了 `chaos.mybatis.tenant.routing-enabled=true`（未开启时连接一定落在共享主库，隔离模式为 `DATABASE` / `SCHEMA` 也照常追加租户条件）；
+  2. 当前租户的 `TenantDescriptor.isolationMode()` 为 `DATABASE` 或 `SCHEMA`，且确实解析出了路由键；
+  3. 当前没有通过 `@DataSourceRoute` / `DataSourceContextHolder` 显式切到其他数据源（显式路由优先，通常是共享库，因此仍追加租户条件）。
+
+  `SHARED_SCHEMA` 租户仍走默认主库并自动追加 `tenant_id` 条件，三种隔离模式可在同一集群混合并存。通过 `@DataSourceRoute` 访问的共享库表需要有 `tenant_id` 列，或加入 `ignore-tables`。
 - **互斥约束**：`chaos.mybatis.tenant.routing-enabled=true` 与全局 `chaos.mybatis.read-write.enabled=true` **互斥**（同时开启会在启动阶段直接报错阻断），避免全局只读副本代理覆盖租户独立物理库路由。详见 [多租户与数据权限指南](../guides/multi-tenant-guide.md)。
+
+### 租户列写入校验（`TenantColumnGuardInnerInterceptor`）
+
+MyBatis-Plus 租户插件只给 SELECT / UPDATE / DELETE 追加 `WHERE tenant_id = 当前租户`，INSERT 时实体自带的租户值和 UPDATE 的 `SET tenant_id = ?` 都不检查。`TenantColumnGuardInnerInterceptor`（默认开启，`chaos.mybatis.tenant.column-guard-enabled=true`）在有当前租户时补上这一环：
+
+- `insert`、`updateById`、`update(entity, wrapper)`（含批量写）实体中的租户列，以及 `UpdateWrapper#set` 的租户列取值，不等于当前租户即拒绝（`BizException(FORBIDDEN)`，403）；租户列为数值类型时按数值比较。
+- 通过 `setSql` 等无法识别取值的方式更新租户列同样拒绝。
+- 取值为 `null` 时放行，由框架自动补全为当前租户。
+- 不检查的情况：当前没有租户、表被租户插件忽略（`ignore-tables` / 物理隔离路由）、Mapper 方法标注 `@InterceptorIgnore(tenantLine = "true")`；手写 XML 的 SQL 不在检查范围内。
+- 平台开通新租户、数据迁移等确需跨租户写入的语句用 `@InterceptorIgnore(tenantLine = "true")` 放行，或设置 `chaos.mybatis.tenant.column-guard-enabled=false` 整体关闭。
 
 租户 ID 缺失时默认 fail-fast 拒绝 SQL 改写，避免后端被直连或任务线程未设置租户时误查全量数据。迁移期如必须保持旧行为，可临时设置：
 

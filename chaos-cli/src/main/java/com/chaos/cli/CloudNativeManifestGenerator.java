@@ -191,6 +191,12 @@ public final class CloudNativeManifestGenerator {
                             - name: management
                               containerPort: %d
                               protocol: TCP
+                          # application-prod.yml 中的 ${...} 变量（REDIS_HOST、CHAOS_AUTH_ISSUER_URI、数据库账号等）从同名 Secret 注入，
+                          # 授权服务器另需 CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY（openssl rand -base64 32，所有实例相同）。
+                          # 先创建：kubectl -n %s create secret generic %s-secrets --from-literal=REDIS_HOST=... ；缺少该 Secret 时 Pod 不会启动。
+                          envFrom:
+                            - secretRef:
+                                name: %s-secrets
                           env:
                             - name: SPRING_PROFILES_ACTIVE
                               value: "prod"
@@ -290,6 +296,7 @@ public final class CloudNativeManifestGenerator {
                       app.kubernetes.io/name: %s
                 """.formatted(
                 appName, appName, namespace, appName, appName, appName, managementPort, appName, image, port, managementPort,
+                namespace, appName, appName,
                 appName, namespace, appName, port, managementPort,
                 appName, namespace, appName,
                 appName, namespace, appName);

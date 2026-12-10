@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS chaos_process_task (
 
 CREATE INDEX IF NOT EXISTS chaos_process_task_instance_ix ON chaos_process_task (instance_id, status);
 CREATE INDEX IF NOT EXISTS chaos_process_task_assignee_ix ON chaos_process_task (tenant_id, assignee_id, status);
+CREATE INDEX IF NOT EXISTS chaos_process_task_tenant_status_ix ON chaos_process_task (tenant_id, status, created_at);
 CREATE INDEX IF NOT EXISTS chaos_process_task_group_ix ON chaos_process_task (group_id);
 CREATE INDEX IF NOT EXISTS chaos_process_task_due_ix ON chaos_process_task (status, overdue, due_at);
 

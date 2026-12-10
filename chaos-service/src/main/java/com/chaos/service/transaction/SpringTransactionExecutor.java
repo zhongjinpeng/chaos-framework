@@ -32,7 +32,7 @@ public class SpringTransactionExecutor implements TransactionExecutor {
     @Override
     public <T> T execute(Supplier<T> action) {
         return transactionTemplate.execute(status -> {
-            TransactionStatus previous = TransactionMarks.bind(status);
+            Object previous = TransactionMarks.bind(status);
             try {
                 return action.get();
             } finally {
@@ -47,7 +47,7 @@ public class SpringTransactionExecutor implements TransactionExecutor {
     @Override
     public void execute(Runnable action) {
         transactionTemplate.executeWithoutResult(status -> {
-            TransactionStatus previous = TransactionMarks.bind(status);
+            Object previous = TransactionMarks.bind(status);
             try {
                 action.run();
             } finally {

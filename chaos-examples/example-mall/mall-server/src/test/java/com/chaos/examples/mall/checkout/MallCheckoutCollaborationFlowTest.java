@@ -7,6 +7,8 @@ import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.result.PageResult;
 import com.chaos.examples.mall.checkout.application.command.SubmitCheckoutCommand;
+import com.chaos.examples.mall.checkout.application.port.OrderRemotePort;
+import com.chaos.examples.mall.checkout.application.saga.CheckoutSaga;
 import com.chaos.examples.mall.checkout.application.service.CheckoutApplicationService;
 import com.chaos.examples.mall.checkout.infrastructure.client.adapter.FeignOrderRemoteAdapter;
 import com.chaos.examples.mall.checkout.infrastructure.client.adapter.RestClientOrderRemoteAdapter;
@@ -15,6 +17,8 @@ import com.chaos.examples.mall.checkout.interfaces.rest.CheckoutController;
 import com.chaos.examples.mall.checkout.interfaces.rest.request.SubmitCheckoutRequest;
 import com.chaos.examples.mall.checkout.interfaces.rest.response.CheckoutResponse;
 import com.chaos.examples.mall.inventory.application.service.InventoryFacadeImpl;
+import com.chaos.examples.mall.inventory.facade.InventoryFacade;
+import com.chaos.examples.mall.inventory.facade.command.ReserveStockCommand;
 import com.chaos.examples.mall.inventory.facade.event.StockReleasedEvent;
 import com.chaos.examples.mall.inventory.facade.event.StockReservedEvent;
 import com.chaos.examples.mall.promotion.application.service.PromotionFacadeImpl;
@@ -24,6 +28,7 @@ import com.chaos.examples.order.api.request.CreateOrderApiRequest;
 import com.chaos.http.client.ServiceHttpClients;
 import com.chaos.http.client.ServiceRestClients;
 import com.chaos.http.client.ServiceTokenProvider;
+import com.chaos.process.saga.SagaCoordinator;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.service.event.TransactionalDomainEventPublisher;
 import com.chaos.trace.TraceContext;
@@ -85,11 +90,8 @@ class MallCheckoutCollaborationFlowTest {
         };
 
         LoginUser buyer = new LoginUser("10001", "alice", "tenant-a", Set.of("user"), Set.of("checkout:submit"));
-        CheckoutApplicationService appService = new CheckoutApplicationService(
-                promotionModule,
-                inventoryModule,
-                new FeignOrderRemoteAdapter(stubOrderFeignClient),
-                () -> Optional.of(buyer));
+        CheckoutApplicationService appService = checkoutService(
+                promotionModule, inventoryModule, new FeignOrderRemoteAdapter(stubOrderFeignClient), buyer);
         CheckoutController controller = new CheckoutController(appService);
 
         CheckoutResponse response = controller.submit(new SubmitCheckoutRequest(
@@ -98,7 +100,9 @@ class MallCheckoutCollaborationFlowTest {
         assertThat(response.originalAmount()).isEqualByComparingTo("200.00");
         assertThat(response.discountAmount()).isEqualByComparingTo("20.00");
         assertThat(response.payableAmount()).isEqualByComparingTo("180.00");
-        assertThat(inventoryModule.availableQuantity("SKU-BOOK-JAVA")).isEqualTo(98);
+        assertThat(inventoryModule.availableQuantity("tenant-a", "SKU-BOOK-JAVA")).isEqualTo(98);
+        // 库存按租户隔离：tenant-a 的预占不影响其他租户
+        assertThat(inventoryModule.availableQuantity("tenant-b", "SKU-BOOK-JAVA")).isEqualTo(100);
         assertThat(promotionModule.hotSaleCounter("SKU-BOOK-JAVA")).isEqualTo(2);
         assertThat(response.remoteOrderId()).isEqualTo(9001L);
         assertThat(response.remoteOrderStatus()).isEqualTo("CREATED");
@@ -114,25 +118,53 @@ class MallCheckoutCollaborationFlowTest {
                 promotionModule.onStockReleased(released);
             }
         });
-        inventoryModule.seedStock("SKU-LIMITED", 5);
+        inventoryModule.seedStock("tenant-a", "SKU-LIMITED", 5);
 
         LoginUser buyer = new LoginUser("10001", "alice", "tenant-a", Set.of("user"), Set.of("checkout:submit"));
-        CheckoutApplicationService appService = new CheckoutApplicationService(
+        CheckoutApplicationService appService = checkoutService(
                 promotionModule,
                 inventoryModule,
                 (orderNo, buyerId, payableAmount) -> {
                     throw new BizException(CommonErrorCode.SERVICE_UNAVAILABLE, "远程订单服务熔断打开");
                 },
-                () -> Optional.of(buyer));
+                buyer);
 
         assertThatThrownBy(() -> appService.submitCheckout(
                 new SubmitCheckoutCommand("MALL-FAIL-001", "SKU-LIMITED", 3, new BigDecimal("50.00"), null)))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("远程订单服务熔断打开");
 
-        assertThat(inventoryModule.availableQuantity("SKU-LIMITED")).isEqualTo(5);
+        assertThat(inventoryModule.availableQuantity("tenant-a", "SKU-LIMITED")).isEqualTo(5);
         // 补偿释放后，基于预占事件累计的热销计数必须同步回退
         assertThat(promotionModule.hotSaleCounter("SKU-LIMITED")).isZero();
+    }
+
+    @Test
+    void inventoryShouldBeIsolatedPerTenant() {
+        InventoryFacadeImpl inventoryModule = new InventoryFacadeImpl(new TransactionalDomainEventPublisher(event -> {
+        }));
+        inventoryModule.seedStock("tenant-a", "SKU-LIMITED", 2);
+
+        inventoryModule.reserve(new ReserveStockCommand("ORD-A-1", "tenant-a", "SKU-LIMITED", 2));
+
+        assertThat(inventoryModule.availableQuantity("tenant-a", "SKU-LIMITED")).isZero();
+        assertThat(inventoryModule.availableQuantity("tenant-b", "SKU-LIMITED")).isZero();
+        assertThatThrownBy(() -> inventoryModule.reserve(
+                new ReserveStockCommand("ORD-B-1", "tenant-b", "SKU-LIMITED", 1)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("SKU-LIMITED");
+        assertThatThrownBy(() -> inventoryModule.reserve(
+                new ReserveStockCommand("ORD-X-1", " ", "SKU-BOOK-JAVA", 1)))
+                .isInstanceOf(BizException.class);
+    }
+
+    private static CheckoutApplicationService checkoutService(PromotionFacadeImpl promotionModule,
+            InventoryFacade inventoryModule, OrderRemotePort orderRemotePort, LoginUser buyer) {
+        return new CheckoutApplicationService(
+                promotionModule,
+                () -> Optional.of(buyer),
+                new SagaCoordinator(),
+                CheckoutSaga.definition(inventoryModule, orderRemotePort, context -> "", json -> null));
     }
 
     @Test

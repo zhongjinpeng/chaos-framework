@@ -32,7 +32,15 @@ _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9_.:@-]{1,128}$")
 # W3C baggage key rules aligned with Java com.chaos.trace.TraceBaggage.
 _BAGGAGE_KEY_PATTERN = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$")
 _MAX_BAGGAGE_VALUE_LENGTH = 256
+# W3C baggage limits: at most 64 list-members and 8192 bytes for the whole header.
+_MAX_BAGGAGE_MEMBERS = 64
+_MAX_BAGGAGE_LENGTH = 8192
 _MAX_PROPAGATION_VALUE_LENGTH = 8192
+# Same limit as Java W3cTraceContext; the version 00 header is 55 characters long.
+_MAX_TRACEPARENT_LENGTH = 512
+_VERSION_PATTERN = re.compile(r"^[0-9a-f]{2}$")
+# Headers whose repeated occurrences are combined into one comma-separated list (RFC 9110 / W3C).
+_LIST_HEADERS = frozenset({TRACESTATE_HEADER, BAGGAGE_HEADER})
 _CURRENT_TRACE_CONTEXT: ContextVar[TraceContext | None] = ContextVar(
     "chaos_trace_context",
     default=None,
@@ -86,7 +94,7 @@ def parse_baggage(header: str | None) -> dict[str, str]:
         value = parts[1].split(";", 1)[0].strip()
         if _is_valid_baggage_key(key) and _is_valid_baggage_value(value):
             entries[key] = value
-    return entries
+    return _limit_baggage_entries(entries)
 
 
 def format_baggage(entries: Mapping[str, str] | None) -> str:
@@ -101,7 +109,7 @@ def format_baggage(entries: Mapping[str, str] | None) -> str:
             sanitized[key] = value
     if not sanitized:
         return ""
-    return ",".join(f"{key}={value}" for key, value in sanitized.items())
+    return ",".join(f"{key}={value}" for key, value in _limit_baggage_entries(sanitized).items())
 
 
 def with_baggage_entry(
@@ -117,11 +125,26 @@ def with_baggage_entry(
     base_context = context or current_trace_context() or resolve_inbound_trace_context(None)
     merged = parse_baggage(base_context.baggage)
     merged[normalized_key] = normalized_value
+    if _limit_baggage_entries(merged) != merged:
+        raise ValueError(
+            "W3C baggage would exceed 64 entries or 8192 bytes; remove entries before adding more"
+        )
     return replace(base_context, baggage=format_baggage(merged))
 
 
-def resolve_inbound_trace_context(metadata: Metadata | None) -> TraceContext:
-    """Resolve inbound propagation values and always create a local SpanId."""
+def resolve_inbound_trace_context(
+    metadata: Metadata | None,
+    *,
+    trust_identity_headers: bool = False,
+    trust_gray_header: bool = False,
+) -> TraceContext:
+    """Resolve inbound propagation values and always create a local SpanId.
+
+    ``x-tenant-id`` / ``x-user-id`` are caller-controlled and are only accepted when
+    ``trust_identity_headers=True``; ``x-gray-tag`` only when ``trust_gray_header=True``.
+    Enable them only when every caller is a trusted proxy (the Chaos gateway or another
+    service that authenticated the user), matching Java ``chaos.web.forwarding.*`` defaults.
+    """
     values = _normalize_metadata(metadata)
     parsed_traceparent = _parse_traceparent(values.get(TRACEPARENT_HEADER, ""))
 
@@ -141,9 +164,9 @@ def resolve_inbound_trace_context(metadata: Metadata | None) -> TraceContext:
         trace_state=_sanitize_propagation_value(values.get(TRACESTATE_HEADER, "")),
         baggage=_sanitize_propagation_value(values.get(BAGGAGE_HEADER, "")),
         request_id=request_id,
-        tenant_id=_sanitize_identifier(values.get(TENANT_ID_HEADER, "")),
-        user_id=_sanitize_identifier(values.get(USER_ID_HEADER, "")),
-        gray_tag=_sanitize_identifier(values.get(GRAY_TAG_HEADER, "")),
+        tenant_id=_trusted_identifier(values, TENANT_ID_HEADER, trust_identity_headers),
+        user_id=_trusted_identifier(values, USER_ID_HEADER, trust_identity_headers),
+        gray_tag=_trusted_identifier(values, GRAY_TAG_HEADER, trust_gray_header),
     )
 
 
@@ -212,30 +235,48 @@ def build_outgoing_metadata(
 
 
 def _normalize_metadata(metadata: Metadata | None) -> dict[str, str]:
+    """Lower-case keys; combine repeated list headers; drop a repeated ``traceparent``.
+
+    Single-value headers keep their first occurrence. ``tracestate`` and ``baggage`` are
+    combined with commas as HTTP allows. W3C treats several different ``traceparent``
+    values as invalid, so the header is then ignored and a new trace is started.
+    """
     if metadata is None:
         return {}
     items = metadata.items() if isinstance(metadata, Mapping) else metadata
-    normalized: dict[str, str] = {}
+    collected: dict[str, list[str]] = {}
     for raw_key, raw_value in items:
         key = str(raw_key).strip().lower()
-        if not key or key in normalized:
+        if not key:
             continue
         if isinstance(raw_value, bytes):
             value = raw_value.decode("utf-8", errors="replace").strip()
         else:
             value = str(raw_value).strip()
-        normalized[key] = value
+        collected.setdefault(key, []).append(value)
+    normalized: dict[str, str] = {}
+    for key, values in collected.items():
+        if key in _LIST_HEADERS:
+            normalized[key] = ",".join(value for value in values if value)
+        elif key == TRACEPARENT_HEADER and len(set(values)) > 1:
+            normalized[key] = ""
+        else:
+            normalized[key] = values[0]
     return normalized
 
 
 def _parse_traceparent(value: str) -> tuple[str, str, str] | None:
     normalized = value.strip().lower()
+    if not normalized or len(normalized) > _MAX_TRACEPARENT_LENGTH:
+        return None
     parts = normalized.split("-")
-    # W3C forward compatibility: a higher version is parsed as version 00 using the
-    # first four fields; version ff is invalid.
-    if len(parts) > 4 and re.fullmatch(r"[0-9a-f]{2}", parts[0]) and parts[0] not in ("00", "ff"):
-        normalized = "00-" + "-".join(parts[1:4])
-    match = _TRACEPARENT_PATTERN.fullmatch(normalized)
+    if len(parts) < 4 or not _VERSION_PATTERN.fullmatch(parts[0]) or parts[0] == "ff":
+        return None
+    # Version 00 has exactly four fields. W3C forward compatibility: a higher version is
+    # parsed as version 00 using the first four fields and later fields are ignored.
+    if parts[0] == "00" and len(parts) != 4:
+        return None
+    match = _TRACEPARENT_PATTERN.fullmatch("00-" + "-".join(parts[1:4]))
     if match is None:
         return None
     trace_id, parent_span_id, trace_flags = match.groups()
@@ -262,6 +303,10 @@ def _sanitize_legacy_id(value: str) -> str:
     return candidate if _LEGACY_ID_PATTERN.fullmatch(candidate) else ""
 
 
+def _trusted_identifier(values: Mapping[str, str], header: str, trusted: bool) -> str:
+    return _sanitize_identifier(values.get(header, "")) if trusted else ""
+
+
 def _sanitize_identifier(value: str) -> str:
     """Accept only safe tenant, user, or gray-tag identifiers matching Java rules."""
     candidate = value.strip()
@@ -269,9 +314,15 @@ def _sanitize_identifier(value: str) -> str:
 
 
 def _sanitize_propagation_value(value: str) -> str:
-    """Drop control characters and oversized propagation headers."""
+    """Drop control characters; drop non-ASCII or oversized propagation headers entirely.
+
+    HTTP and gRPC metadata only carry printable ASCII safely: a non-ASCII byte forwarded
+    as-is makes the outbound gRPC call fail, so such headers are treated as missing.
+    """
     cleaned = "".join(character for character in value if character.isprintable()).strip()
-    return cleaned if len(cleaned) <= _MAX_PROPAGATION_VALUE_LENGTH else ""
+    if not cleaned.isascii() or len(cleaned) > _MAX_PROPAGATION_VALUE_LENGTH:
+        return ""
+    return cleaned
 
 
 def _is_valid_baggage_key(key: str) -> bool:
@@ -279,9 +330,26 @@ def _is_valid_baggage_key(key: str) -> bool:
 
 
 def _is_valid_baggage_value(value: str) -> bool:
+    """Printable ASCII without the list (``,``) and property (``;``) separators.
+
+    Non-ASCII text must be percent-encoded by the caller (``urllib.parse.quote``).
+    """
     return len(value) <= _MAX_BAGGAGE_VALUE_LENGTH and all(
-        ord(ch) > 31 and ord(ch) != 127 and ch not in {",", ";"} for ch in value
+        32 <= ord(ch) <= 126 and ch not in {",", ";"} for ch in value
     )
+
+
+def _limit_baggage_entries(entries: dict[str, str]) -> dict[str, str]:
+    """Keep the leading entries that fit within W3C limits (64 members, 8192 bytes)."""
+    limited: dict[str, str] = {}
+    length = 0
+    for key, value in entries.items():
+        member_length = len(key) + 1 + len(value) + (1 if limited else 0)
+        if len(limited) >= _MAX_BAGGAGE_MEMBERS or length + member_length > _MAX_BAGGAGE_LENGTH:
+            break
+        limited[key] = value
+        length += member_length
+    return limited
 
 
 def _new_trace_id() -> str:

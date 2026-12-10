@@ -59,6 +59,8 @@ public class AccessControlGatewayFilter implements GlobalFilter, Ordered {
 
     private final Clock clock;
 
+    private final boolean offloadDecisions;
+
     /**
      * 创建粗粒度鉴权过滤器。
      */
@@ -97,6 +99,28 @@ public class AccessControlGatewayFilter implements GlobalFilter, Ordered {
             AuditEventPublisher auditEventPublisher,
             ChaosMetrics metrics,
             Clock clock) {
+        this(properties, authorizationManager, auditEventPublisher, metrics, clock, true);
+    }
+
+    /**
+     * 创建可指定是否把授权决策切换到 boundedElastic 的粗粒度鉴权过滤器。
+     *
+     * @param properties 网关配置属性
+     * @param authorizationManager 授权决策服务
+     * @param auditEventPublisher 审计事件发布器
+     * @param metrics 治理指标上报端口，可为 {@code null}
+     * @param clock 时间属性评估时钟，可为 {@code null}
+     * @param offloadDecisions 决策可能阻塞（策略来自 Redis/数据库或自定义实现）时为 {@code true}；
+     *                         纯内存策略为 {@code false}，直接在当前线程判定，省去每个请求一次线程切换
+     */
+    public AccessControlGatewayFilter(
+            ChaosGatewayProperties properties,
+            AuthorizationManager authorizationManager,
+            AuditEventPublisher auditEventPublisher,
+            ChaosMetrics metrics,
+            Clock clock,
+            boolean offloadDecisions) {
+        this.offloadDecisions = offloadDecisions;
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
         this.authorizationManager = Objects.requireNonNull(authorizationManager, "authorizationManager must not be null");
         this.auditEventPublisher = auditEventPublisher == null ? new NoopAuditEventPublisher() : auditEventPublisher;
@@ -123,12 +147,16 @@ public class AccessControlGatewayFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
         AuthorizationRequest request = request(exchange, rule.get());
-        // 策略来源可能是 Redis/数据库（缓存过期时同步拉取），不能在 Netty event loop 上执行阻塞调用。
-        return Mono.fromCallable(() -> authorizationManager.decide(request))
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(decision -> decision.allowed()
+        // 策略来源可能是 Redis/数据库（缓存过期时同步拉取），不能在 Netty event loop 上执行阻塞调用；
+        // 纯内存策略直接判定。
+        Mono<AuthorizationDecision> decision = Mono.fromCallable(() -> authorizationManager.decide(request));
+        if (offloadDecisions) {
+            decision = decision.subscribeOn(Schedulers.boundedElastic());
+        }
+        return decision
+                .flatMap(result -> result.allowed()
                         ? chain.filter(exchange)
-                        : denied(exchange, request, decision));
+                        : denied(exchange, request, result));
     }
 
     private Optional<AccessRuleProperties> matchRule(

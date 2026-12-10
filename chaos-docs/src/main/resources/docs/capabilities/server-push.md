@@ -9,7 +9,7 @@
 | `PushService` | `chaos-web` | 业务发送入口：`pushToUser(userId, event, payload)`、`pushToTenant(event, payload)` 及支持显式指定 `tenantId` / `eventId` 的后台重载 |
 | `PushController` & `PushTicketAuthenticationFilter` | `chaos-web` | `POST /api/push/tickets`（需 Bearer 认证，签发短期一次性 `ticket`）与 `GET /api/push/connect?ticket=...`（核销票据建立 SSE 流） |
 | `PushReplayHandler` | `chaos-web` | **断线重连消息补发 SPI**：客户端重连携带 `Last-Event-ID` 请求头时按 `(tenantId, userId, lastEventId)` 顺序补发遗漏事件 |
-| `SseConnectionRegistry` | `chaos-web` | 本实例连接池、每连接有界队列（256 条）+ 单写者串行投递（同一连接严格按发布顺序写出）、按连接合并的心跳、单用户/单实例全局连接数上限保护、指标 `chaos.push.connections` 与丢弃计数 `chaos.push.dropped`，以及**容器优雅停机主动排空关闭** |
+| `SseConnectionRegistry` | `chaos-web` | 本实例连接池、每连接有界队列（256 条）+ 单写者串行投递（同一连接严格按发布顺序写出，投递使用虚拟线程；单次写出超过 `max(30s, 3×心跳间隔)` 的连接被摘除并计入 `chaos.push.dropped{reason="stalled"}`，慢客户端不会拖住其他用户）、按连接合并的心跳、单用户/单实例全局连接数上限保护、指标 `chaos.push.connections` 与丢弃计数 `chaos.push.dropped`，以及**容器优雅停机主动排空关闭** |
 | `ReactiveSseConnectionRegistry` | `chaos-web-reactive` | WebFlux 版本，语义与 Servlet 一致：每连接有界单播缓冲（256 条，按发布顺序写出，补发先于实时消息）、写满丢弃并计入 `chaos.push.dropped{reason="queue-full"}`、按连接合并的心跳、完成/出错/超时/取消时释放连接槽位 |
 | `PushTicketStore` | `chaos-core` / `chaos-redis` | 一次性短期连接票据存储：`InMemoryPushTicketStore`（仅开发，生产阻断）与 `RedisPushTicketStore`（Lua `GETDEL` 跨实例原子单次核销） |
 | `PushRelay` | `chaos-core` / `chaos-redis` | 多实例广播转发：`LocalPushRelay`（仅单机，生产阻断）与 `RedisPushRelay`（Redis Pub/Sub 跨节点投递） |

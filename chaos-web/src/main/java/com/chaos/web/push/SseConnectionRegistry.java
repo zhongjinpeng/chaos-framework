@@ -16,14 +16,12 @@ import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -40,11 +38,12 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  *     <li>单用户最多保留 {@code maxConnectionsPerUser} 个连接（多个浏览器标签页），超过时关闭最早的连接；</li>
  *     <li>单实例全局连接上限 {@code maxTotalConnections}（默认 {@value #DEFAULT_MAX_TOTAL_CONNECTIONS}），超出时以 429 拒绝；</li>
  *     <li>每个连接一个有界待发队列（{@value #PER_CONNECTION_QUEUE_CAPACITY} 条）与单写者串行投递：同一连接的消息
- *     严格按入队顺序写出，同一时刻最多一个投递线程在写该连接；不同连接在有界异步线程池中并行，
- *     单连接写出异常或慢客户端立即摘除，避免阻塞心跳调度器或 Redis 监听线程；</li>
+ *     严格按入队顺序写出，同一时刻最多一个投递线程在写该连接；不同连接各自在虚拟线程中并行写出，
+ *     半死连接的阻塞写不会占满投递线程；单连接写出异常立即摘除，写出卡住超过
+ *     {@code max(30s, 3 × 心跳间隔)} 的连接在心跳时摘除，避免阻塞心跳调度器或 Redis 监听线程；</li>
  *     <li>心跳按连接合并：一个连接最多挂起一次心跳，不占用消息队列容量；</li>
  *     <li>慢客户端队列已满等原因丢弃的消息计入 {@link ChaosMeterNames#PUSH_DROPPED}，标签
- *     {@link ChaosMeterNames#TAG_REASON}（{@code queue-full} / {@code rejected}）。</li>
+ *     {@link ChaosMeterNames#TAG_REASON}（{@code queue-full} / {@code rejected} / {@code stalled}）。</li>
  * </ul>
  *
  * @author Michael
@@ -62,13 +61,18 @@ public class SseConnectionRegistry implements AutoCloseable {
      */
     public static final int PER_CONNECTION_QUEUE_CAPACITY = 256;
 
-    private static final int DELIVERY_QUEUE_CAPACITY = 4_096;
+    /**
+     * 单次写出被判定为卡住的最短时长；实际阈值取它与三倍心跳间隔中的较大者。
+     */
+    private static final long MIN_STALL_THRESHOLD_MILLIS = 30_000L;
 
     private static final int MAX_BATCH_PER_DRAIN = 64;
 
     private static final String REASON_QUEUE_FULL = "queue-full";
 
     private static final String REASON_REJECTED = "rejected";
+
+    private static final String REASON_STALLED = "stalled";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SseConnectionRegistry.class);
 
@@ -89,6 +93,8 @@ public class SseConnectionRegistry implements AutoCloseable {
     private final ScheduledExecutorService heartbeat;
 
     private final ExecutorService deliveryExecutor;
+
+    private final long stallThresholdNanos;
 
     /**
      * 创建登记表并订阅推送转发（使用默认全局连接上限 {@value #DEFAULT_MAX_TOTAL_CONNECTIONS}）。
@@ -147,28 +153,17 @@ public class SseConnectionRegistry implements AutoCloseable {
         this.maxConnectionsPerUser = Math.max(maxConnectionsPerUser, 1);
         this.maxTotalConnections = Math.max(maxTotalConnections, 1);
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
-        int workers = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors()));
-        // 每个连接同一时刻至多一个投递任务在排队，容量按连接上限即可容纳全部连接
-        int queueCapacity = Math.max(DELIVERY_QUEUE_CAPACITY, this.maxTotalConnections);
-        AtomicInteger workerSeq = new AtomicInteger();
-        this.deliveryExecutor = new ThreadPoolExecutor(
-                workers,
-                workers * 2,
-                60L,
-                TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(queueCapacity),
-                runnable -> {
-                    Thread thread = new Thread(runnable, "chaos-sse-delivery-" + workerSeq.incrementAndGet());
-                    thread.setDaemon(true);
-                    return thread;
-                },
-                new ThreadPoolExecutor.AbortPolicy());
+        // 每次投递一个虚拟线程：Servlet 输出流是阻塞写，半死连接的写出会卡到 TCP 写超时，
+        // 有界平台线程池会被少数慢客户端占满，导致所有用户的推送与心跳停顿；单写者由 draining 标记保证
+        this.deliveryExecutor = Executors.newThreadPerTaskExecutor(
+                Thread.ofVirtual().name("chaos-sse-delivery-", 0).factory());
+        long interval = Math.max(1L, heartbeatInterval.toMillis());
+        this.stallThresholdNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(MIN_STALL_THRESHOLD_MILLIS, interval * 3));
         this.heartbeat = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "chaos-sse-heartbeat");
             thread.setDaemon(true);
             return thread;
         });
-        long interval = Math.max(1L, heartbeatInterval.toMillis());
         heartbeat.scheduleWithFixedDelay(this::sendHeartbeat, interval, interval, TimeUnit.MILLISECONDS);
         pushRelay.subscribe(this::deliver);
     }
@@ -417,8 +412,13 @@ public class SseConnectionRegistry implements AutoCloseable {
     }
 
     private void sendHeartbeat() {
+        long now = System.nanoTime();
         connections.forEach((key, userConnections) -> {
             for (ManagedConnection entry : userConnections) {
+                if (isStalled(entry, now)) {
+                    evictStalledConnection(entry);
+                    continue;
+                }
                 synchronized (entry) {
                     if (entry.released.get() || entry.heartbeatPending) {
                         // 上一次心跳尚未写出时合并，不重复排队
@@ -468,31 +468,94 @@ public class SseConnectionRegistry implements AutoCloseable {
             }
             written++;
             PushMessage next;
+            boolean closeStalled = false;
+            boolean released;
             synchronized (entry) {
-                if (entry.released.get()) {
+                released = entry.released.get();
+                if (released) {
                     entry.pending.clear();
                     entry.draining = false;
-                    return;
-                }
-                next = entry.pending.pollFirst();
-                if (entry.pending.isEmpty()) {
-                    entry.overflowWarned = false;
-                }
-                if (next == null) {
-                    if (!entry.heartbeatPending) {
-                        entry.draining = false;
-                        return;
+                    closeStalled = entry.stalled;
+                    next = null;
+                } else {
+                    next = entry.pending.pollFirst();
+                    if (entry.pending.isEmpty()) {
+                        entry.overflowWarned = false;
                     }
-                    entry.heartbeatPending = false;
+                    if (next == null) {
+                        if (!entry.heartbeatPending) {
+                            entry.draining = false;
+                            return;
+                        }
+                        entry.heartbeatPending = false;
+                    }
                 }
             }
+            if (released) {
+                if (closeStalled) {
+                    // 心跳线程判定卡住与本线程写完之间的竞态：连接已被摘除但还没关闭，在这里关闭，
+                    // 否则它不在登记表里、不再收心跳，客户端会一直挂到超时才重连
+                    completeQuietly(entry);
+                }
+                return;
+            }
+            entry.writeStartedNanos = System.nanoTime();
             try {
                 // SseEventBuilder 有状态且非线程安全，必须按连接、按写出时机单独构建
                 entry.emitter.send(next == null ? SseEmitter.event().comment("heartbeat") : buildEvent(next));
             } catch (IOException | RuntimeException ex) {
                 evictBrokenConnection(entry, ex);
                 return;
+            } finally {
+                entry.writeStartedNanos = 0L;
             }
+            if (entry.stalled) {
+                // 卡住期间已被摘除：迟到的写出完成后关闭连接，让客户端重连而不是停在一个不再投递的连接上
+                completeQuietly(entry);
+                synchronized (entry) {
+                    entry.pending.clear();
+                    entry.draining = false;
+                }
+                return;
+            }
+        }
+    }
+
+    private boolean isStalled(ManagedConnection entry, long now) {
+        long started = entry.writeStartedNanos;
+        return started != 0L && now - started > stallThresholdNanos && !entry.released.get();
+    }
+
+    /**
+     * 摘除写出卡住的连接：只释放槽位、停止投递，不调用 emitter 的完成方法——
+     * 它与卡住的 send 共用同一把锁，在心跳线程上调用会把心跳一起卡住。卡住的写出结束或失败后由投递线程关闭连接。
+     */
+    private void evictStalledConnection(ManagedConnection entry) {
+        entry.stalled = true;
+        remove(entry.key, entry);
+        int dropped;
+        boolean writerActive;
+        synchronized (entry) {
+            dropped = entry.pending.size();
+            entry.pending.clear();
+            writerActive = entry.draining;
+        }
+        if (!writerActive) {
+            // 判定卡住后写出恰好完成且投递线程已退出：没有线程会再关闭它，由这里关闭（此时没有进行中的 send，不会阻塞）
+            completeQuietly(entry);
+        }
+        for (int i = 0; i < dropped; i++) {
+            recordDrop(REASON_STALLED);
+        }
+        LOGGER.warn("SSE connection write stalled for more than {} ms, evicting it",
+                TimeUnit.NANOSECONDS.toMillis(stallThresholdNanos));
+    }
+
+    private static void completeQuietly(ManagedConnection entry) {
+        try {
+            entry.emitter.complete();
+        } catch (RuntimeException ignored) {
+            // 连接可能已由客户端关闭
         }
     }
 
@@ -609,6 +672,16 @@ public class SseConnectionRegistry implements AutoCloseable {
         private boolean draining;
 
         private boolean overflowWarned;
+
+        /**
+         * 当前写出开始的 {@link System#nanoTime()}，空闲时为 0。
+         */
+        private volatile long writeStartedNanos;
+
+        /**
+         * 因写出卡住被摘除。
+         */
+        private volatile boolean stalled;
 
         private ManagedConnection(String key, SseEmitter emitter) {
             this.key = key;

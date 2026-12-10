@@ -384,6 +384,13 @@ public class ChaosMybatisProperties {
         private boolean routingEnabled = false;
 
         /**
+         * 是否校验写入的租户列取值：INSERT 写入或 UPDATE {@code SET} 的租户列不等于当前租户时拒绝（{@code FORBIDDEN}）。
+         * 需要跨租户写入的语句优先在 Mapper 方法上标注 {@code @InterceptorIgnore(tenantLine = "true")}，
+         * 只有整体不需要校验时才关闭。
+         */
+        private boolean columnGuardEnabled = true;
+
+        /**
          * 独立 Schema 模式下连接归还连接池时恢复的默认 Schema（为空时自动读取连接初始 Schema）。
          */
         private String defaultSchema = "";
@@ -436,6 +443,14 @@ public class ChaosMybatisProperties {
 
         public void setRoutingEnabled(boolean routingEnabled) {
             this.routingEnabled = routingEnabled;
+        }
+
+        public boolean isColumnGuardEnabled() {
+            return columnGuardEnabled;
+        }
+
+        public void setColumnGuardEnabled(boolean columnGuardEnabled) {
+            this.columnGuardEnabled = columnGuardEnabled;
         }
 
         public String getDefaultSchema() {

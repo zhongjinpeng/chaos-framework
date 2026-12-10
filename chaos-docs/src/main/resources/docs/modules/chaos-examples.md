@@ -96,7 +96,9 @@ curl -X POST http://localhost:8080/api/orders/create \
   -d '{"orderNo":"A-20260524-1001","buyerId":"10001","amount":199.90}'
 ```
 
-商城 Saga 结算下单（`example-mall`：预占库存 → 核销优惠券 → 远程调 `order-api` 创建订单，任一步失败自动触发反向补偿）：
+商城 Saga 结算下单（`example-mall`：询价优惠券 → Saga 预占库存 → 远程调 `order-api` 创建订单，远程建单失败时自动释放已预占库存）。
+结算 Saga 是注册为 Bean 的 `SagaDefinition`，由框架装配的 `SagaCoordinator` 执行；`chaos.process.saga.store=jdbc`（`prod` profile）时进度持久化，进程崩溃后由恢复任务补偿。
+演示库存按租户隔离，每个租户的 `SKU-BOOK-JAVA` 初始 100 件、`SKU-CLOUD-PRO` 50 件（内存存储，重启后重置）：
 
 ```bash
 curl -X POST http://localhost:8080/api/mall/checkouts/submit \
@@ -104,27 +106,40 @@ curl -X POST http://localhost:8080/api/mall/checkouts/submit \
   -H 'X-Tenant-Id: tenant-a' \
   -H 'Idempotency-Key: checkout-demo-001' \
   -H 'Content-Type: application/json' \
-  -d '{"orderNo":"M-20260524-2001","skuCode":"SKU-PRO-01","quantity":2,"unitPrice":99.50,"couponCode":"CPN-10"}'
+  -d '{"orderNo":"M-20260524-2001","skuCode":"SKU-BOOK-JAVA","quantity":2,"unitPrice":99.50,"couponCode":"VIP10"}'
 ```
 
-CRM 客户档案（分层 CRUD、手机号字段 AES-GCM 加密与 `@BlindIndex` 盲索引、`@Dict` 字典标签翻译、业务单号生成与 `@TrackChanges` 数据变更记录）与大额积分审批流程（`example-crm`）：
+CRM 客户档案（分层 CRUD、手机号响应脱敏 `@Sensitive`、`@Dict` 字典标签翻译、`@TrackChanges` 数据变更记录）与大额积分审批流程（`example-crm`，业务单号生成、条件分流、总监会签）。
+接口都在 `/api/crm/**` 下，经网关访问；积分流水的租户取自登录态，请求体不接受租户字段：
 
 ```bash
-# 1. 创建客户档案（自动生成客户单号、加密敏感列并返回字典 Label）
+# 1. 创建客户档案（返回脱敏手机号与字典 Label）
 curl -X POST http://localhost:8080/api/crm/customers/create \
   -H "Authorization: Bearer ${access_token}" \
   -H 'X-Tenant-Id: tenant-a' \
   -H 'Idempotency-Key: customer-demo-001' \
   -H 'Content-Type: application/json' \
-  -d '{"customerCode":"CUST-001","customerName":"张伟","mobile":"13800001234","level":"VIP"}'
+  -d '{"customerCode":"CUST-001","name":"张伟","mobile":"13800001234","level":"VIP"}'
 
-# 2. 提交大额积分发放审批单（触发排他网关条件分流与会签节点，审批完结事务内自动回写积分）
-curl -X POST http://localhost:8083/api/points-approvals/submit \
+# 2. admin 提交积分发放审批单（不超过 5000 走经理审批，超过 5000 走总监会签；会签总监由服务端
+#    example.points-approval.directors 确定，申请人不能审批自己的申请）
+curl -X POST http://localhost:8080/api/crm/points-approvals/submit \
   -H "Authorization: Bearer ${access_token}" \
   -H 'X-Tenant-Id: tenant-a' \
   -H 'Idempotency-Key: points-approval-001' \
   -H 'Content-Type: application/json' \
-  -d '{"customerId":1,"points":5000,"reason":"年度核心客户回馈"}'
+  -d '{"customerId":1,"points":5000,"reason":"年度核心客户回馈","refBizNo":"CARE-2026-001"}'
+
+# 3. 用演示经理账号 manager / 123456（crm-manager 角色）登录得到 ${manager_token}，查询待办、领取并同意。
+#    领取与办理都要带上待办里的 requestId；超过 5000 的申请改用演示总监账号 director / 123456 直接办理。
+curl -H "Authorization: Bearer ${manager_token}" -H 'X-Tenant-Id: tenant-a' \
+  'http://localhost:8080/api/crm/points-approvals/todo?pageNo=1&pageSize=10'
+curl -X POST http://localhost:8080/api/crm/points-approvals/claim \
+  -H "Authorization: Bearer ${manager_token}" -H 'X-Tenant-Id: tenant-a' -H 'Content-Type: application/json' \
+  -d '{"taskId":"<taskId>","requestId":<requestId>,"version":<version>}'
+curl -X POST http://localhost:8080/api/crm/points-approvals/complete \
+  -H "Authorization: Bearer ${manager_token}" -H 'X-Tenant-Id: tenant-a' -H 'Content-Type: application/json' \
+  -d '{"taskId":"<taskId>","requestId":<requestId>,"version":<领取后的 version>,"action":"approve","comment":"同意"}'
 ```
 
 ## Redis Token 和互踢
@@ -168,8 +183,10 @@ target/smoke-logs
 ## 示例账号
 
 ```text
-admin     / 123456 / 13800000000 / tenant-a / order:read,order:create,order:cancel
+admin     / 123456 / 13800000000 / tenant-a / 角色 admin；订单、结算、CRM 客户与积分（含提交审批）
 operator  / 123456 / 13900000000 / tenant-b / order:read
+manager   / 123456 / 13600000001 / tenant-a / 角色 crm-manager；crm:points:read,crm:points:approve（领取普通积分审批）
+director  / 123456 / 13600000002 / tenant-a / 角色 crm-director，用户 ID 10004；crm:points:read,crm:points:approve（大额积分会签）
 ```
 
 ## 注意事项
@@ -178,4 +195,7 @@ operator  / 123456 / 13900000000 / tenant-b / order:read
 - Redis/reference token 链路使用 opaque introspection，适合演示立即撤销和全局互踢。
 - 订单服务使用 H2 内存库和 MyBatis Plus 租户拦截器；真实业务应替换为 MySQL、PostgreSQL 或企业数据库。
 - 生产环境必须配置固定 RSA PEM 密钥或开启 `chaos.authorization.jwk.store-type=redis` 共享密钥集，示例里的临时 JWK 只适合本地开发。
+  使用 Redis 密钥集时必须同时配置 `chaos.authorization.jwk.redis-encryption-key`（`example-auth-server` 生产配置从 Secret 的 `CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY` 读取），否则签名私钥以明文存放在 Redis。
+- 示例服务的租户目录来自 `example.tenants.active` / `example.tenants.frozen`（k8s 中为 ConfigMap 的 `EXAMPLE_TENANTS_ACTIVE` / `EXAMPLE_TENANTS_FROZEN`）。
+- 订单服务的 `LoggingMessagePublisher` 只打印日志，`prod` profile 下不注册：生产环境没有 Kafka/RocketMQ 发布器时 Outbox 消息保留在表中，不会被标记为已发送。
 - Gateway 默认白名单只包含 `/actuator/health/**`（订单公开 ping 接口按需显式声明），Prometheus 指标在生产环境统一经内部管理端口 `9090` 暴露。

@@ -27,10 +27,36 @@ chaos:
         k1: ${FIELD_KEY_K1}               # 旧密钥保留在 keys 中供存量数据平滑解密，重加密完成后再下线
         k2: ${FIELD_KEY_K2}               # 当前主密钥（openssl rand -base64 32），新写入统一使用 k2
       blind-index-key: ${FIELD_INDEX_KEY} # 至少 32 字节 Base64 HMAC 密钥；一旦投产使用不可更换
-      plaintext-fallback: false           # 仅在存量明文迁移窗口期临时设为 true，迁移完立即关闭
+      plaintext-fallback: false           # 仅在存量明文迁移窗口期临时设为 true，迁移完立即关闭；生产模式下需显式放行
 ```
 
 密钥缺失、长度不足 32 字节或 `primary-key-id` 不在 `keys` 中时，应用启动直接失败。
+
+生产模式（见 `chaos.production-safety.*`）下另有两项启动检查：
+
+- `plaintext-fallback=true` 会被拒绝启动：读到明文时原样返回，攻击者往加密列写入明文即可绕过加密。存量明文迁移窗口期确需开启时，用 `chaos.production-safety.allowed-unsafe-defaults: [mybatis-encryption-plaintext-fallback]` 临时放行，迁移完立即移除。
+- `blind-index-key` 与任一数据密钥相同会被拒绝启动（放行名称 `mybatis-encryption-shared-blind-index-key`）：同一把密钥同时用于 AES 加密与 HMAC 盲索引，违反密钥用途分离原则。盲索引密钥投产后不能更换，已共用密钥的系统只能放行并尽快规划数据迁移。
+
+## 密文格式
+
+| 格式 | 示例 | 说明 |
+| --- | --- | --- |
+| v1 | `<keyId>:<base64>` | 默认 `EncryptedStringTypeHandler` 写入；密文与表、列无关，复制到其他列或其他表仍能解密 |
+| v2 | `v2:<keyId>:<base64>` | 列绑定密文：AES-GCM 的 AAD 绑定 `表名.列名`，只能在同一表、列下解密，防止密文被复制到其他表或列后照常解密（同一列内复制到另一行仍可解密） |
+
+v2 需要为字段声明 `EncryptedStringTypeHandler` 子类并在无参构造器中给出表名和列名，实体字段与 Mapper XML 改用该子类：
+
+```java
+public class UserPhoneTypeHandler extends EncryptedStringTypeHandler {
+    public UserPhoneTypeHandler() {
+        super("t_user", "phone");
+    }
+}
+```
+
+- 存量 v1 密文仍可读取，下次写入时转为 v2；v1 数据迁移完成前，向该列贴入任意 v1 密文同样能解密，需要尽快用 `FieldReencryptionService` 重写存量数据。
+- `FieldReencryptionService` 按 `ReencryptionSpec` 的表名和列名处理 v2 密文（v2 保持 v2、v1 保持 v1），表名列名必须与类型处理器一致。
+- **低于 3.0.0 的实例无法读取 v2 密文**：启用 v2 前所有读写该表的服务都要升级到 3.0.0，且启用后不能再回滚到旧版本。
 
 ## 使用
 
@@ -73,7 +99,7 @@ public class CustomerEntity extends BaseEntity {
 
 当安全合规要求轮换数据加密密钥（如从 `k1` 轮换至 `k2`）或将历史明文列迁移为密文列时：
 
-1. 在 `chaos.mybatis.encryption.keys` 中同时保留 `k1` 与 `k2`，将 `primary-key-id` 切为 `k2`（存量明文迁移场景额外临时开启 `plaintext-fallback: true`）；
+1. 在 `chaos.mybatis.encryption.keys` 中同时保留 `k1` 与 `k2`，将 `primary-key-id` 切为 `k2`（存量明文迁移场景额外临时开启 `plaintext-fallback: true`，生产模式下需同时在 `chaos.production-safety.allowed-unsafe-defaults` 中加入 `mybatis-encryption-plaintext-fallback`，否则启动失败）；
 2. 在低峰期运维任务或管理命令中调用自动装配的 `FieldReencryptionService` 按有序主键游标分批重加密：
 
 ```java
@@ -85,7 +111,7 @@ FieldReencryptionService.ReencryptionResult result = fieldReencryptionService.re
                 .build());
 ```
 
-3. 确认 `updatedRows == 0`（全表均已升级为 `k2` 密文）后，即可从配置中安全移除旧密钥 `k1`（及关闭 `plaintext-fallback`）。
+3. 确认 `updatedRows == 0`（全表均已升级为 `k2` 密文）后，即可从配置中安全移除旧密钥 `k1`（及关闭 `plaintext-fallback`、移除对应的 `allowed-unsafe-defaults` 放行项）。
 
 ## 列设计建议
 

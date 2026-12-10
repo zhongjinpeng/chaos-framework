@@ -53,12 +53,31 @@ class RedisJwkSourceTest {
 
         RSAKey key1 = generateRsa("kid-1");
         RSAKey key2 = generateRsa("kid-2");
-        Clock fixedClock = Clock.fixed(Instant.parse("2026-06-01T00:00:00Z"), ZoneOffset.UTC);
+        Instant start = Instant.parse("2026-06-01T00:00:00Z");
+        java.util.concurrent.atomic.AtomicReference<Instant> now = new java.util.concurrent.atomic.AtomicReference<>(start);
+        Clock fixedClock = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
 
         RedisJwkSource replica1 = new RedisJwkSource(
                 redisTemplate, "chaos:test:jwks", () -> new JWKSet(key1), List.of(), Duration.ofMinutes(5), fixedClock);
         RedisJwkSource replica2 = new RedisJwkSource(
                 redisTemplate, "chaos:test:jwks", () -> new JWKSet(key2), List.of(), Duration.ofMinutes(5), fixedClock);
+        // 默认启用延迟 = cacheTtl + 30s
+        assertThat(replica1.getRotationActivationDelay()).isEqualTo(Duration.ofMinutes(5).plusSeconds(30));
 
         List<JWK> r1Keys = replica1.get(new JWKSelector(new JWKMatcher.Builder().build()), null);
         List<JWK> r2Keys = replica2.get(new JWKSelector(new JWKMatcher.Builder().build()), null);
@@ -69,20 +88,79 @@ class RedisJwkSourceTest {
         });
         assertThat(r2Keys).singleElement().satisfies(jwk -> assertThat(jwk.getKeyID()).isEqualTo("kid-1"));
 
-        // 在线轮换至 kid-3：kid-3 为新私钥，旧密钥 kid-1 保留为仅含公钥的验签密钥
+        // 两阶段轮换至 kid-3：kid-3 立即发布，启用延迟内仍由 kid-1 签发
         RSAKey key3 = generateRsa("kid-3");
-        replica1.rotate(key3);
+        replica1.rotate(key3, Duration.ofSeconds(90));
         replica2.invalidateCache();
+        JWKSelector all = new JWKSelector(new JWKMatcher.Builder().build());
 
-        List<JWK> rotatedKeys = replica2.get(new JWKSelector(new JWKMatcher.Builder().build()), null);
-        assertThat(rotatedKeys).hasSize(2);
-        assertThat(rotatedKeys.get(0).getKeyID()).isEqualTo("kid-3");
+        List<JWK> rotatedKeys = replica2.get(all, null);
+        assertThat(rotatedKeys).extracting(JWK::getKeyID).containsExactly("kid-3", "kid-1");
         assertThat(rotatedKeys.get(0).isPrivate()).isTrue();
-        assertThat(rotatedKeys.get(1).getKeyID()).isEqualTo("kid-1");
-        assertThat(rotatedKeys.get(1).isPrivate()).isFalse();
+        assertThat(rotatedKeys.get(1).isPrivate()).isTrue();
+        assertThat(replica2.getSigningKeys(all, null)).extracting(JWK::getKeyID).containsExactly("kid-1");
+        assertThat(replica1.getSigningKeys(all, null)).extracting(JWK::getKeyID).containsExactly("kid-1");
+
+        // 启用时间到达后各副本按本地时钟切换签名密钥，无需等缓存刷新
+        now.set(start.plusSeconds(91));
+        assertThat(replica2.getSigningKeys(all, null)).extracting(JWK::getKeyID).containsExactly("kid-3");
+
+        // 再次轮换：kid-3（当前签名密钥）保留私钥，更早的 kid-1 退化为公钥
+        replica1.rotate(generateRsa("kid-4"), Duration.ZERO);
+        replica2.invalidateCache();
+        List<JWK> secondRotation = replica2.get(all, null);
+        assertThat(secondRotation).extracting(JWK::getKeyID).containsExactly("kid-4", "kid-3", "kid-1");
+        assertThat(secondRotation.get(2).isPrivate()).isFalse();
+        assertThat(replica2.getSigningKeys(all, null)).extracting(JWK::getKeyID).containsExactly("kid-4");
 
         assertThatThrownBy(() -> replica1.rotate(key3.toPublicJWK()))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void shouldDemoteSupersededPrivateKeyOnceNewKeyIsActive() throws Exception {
+        Map<String, String> backing = new HashMap<>();
+        StringRedisTemplate redisTemplate = backedTemplate(backing, "chaos:test:jwks");
+        Instant start = Instant.parse("2026-06-01T00:00:00Z");
+        java.util.concurrent.atomic.AtomicReference<Instant> now = new java.util.concurrent.atomic.AtomicReference<>(start);
+        Clock clock = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
+        RedisJwkSource source = new RedisJwkSource(redisTemplate, "chaos:test:jwks",
+                () -> new JWKSet(generateRsaUnchecked("kid-1")), List.of(), Duration.ofMinutes(1), clock);
+        JWKSelector all = new JWKSelector(new JWKMatcher.Builder().build());
+        source.get(all, null);
+
+        source.rotate(generateRsa("kid-2"), Duration.ofSeconds(90));
+        source.invalidateCache();
+        // 启用前：两把私钥都保留，仍由 kid-1 签发
+        assertThat(source.get(all, null)).allMatch(JWK::isPrivate);
+        assertThat(source.getSigningKeys(all, null)).extracting(JWK::getKeyID).containsExactly("kid-1");
+
+        now.set(start.plusSeconds(91));
+        source.invalidateCache();
+        List<JWK> afterActivation = source.get(all, null);
+        assertThat(afterActivation).extracting(JWK::getKeyID).containsExactly("kid-2", "kid-1");
+        assertThat(afterActivation.get(0).isPrivate()).isTrue();
+        assertThat(afterActivation.get(1).isPrivate()).isFalse();
+        assertThat(source.getSigningKeys(all, null)).extracting(JWK::getKeyID).containsExactly("kid-2");
+        // Redis 中的旧私钥同样被移除
+        JWKSet stored = JWKSet.parse(backing.get("chaos:test:jwks"));
+        assertThat(stored.getKeyByKeyId("kid-1").isPrivate()).isFalse();
+        assertThat(stored.getKeyByKeyId("kid-2").isPrivate()).isTrue();
     }
 
     @Test

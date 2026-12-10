@@ -133,7 +133,8 @@ class RedisAuthorizationStoresIT {
         assertThat(keysB).singleElement().extracting(JWK::getKeyID).isEqualTo("kid-replica-a");
 
         RSAKey rotatedKey = generateRsa("kid-rotated-2");
-        replicaA.rotate(rotatedKey);
+        // 两阶段轮换：立即启用时，旧签名私钥在下一次加载时退化为仅验签公钥（默认延迟内两把私钥并存）
+        replicaA.rotate(rotatedKey, Duration.ZERO);
         replicaB.invalidateCache();
 
         List<JWK> afterRotation = replicaB.get(allSelector, null);

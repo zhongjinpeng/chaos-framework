@@ -28,6 +28,7 @@ import com.chaos.mybatis.datascope.DataScopeProvider;
 import com.chaos.mybatis.datascope.StandardDataScopeProvider;
 import com.chaos.mybatis.datasource.ChaosDynamicRoutingDataSource;
 import com.chaos.mybatis.datasource.TenantDataSourceProvider;
+import com.chaos.mybatis.tenant.TenantColumnGuardInnerInterceptor;
 import com.chaos.mybatis.tenant.TenantIdProvider;
 import com.chaos.security.api.auth.LoginUserProvider;
 import java.util.Base64;
@@ -41,6 +42,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.mock.env.MockEnvironment;
 
 /**
  * MyBatis 自动装配测试。
@@ -244,8 +246,38 @@ class ChaosMybatisAutoConfigurationTest {
                     .extracting(inner -> ((PaginationInnerInterceptor) inner).getMaxLimit())
                     .isEqualTo(500L);
             assertThat(interceptor.getInterceptors()).hasAtLeastOneElementOfType(OptimisticLockerInnerInterceptor.class);
+            assertThat(interceptor.getInterceptors())
+                    .hasAtLeastOneElementOfType(TenantColumnGuardInnerInterceptor.class);
             assertThat(context).hasSingleBean(MetaObjectHandler.class);
         });
+    }
+
+    /**
+     * 生产环境字段加密配置检查：明文兜底仍开启、盲索引密钥与数据密钥相同都会报告；放行名称可逐项放行。
+     */
+    @Test
+    void shouldReportUnsafeEncryptionSettingsInProduction() {
+        String key = Base64.getEncoder().encodeToString(new byte[32]);
+        ChaosMybatisProperties.Encryption encryption = new ChaosMybatisProperties.Encryption();
+        encryption.setEnabled(true);
+        encryption.setPlaintextFallback(true);
+        encryption.getKeys().put("k1", key);
+        encryption.setBlindIndexKey(key);
+
+        assertThat(ChaosMybatisAutoConfiguration.encryptionViolations(new MockEnvironment(), encryption))
+                .hasSize(2)
+                .anySatisfy(item -> assertThat(item).contains("plaintext-fallback"))
+                .anySatisfy(item -> assertThat(item).contains("blind-index-key"));
+        MockEnvironment allowed = new MockEnvironment().withProperty(
+                "chaos.production-safety.allowed-unsafe-defaults",
+                "mybatis-encryption-plaintext-fallback,mybatis-encryption-shared-blind-index-key");
+        assertThat(ChaosMybatisAutoConfiguration.encryptionViolations(allowed, encryption)).isEmpty();
+
+        encryption.setPlaintextFallback(false);
+        encryption.setBlindIndexKey(Base64.getEncoder().encodeToString(new byte[]{
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32}));
+        assertThat(ChaosMybatisAutoConfiguration.encryptionViolations(new MockEnvironment(), encryption)).isEmpty();
     }
 
     /**

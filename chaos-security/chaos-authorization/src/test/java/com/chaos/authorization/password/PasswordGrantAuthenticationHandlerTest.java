@@ -370,8 +370,19 @@ class PasswordGrantAuthenticationHandlerTest {
                             ex -> assertThat(ex.getError().getErrorCode()).isEqualTo("server_error"));
         }
         org.mockito.Mockito.verify(limiter, org.mockito.Mockito.never()).recordFailure(org.mockito.ArgumentMatchers.anyString());
-        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.times(2)).releaseAttempt(":alice");
-        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.times(2)).releaseAttempt("*:alice");
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.times(2)).releaseAttempt("t::alice");
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.times(2)).releaseAttempt("a:alice");
     }
 
+
+    /**
+     * 租户维度与账号维度的锁定 key 使用不同前缀：tenant_id=* 时也不能落到同一个计数器上。
+     */
+    @Test
+    void shouldKeepTenantAndAccountLockKeysDistinct() {
+        assertThat(PasswordGrantAuthenticationHandler.lockKey("*", "Alice"))
+                .isNotEqualTo(PasswordGrantAuthenticationHandler.accountLockKey("alice"));
+        assertThat(PasswordGrantAuthenticationHandler.lockKey("t1", "Alice")).isEqualTo("t:t1:alice");
+        assertThat(PasswordGrantAuthenticationHandler.accountLockKey(" Alice ")).isEqualTo("a:alice");
+    }
 }

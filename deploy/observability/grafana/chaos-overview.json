@@ -2,7 +2,7 @@
   "title": "Chaos Framework 服务总览",
   "uid": "chaos-overview",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "editable": true,
   "time": {
     "from": "now-6h",
@@ -229,7 +229,8 @@
             "uid": "${datasource}"
           }
         }
-      ]
+      ],
+      "description": "dimension：Servlet 为 ip/user/tenant/custom，WebFlux 为 user/ip，网关为规则 id，鉴权前按 IP 限流为 pre-auth。"
     },
     {
       "id": 7,
@@ -633,7 +634,8 @@
             "uid": "${datasource}"
           }
         }
-      ]
+      ],
+      "description": "released：批次发送超过 claim-timeout 的一半，剩余消息原样放回队列（broker 变慢的信号）；dead：重试耗尽进入死信。"
     },
     {
       "id": 13,
@@ -715,7 +717,8 @@
             "uid": "${datasource}"
           }
         }
-      ]
+      ],
+      "description": "attempts_exhausted / context_undecodable 与 compensation_failed 一样已转人工处理（COMPENSATION_FAILED）。"
     },
     {
       "id": 37,
@@ -1041,7 +1044,8 @@
             "uid": "${datasource}"
           }
         }
-      ]
+      ],
+      "description": "reason 为 auth-unavailable / revocation-unavailable / introspection-error 表示授权服务器、JWKS 或撤销黑名单不可用（返回 503）；revocation-error-fail-open 表示撤销检查被降级放行。"
     },
     {
       "id": 20,
@@ -1137,7 +1141,7 @@
     {
       "id": 31,
       "type": "timeseries",
-      "title": "Opaque Token 内省缓存命中率",
+      "title": "Opaque Token 内省缓存命中率（含无效 token 负缓存）",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1166,7 +1170,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (job) (rate(chaos_security_introspection_cache_total{job=~\"$job\",outcome=\"hit\"}[5m])) / sum by (job) (rate(chaos_security_introspection_cache_total{job=~\"$job\"}[5m]))",
+          "expr": "sum by (job) (rate(chaos_security_introspection_cache_total{job=~\"$job\",outcome=~\"hit|negative-hit\"}[5m])) / sum by (job) (rate(chaos_security_introspection_cache_total{job=~\"$job\"}[5m]))",
           "legendFormat": "{{job}}",
           "datasource": {
             "type": "prometheus",
@@ -1268,7 +1272,8 @@
             "uid": "${datasource}"
           }
         }
-      ]
+      ],
+      "description": "rejected：排队已满（含事务提交后才被拒绝、任务直接标记失败）；rolled_back：调用方事务回滚，任务未执行；abandoned：执行中被超时扫描判为中断，结果已丢弃；error：程序或存储异常。"
     },
     {
       "id": 26,
@@ -1433,6 +1438,48 @@
           }
         }
       ]
+    },
+    {
+      "id": 43,
+      "type": "timeseries",
+      "title": "SSE 推送丢弃（5m 增量）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 120
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, reason) (increase(chaos_push_dropped_total{job=~\"$job\"}[5m]))",
+          "legendFormat": "{{job}} {{reason}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "description": "queue-full：慢客户端队列已满；rejected：投递被拒绝；stalled：单次写出超时，连接被摘除。"
     },
     {
       "id": 21,

@@ -141,6 +141,7 @@ final class AuthorizationRedisStores {
         // 默认不把已有的明文 JWKSet 改写成密文：滚动升级期间旧实例读不了密文，会导致签发失败。
         // 全部实例升级并配置好加密密钥后，再开启迁移。
         source.setMigratePlaintext(properties.getJwk().isRedisEncryptionMigrate());
+        source.setRotationActivationDelay(properties.getJwk().effectiveRotationActivationDelay());
         return source;
     }
 

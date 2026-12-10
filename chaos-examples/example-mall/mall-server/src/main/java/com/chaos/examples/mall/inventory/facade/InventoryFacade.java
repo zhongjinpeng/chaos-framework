@@ -32,10 +32,11 @@ public interface InventoryFacade {
     void release(String reservationId);
 
     /**
-     * 查询当前 SKU 可用库存数。
+     * 查询指定租户下 SKU 的可用库存数（库存按租户隔离）。
      *
+     * @param tenantId 租户
      * @param skuCode SKU 编码
      * @return 可用库存
      */
-    int availableQuantity(String skuCode);
+    int availableQuantity(String tenantId, String skuCode);
 }

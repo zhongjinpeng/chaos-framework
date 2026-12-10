@@ -49,7 +49,8 @@ fi
 
 if [[ "${SKIP_INSTALL:-false}" != "true" ]]; then
   echo "安装 chaos ${REVISION} 到本地仓库（~/.m2/repository），跳过测试"
-  ./mvnw -B -q ${MAVEN_FLAGS[@]+"${MAVEN_FLAGS[@]}"} install -DskipTests
+  # clean：增量构建会把已删除/搬走的 archetype-resources 旧文件残留在 target/classes 并打进 archetype jar
+  ./mvnw -B -q ${MAVEN_FLAGS[@]+"${MAVEN_FLAGS[@]}"} clean install -DskipTests
 fi
 
 failed=()

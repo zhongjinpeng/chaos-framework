@@ -2,16 +2,16 @@ package com.chaos.examples.crm.points.model.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
-import java.util.List;
 
 /**
  * 大额积分发放申请。
+ *
+ * <p>不接受客户端指定审批人：会签总监由服务端 {@code PointsApproverService} 按租户确定，并排除申请人本人。</p>
  *
  * @param customerId 客户主键
  * @param points 积分，超过 5000 走总监会签
  * @param reason 事由
  * @param refBizNo 关联业务单号
- * @param directors 会签总监的用户 ID（积分超过 5000 时必填）
  * @author Michael
  * @since 1.0.0
  */
@@ -23,6 +23,5 @@ public record PointsGrantRequestDTO(
         @NotBlank(message = "发放事由不能为空")
         String reason,
         @NotBlank(message = "关联业务单号不能为空")
-        String refBizNo,
-        List<String> directors) {
+        String refBizNo) {
 }

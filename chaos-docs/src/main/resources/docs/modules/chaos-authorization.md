@@ -47,7 +47,7 @@ chaos:
       previous-public-keys:
         - key-id: auth-key-0
           public-key-location: classpath:keys/auth-public-old.pem
-    # 用户名密码登录失败锁定（租户 + 用户名维度）
+    # 用户名密码登录失败锁定（"租户 + 用户名"与"用户名"两个维度同时计数）
     login-lock:
       enabled: true
       max-failures: 5
@@ -88,6 +88,8 @@ Refresh token 安全增强默认开启（跨实例防重放墓碑 + 家族吊销
 
 - **实时重载用户权限**：使用 `refresh_token` 换取新令牌时，授权服务器会调用 `ChaosAuthorizationUserService#loadByUserId(tenantId, userId)` 加载该用户的最新状态、角色与权限集合（账号已被禁用/锁定时直接拒绝刷新；角色权限变更在本次刷新后立即反映到新签发的 JWT / Opaque 令牌中）。**业务必须覆盖该方法**：默认实现返回空，会沿用登录时的角色权限快照，被禁用的账号也能继续刷新；未覆盖时启动会打印告警。
 - **跨实例 Redis 防重放墓碑**：当 `reuse-refresh-tokens=false` 轮换时，已消费的旧 refresh token 摘要写入 Redis 墓碑（`chaos.authorization.refresh-token.redis-key-prefix=chaos:authorization:refresh-tombstone`；单机无 Redis 时回退有界内存墓碑 `max-local-tombstones=10000`）。任意实例收到已被轮换过的旧 refresh token 重放请求时，立即吊销整个令牌家族、同步将关联 access token 写入 `JwtRevocationService` 黑名单并记录 `auth.refresh.replay` 审计事件。
+- **并发刷新只放行一个**：`reuse-refresh-tokens=false` 时，同一 refresh token 的并发刷新请求通过 `RefreshTokenTombstoneStore.tryClaim` 抢占（Redis key `<redis-key-prefix>:claim:<hash>`），只有一个成功，其余返回 `invalid_grant` 并记审计 `AUTH_REFRESH_REPLAY`（`refreshTokenStatus=concurrent_use`）；刷新失败时 `releaseClaim` 释放占用。自定义 `RefreshTokenTombstoneStore` 未覆盖这两个默认方法时不做并发互斥。
+- **旧 access token 失效**：刷新成功后，被替换的旧 access token 写入撤销黑名单，资源服务开启 `chaos.security.token.jwt.revocation-check-enabled=true` 时立即拒绝旧 token。
 
 JDBC 客户端、授权与授权同意存储（内置多方言建表脚本与客户端幂等种子化）：
 
@@ -364,7 +366,7 @@ JWT 自包含 token 在资源服务器本地验签，只删除授权记录不会
 
 ## 登录失败锁定
 
-默认用户名密码 grant 按"租户 + 用户名（忽略大小写）"统计连续认证失败次数：
+默认用户名密码 grant 同时按"租户 + 用户名"（key `t:<tenant>:<user>`）与"用户名"（key `a:<user>`）两个维度统计连续认证失败次数，用户名忽略大小写，任一维度达到阈值即锁定；租户来自客户端参数，只按租户计数时攻击者每次换一个租户值就能绕过锁定。3.0.0 起两类 key 使用不同前缀（此前 `tenant_id=*` 时两类 key 重合，一次失败计两次），**升级后现有失败计数与锁定状态重置**：
 
 - 达到 `login-lock.max-failures` 后，在 `lock-duration` 内直接返回 `invalid_grant`（`too many failed login attempts`），不再调用业务身份服务；
 - 登录成功清零计数；
@@ -428,7 +430,12 @@ chaos:
 ```
 
 - 首次启动若 Redis 中尚无密钥，由首个抢占初始化锁的节点自动生成持久化 RSA 密钥对写入 Redis，其余节点直接复用，彻底避免多副本密钥不一致或滚动重启全员掉线；
-- 在线轮换时向 Redis JWKSet 追加新签名密钥并将旧密钥降级为仅验签公钥，各节点在 `cache-ttl` 内自动热刷新，无需重启容器。
+- 在线轮换（`RedisJwkSource#rotate`）分两阶段：新签名密钥立即写入 Redis JWKSet 并通过 `/oauth2/jwks` 发布，**只用于验签**；
+  经过 `chaos.authorization.jwk.rotation-activation-delay`（默认 `cache-ttl + 30s`）后才用于签发，到期前仍用原密钥签名。
+  启用时间保存在 JWKSet 中，各实例按本地时钟判定，不依赖缓存刷新。新密钥启用后，旧密钥的私钥被移除、降级为仅验签的公钥，
+  保留到旧 token 全部过期。延迟必须覆盖其他实例的本地 JWK 缓存（`cache-ttl`）与资源服务对未知 `kid` 的 JWKS 拉取节流（30 秒），
+  调得过小会让新 token 在资源服务拿到新公钥前被判为签名无效。执行轮换前，所有授权服务器实例必须已升级到 3.0.0：
+  旧版本实例只按"带私钥"挑选签名密钥，遇到两把带私钥的密钥会签发失败。
 - **生产环境务必配置加密密钥** `chaos.authorization.jwk.redis-encryption-key`（`openssl rand -base64 32`，所有节点相同，建议通过环境变量
   `CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY` 注入）：JWKSet 含签名私钥，配置后以 AES-256-GCM 密文（`chaos-jwk-enc:v1:` 前缀）写入 Redis，
   未配置时保持明文存储（兼容旧版本），启动诊断给出 WARN；能读取 Redis 的人即可伪造任意 token。

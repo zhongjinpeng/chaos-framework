@@ -23,6 +23,7 @@ import com.chaos.gateway.filter.GatewayAccessLogFilter;
 import com.chaos.gateway.filter.GatewayDownstreamTimingFilter;
 import com.chaos.gateway.filter.GatewayFallbackExceptionHandler;
 import com.chaos.gateway.filter.GatewayIdentityMdcFilter;
+import com.chaos.gateway.filter.GatewayPreAuthRateLimitFilter;
 import com.chaos.gateway.filter.GatewayRateLimitFilter;
 import com.chaos.gateway.filter.GatewayRequestSanitizeFilter;
 import com.chaos.gateway.filter.GatewayResilienceFilter;
@@ -335,6 +336,18 @@ public class ChaosGatewayAutoConfiguration {
     }
 
     /**
+     * 注册鉴权前按 IP 限流过滤器；{@code chaos.gateway.rate-limit.pre-auth-permits-per-second} 为 0（默认）时直接放行。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public GatewayPreAuthRateLimitFilter gatewayPreAuthRateLimitFilter(
+            ChaosGatewayProperties properties,
+            GatewayRateLimiter rateLimiter,
+            ObjectProvider<ChaosMetrics> metricsProvider) {
+        return new GatewayPreAuthRateLimitFilter(properties, rateLimiter, metricsProvider.getIfAvailable());
+    }
+
+    /**
      * 注册灰度标签过滤器。
      */
     @Bean
@@ -427,12 +440,16 @@ public class ChaosGatewayAutoConfiguration {
             ObjectProvider<AuditEventPublisher> auditEventPublisherProvider,
             ObjectProvider<ChaosMetrics> metricsProvider,
             ObjectProvider<Clock> clockProvider) {
+        // 只有决策器声明为纯内存计算（框架用配置策略组装、没有动态策略源与自定义策略）时才在当前线程判定，
+        // 其余实现可能访问 Redis/数据库，必须切到 boundedElastic，不能阻塞 Netty event loop。
+        boolean offload = !authorizationManager.nonBlocking();
         return new AccessControlGatewayFilter(
                 properties,
                 authorizationManager,
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new),
                 metricsProvider.getIfAvailable(),
-                clockProvider.getIfAvailable(Clock::systemDefaultZone)
+                clockProvider.getIfAvailable(Clock::systemDefaultZone),
+                offload
         );
     }
 

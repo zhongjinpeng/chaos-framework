@@ -20,6 +20,63 @@
 
 Java API：`ChaosAuthorizationProperties` 删除了 `Jwt` 内部类与 `getJwt()` / `setJwt()`，改用 `getJwk()`。
 
+### 需要确认的行为变化
+
+以下变化不需要改配置也会生效，升级前逐条确认对业务的影响（完整列表见 `CHANGELOG.md`）。
+
+**数据库**
+
+- 流程引擎：已有库手工补建索引（引擎不自动建表），否则待办查询退化为全表扫描：
+
+  ```sql
+  -- MySQL
+  ALTER TABLE chaos_process_task ADD KEY chaos_process_task_tenant_status_ix (tenant_id, status, created_at);
+  -- PostgreSQL / H2
+  CREATE INDEX IF NOT EXISTS chaos_process_task_tenant_status_ix ON chaos_process_task (tenant_id, status, created_at);
+  ```
+
+**多租户与数据**
+
+- `chaos-mybatis`：`DATABASE` / `SCHEMA` 租户只有在 `routing-enabled=true`、解析出路由键且没有显式切到其他数据源（`@DataSourceRoute`）时才跳过 `tenant_id` 条件。此前未开路由时会在共享库上去掉租户条件；`@DataSourceRoute` 访问的共享库表现在会被追加租户条件，需要有租户列或加入 `ignore-tables`。
+- `chaos-mybatis`：新增租户列写入校验（`chaos.mybatis.tenant.column-guard-enabled`，默认 `true`）。有当前租户时，INSERT / UPDATE 写入的 `tenant_id` 不等于当前租户即返回 403，`setSql` 更新租户列同样拒绝。平台开通租户、数据迁移等跨租户写入用 `@InterceptorIgnore(tenantLine = "true")` 放行。见 [chaos-mybatis](modules/chaos-mybatis.md#租户列写入校验tenantcolumnguardinnerinterceptor)。
+- 字段加密：生产模式下 `plaintext-fallback=true`、或 `blind-index-key` 与数据密钥相同会拒绝启动（放行名称 `mybatis-encryption-plaintext-fallback`、`mybatis-encryption-shared-blind-index-key`）。新增的 v2 列绑定密文只在显式使用 `EncryptedStringTypeHandler` 子类时启用，**低于 3.0.0 的实例无法读取 v2 密文**，启用后不能回滚。见 [字段加密](capabilities/field-encryption.md#密文格式)。
+
+**流程与 Saga**
+
+- 没有候选用户和候选角色的单人用户任务在注册流程定义时即被拒绝（启动失败）；运行中遇到存量无候选人任务时任何人都不能领取（`PROCESS_TASK_FORBIDDEN`）。
+- `saga.store=jdbc` 时 Saga 状态在独立事务（`REQUIRES_NEW`）中写入，业务事务回滚后进度仍保留并会被崩溃恢复处理；容器中有多个事务管理器时记录 WARN 并退回原行为。
+
+**消息**
+
+- Kafka 消费：缺少 `message-id` 头时，幂等键由 record key 改为 `kafka:<topic>-<partition>@<offset>`；依赖 record key 去重的消费者需改为发送 `message-id` 头。
+- 挂载 Chaos 拦截器的 Kafka 容器设置 `interceptBeforeTx=false`，拦截器异常在事务内回滚并重投。
+
+**认证与授权服务器**
+
+- 登录锁定 key 改为 `t:<tenant>:<user>` 与 `a:<user>`，**升级后现有失败计数与锁定状态重置**。
+- 刷新令牌成功后，被替换的旧 access token 写入撤销黑名单；`reuse-refresh-tokens=false` 时同一 refresh token 的并发刷新只放行一个，其余返回 `invalid_grant`。自定义 `RefreshTokenTombstoneStore` 可实现新增的默认方法 `tryClaim` / `releaseClaim`。
+- JWK 两阶段轮换：`rotate()` 先发布新公钥，经 `chaos.authorization.jwk.rotation-activation-delay`（默认 `cache-ttl + 30s`）后才用于签名，启用后旧密钥的私钥被移除、只保留公钥验签。执行轮换前所有授权服务器实例必须已升级到 3.0.0。
+- Servlet 资源服务拒绝不带 `exp` 的 JWT（与网关、WebFlux 一致）；WebFlux 只有令牌本身无效才返回 401，JWKS 拉取失败等返回 503。
+- 网关：匿名请求自选的租户不再满足灰度规则与 ABAC 策略中的租户条件；opaque 无效 token 负缓存 10 秒；`Bearer` 前缀大小写不敏感。
+- API 签名：验签时基础设施异常返回 503（此前 500）；签名的 PUT/PATCH/DELETE 表单现在可以通过验签。
+
+**Web**
+
+- WebFlux 限流 key 改为"用户（或 IP）+ 处理方法"，`/orders/1` 与 `/orders/2` 共用一个桶，按路径分桶的限流额度需要重新评估；拒绝指标 `dimension` 由 `ip-path` 改为 `user` / `ip`，按旧标签写的告警需要调整。
+- 幂等请求体指纹覆盖完整请求体，开启 `include-payload-digest` 时请求体超过 `chaos.web.idempotent.max-payload-digest-size`（默认 `1MB`）返回 413。
+- 参数校验失败的 `field` 只返回叶子字段名（如 `create.arg0.name` → `name`），前端按完整路径匹配字段的需要调整。
+- 客户端断开连接只记 DEBUG，不再按 500 记 ERROR；按 ERROR 日志统计客户端断开的监控会归零。
+- 存储：允许列表为空时也拒绝 HTML、SVG、XML、JS 等可执行内容类型；MinIO / OSS 预签名下载默认带 `Content-Disposition: attachment`，需要内联预览时设置 `chaos.storage.presigned-attachment=false`。
+
+**指标与告警**
+
+- `chaos.security.introspection.cache` 新增 outcome `negative-hit`，`miss` 只在实际远程内省时计数；`chaos.mq.outbox.dispatched` 新增 `released`；`chaos.file.tasks` 新增 `rolled_back`、`abandoned`、`skipped`；`chaos.push.dropped` 新增 `stalled`；`chaos.process.saga.recoveries` 的 `attempts_exhausted`、`context_undecodable` 表示已转人工。使用 `deploy/observability/` 告警规则的项目请同步更新。
+
+**Python `chaos-tracing`**
+
+- 中间件与 gRPC 服务端拦截器默认不再采信入站的 `x-tenant-id` / `x-user-id` / `x-gray-tag`。服务只能经网关或可信服务访问时，设置 `trust_identity_headers=True` / `trust_gray_header=True` 恢复原行为。
+- `baggage` / `tracestate` 含非 ASCII 字符时整段丢弃；`with_baggage_entry` 拒绝非 ASCII 值，超过 W3C 上限（64 条、8192 字节）时抛 `ValueError`。
+
 ## 1.0.x → 2.0.0 配置迁移
 
 2.0.0 精简了配置：同一件事只保留一个键，Spring Boot 已有标准键的直接使用标准键（`spring.security.oauth2.resourceserver.*`），

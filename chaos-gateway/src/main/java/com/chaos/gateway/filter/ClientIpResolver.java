@@ -28,7 +28,8 @@ public final class ClientIpResolver {
 
     private static final String ATTR_KEY = ClientIpResolver.class.getName() + ".clientIp";
 
-    private static volatile CachedResolver cachedResolver = new CachedResolver(List.of(), new ForwardedClientIpResolver());
+    private static volatile CachedResolver cachedResolver = new CachedResolver(List.of(), List.of(),
+            new ForwardedClientIpResolver());
 
     private ClientIpResolver() {
     }
@@ -70,10 +71,11 @@ public final class ClientIpResolver {
     private static ForwardedClientIpResolver resolver(List<String> trustedProxies) {
         List<String> key = trustedProxies == null ? List.of() : trustedProxies;
         CachedResolver current = cachedResolver;
-        if (current.trustedProxies().equals(key)) {
+        // 先比较引用：配置未刷新时每个请求拿到的是同一个 List 实例。
+        if (current.source() == key || current.trustedProxies().equals(key)) {
             return current.resolver();
         }
-        CachedResolver refreshed = new CachedResolver(List.copyOf(key),
+        CachedResolver refreshed = new CachedResolver(key, List.copyOf(key),
                 new ForwardedClientIpResolver(CidrMatcher.lenient(key)));
         cachedResolver = refreshed;
         return refreshed.resolver();
@@ -86,6 +88,6 @@ public final class ClientIpResolver {
                 : remoteAddress.getAddress().getHostAddress();
     }
 
-    private record CachedResolver(List<String> trustedProxies, ForwardedClientIpResolver resolver) {
+    private record CachedResolver(List<String> source, List<String> trustedProxies, ForwardedClientIpResolver resolver) {
     }
 }

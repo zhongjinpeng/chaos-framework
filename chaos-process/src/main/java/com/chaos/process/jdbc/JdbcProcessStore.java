@@ -182,30 +182,59 @@ public class JdbcProcessStore implements ProcessStore {
                 this::taskRow, groupId);
     }
 
+    /**
+     * 待办 = 指派给我且租约有效的任务 + 我或我的角色可领取的任务。两个分支互斥（已领取未过期 / 待领取或租约过期），
+     * 用 {@code UNION ALL} 分别走 {@code (tenant_id, assignee_id, status)} 与 {@code (tenant_id, status, created_at)} 索引，
+     * 避免 {@code OR} 条件让数据库扫描该租户的全部历史任务。UNION 只取 {@code task_id} 与 {@code created_at}，
+     * 分页后再按主键回表读取 {@code task_json}（H2、MySQL、PostgreSQL 通用写法：派生表内 {@code limit ? offset ?}）。
+     */
     @Override
     public PageResult<ProcessTask> findTodoTasks(String tenantId, String userId, Set<String> roleCodes, Instant now,
             PageQuery page) {
         List<Object> args = new ArrayList<>();
-        StringBuilder candidateMatch = new StringBuilder("(c.candidate_type = 'U' and c.candidate_id = ?)");
+        String assigned = "select t.task_id, t.created_at from " + table("task") + " t"
+                + " where t.tenant_id = ? and t.assignee_id = ? and t.status = ?"
+                + " and (t.claim_expires_at is null or t.claim_expires_at > ?)";
         args.add(tenantId);
-        args.add(ProcessTaskStatus.CLAIMED.name());
         args.add(userId);
-        args.add(timestamp(now));
-        args.add(ProcessTaskStatus.READY.name());
         args.add(ProcessTaskStatus.CLAIMED.name());
         args.add(timestamp(now));
-        args.add(userId);
+        StringBuilder candidateMatch = new StringBuilder("(c.candidate_type = 'U' and c.candidate_id = ?)");
+        List<Object> candidateArgs = new ArrayList<>();
+        candidateArgs.add(userId);
         if (!roleCodes.isEmpty()) {
             candidateMatch.append(" or (c.candidate_type = 'R' and c.candidate_id in (")
                     .append(String.join(", ", roleCodes.stream().map(role -> "?").toList())).append("))");
-            args.addAll(roleCodes);
+            candidateArgs.addAll(roleCodes);
         }
-        String where = " from " + table("task") + " t where t.tenant_id = ? and ("
-                + "(t.status = ? and t.assignee_id = ? and (t.claim_expires_at is null or t.claim_expires_at > ?))"
-                + " or ((t.status = ? or (t.status = ? and t.claim_expires_at <= ?)) and exists (select 1 from "
-                + table("task_candidate") + " c where c.task_id = t.task_id and (" + candidateMatch + "))))";
-        return page("select t.task_json" + where + " order by t.created_at desc, t.task_id", "select count(*)" + where,
-                args, page, this::taskRow);
+        String exists = " and exists (select 1 from " + table("task_candidate")
+                + " c where c.task_id = t.task_id and (" + candidateMatch + "))";
+        String ready = "select t.task_id, t.created_at from " + table("task") + " t"
+                + " where t.tenant_id = ? and t.status = ?" + exists;
+        args.add(tenantId);
+        args.add(ProcessTaskStatus.READY.name());
+        args.addAll(candidateArgs);
+        String expired = "select t.task_id, t.created_at from " + table("task") + " t"
+                + " where t.tenant_id = ? and t.status = ? and t.claim_expires_at <= ?" + exists;
+        args.add(tenantId);
+        args.add(ProcessTaskStatus.CLAIMED.name());
+        args.add(timestamp(now));
+        args.addAll(candidateArgs);
+        String union = "(" + assigned + " union all " + ready + " union all " + expired + ") todo";
+        // 先在只含 task_id / created_at 的窄结果上排序分页，再按主键取回本页的 task_json：
+        // 派生表带着 CLOB 列时，MySQL 会把全部待办连同 JSON 物化到临时表后才能排序取页。
+        String select = "select x.task_json from " + table("task")
+                + " x join (select todo.task_id, todo.created_at from " + union + " order by todo.created_at desc, todo.task_id limit ? offset ?) p on p.task_id = x.task_id"
+                + " order by p.created_at desc, p.task_id";
+        Long total = jdbc.queryForObject("select count(*) from " + union, Long.class, args.toArray());
+        if (total == null || total == 0) {
+            return new PageResult<>(List.of(), 0, page.pageNo(), page.pageSize());
+        }
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add(page.pageSize());
+        pageArgs.add(page.offset());
+        List<ProcessTask> records = jdbc.query(select, this::taskRow, pageArgs.toArray());
+        return new PageResult<>(records, total, page.pageNo(), page.pageSize());
     }
 
     @Override

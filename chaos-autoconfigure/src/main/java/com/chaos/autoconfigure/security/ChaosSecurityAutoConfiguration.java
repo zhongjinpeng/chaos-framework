@@ -53,6 +53,7 @@ import com.chaos.security.permission.DefaultPermissionCheckService;
 import com.chaos.security.permission.PermissionAspect;
 import com.chaos.security.permission.PermissionCheckService;
 import com.chaos.security.service.ServiceDelegationFilter;
+import com.chaos.security.signature.ApiSignatureBodyCachingFilter;
 import com.chaos.security.signature.ApiSignatureFilter;
 import com.chaos.security.token.JwtRevocationFilter;
 import com.chaos.security.token.TokenRevocationPolicy;
@@ -73,6 +74,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.security.oauth2.resource.OAuth2ResourceServerProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -86,6 +88,11 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.introspection.NimbusOpaqueTokenIntrospector;
 import org.springframework.security.oauth2.server.resource.introspection.OpaqueTokenIntrospector;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
@@ -307,11 +314,43 @@ public class ChaosSecurityAutoConfiguration {
     }
 
     /**
+     * Servlet 资源服务的 JWT 附加校验：要求 token 必须带 {@code exp}。
+     *
+     * <p>Servlet 端使用 Spring Boot 创建的 {@code JwtDecoder}，其 {@code JwtTimestampValidator} 只在 token 带 {@code exp}
+     * 时才检查过期，不带 {@code exp} 的 token 会被永久接受；网关与 WebFlux 自建的解码器早已要求 {@code exp}。
+     * Spring Boot 会把容器中的 {@code OAuth2TokenValidator<Jwt>} Bean 追加到自动配置的解码器上。</p>
+     *
+     * <p>该 Bean 名为 {@code chaosJwtExpirationRequiredValidator}，类型就是 {@code OAuth2TokenValidator<Jwt>}
+     * （Spring Boot 只识别这个类型，无法换成其他扩展点）。业务若自己也注册了该类型的校验器，并按类型注入单个
+     * {@code OAuth2TokenValidator<Jwt>}，会因存在两个候选而启动失败：注入点请改用 {@code @Qualifier}、Bean 名或
+     * {@code ObjectProvider}。确需关闭 exp 必填校验时，注册同名 Bean 覆盖。</p>
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.security.oauth2.jwt.Jwt")
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    static class JwtValidationConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosJwtExpirationRequiredValidator")
+        OAuth2TokenValidator<Jwt> chaosJwtExpirationRequiredValidator() {
+            return token -> token.getExpiresAt() != null
+                    ? OAuth2TokenValidatorResult.success()
+                    : OAuth2TokenValidatorResult.failure(new OAuth2Error(
+                            OAuth2ErrorCodes.INVALID_TOKEN, "The exp claim is required", null));
+        }
+    }
+
+    /**
      * 开放 API 签名校验装配，{@code chaos.security.api-signature.enabled=true} 时生效。
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(prefix = "chaos.security.api-signature", name = "enabled", havingValue = "true")
     static class ApiSignatureConfiguration {
+
+        /**
+         * 请求体缓存过滤器顺序：晚于 CharacterEncodingFilter（最高优先级），早于 XssFilter 与 FormContentFilter。
+         */
+        static final int API_SIGNATURE_BODY_CACHING_FILTER_ORDER = Integer.MIN_VALUE + 10;
 
         /**
          * 基于配置的调用方凭据；调用方较多时注册自己的 {@link ApiCredentialProvider}。
@@ -331,6 +370,24 @@ public class ChaosSecurityAutoConfiguration {
                 message = "chaos-security: 生产环境不能使用 InMemoryNonceStore，多实例时无法阻止跨实例重放，请引入 chaos-redis-starter")
         NonceStore inMemoryNonceStore() {
             return new InMemoryNonceStore();
+        }
+
+        /**
+         * 在 FormContentFilter 之前缓存签名路径的请求体，避免 PUT/PATCH/DELETE 表单请求的请求体先被读走。
+         *
+         * <p>排在 chaos-web {@code XssFilter}（{@code Integer.MIN_VALUE + 20}）之前：XSS 包装位于本包装外层，
+         * 从请求体解析出的表单参数同样经过转义。</p>
+         */
+        @Bean
+        @ConditionalOnMissingBean(name = "apiSignatureBodyCachingFilter")
+        @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+        FilterRegistrationBean<ApiSignatureBodyCachingFilter> apiSignatureBodyCachingFilter(
+                ChaosSecurityProperties properties) {
+            ApiSignatureProperties apiSignature = properties.getApiSignature();
+            FilterRegistrationBean<ApiSignatureBodyCachingFilter> registration = new FilterRegistrationBean<>(
+                    new ApiSignatureBodyCachingFilter(apiSignature.getPaths(), apiSignature.getMaxBodyBytes()));
+            registration.setOrder(API_SIGNATURE_BODY_CACHING_FILTER_ORDER);
+            return registration;
         }
 
         @Bean
