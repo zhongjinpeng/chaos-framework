@@ -82,6 +82,36 @@ public class ChaosAiProperties {
      */
     private Audit audit = new Audit();
 
+    /**
+     * 对话助手的会话历史存储。
+     */
+    @Valid
+    @NotNull
+    private Memory memory = new Memory();
+
+    /**
+     * 对话助手，key 为助手名称（字母、数字、下划线、短横线），通过 {@code ChatAssistants.get(name)} 获取。
+     */
+    @Valid
+    @NotNull
+    private Map<String, Assistant> assistants = new LinkedHashMap<>();
+
+    public Memory getMemory() {
+        return memory;
+    }
+
+    public void setMemory(Memory memory) {
+        this.memory = memory == null ? new Memory() : memory;
+    }
+
+    public Map<String, Assistant> getAssistants() {
+        return assistants;
+    }
+
+    public void setAssistants(Map<String, Assistant> assistants) {
+        this.assistants = assistants == null ? new LinkedHashMap<>() : assistants;
+    }
+
     public Quota getQuota() {
         return quota;
     }
@@ -572,6 +602,169 @@ public class ChaosAiProperties {
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+    }
+
+    /**
+     * 会话历史存储。存在 {@code RedissonClient} 时使用 Redis，否则使用进程内存储（只适合单实例开发，生产环境启动时拒绝）。
+     */
+    public static class Memory {
+
+        /**
+         * 每个会话最多保存的消息数（包括工具调用与结果），超出时丢弃最早的。
+         */
+        @Positive
+        private int maxMessages = 200;
+
+        /**
+         * 会话最后一次写入后的保留时间。
+         */
+        @NotNull
+        private Duration ttl = Duration.ofDays(7);
+
+        /**
+         * 存储 key 前缀，完整 key 为 {@code 前缀 + 租户:用户:助手:会话ID}。
+         */
+        @NotBlank
+        private String keyPrefix = "chaos:ai:chat:";
+
+        /**
+         * 进程内存储最多保留的会话数，超出时淘汰最久未使用的；Redis 存储忽略此项。
+         */
+        @Positive
+        private int maxConversations = 10_000;
+
+        public int getMaxMessages() {
+            return maxMessages;
+        }
+
+        public void setMaxMessages(int maxMessages) {
+            this.maxMessages = maxMessages;
+        }
+
+        public Duration getTtl() {
+            return ttl;
+        }
+
+        public void setTtl(Duration ttl) {
+            this.ttl = ttl;
+        }
+
+        public String getKeyPrefix() {
+            return keyPrefix;
+        }
+
+        public void setKeyPrefix(String keyPrefix) {
+            this.keyPrefix = keyPrefix;
+        }
+
+        public int getMaxConversations() {
+            return maxConversations;
+        }
+
+        public void setMaxConversations(int maxConversations) {
+            this.maxConversations = maxConversations;
+        }
+    }
+
+    /**
+     * 对话助手。
+     */
+    public static class Assistant {
+
+        /**
+         * 使用的逻辑模型（{@code chaos.ai.models} 的 key），为空时使用 {@code chaos.ai.default-model}。
+         */
+        private String model;
+
+        /**
+         * 系统提示词。
+         */
+        private String systemPrompt;
+
+        /**
+         * 可用的工具名称（{@code @AiTool} 的名称），{@code *} 表示全部；默认不提供工具。
+         */
+        private List<String> tools = new ArrayList<>();
+
+        /**
+         * 每轮对话最多连续调用工具的次数。
+         */
+        @Positive
+        private int maxToolRounds = 8;
+
+        /**
+         * 每次请求最多带上的历史消息数。
+         */
+        @Positive
+        private int maxHistoryMessages = 40;
+
+        /**
+         * 单个工具结果的最大字符数，超出截断。
+         */
+        @Positive
+        private int maxToolResultChars = 20_000;
+
+        /**
+         * 每次模型调用的最大输出 token 数，为空时使用模型配置。
+         */
+        @Positive
+        private Integer maxTokens;
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+            this.model = model;
+        }
+
+        public String getSystemPrompt() {
+            return systemPrompt;
+        }
+
+        public void setSystemPrompt(String systemPrompt) {
+            this.systemPrompt = systemPrompt;
+        }
+
+        public List<String> getTools() {
+            return tools;
+        }
+
+        public void setTools(List<String> tools) {
+            this.tools = tools == null ? new ArrayList<>() : tools;
+        }
+
+        public int getMaxToolRounds() {
+            return maxToolRounds;
+        }
+
+        public void setMaxToolRounds(int maxToolRounds) {
+            this.maxToolRounds = maxToolRounds;
+        }
+
+        public int getMaxHistoryMessages() {
+            return maxHistoryMessages;
+        }
+
+        public void setMaxHistoryMessages(int maxHistoryMessages) {
+            this.maxHistoryMessages = maxHistoryMessages;
+        }
+
+        public int getMaxToolResultChars() {
+            return maxToolResultChars;
+        }
+
+        public void setMaxToolResultChars(int maxToolResultChars) {
+            this.maxToolResultChars = maxToolResultChars;
+        }
+
+        public Integer getMaxTokens() {
+            return maxTokens;
+        }
+
+        public void setMaxTokens(Integer maxTokens) {
+            this.maxTokens = maxTokens;
         }
     }
 }

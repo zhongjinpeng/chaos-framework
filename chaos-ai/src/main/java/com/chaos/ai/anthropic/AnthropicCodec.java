@@ -84,33 +84,36 @@ final class AnthropicCodec {
     }
 
     /**
-     * 连续的工具结果合并到同一条 user 消息里，这是 Messages API 的要求。
+     * 连续的 user 角色内容（工具结果、用户文本）合并到同一条 user 消息里：Messages API 要求工具结果紧跟在
+     * 发起调用的助手消息之后，且同一轮的全部工具结果放在一条消息中；对话中断后用户直接追问时，
+     * 未完成的工具结果与新问题也会合并在一起。
      */
     private List<MessageParam> messages(List<ChatMessage> messages) {
         List<MessageParam> result = new ArrayList<>(messages.size());
-        List<ContentBlockParam> pendingResults = new ArrayList<>();
+        List<ContentBlockParam> pendingUser = new ArrayList<>();
         for (ChatMessage message : messages) {
-            if (message.role() == ChatMessage.Role.TOOL) {
-                pendingResults.add(ContentBlockParam.ofToolResult(ToolResultBlockParam.builder()
+            switch (message.role()) {
+                case TOOL -> pendingUser.add(ContentBlockParam.ofToolResult(ToolResultBlockParam.builder()
                         .toolUseId(message.toolCallId())
                         .content(message.content())
                         .build()));
-                continue;
-            }
-            if (!pendingResults.isEmpty()) {
-                result.add(MessageParam.ofUserOfContentBlockParams(List.copyOf(pendingResults)));
-                pendingResults.clear();
-            }
-            if (message.role() == ChatMessage.Role.USER) {
-                result.add(MessageParam.ofUser(message.content()));
-            } else {
-                result.add(assistant(message));
+                case USER -> pendingUser.add(ContentBlockParam.ofText(message.content()));
+                default -> {
+                    flushUser(pendingUser, result);
+                    result.add(assistant(message));
+                }
             }
         }
-        if (!pendingResults.isEmpty()) {
-            result.add(MessageParam.ofUserOfContentBlockParams(List.copyOf(pendingResults)));
-        }
+        flushUser(pendingUser, result);
         return result;
+    }
+
+    private static void flushUser(List<ContentBlockParam> pendingUser, List<MessageParam> result) {
+        if (pendingUser.isEmpty()) {
+            return;
+        }
+        result.add(MessageParam.ofUserOfContentBlockParams(List.copyOf(pendingUser)));
+        pendingUser.clear();
     }
 
     private MessageParam assistant(ChatMessage message) {

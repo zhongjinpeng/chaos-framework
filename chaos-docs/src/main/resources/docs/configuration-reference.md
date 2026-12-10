@@ -14,7 +14,7 @@ python3 scripts/generate-configuration-reference.py
 
 ## 目录
 
-- [`chaos.ai`](#chaosai)（10 项）
+- [`chaos.ai`](#chaosai)（15 项）
 - [`chaos.audit`](#chaosaudit)（14 项）
 - [`chaos.authorization`](#chaosauthorization)（72 项）
 - [`chaos.cloud`](#chaoscloud)（9 项）
@@ -43,9 +43,14 @@ python3 scripts/generate-configuration-reference.py
 
 | 配置项 | 类型 | 默认值 | 说明 | 可选值 | 所属 artifact |
 | --- | --- | --- | --- | --- | --- |
+| `chaos.ai.assistants` | `Map<String,Assistant>` |  | 对话助手，key 为助手名称（字母、数字、下划线、短横线），通过 `ChatAssistants.get(name)` 获取。 |  | `chaos-autoconfigure` |
 | `chaos.ai.audit.enabled` | `Boolean` | `false` | 是否把每次模型调用写入审计（动作 `ai.chat`，含模型、用量与结果，不含提示词与回复内容）。 |  | `chaos-autoconfigure` |
 | `chaos.ai.default-model` | `String` |  | 默认模型名称（`models` 下的 key），`ChatModels.getDefault()` 返回它；只配置了一个模型时可以不填。 |  | `chaos-autoconfigure` |
 | `chaos.ai.masking.rules` | `List<Rule>` |  | 自定义规则，按顺序在内置规则之后应用。 |  | `chaos-autoconfigure` |
+| `chaos.ai.memory.key-prefix` | `String` | `chaos:ai:chat:` | 存储 key 前缀，完整 key 为 `前缀 + 租户:用户:助手:会话ID`。 |  | `chaos-autoconfigure` |
+| `chaos.ai.memory.max-conversations` | `Integer` | `10000` | 进程内存储最多保留的会话数，超出时淘汰最久未使用的；Redis 存储忽略此项。 |  | `chaos-autoconfigure` |
+| `chaos.ai.memory.max-messages` | `Integer` | `200` | 每个会话最多保存的消息数（包括工具调用与结果），超出时丢弃最早的。 |  | `chaos-autoconfigure` |
+| `chaos.ai.memory.ttl` | `Duration` | `7d` | 会话最后一次写入后的保留时间。 |  | `chaos-autoconfigure` |
 | `chaos.ai.models` | `Map<String,Model>` |  | 逻辑模型，key 为业务代码使用的名称（例如 `assistant`）。 |  | `chaos-autoconfigure` |
 | `chaos.ai.providers` | `Map<String,Provider>` |  | 厂商连接，key 为连接名称，被 `models.*.provider` 引用。 |  | `chaos-autoconfigure` |
 | `chaos.ai.quota.enabled` | `Boolean` | `false` | 是否启用配额。 |  | `chaos-autoconfigure` |

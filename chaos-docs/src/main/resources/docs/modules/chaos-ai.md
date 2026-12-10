@@ -21,6 +21,9 @@
 | `support.QuotaChatModel` / `TokenQuota` / `TokenUsageStore` | 按租户、用户的每日 token 配额；`redis.RedisTokenUsageStore` 为多实例计数 |
 | `support.MaskingChatModel` / `RegexTextMasker` | 发送前脱敏 |
 | `support.ObservedChatModel` / `AiCallListener` | 调用结束通知；`micrometer.MicrometerAiCallListener` 记录指标，`audit.AuditAiCallListener` 写审计 |
+| `assistant.ChatAssistant` / `ChatAssistants` | 对话助手：会话历史、工具调用循环、敏感操作确认、流式输出 |
+| `tool.AiTool` / `AiToolParam` / `ToolCallback` / `ToolRegistry` | 把 Bean 方法暴露为工具，参数 JSON Schema 由方法签名生成 |
+| `memory.ChatMemory` | 会话历史存储；`InMemoryChatMemory`（开发）与 `redis.RedisChatMemory`（多实例） |
 
 ## 支持的厂商
 
@@ -228,6 +231,97 @@ chaos:
 - `chaos.ai.audit.enabled=true` 且引入了 chaos-audit 时写入审计，动作为 `ai.chat`，记录用户、租户、模型、用量、耗时与结果，不记录提示词与回复。
 - 自定义计费、日志等：注册 `AiCallListener` Bean 即可，回调同步执行，不要阻塞。
 
+## 对话助手
+
+`ChatModel` 只负责一次调用；`ChatAssistant` 在它之上管理一整段对话：加载历史、调用模型、执行工具、再调用模型，
+直到模型给出最终回复，并把本轮消息写回历史。
+
+```yaml
+chaos:
+  ai:
+    default-model: assistant
+    assistants:
+      support:
+        system-prompt: 你是商城客服，只回答订单、物流与售后问题。
+        tools: [orderStatus, cancelOrder]   # @AiTool 名称，* 表示全部；默认不提供工具
+        max-tool-rounds: 8
+        max-history-messages: 40
+    memory:
+      max-messages: 200
+      ttl: 7d
+```
+
+工具是普通 Bean 上的方法，调用经代理执行，`@Transactional`、`@Permission` 等照常生效：
+
+```java
+@Component
+public class OrderTools {
+
+    @AiTool(description = "按订单号查询当前用户的订单状态与物流信息")
+    public OrderStatus orderStatus(@AiToolParam(description = "订单号") String orderNo) {
+        return orderQueryService.statusOfCurrentUser(orderNo);
+    }
+
+    @AiTool(description = "取消当前用户的未发货订单", confirm = true)
+    public void cancelOrder(String orderNo, @AiToolParam(required = false) String reason) {
+        orderCommandService.cancel(orderNo, reason);
+    }
+}
+```
+
+- 参数 JSON Schema 由方法签名生成（基本类型、字符串、枚举、日期时间、集合、Map、record 与普通类）；参数名需要
+  `-parameters` 编译（`chaos-boot-parent` 已开启）或 `@AiToolParam(name = ...)`。
+- 返回 `String` 原样交给模型，返回 `void` 时为 `{"result":"ok"}`，其它类型序列化为 JSON；超过
+  `max-tool-result-chars` 截断。
+- 参数缺失或类型不对、`BizException` 的消息会返回给模型让它修正或解释；其它异常只告诉模型“执行失败”，详情记日志。
+- **模型生成的参数不可信**：工具内部按当前用户校验数据归属，不要因为“是模型调的”就放宽。
+
+### 会话与确认
+
+```java
+AssistantReply reply = assistants.get("support").chat(conversationId, "帮我取消订单 1001");
+if (reply.awaitingConfirmation()) {
+    // 展示 reply.pendingToolCalls()（工具说明 + 参数），用户点确认后：
+    reply = assistants.get("support").confirm(conversationId, Set.of(pendingId));
+}
+```
+
+- 会话按“租户 + 用户 + 助手 + 会话 ID”隔离，用户只能读写自己的会话；会话 ID 只允许字母、数字、`_`、`-`，最长 64。
+- `confirm = true` 的工具不会自动执行，本轮暂停并返回 `pendingToolCalls`；`confirm` 中未列出的调用视为用户拒绝。
+  用户没有确认而是直接发新消息时，待确认的调用视为取消，模型会收到“未执行”的结果。
+- 一轮内工具调用超过 `max-tool-rounds` 时停止并回复提示，防止模型陷入循环。
+- 模型调用失败时：本轮还没执行过工具则不写历史（用户可直接重试）；已执行过工具则把已发生的部分写入历史，避免重试时重复执行。
+- 同一会话的并发请求不加锁，界面上应在一轮结束前禁止再次发送。
+
+会话历史默认存储在进程内（单实例开发用）；存在 `RedissonClient` 时自动改用 Redis。生产模式下配置了助手却仍是进程内存储会拒绝启动
+（豁免名 `in-memory-chat-memory`）。
+
+### 流式输出（SSE）
+
+Servlet 应用用 `chaos-web` 的 `AssistantSse`，WebFlux 应用用 `chaos-web-reactive` 的 `AssistantFlux`，事件格式相同：
+
+```java
+@PostMapping(path = "/api/assistant/{id}/messages", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+public SseEmitter chat(@PathVariable String id, @RequestBody MessageRequest request) {
+    return AssistantSse.stream(assistants.get("support"), id, request.message());
+}
+
+@PostMapping(path = "/api/assistant/{id}/confirmations", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+public SseEmitter confirm(@PathVariable String id, @RequestBody ConfirmRequest request) {
+    return AssistantSse.confirm(assistants.get("support"), id, request.approvedToolCallIds());
+}
+```
+
+| 事件 | data |
+| --- | --- |
+| `text` | 一段回复文本（纯文本） |
+| `tool` | `{"name": "orderStatus"}`，即将执行的工具，可提示“正在查询…” |
+| `done` | `{"text", "finishReason", "usage", "pendingToolCalls"}`，`pendingToolCalls` 非空时等待确认 |
+| `error` | `{"code", "message"}`，`message` 可直接展示 |
+
+客户端断开时取消模型调用。助手在独立的虚拟线程上运行，发起请求时的租户、用户、链路与 Spring Security 上下文会带过去，
+工具方法上的权限注解按当前用户判断。
+
 ## 错误处理
 
 | 错误码 | HTTP 状态 | 含义 | `retryable()` |
@@ -251,3 +345,4 @@ Claude 的拒答（`stop_reason=refusal`）以 `FinishReason.CONTENT_FILTER` 返
 - 非流式响应体默认上限 8 MiB（`max-response-size`），错误响应最多读取 64 KiB。
 - 非流式请求整体受 `read-timeout` 约束；流式请求两次数据间隔受 `stream-idle-timeout` 约束，卡住的连接会被主动断开。
 - 模型生成的工具参数不可信，执行前必须解析并校验，执行时按当前用户做权限判断。
+- 工具结果会进入对话历史并发送给模型厂商，不要在工具里返回与问题无关的敏感字段；需要时对模型启用 `mask-input`（工具结果同样会脱敏）。

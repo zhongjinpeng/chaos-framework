@@ -116,7 +116,8 @@ public final class ChaosFeatureCatalog {
                     "default-model", value(context, "chaos.ai.default-model", "（未配置）"),
                     "registry", beanTypes(context, "com.chaos.ai.ChatModels"),
                     "quota-store", beanTypes(context, "com.chaos.ai.support.TokenUsageStore"),
-                    "listeners", beanTypes(context, "com.chaos.ai.support.AiCallListener"))),
+                    "listeners", beanTypes(context, "com.chaos.ai.support.AiCallListener"),
+                    "chat-memory", beanTypes(context, "com.chaos.ai.memory.ChatMemory"))),
             entry("feature", "feature.ChaosFeatureAutoConfiguration", context -> settings(
                     "implementation", beanTypes(context, "com.chaos.core.feature.FeatureFlags"))),
             entry("number", "number.ChaosNumberAutoConfiguration", context -> settings(

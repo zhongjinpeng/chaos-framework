@@ -10,6 +10,7 @@ import com.chaos.ai.FinishReason;
 import com.chaos.ai.ModelCapabilities;
 import com.chaos.ai.ModelInfo;
 import com.chaos.ai.TokenUsage;
+import com.chaos.ai.ToolCall;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -41,6 +42,15 @@ public final class StubChatModel implements ChatModel {
      */
     public StubChatModel thenReply(String text) {
         script.add(request -> new ChatResponse(text, "", List.of(), FinishReason.STOP,
+                new TokenUsage(10, 5, 0), info.modelId()));
+        return this;
+    }
+
+    /**
+     * 下一次调用返回工具调用（可带一段文本）。
+     */
+    public StubChatModel thenToolCalls(String text, ToolCall... calls) {
+        script.add(request -> new ChatResponse(text, "", List.of(calls), FinishReason.TOOL_CALLS,
                 new TokenUsage(10, 5, 0), info.modelId()));
         return this;
     }

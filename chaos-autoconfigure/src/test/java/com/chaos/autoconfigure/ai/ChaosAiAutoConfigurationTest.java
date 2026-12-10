@@ -5,7 +5,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.chaos.ai.ChatModel;
 import com.chaos.ai.ChatModels;
 import com.chaos.ai.anthropic.AnthropicChatModel;
+import com.chaos.ai.assistant.ChatAssistants;
 import com.chaos.ai.audit.AuditAiCallListener;
+import com.chaos.ai.memory.InMemoryChatMemory;
+import com.chaos.ai.tool.AiTool;
+import com.chaos.ai.tool.ToolRegistry;
 import com.chaos.ai.micrometer.MicrometerAiCallListener;
 import com.chaos.ai.support.FallbackChatModel;
 import com.chaos.ai.support.InMemoryTokenUsageStore;
@@ -266,5 +270,69 @@ class ChaosAiAutoConfigurationTest {
         contextRunner.withPropertyValues(TWO_MODELS)
                 .withBean(AuditEventPublisher.class, () -> event -> { })
                 .run(context -> assertThat(context).doesNotHaveBean(AuditAiCallListener.class));
+    }
+
+    public static class OrderTools {
+
+        @AiTool(description = "查询订单")
+        public String order(String orderNo) {
+            return "{}";
+        }
+
+        @AiTool(name = "cancel_order", description = "取消订单", confirm = true)
+        public void cancel(String orderNo) {
+        }
+    }
+
+    @Test
+    void shouldRegisterAssistantsWithScannedTools() {
+        contextRunner.withPropertyValues(TWO_MODELS)
+                .withBean(OrderTools.class)
+                .withPropertyValues("chaos.ai.assistants.support.system-prompt=你是客服",
+                        "chaos.ai.assistants.support.tools=order,cancel_order",
+                        "chaos.ai.assistants.writer.model=backup", "chaos.ai.default-model=assistant")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(InMemoryChatMemory.class);
+                    assertThat(context.getBean(ToolRegistry.class).all()).hasSize(2);
+                    ChatAssistants assistants = context.getBean(ChatAssistants.class);
+                    assertThat(assistants.names()).containsExactly("support", "writer");
+                    assertThat(assistants.get("support").toolSpecs()).extracting(spec -> spec.name())
+                            .containsExactly("order", "cancel_order");
+                    assertThat(assistants.get("writer").toolSpecs()).isEmpty();
+                });
+    }
+
+    @Test
+    void shouldFailOnUnknownAssistantToolOrModel() {
+        contextRunner.withPropertyValues(TWO_MODELS)
+                .withPropertyValues("chaos.ai.assistants.support.tools=missing", "chaos.ai.default-model=assistant")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).isInstanceOf(ChaosDiagnosticException.class)
+                            .hasMessageContaining("chaos.ai.assistants.support.tools")
+                            .hasMessageContaining("'missing'");
+                });
+        contextRunner.withPropertyValues(TWO_MODELS)
+                .withPropertyValues("chaos.ai.assistants.support.model=missing")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).rootCause()
+                            .isInstanceOf(ChaosDiagnosticException.class)
+                            .hasMessageContaining("chaos.ai.assistants.support.model=missing");
+                });
+    }
+
+    @Test
+    void shouldRejectInMemoryChatMemoryInProductionOnlyWithAssistants() {
+        contextRunner.withPropertyValues(TWO_MODELS)
+                .withPropertyValues("chaos.production-safety.production-mode=true")
+                .run(context -> assertThat(context).hasNotFailed());
+        contextRunner.withPropertyValues(TWO_MODELS)
+                .withPropertyValues("chaos.production-safety.production-mode=true",
+                        "chaos.ai.assistants.support.model=assistant")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).hasStackTraceContaining("in-memory-chat-memory");
+                });
     }
 }

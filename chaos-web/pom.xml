@@ -38,6 +38,12 @@
             <groupId>com.chaos</groupId>
             <artifactId>chaos-trace</artifactId>
         </dependency>
+        <!-- 可选：对话助手的 SSE 输出（web.ai / web.reactive.ai），只有用到 AI 的应用才需要。 -->
+        <dependency>
+            <groupId>com.chaos</groupId>
+            <artifactId>chaos-ai</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-webmvc</artifactId>

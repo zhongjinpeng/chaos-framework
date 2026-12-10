@@ -18,6 +18,11 @@
   超出时抛出新错误码 `AI_QUOTA_RATE_LIMITED`（429）；`mask-input` 发送前脱敏手机号、身份证号、银行卡号、邮箱及自定义规则；
   调用指标 `chaos.ai.calls` / `chaos.ai.call.duration` / `chaos.ai.tokens` 与告警 `ChaosAiCallsFailing`；
   `chaos.ai.audit.enabled` 写入 `ai.chat` 审计（不含提示词与回复）；`AiCallListener` 扩展点。
+- `chaos-ai` 对话助手：`ChatAssistant`（`chaos.ai.assistants.*`）管理会话历史与工具调用循环，会话按租户、用户隔离；
+  `@AiTool` 把 Bean 方法暴露为工具（参数 Schema 由方法签名生成，经代理调用），`confirm = true` 的敏感操作暂停等待用户确认；
+  会话历史 `ChatMemory`（有 Redisson 时用 Redis，进程内存储在生产模式下配置了助手时拒绝启动）；
+  流式输出 `chaos-web` 的 `AssistantSse` 与 `chaos-web-reactive` 的 `AssistantFlux`（`text` / `tool` / `done` / `error` 事件）。
+  Claude 适配器把相邻的工具结果与用户消息合并为一条用户消息，确认被拒绝或中断后的历史仍然有效。
 
 ## 4.0.0 — 2026-12-10
 

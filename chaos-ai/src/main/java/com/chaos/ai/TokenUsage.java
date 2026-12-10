@@ -23,6 +23,17 @@ public record TokenUsage(long inputTokens, long outputTokens, long cacheReadToke
     /**
      * 输入与输出合计。
      */
+    /**
+     * 两次用量相加。
+     */
+    public TokenUsage plus(TokenUsage other) {
+        if (other == null) {
+            return this;
+        }
+        return new TokenUsage(inputTokens + other.inputTokens, outputTokens + other.outputTokens,
+                cacheReadTokens + other.cacheReadTokens);
+    }
+
     public long totalTokens() {
         return inputTokens + outputTokens;
     }
