@@ -24,6 +24,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicInteger;
+import com.chaos.redis.json.RedisJsonOperations;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RedissonClient;
@@ -163,6 +165,41 @@ class ChaosRedisAutoConfigurationTest {
     /**
      * 启用两级缓存开关后应装配 TwoLevelCacheManager、CacheAsideTemplate、RedisPushTicketStore 与声明式缓存切面。
      */
+    @Test
+    void shouldRegisterRedisJsonOperationsWithApplicationJsonMapper() {
+        JsonMapper jsonMapper = JsonMapper.builder().build();
+        contextRunner
+                .withBean(RedisConnectionFactory.class, () -> mock(RedisConnectionFactory.class))
+                .withBean(JsonMapper.class, () -> jsonMapper)
+                .withPropertyValues("chaos.redis.key-prefix=order-service")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    RedisJsonOperations operations = context.getBean(RedisJsonOperations.class);
+                    assertThat(operations.redisKey("iam:tenant:descriptor:t1"))
+                            .as("默认 Bean 不加前缀，跨服务约定的 key 原样写入")
+                            .isEqualTo("iam:tenant:descriptor:t1");
+                    assertThat(operations.withKeyPrefix(context.getBean(RedisKeyPrefix.class)).redisKey("draft:1"))
+                            .isEqualTo(RedisKeyPrefix.of("order-service").apply("draft:1"));
+                });
+    }
+
+    @Test
+    void shouldRegisterRedisJsonOperationsFromExistingStringRedisTemplate() {
+        org.springframework.data.redis.core.StringRedisTemplate template =
+                mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        contextRunner
+                .withBean(org.springframework.data.redis.core.StringRedisTemplate.class, () -> template)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(RedisJsonOperations.class);
+                });
+    }
+
+    @Test
+    void shouldNotRegisterRedisJsonOperationsWithoutRedis() {
+        contextRunner.run(context -> assertThat(context).doesNotHaveBean(RedisJsonOperations.class));
+    }
+
     @Test
     void shouldRegisterTwoLevelCacheManagerAndTemplateWhenEnabled() {
         RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);

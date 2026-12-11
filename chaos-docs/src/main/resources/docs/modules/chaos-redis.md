@@ -129,6 +129,49 @@ try {
 会临时启用 `RDelayedQueue` 转移旧的未到期元素并优先消费旧就绪列表（取出即删除，`DelayedMessage.legacy()` 为 `true`），
 旧数据清空后停止；没有旧数据时每 60 秒复查一次，覆盖滚动升级期间旧实例继续投递的情况。滚动升级期间旧实例无法消费新格式的消息。
 
+### RedisJsonOperations（4.3.0+）
+
+把"对象转 JSON 存 Redis、读出来再反序列化"这段重复代码收拢到一处，使用应用容器中的 `JsonMapper`（与 Web 层同一套 Jackson 配置）。
+容器中有 `StringRedisTemplate` 或 `RedisConnectionFactory` 时自动注册（测试排除了 Redis 自动装配时请用 `@MockitoBean RedisJsonOperations`）；它不是 `StringRedisTemplate` 的全量封装，Hash、List、计数等请直接用 `StringRedisTemplate`，
+缓存回源、锁、限流、批量读写用上面对应的组件。
+
+| API | 语义 |
+| --- | --- |
+| `set(key, value)` / `set(key, value, ttl)` | 序列化为 JSON 写入，覆盖已有值；`value` 不能为 `null`，`ttl` 必须为正 |
+| `setIfAbsent(key, value, ttl)` | `SET NX PX`，写入成功返回 `true` |
+| `get(key, Class)` / `get(key, TypeReference)` | 返回 `Optional`；key 不存在**或值无法反序列化**时为空 |
+| `multiGet(keys, Class)` | 一次 `MGET`，按传入顺序返回存在且可读的 key → 值 |
+| `delete(key)` | 删除，key 存在时返回 `true` |
+| `withKeyPrefix(prefix)` | 返回给每个 key 加前缀的视图 |
+
+**key 前缀需要显式选择**：默认 Bean 不加 `chaos.redis.key-prefix`。给其他服务读的约定 key（例如网关读取的租户状态、访问策略）必须原样写入；
+只在本服务内部使用的 key 用 `withKeyPrefix(redisKeyPrefix)`，避免多个服务共用一个 Redis 时冲突。
+
+```java
+@Component
+public class RedisTenantDescriptorAdapter implements TenantStatusPublisher {
+
+    private final RedisJsonOperations redisJson;
+
+    public RedisTenantDescriptorAdapter(RedisJsonOperations redisJson) {
+        this.redisJson = redisJson;                                    // 网关读取的约定 key，不加前缀
+    }
+
+    @Override
+    public void publish(TenantDescriptorDTO descriptor) {
+        redisJson.set("iam:tenant:descriptor:" + descriptor.tenantId(), descriptor);
+    }
+}
+
+// 服务内部 key：加 chaos.redis.key-prefix
+RedisJsonOperations drafts = redisJson.withKeyPrefix(redisKeyPrefix);
+drafts.set("checkout:draft:" + userId, draft, Duration.ofMinutes(30));
+Optional<CheckoutDraft> draft = drafts.get("checkout:draft:" + userId, CheckoutDraft.class);
+```
+
+读到的值不是合法 JSON 或与目标类型不匹配时（例如类结构变化后读到旧数据），记录 WARN 日志（只含 key 与目标类型，不含值）并按不存在处理，
+调用方可以回源重建；写入时序列化失败属于编程错误，直接抛出。
+
 ## 序列化
 
 `StringRedisTemplate` 保持 UTF-8 字符串序列化。其余 `RedisTemplate` 的值序列化器在装配时被统一替换（`RedisSerializationSupport`）：

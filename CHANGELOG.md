@@ -30,6 +30,10 @@
   `VerificationCodeIssuer`、`VerificationCodeLoginSupport`）与 `chaos-security-redis` 的 `RedisVerificationCodeStore`；
   短信验证码改为基于它们实现，公开 API 与行为不变（`SmsCodeStore`、`InMemorySmsCodeStore`、`RedisSmsCodeStore` 改为其子类型）。
 
+- `chaos-redis` 新增 `RedisJsonOperations`：以 JSON 存取对象的 Redis 键值操作（`set` / `setIfAbsent` / `get` / `multiGet` / `delete`），
+  使用应用的 `JsonMapper`，有 `StringRedisTemplate` 或 `RedisConnectionFactory` 时自动注册；默认不加 key 前缀，服务内部 key 用 `withKeyPrefix(redisKeyPrefix)`；
+  读到无法反序列化的值时按不存在处理并记录 WARN。
+
 ### 变更
 
 - 短信验证码与 password 对齐：`DefaultSmsCodeService` 始终注册（此前只在 `sms.enabled`、发码端点或注册 `SmsSender` 时注册，
