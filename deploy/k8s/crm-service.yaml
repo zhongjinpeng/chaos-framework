@@ -51,7 +51,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: crm-service
-          image: ghcr.io/zhongjinpeng/chaos-example-crm-service:4.2.0
+          image: ghcr.io/zhongjinpeng/chaos-example-crm-service:4.3.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

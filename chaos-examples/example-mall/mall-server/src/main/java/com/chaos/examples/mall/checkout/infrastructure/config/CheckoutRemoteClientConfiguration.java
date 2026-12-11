@@ -1,7 +1,7 @@
 package com.chaos.examples.mall.checkout.infrastructure.config;
 
 import com.chaos.core.constant.ChaosHeaders;
-import com.chaos.examples.mall.checkout.application.port.OrderRemotePort;
+import com.chaos.examples.mall.checkout.application.port.OrderPlacement;
 import com.chaos.examples.mall.checkout.infrastructure.client.adapter.RestClientOrderRemoteAdapter;
 import com.chaos.examples.order.api.client.OrderHttpApi;
 import com.chaos.http.client.RequestBearerTokenProvider;
@@ -95,7 +95,7 @@ public class CheckoutRemoteClientConfiguration {
      */
     @Bean
     @ConditionalOnProperty(name = "example.order-client.type", havingValue = "http-exchange")
-    public OrderRemotePort restClientOrderRemoteAdapter(ServiceRestClients serviceRestClients, Environment environment) {
+    public OrderPlacement restClientOrderRemoteAdapter(ServiceRestClients serviceRestClients, Environment environment) {
         String baseUrl = environment.getProperty("example.order-client.base-url", "http://localhost:8081");
         RestClient restClient = serviceRestClients.createRestClient(baseUrl, 1500, 3000).mutate()
                 .requestInterceptor((request, body, execution) -> {

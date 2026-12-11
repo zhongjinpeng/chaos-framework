@@ -105,19 +105,19 @@ class CodeGeneratorTest {
                 .doesNotContain("deleteById(Long id)");
 
         Path queryRepoPath = projectDir.resolve(
-                "src/main/java/com/acme/trade/application/port/TradeOrderQueryRepository.java");
+                "src/main/java/com/acme/trade/application/port/TradeOrderQueries.java");
         assertThat(Files.readString(queryRepoPath, StandardCharsets.UTF_8))
                 .contains("package com.acme.trade.application.port;")
-                .contains("public interface TradeOrderQueryRepository {")
+                .contains("public interface TradeOrderQueries {")
                 .contains("Optional<TradeOrderResult> findResultById(Long id);")
                 .contains("PageResult<TradeOrderResult> page(TradeOrderPageQuery query);")
                 .contains("// @chaos-preserve-start:custom-imports")
                 .contains("// @chaos-preserve-start:query-methods");
 
         Path queryRepoImplPath = projectDir.resolve(
-                "src/main/java/com/acme/trade/infrastructure/persistence/repository/TradeOrderQueryRepositoryImpl.java");
+                "src/main/java/com/acme/trade/infrastructure/persistence/query/TradeOrderQueriesImpl.java");
         assertThat(Files.readString(queryRepoImplPath, StandardCharsets.UTF_8))
-                .contains("public class TradeOrderQueryRepositoryImpl implements TradeOrderQueryRepository {")
+                .contains("public class TradeOrderQueriesImpl implements TradeOrderQueries {")
                 .contains("public PageResult<TradeOrderResult> page(TradeOrderPageQuery query)")
                 .contains("PageResults.from(resultPage, TradeOrderConverter::toResult)")
                 .contains("// @chaos-preserve-start:query-methods");
@@ -126,8 +126,8 @@ class CodeGeneratorTest {
                 "src/main/java/com/acme/trade/application/service/TradeOrderApplicationService.java");
         assertThat(Files.readString(appServicePath, StandardCharsets.UTF_8))
                 .contains("package com.acme.trade.application.service;")
-                .contains("private final TradeOrderQueryRepository tradeOrderQueryRepository;")
-                .contains("return tradeOrderQueryRepository.page(query);")
+                .contains("private final TradeOrderQueries tradeOrderQueries;")
+                .contains("return tradeOrderQueries.page(query);")
                 .contains("public TradeOrderResult create(CreateTradeOrderCommand command)")
                 .contains("public TradeOrderResult update(UpdateTradeOrderCommand command)")
                 .contains("public void delete(Long id)")

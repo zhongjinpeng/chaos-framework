@@ -1,9 +1,9 @@
-package com.chaos.examples.order.infrastructure.persistence.repository;
+package com.chaos.examples.order.infrastructure.persistence.query;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.chaos.core.result.PageResult;
-import com.chaos.examples.order.application.port.OrderQueryRepository;
+import com.chaos.examples.order.application.port.OrderQueries;
 import com.chaos.examples.order.application.query.OrderPageQuery;
 import com.chaos.examples.order.application.result.OrderResult;
 import com.chaos.examples.order.infrastructure.persistence.converter.OrderConverter;
@@ -22,14 +22,14 @@ import org.springframework.stereotype.Repository;
  * @since 1.0.0
  */
 @Repository
-public class OrderQueryRepositoryImpl implements OrderQueryRepository {
+public class OrderQueriesImpl implements OrderQueries {
 
     private final OrderMapper orderMapper;
 
     /**
      * 创建订单查询仓储。
      */
-    public OrderQueryRepositoryImpl(OrderMapper orderMapper) {
+    public OrderQueriesImpl(OrderMapper orderMapper) {
         this.orderMapper = orderMapper;
     }
 

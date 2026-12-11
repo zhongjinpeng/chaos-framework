@@ -134,6 +134,13 @@ public class ChaosAuthorizationProperties {
     private Sms sms = new Sms();
 
     /**
+     * 邮箱验证码存储、可选发码端点与 SMTP 邮件内容配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.email must not be null")
+    private Email email = new Email();
+
+    /**
      * 授权会话管理 Actuator 端点配置。
      */
     @Valid
@@ -273,6 +280,14 @@ public class ChaosAuthorizationProperties {
 
     public void setSms(Sms sms) {
         this.sms = sms == null ? new Sms() : sms;
+    }
+
+    public Email getEmail() {
+        return email;
+    }
+
+    public void setEmail(Email email) {
+        this.email = email == null ? new Email() : email;
     }
 
     public SessionEndpoint getSessionEndpoint() {
@@ -485,14 +500,30 @@ public class ChaosAuthorizationProperties {
     public static class Grant {
 
         /**
-         * 是否启用默认用户名密码登录。
+         * 是否注册用户名密码登录处理器（{@code grant_type=password}）。客户端在 registrations.*.grant-types
+         * 中声明 password 后才能使用。
          */
         private boolean defaultPasswordEnabled = true;
 
         /**
-         * 是否启用默认手机号验证码登录。
+         * 是否注册手机号验证码登录处理器（{@code grant_type=sms_code}）。客户端在 registrations.*.grant-types
+         * 中声明 sms_code 后才能使用。
          */
         private boolean defaultSmsEnabled = true;
+
+        /**
+         * 是否注册邮箱验证码登录处理器（{@code grant_type=email_code}）。与 password 一样默认注册，客户端在
+         * registrations.*.grant-types 中声明 email_code 后才能使用；声明了时 ChaosAuthorizationUserService 必须实现 loadByEmail。
+         */
+        private boolean defaultEmailEnabled = true;
+
+        public boolean isDefaultEmailEnabled() {
+            return defaultEmailEnabled;
+        }
+
+        public void setDefaultEmailEnabled(boolean defaultEmailEnabled) {
+            this.defaultEmailEnabled = defaultEmailEnabled;
+        }
 
         public boolean isDefaultPasswordEnabled() {
             return defaultPasswordEnabled;
@@ -1079,6 +1110,18 @@ public class ChaosAuthorizationProperties {
          */
         private String[] scopes = {"read", "write"};
 
+        /**
+         * 该客户端调用邮箱发码接口时的配置，未配置的项使用 chaos.authorization.email.*。
+         */
+        @Valid
+        private ClientEmailCode email = new ClientEmailCode();
+
+        /**
+         * 该客户端调用短信发码接口时的配置，未配置的项使用 chaos.authorization.sms.*。
+         */
+        @Valid
+        private ClientSmsCode sms = new ClientSmsCode();
+
         public String getClientId() {
             return clientId;
         }
@@ -1119,6 +1162,100 @@ public class ChaosAuthorizationProperties {
 
         public void setScopes(String[] scopes) {
             this.scopes = scopes == null ? new String[0] : scopes.clone();
+        }
+
+        public ClientEmailCode getEmail() {
+            return email;
+        }
+
+        public void setEmail(ClientEmailCode email) {
+            this.email = email == null ? new ClientEmailCode() : email;
+        }
+
+        public ClientSmsCode getSms() {
+            return sms;
+        }
+
+        public void setSms(ClientSmsCode sms) {
+            this.sms = sms == null ? new ClientSmsCode() : sms;
+        }
+    }
+
+    /**
+     * 单个客户端的邮箱验证码配置（4.3.0+），写入客户端的 ClientSettings，随客户端一起持久化。
+     */
+    public static class ClientEmailCode {
+
+        /**
+         * 该客户端发码前是否要求图形验证码；未配置时使用 chaos.authorization.email.require-captcha。
+         * 客户端后端已做人机校验时可关闭。
+         */
+        private Boolean requireCaptcha;
+
+        /**
+         * 该客户端验证码邮件的发件人；未配置时使用 chaos.authorization.email.from，再没有则用 spring.mail.username。
+         */
+        private String from;
+
+        /**
+         * 该客户端验证码邮件的主题模板；未配置时使用 chaos.authorization.email.subject。
+         */
+        private String subject;
+
+        /**
+         * 该客户端验证码邮件的正文模板（占位符同全局配置）；未配置时使用 chaos.authorization.email.text-template。
+         */
+        private String textTemplate;
+
+        public Boolean getRequireCaptcha() {
+            return requireCaptcha;
+        }
+
+        public void setRequireCaptcha(Boolean requireCaptcha) {
+            this.requireCaptcha = requireCaptcha;
+        }
+
+        public String getFrom() {
+            return from;
+        }
+
+        public void setFrom(String from) {
+            this.from = from;
+        }
+
+        public String getSubject() {
+            return subject;
+        }
+
+        public void setSubject(String subject) {
+            this.subject = subject;
+        }
+
+        public String getTextTemplate() {
+            return textTemplate;
+        }
+
+        public void setTextTemplate(String textTemplate) {
+            this.textTemplate = textTemplate;
+        }
+    }
+
+    /**
+     * 单个客户端的短信验证码配置（4.3.0+），写入客户端的 ClientSettings，随客户端一起持久化。
+     */
+    public static class ClientSmsCode {
+
+        /**
+         * 该客户端发码前是否要求图形验证码；未配置时使用 chaos.authorization.sms.require-captcha。
+         */
+        private Boolean requireCaptcha;
+
+        public Boolean getRequireCaptcha() {
+            return requireCaptcha;
+        }
+
+        public void setRequireCaptcha(Boolean requireCaptcha) {
+            this.requireCaptcha = requireCaptcha;
         }
     }
 
@@ -1190,14 +1327,167 @@ public class ChaosAuthorizationProperties {
     }
 
     /**
+     * 邮箱验证码存储、可选发码端点与 SMTP 邮件内容配置。
+     *
+     * @since 4.3.0
+     */
+    public static class Email {
+
+        /**
+         * 邮箱验证码发送接口路径。
+         */
+        @NotBlank(message = "chaos.authorization.email.send-path must not be blank")
+        private String sendPath = "/api/v1/auth/email/send";
+
+        /**
+         * 随机生成的数字验证码位数（最少 4 位）。
+         */
+        @Min(value = 4, message = "chaos.authorization.email.code-length must be at least 4")
+        private int codeLength = 6;
+
+        /**
+         * 邮箱验证码有效期。
+         */
+        @NotNull(message = "chaos.authorization.email.ttl must not be null")
+        private Duration ttl = Duration.ofMinutes(5);
+
+        /**
+         * 同一邮箱的最小重发间隔。
+         */
+        @NotNull(message = "chaos.authorization.email.send-cooldown must not be null")
+        private Duration sendCooldown = Duration.ofSeconds(60);
+
+        /**
+         * 发送邮件前是否要求通过图形验证码；默认开启，防止发码接口被用来批量发信。开启时必须同时开启 chaos.authorization.captcha.enabled。
+         */
+        private boolean requireCaptcha = true;
+
+        /**
+         * Redis 邮箱验证码存储 key 前缀。
+         */
+        @NotBlank(message = "chaos.authorization.email.redis-key-prefix must not be blank")
+        private String redisKeyPrefix = "chaos:authorization:email-code";
+
+        /**
+         * 本地内存邮箱验证码存储最大条目数。
+         */
+        @Min(value = 1, message = "chaos.authorization.email.max-local-entries must be positive")
+        private int maxLocalEntries = 10_000;
+
+        /**
+         * 发件人地址（所有客户端的默认值）；为空时使用 spring.mail.username，即 SMTP 登录账号。
+         */
+        private String from;
+
+        /**
+         * 内置 SMTP 投递的邮件主题模板，支持占位符 {code}、{minutes}、{tenant}。
+         */
+        @NotBlank(message = "chaos.authorization.email.subject must not be blank")
+        private String subject = "登录验证码";
+
+        /**
+         * 内置 SMTP 投递的纯文本正文模板，支持占位符 {code}、{minutes}、{tenant}。
+         */
+        @NotBlank(message = "chaos.authorization.email.text-template must not be blank")
+        private String textTemplate = "您的登录验证码是 {code}，{minutes} 分钟内有效。如非本人操作，请忽略本邮件。";
+
+        public String getSendPath() {
+            return sendPath;
+        }
+
+        public void setSendPath(String sendPath) {
+            this.sendPath = sendPath;
+        }
+
+        public int getCodeLength() {
+            return codeLength;
+        }
+
+        public void setCodeLength(int codeLength) {
+            this.codeLength = codeLength;
+        }
+
+        public Duration getTtl() {
+            return ttl;
+        }
+
+        public void setTtl(Duration ttl) {
+            this.ttl = ttl;
+        }
+
+        public Duration getSendCooldown() {
+            return sendCooldown;
+        }
+
+        public void setSendCooldown(Duration sendCooldown) {
+            this.sendCooldown = sendCooldown;
+        }
+
+        public boolean isRequireCaptcha() {
+            return requireCaptcha;
+        }
+
+        public void setRequireCaptcha(boolean requireCaptcha) {
+            this.requireCaptcha = requireCaptcha;
+        }
+
+        public String getRedisKeyPrefix() {
+            return redisKeyPrefix;
+        }
+
+        public void setRedisKeyPrefix(String redisKeyPrefix) {
+            this.redisKeyPrefix = redisKeyPrefix;
+        }
+
+        public int getMaxLocalEntries() {
+            return maxLocalEntries;
+        }
+
+        public void setMaxLocalEntries(int maxLocalEntries) {
+            this.maxLocalEntries = maxLocalEntries;
+        }
+
+        public String getFrom() {
+            return from;
+        }
+
+        public void setFrom(String from) {
+            this.from = from;
+        }
+
+        public String getSubject() {
+            return subject;
+        }
+
+        public void setSubject(String subject) {
+            this.subject = subject;
+        }
+
+        public String getTextTemplate() {
+            return textTemplate;
+        }
+
+        public void setTextTemplate(String textTemplate) {
+            this.textTemplate = textTemplate;
+        }
+    }
+
+    /**
      * 短信验证码存储与可选发码端点配置。
      */
     public static class Sms {
 
         /**
-         * 是否启用内置短信验证码存储与校验服务；提供 {@code SmsSender} Bean 时也会自动激活。
+         * 4.3.0 起没有作用：短信验证码服务与 password 一样始终注册，客户端在 grant-types 中声明 sms_code 即可使用。
          */
         private boolean enabled = false;
+
+        /**
+         * 短信发码接口是否接受不带客户端凭据的匿名请求（默认 {@code true}，兼容 4.3.0 之前的调用方式）。
+         * 建议关闭：关闭后调用方必须像令牌端点一样用 client_secret_basic / client_secret_post 认证，
+         * 且客户端声明了 sms_code，发码按该客户端的配置执行。
+         */
+        private boolean allowAnonymousSend = true;
 
         /**
          * 是否暴露内置短信验证码发送 HTTP 接口（默认关闭）。
@@ -1245,12 +1535,34 @@ public class ChaosAuthorizationProperties {
         @Min(value = 1, message = "chaos.authorization.sms.max-local-entries must be positive")
         private int maxLocalEntries = 10_000;
 
+        /**
+         * 已废弃，没有作用。
+         *
+         * @return 配置值
+         * @deprecated 4.3.0 起短信验证码服务始终注册，由客户端 grant-types 决定能否使用
+         */
+        @Deprecated(since = "4.3.0")
         public boolean isEnabled() {
             return enabled;
         }
 
+        /**
+         * 已废弃，没有作用。
+         *
+         * @param enabled 配置值
+         * @deprecated 4.3.0 起短信验证码服务始终注册，由客户端 grant-types 决定能否使用
+         */
+        @Deprecated(since = "4.3.0")
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+
+        public boolean isAllowAnonymousSend() {
+            return allowAnonymousSend;
+        }
+
+        public void setAllowAnonymousSend(boolean allowAnonymousSend) {
+            this.allowAnonymousSend = allowAnonymousSend;
         }
 
         public boolean isSendEndpointEnabled() {
@@ -1409,6 +1721,13 @@ public class ChaosAuthorizationProperties {
         private SmsSendRateLimit smsSend = new SmsSendRateLimit();
 
         /**
+         * 邮箱验证码发送配额（只作用于内置发码端点）。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.email-send must not be null")
+        private EmailSendRateLimit emailSend = new EmailSendRateLimit();
+
+        /**
          * 登录（token 端点自定义 grant_type）配额。
          */
         @Valid
@@ -1460,6 +1779,14 @@ public class ChaosAuthorizationProperties {
 
         public void setSmsSend(SmsSendRateLimit smsSend) {
             this.smsSend = smsSend == null ? new SmsSendRateLimit() : smsSend;
+        }
+
+        public EmailSendRateLimit getEmailSend() {
+            return emailSend;
+        }
+
+        public void setEmailSend(EmailSendRateLimit emailSend) {
+            this.emailSend = emailSend == null ? new EmailSendRateLimit() : emailSend;
         }
 
         public LoginRateLimit getLogin() {
@@ -1528,6 +1855,56 @@ public class ChaosAuthorizationProperties {
     }
 
     /**
+     * 邮箱验证码发送配额。
+     *
+     * @since 4.3.0
+     */
+    public static class EmailSendRateLimit {
+
+        /**
+         * 单个客户端 IP 的发送配额，格式 {@code <次数>/<窗口>}，默认 {@code 10/1m}；{@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.email-send.per-ip must not be null")
+        private RateQuota perIp = new RateQuota(10, Duration.ofMinutes(1));
+
+        /**
+         * 单个邮箱的发送配额，默认 {@code 10/1h}（另有 {@code chaos.authorization.email.send-cooldown} 重发冷却）；{@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.email-send.per-email must not be null")
+        private RateQuota perEmail = new RateQuota(10, Duration.ofHours(1));
+
+        /**
+         * 全站发送配额，默认 {@code 1000/1m}，防止发信账号被刷到限额或进入垃圾邮件名单；{@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.email-send.global must not be null")
+        private RateQuota global = new RateQuota(1000, Duration.ofMinutes(1));
+
+        public RateQuota getPerIp() {
+            return perIp;
+        }
+
+        public void setPerIp(RateQuota perIp) {
+            this.perIp = perIp == null ? RateQuota.UNLIMITED : perIp;
+        }
+
+        public RateQuota getPerEmail() {
+            return perEmail;
+        }
+
+        public void setPerEmail(RateQuota perEmail) {
+            this.perEmail = perEmail == null ? RateQuota.UNLIMITED : perEmail;
+        }
+
+        public RateQuota getGlobal() {
+            return global;
+        }
+
+        public void setGlobal(RateQuota global) {
+            this.global = global == null ? RateQuota.UNLIMITED : global;
+        }
+    }
+
+    /**
      * 登录配额。
      */
     public static class LoginRateLimit {
@@ -1535,7 +1912,7 @@ public class ChaosAuthorizationProperties {
         /**
          * 受配额约束的 grant_type，默认 password 与 sms_code。
          */
-        private List<String> grantTypes = new ArrayList<>(List.of("password", "sms_code"));
+        private List<String> grantTypes = new ArrayList<>(List.of("password", "sms_code", "email_code"));
 
         /**
          * 单个客户端 IP 的登录请求配额，格式 {@code <次数>/<窗口>}，默认 {@code 60/1m}；{@code 0} 关闭。

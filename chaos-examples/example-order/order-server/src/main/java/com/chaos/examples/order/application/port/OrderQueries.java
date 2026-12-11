@@ -13,7 +13,7 @@ import java.util.Optional;
  * @author Michael
  * @since 1.0.0
  */
-public interface OrderQueryRepository {
+public interface OrderQueries {
 
     /**
      * 分页查询当前租户订单，租户条件由 MyBatis 多租户插件追加。

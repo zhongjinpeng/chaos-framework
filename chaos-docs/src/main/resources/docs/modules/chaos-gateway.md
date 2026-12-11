@@ -170,12 +170,13 @@ chaos:
       web:
         client-id: web
         client-secret: ${WEB_CLIENT_SECRET}
-        # 默认仅允许面向用户的密码/刷新/授权码/短信验证码授权，禁止外部借网关凭据申请 client_credentials
+        # 默认仅允许面向用户的密码/刷新/授权码/短信与邮箱验证码授权，禁止外部借网关凭据申请 client_credentials
         allowed-grant-types:
           - password
           - refresh_token
           - authorization_code
           - sms_code
+          - email_code
 ```
 
 `OAuth2ClientAuthentication` 会删除调用方传入的 `Authorization` 并注入所选注册的 Basic 凭据，同时校验表单中的 `grant_type`（缺失、重复或不在 `allowed-grant-types` 列表内直接返回 400）。非空请求体必须是 `application/x-www-form-urlencoded`，

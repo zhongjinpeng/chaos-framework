@@ -52,12 +52,12 @@ class ExampleOrderArchitectureTest {
      */
     @Test
     void writeRepositoryShouldNotImplementQueryPort() throws IOException {
-        Path repositoryDir = BASE_DIR.resolve("infrastructure/persistence/repository");
-        String write = Files.readString(repositoryDir.resolve("OrderRepositoryImpl.java"));
-        String read = Files.readString(repositoryDir.resolve("OrderQueryRepositoryImpl.java"));
+        Path persistenceDir = BASE_DIR.resolve("infrastructure/persistence");
+        String write = Files.readString(persistenceDir.resolve("repository/OrderRepositoryImpl.java"));
+        String read = Files.readString(persistenceDir.resolve("query/OrderQueriesImpl.java"));
 
-        assertThat(write).contains("implements OrderRepository {").doesNotContain("OrderQueryRepository,");
-        assertThat(read).contains("implements OrderQueryRepository {").doesNotContain("domain.repository");
+        assertThat(write).contains("implements OrderRepository {").doesNotContain("OrderQueries,");
+        assertThat(read).contains("implements OrderQueries {").doesNotContain("domain.repository");
     }
 
     private static List<String> importsOf(Path directory, String forbidden) throws IOException {

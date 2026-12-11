@@ -10,7 +10,9 @@
 - [ ] 已实现 `ChaosAuthorizationUserService` 对接用户中心（密码策略、账号状态、租户、角色与权限；并覆盖 `loadByUserId`，否则刷新令牌时不会重载角色权限，也不会拒绝已禁用账号）。
 - [ ] archetype 生成的 `DevIdentityConfiguration`（演示账号）已删除；它在 `prod`/`production`/`prd` profile 下不会加载，
       未提供实现时框架默认拒绝所有登录。
-- [ ] 启用短信登录时已注册 `SmsSender` Bean（激活内置多租户 Redis 验证码存储与冷却限频，`chaos.authorization.sms.require-captcha=true` 防短信炸弹）或自定义 `SmsCodeVerifier`。
+- [ ] 只有需要的客户端在 `grant-types` 中声明了 `sms_code` / `email_code`（处理器默认注册，客户端声明即可使用）。
+- [ ] 启用短信登录时已注册 `SmsSender` Bean（发码接口需要；`chaos.authorization.sms.require-captcha=true` 防短信炸弹）且有 Redis 存储，或自定义 `SmsCodeVerifier`。
+- [ ] 启用邮箱验证码登录时已开启图形验证码与 Redis 存储，`spring.mail.password` 通过环境变量注入，`ChaosAuthorizationUserService` 已覆盖 `loadByEmail`，需要的客户端已加 `email_code` 授权类型。
 
 ## 2. 生产模式识别
 
@@ -34,8 +36,8 @@
 ## 5. 暴力破解防护
 
 - [ ] `chaos.authorization.login-lock` 保持启用，`max-failures` / `lock-duration` 已评估。
-- [ ] 已评估 `chaos.authorization.rate-limit.*` 认证端点配额（短信发码、password / sms_code 登录、图形验证码），部署在代理后已配置 `chaos.web.forwarding.trusted-proxies`，且存在 Redis 共享计数。
-- [ ] 网关对 `/oauth2/token` 及 `/api/v1/auth/sms/send` 限流（不要把它们加入 `rate-limit.skip-paths`）。
+- [ ] 已评估 `chaos.authorization.rate-limit.*` 认证端点配额（短信 / 邮箱发码、password / sms_code / email_code 登录、图形验证码），部署在代理后已配置 `chaos.web.forwarding.trusted-proxies`，且存在 Redis 共享计数。
+- [ ] 网关对 `/oauth2/token`、`/api/v1/auth/sms/send` 及 `/api/v1/auth/email/send` 限流（不要把它们加入 `rate-limit.skip-paths`）。
 
 ## 6. 独立管理端口与可观测性验证
 

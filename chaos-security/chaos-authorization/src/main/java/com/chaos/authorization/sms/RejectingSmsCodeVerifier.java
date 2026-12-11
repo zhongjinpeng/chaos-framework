@@ -1,9 +1,10 @@
 package com.chaos.authorization.sms;
 
 /**
- * 默认拒绝所有验证码的实现。
+ * 拒绝所有验证码的实现。
  *
- * <p>业务系统启用 sms_code 登录时必须提供自己的 {@link SmsCodeVerifier} Bean。</p>
+ * <p>4.3.0 起自动装配默认注册 {@code DefaultSmsCodeService}，不再使用本类；需要彻底禁用短信验证码核验时，
+ * 可以把它注册为 {@link SmsCodeVerifier} Bean。</p>
  *
  * @author Michael
  * @since 1.0.0

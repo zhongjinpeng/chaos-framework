@@ -12,7 +12,7 @@ import java.util.List;
  * @author Michael
  * @since 1.0.0
  */
-public interface TodoQueryRepository {
+public interface TodoQueries {
 
     /**
      * 查询租户下全部待办，按标题排序。

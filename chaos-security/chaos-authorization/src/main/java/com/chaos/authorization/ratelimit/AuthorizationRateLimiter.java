@@ -86,6 +86,30 @@ public class AuthorizationRateLimiter {
     }
 
     /**
+     * 邮箱发码：按客户端 IP 占用配额。
+     *
+     * @param clientIp 客户端 IP，为空时跳过该维度
+     * @return 未超限时返回 {@code true}
+     * @since 4.3.0
+     */
+    public boolean tryAcquireEmailSendByIp(String clientIp) {
+        return acquire("email-send:ip:", clientIp, config.getEmailSend().getPerIp());
+    }
+
+    /**
+     * 邮箱发码：按邮箱与全局占用配额（在图形验证码与重发冷却通过后、实际发送前调用）。
+     *
+     * @param normalizedEmail 规范化后的邮箱
+     * @return 未超限时返回 {@code true}
+     * @since 4.3.0
+     */
+    public boolean tryAcquireEmailSendByAddressAndGlobal(String normalizedEmail) {
+        ChaosAuthorizationProperties.EmailSendRateLimit emailSend = config.getEmailSend();
+        return acquire("email-send:email:", normalizedEmail, emailSend.getPerEmail())
+                && acquire("email-send:global", "", emailSend.getGlobal());
+    }
+
+    /**
      * 登录：对配置的 grant_type 按客户端 IP 与全局占用配额。
      *
      * @param grantType grant_type

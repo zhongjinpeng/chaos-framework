@@ -9,11 +9,21 @@ import com.chaos.authorization.captcha.CaptchaImageGenerator;
 import com.chaos.authorization.captcha.CaptchaService;
 import com.chaos.authorization.captcha.CaptchaStore;
 import com.chaos.authorization.captcha.DefaultCaptchaService;
+import com.chaos.authorization.code.SendCodeClientAuthenticator;
 import com.chaos.authorization.core.AuthorizationProductionSafetyChecker;
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
 import com.chaos.authorization.core.ChaosAuthorizationUserService;
 import com.chaos.authorization.core.RegisteredClientIds;
 import com.chaos.authorization.core.RejectingChaosAuthorizationUserService;
+import com.chaos.authorization.email.DefaultEmailCodeService;
+import com.chaos.authorization.email.EmailCodeController;
+import com.chaos.authorization.email.EmailCodeGrantAuthenticationHandler;
+import com.chaos.authorization.email.EmailCodeStore;
+import com.chaos.authorization.email.EmailCodeVerifier;
+import com.chaos.authorization.email.EmailSender;
+import com.chaos.authorization.email.InMemoryEmailCodeStore;
+import com.chaos.authorization.email.MailEmailSender;
+import com.chaos.authorization.grant.ChaosAuthorizationGrantTypes;
 import com.chaos.authorization.grant.ChaosGrantAuthenticationConverter;
 import com.chaos.authorization.grant.ChaosGrantAuthenticationHandler;
 import com.chaos.authorization.grant.ChaosGrantAuthenticationProvider;
@@ -33,7 +43,6 @@ import com.chaos.authorization.ratelimit.RateLimitAwareTokenErrorResponseHandler
 import com.chaos.authorization.ratelimit.RateQuota;
 import com.chaos.authorization.sms.DefaultSmsCodeService;
 import com.chaos.authorization.sms.InMemorySmsCodeStore;
-import com.chaos.authorization.sms.RejectingSmsCodeVerifier;
 import com.chaos.authorization.sms.SmsCodeController;
 import com.chaos.authorization.sms.SmsCodeGrantAuthenticationHandler;
 import com.chaos.authorization.sms.SmsCodeStore;
@@ -47,6 +56,7 @@ import com.chaos.authorization.token.RefreshTokenTombstoneStore;
 import com.chaos.authorization.token.SigningKeySource;
 import com.chaos.autoconfigure.redis.RedisSerializationSupport;
 import com.chaos.autoconfigure.security.ChaosSecurityAutoConfiguration;
+import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.net.ForwardedClientIpResolver;
@@ -72,6 +82,7 @@ import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -83,6 +94,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -92,10 +104,13 @@ import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.mail.MailSender;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationConsentService;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
@@ -109,6 +124,8 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Acce
 import org.springframework.security.oauth2.server.authorization.token.OAuth2RefreshTokenGenerator;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.util.ClassUtils;
+import org.springframework.util.StringUtils;
 
 /**
  * Authorization starter 自动装配。
@@ -119,7 +136,9 @@ import org.springframework.security.web.SecurityFilterChain;
  * @author Michael
  * @since 1.0.0
  */
-@AutoConfiguration(beforeName = {
+@AutoConfiguration(afterName = {
+        "org.springframework.boot.mail.autoconfigure.MailSenderAutoConfiguration"
+}, beforeName = {
         "com.chaos.autoconfigure.security.ChaosSecurityAutoConfiguration",
         "org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration",
         "org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration",
@@ -285,6 +304,9 @@ public class ChaosAuthorizationAutoConfiguration {
         }
         if (effective.getSms().isSendEndpointEnabled()) {
             paths.add(normalizePermitPath(effective.getSms().getSendPath(), "/api/v1/auth/sms/send"));
+        }
+        if (effective.getGrant().isDefaultEmailEnabled()) {
+            paths.add(normalizePermitPath(effective.getEmail().getSendPath(), "/api/v1/auth/email/send"));
         }
         return paths.stream().distinct().toArray(String[]::new);
     }
@@ -453,8 +475,10 @@ public class ChaosAuthorizationAutoConfiguration {
     }
 
     /**
-     * 注册默认短信验证码校验器：当开启 {@code chaos.authorization.sms.enabled}、开启内置发码接口或注入 {@link SmsSender}
-     * 时自动启用 {@link DefaultSmsCodeService}；否则拒绝所有验证码。
+     * 注册默认短信验证码服务（与 password 一样始终注册，哪个客户端能用 {@code sms_code} 由客户端的 grant-types 决定）。
+     *
+     * <p>短信实际在用时（配置的客户端声明了 {@code sms_code}、开启了发码接口或注册了 {@link SmsSender}），
+     * 生产模式下拒绝本地内存存储。</p>
      */
     @Bean
     @ConditionalOnMissingBean
@@ -463,26 +487,18 @@ public class ChaosAuthorizationAutoConfiguration {
             SmsCodeStore smsCodeStore,
             ObjectProvider<SmsSender> smsSenderProvider,
             ObjectProvider<CaptchaService> captchaServiceProvider,
-            ObjectProvider<AuthorizationRateLimiter> authorizationRateLimiterProvider) {
-        ChaosAuthorizationProperties.Sms sms = properties.getSms();
+            ObjectProvider<AuthorizationRateLimiter> authorizationRateLimiterProvider,
+            Environment environment) {
         SmsSender smsSender = smsSenderProvider.getIfAvailable();
-        if (sms.isEnabled() || sms.isSendEndpointEnabled() || smsSender != null) {
-            return new DefaultSmsCodeService(
-                    smsCodeStore,
-                    smsSender,
-                    captchaServiceProvider.getIfAvailable(),
-                    sms.getCodeLength(),
-                    sms.getTtl(),
-                    sms.getSendCooldown(),
-                    sms.isRequireCaptcha(),
-                    authorizationRateLimiterProvider.getIfAvailable()
-            );
+        if (smsInUse(properties, smsSender != null)) {
+            rejectInMemoryCodeStoreInProduction(smsCodeStore, InMemorySmsCodeStore.class, "短信", "RedisSmsCodeStore",
+                    environment);
         }
-        return new RejectingSmsCodeVerifier();
+        return smsCodeService(properties, smsCodeStore, smsSender, captchaServiceProvider, authorizationRateLimiterProvider);
     }
 
     /**
-     * 注册可选的短信验证码发送 HTTP 接口。
+     * 注册可选的短信验证码发送 HTTP 接口：要求有 {@link SmsSender}；{@code require-captcha=true} 时要求开启图形验证码。
      */
     @Bean
     @ConditionalOnMissingBean
@@ -494,22 +510,249 @@ public class ChaosAuthorizationAutoConfiguration {
             ObjectProvider<SmsSender> smsSenderProvider,
             ObjectProvider<CaptchaService> captchaServiceProvider,
             ObjectProvider<AuthorizationRateLimiter> authorizationRateLimiterProvider,
+            SendCodeClientAuthenticator sendCodeClientAuthenticator,
             Environment environment) {
-        ForwardedClientIpResolver clientIpResolver = loginClientIpResolver(properties, environment);
-        if (smsCodeVerifier instanceof DefaultSmsCodeService service) {
-            return new SmsCodeController(service, clientIpResolver);
+        SmsSender smsSender = smsSenderProvider.getIfAvailable();
+        if (smsSender == null) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "短信验证码发送接口已开启，但没有可用的 SmsSender",
+                    "chaos.authorization.sms.send-endpoint-enabled=true，而容器中没有 com.chaos.authorization.sms.SmsSender Bean",
+                    "注册 SmsSender Bean 对接短信服务商，或关闭 chaos.authorization.sms.send-endpoint-enabled"));
         }
+        requireCaptchaForSendEndpoint(
+                sendCaptchaNeeded(properties, ChaosAuthorizationGrantTypes.SMS_CODE.getValue(),
+                        properties.getSms().isRequireCaptcha()),
+                captchaServiceProvider, "sms");
+        ForwardedClientIpResolver clientIpResolver = loginClientIpResolver(properties, environment);
+        boolean allowAnonymousSend = properties.getSms().isAllowAnonymousSend();
+        if (smsCodeVerifier instanceof DefaultSmsCodeService service) {
+            return new SmsCodeController(service, clientIpResolver, sendCodeClientAuthenticator, allowAnonymousSend);
+        }
+        rejectInMemoryCodeStoreInProduction(smsCodeStore, InMemorySmsCodeStore.class, "短信", "RedisSmsCodeStore",
+                environment);
+        return new SmsCodeController(smsCodeService(properties, smsCodeStore, smsSender, captchaServiceProvider,
+                authorizationRateLimiterProvider), clientIpResolver, sendCodeClientAuthenticator, allowAnonymousSend);
+    }
+
+    private static DefaultSmsCodeService smsCodeService(
+            ChaosAuthorizationProperties properties,
+            SmsCodeStore smsCodeStore,
+            SmsSender smsSender,
+            ObjectProvider<CaptchaService> captchaServiceProvider,
+            ObjectProvider<AuthorizationRateLimiter> authorizationRateLimiterProvider) {
         ChaosAuthorizationProperties.Sms sms = properties.getSms();
-        return new SmsCodeController(new DefaultSmsCodeService(
+        return new DefaultSmsCodeService(
                 smsCodeStore,
-                smsSenderProvider.getIfAvailable(),
+                smsSender,
                 captchaServiceProvider.getIfAvailable(),
                 sms.getCodeLength(),
                 sms.getTtl(),
                 sms.getSendCooldown(),
                 sms.isRequireCaptcha(),
                 authorizationRateLimiterProvider.getIfAvailable()
-        ), clientIpResolver);
+        );
+    }
+
+    /**
+     * 短信验证码是否实际在用：启用 sms_code 且配置的客户端声明了它、开启了发码接口，或业务注册了 {@link SmsSender}。
+     */
+    static boolean smsInUse(ChaosAuthorizationProperties properties, boolean smsSenderPresent) {
+        return (properties.getGrant().isDefaultSmsEnabled()
+                && AuthorizationRegisteredClients.anyConfiguredClientDeclares(properties, "sms_code"))
+                || properties.getSms().isSendEndpointEnabled()
+                || smsSenderPresent;
+    }
+
+    /**
+     * 邮箱验证码是否实际在用：启用 email_code 且配置的客户端声明了它，或开启了发码接口。
+     *
+     * <p>不把 {@link EmailSender} 算在内：配置了 {@code spring.mail.*}（例如用于业务通知）时框架会自动注册 SMTP 投递，
+     * 但这不代表使用了邮箱登录。</p>
+     */
+    static boolean emailInUse(ChaosAuthorizationProperties properties) {
+        return properties.getGrant().isDefaultEmailEnabled()
+                && AuthorizationRegisteredClients.anyConfiguredClientDeclares(properties, "email_code");
+    }
+
+    /**
+     * 验证码实际在用时，生产模式下不允许使用本地内存存储：多实例间验证码、重发冷却与失败次数不共享，
+     * 换一个实例即可绕过冷却并重复猜码。放行名称为内存存储类名的 kebab-case（如 {@code in-memory-sms-code-store}）。
+     */
+    private static void rejectInMemoryCodeStoreInProduction(
+            Object store, Class<?> inMemoryType, String channel, String redisStore, Environment environment) {
+        if (!inMemoryType.isInstance(store)
+                || environment == null
+                || !ProductionSafety.isProductionEnvironment(environment)
+                || ProductionSafety.isAllowed(environment, ProductionSafety.unsafeDefaultName(inMemoryType))) {
+            return;
+        }
+        ProductionSafety.report(environment, List.of(ProductionSafety.withAllowName(
+                "chaos-authorization: 生产环境" + channel + "验证码不能使用 " + inMemoryType.getSimpleName()
+                        + "，多实例间验证码与重发冷却不共享，请引入 chaos-redis-starter（使用 " + redisStore + "）",
+                inMemoryType)));
+    }
+
+    /**
+     * 发码接口要求图形验证码而没有 {@link CaptchaService} 时启动失败：否则每次发码都返回 invalid_captcha。
+     */
+    private static void requireCaptchaForSendEndpoint(
+            boolean requireCaptcha, ObjectProvider<CaptchaService> captchaServiceProvider, String channel) {
+        if (requireCaptcha && captchaServiceProvider.getIfAvailable() == null) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    channel + " 验证码发送接口要求图形验证码，但没有可用的 CaptchaService",
+                    "chaos.authorization." + channel + ".require-captcha=true，而 chaos.authorization.captcha.enabled 未开启",
+                    "设置 chaos.authorization.captcha.enabled=true 并引入 chaos-redis-starter；"
+                            + "确有其他人机校验时才设置 chaos.authorization." + channel + ".require-captcha=false"));
+        }
+    }
+
+    /**
+     * 注册邮箱验证码存储：存在 {@code StringRedisTemplate} 时使用 Redis 共享存储，否则使用本地内存存储。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public EmailCodeStore emailCodeStore(ChaosAuthorizationProperties properties, BeanFactory beanFactory) {
+        if (REDIS_PRESENT && AuthorizationRedisStores.hasStringRedisTemplate(beanFactory)) {
+            return AuthorizationRedisStores.emailCodeStore(beanFactory, properties);
+        }
+        return new InMemoryEmailCodeStore(properties.getEmail().getMaxLocalEntries());
+    }
+
+    /**
+     * 注册邮箱验证码服务（与 password 一样始终注册，哪个客户端能用 {@code email_code} 由客户端的 grant-types 决定）。
+     *
+     * <p>邮箱验证码实际在用时（配置的客户端声明了 {@code email_code} 或开启了发码接口），生产模式下拒绝本地内存存储。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(EmailCodeVerifier.class)
+    public DefaultEmailCodeService emailCodeService(
+            ChaosAuthorizationProperties properties,
+            EmailCodeStore emailCodeStore,
+            ObjectProvider<EmailSender> emailSenderProvider,
+            ObjectProvider<CaptchaService> captchaServiceProvider,
+            ObjectProvider<AuthorizationRateLimiter> authorizationRateLimiterProvider,
+            Environment environment) {
+        if (emailInUse(properties)) {
+            rejectInMemoryCodeStoreInProduction(emailCodeStore, InMemoryEmailCodeStore.class, "邮箱",
+                    "RedisEmailCodeStore", environment);
+        }
+        ChaosAuthorizationProperties.Email email = properties.getEmail();
+        return new DefaultEmailCodeService(
+                emailCodeStore,
+                emailSenderProvider.getIfAvailable(),
+                captchaServiceProvider.getIfAvailable(),
+                email.getCodeLength(),
+                email.getTtl(),
+                email.getSendCooldown(),
+                email.isRequireCaptcha(),
+                authorizationRateLimiterProvider.getIfAvailable()
+        );
+    }
+
+    /**
+     * 注册邮箱验证码发送接口：与 email_code 登录一起默认注册，接口本身要求客户端认证且客户端声明了 email_code，
+     * 没有客户端声明时无人能调用。配置的客户端声明了 email_code 时检查：必须有 {@link EmailSender}；
+     * 需要图形验证码（全局或任一客户端 require-captcha=true）时必须开启图形验证码。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnBean(DefaultEmailCodeService.class)
+    @ConditionalOnProperty(prefix = "chaos.authorization.grant", name = "default-email-enabled", havingValue = "true",
+            matchIfMissing = true)
+    public EmailCodeController emailCodeController(
+            DefaultEmailCodeService emailCodeService,
+            ChaosAuthorizationProperties properties,
+            ObjectProvider<EmailSender> emailSenderProvider,
+            ObjectProvider<CaptchaService> captchaServiceProvider,
+            SendCodeClientAuthenticator sendCodeClientAuthenticator,
+            Environment environment) {
+        if (emailInUse(properties)) {
+            if (emailSenderProvider.getIfAvailable() == null) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "有客户端声明了 email_code，但没有可用的 EmailSender，验证码邮件发不出去",
+                        "chaos.authorization.client.registrations.*.grant-types 含 email_code，而容器中既没有 Spring MailSender "
+                                + "也没有自定义 EmailSender",
+                        "引入 spring-boot-starter-mail 并配置 spring.mail.host / username / password（密码用环境变量注入），"
+                                + "或注册自己的 com.chaos.authorization.email.EmailSender Bean"));
+            }
+            requireCaptchaForSendEndpoint(
+                    sendCaptchaNeeded(properties, ChaosAuthorizationGrantTypes.EMAIL_CODE.getValue(),
+                            properties.getEmail().isRequireCaptcha()),
+                    captchaServiceProvider, "email");
+        }
+        return new EmailCodeController(
+                emailCodeService, loginClientIpResolver(properties, environment), sendCodeClientAuthenticator);
+    }
+
+    /**
+     * 发码接口的客户端认证器：与令牌端点一样校验客户端密钥。容器中有 {@link PasswordEncoder} Bean 时使用它
+     * （与 Spring Authorization Server 的规则一致），否则使用 {@code DelegatingPasswordEncoder}（支持 {@code {bcrypt}} 等前缀）。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public SendCodeClientAuthenticator sendCodeClientAuthenticator(
+            RegisteredClientRepository registeredClientRepository,
+            ObjectProvider<PasswordEncoder> passwordEncoderProvider) {
+        return new SendCodeClientAuthenticator(registeredClientRepository,
+                passwordEncoderProvider.getIfAvailable(PasswordEncoderFactories::createDelegatingPasswordEncoder));
+    }
+
+    /**
+     * 发码接口是否需要图形验证码：配置文件里声明了该授权类型的客户端中，只要有一个（按客户端覆盖值或全局值）要求图形验证码就需要；
+     * 没有客户端声明时按全局值判断（客户端可能是运行期动态注册的）。
+     */
+    static boolean sendCaptchaNeeded(ChaosAuthorizationProperties properties, String grantType, boolean globalRequired) {
+        List<ChaosAuthorizationProperties.ClientRegistration> declaring =
+                properties.getClient().getRegistrations().values().stream()
+                        .filter(registration -> Arrays.stream(registration.getGrantTypes())
+                                .anyMatch(declared -> declared != null && grantType.equals(declared.trim())))
+                        .toList();
+        if (declaring.isEmpty()) {
+            return globalRequired;
+        }
+        return declaring.stream().anyMatch(registration -> {
+            Boolean override = ChaosAuthorizationGrantTypes.EMAIL_CODE.getValue().equals(grantType)
+                    ? registration.getEmail().getRequireCaptcha()
+                    : registration.getSms().getRequireCaptcha();
+            return override == null ? globalRequired : override;
+        });
+    }
+
+    /**
+     * 注册邮箱验证码登录处理器（{@code grant_type=email_code}），与 password 一样默认注册，客户端在 grant-types
+     * 中声明 {@code email_code} 后才能使用。
+     *
+     * <p>配置的客户端声明了 {@code email_code} 而 {@link ChaosAuthorizationUserService} 没有实现 {@code loadByEmail} 时启动失败。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "chaos.authorization.grant", name = "default-email-enabled", havingValue = "true",
+            matchIfMissing = true)
+    public EmailCodeGrantAuthenticationHandler emailCodeGrantAuthenticationHandler(
+            ChaosAuthorizationUserService userService,
+            EmailCodeVerifier emailCodeVerifier,
+            ChaosAuthorizationProperties properties,
+            ObjectProvider<LoginFailureLimiter> loginFailureLimiterProvider) {
+        if (AuthorizationRegisteredClients.anyConfiguredClientDeclares(properties, "email_code")
+                && !overridesLoadByEmail(userService)) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "客户端声明了 email_code，但 ChaosAuthorizationUserService 没有实现 loadByEmail",
+                    ClassUtils.getUserClass(userService).getName() + " 使用了 loadByEmail 的默认实现（不支持邮箱登录）",
+                    "在 ChaosAuthorizationUserService 实现中覆盖 loadByEmail(tenant, email)，"
+                            + "或从 chaos.authorization.client.registrations.*.grant-types 中去掉 email_code"));
+        }
+        return new EmailCodeGrantAuthenticationHandler(
+                userService, emailCodeVerifier, loginFailureLimiterProvider.getIfAvailable());
+    }
+
+    private static boolean overridesLoadByEmail(ChaosAuthorizationUserService userService) {
+        try {
+            return ClassUtils.getUserClass(userService)
+                    .getMethod("loadByEmail", String.class, String.class)
+                    .getDeclaringClass() != ChaosAuthorizationUserService.class;
+        } catch (NoSuchMethodException ex) {
+            return false;
+        }
     }
 
     /**
@@ -777,6 +1020,28 @@ public class ChaosAuthorizationAutoConfiguration {
                 jwtRevocationService,
                 auditEventPublisherProvider.getIfAvailable(NoopAuditEventPublisher::new)
         );
+    }
+
+    /**
+     * 邮箱验证码的 SMTP 投递：classpath 有 Spring 邮件支持且容器中有 {@link MailSender}
+     * （spring-boot-starter-mail + {@code spring.mail.host}）时注册 {@link MailEmailSender}。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = {
+            "org.springframework.mail.MailSender",
+            "com.chaos.authorization.email.MailEmailSender"
+    })
+    static class EmailMailSenderConfiguration {
+
+        @Bean
+        @ConditionalOnBean(MailSender.class)
+        @ConditionalOnMissingBean(EmailSender.class)
+        EmailSender mailEmailSender(
+                MailSender mailSender, ChaosAuthorizationProperties properties, Environment environment) {
+            ChaosAuthorizationProperties.Email email = properties.getEmail();
+            String from = StringUtils.hasText(email.getFrom()) ? email.getFrom() : environment.getProperty("spring.mail.username");
+            return new MailEmailSender(mailSender, from, email.getSubject(), email.getTextTemplate());
+        }
     }
 
     /**

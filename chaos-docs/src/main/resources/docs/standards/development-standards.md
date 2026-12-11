@@ -43,7 +43,7 @@
 1. **必须** 根包为 `com.<公司>.<服务>`，同一服务内按业务能力划分顶层业务包，每个业务包内部再分层。
 2. **必须** DDD 业务包分为 `interfaces`、`application`、`domain`、`infrastructure` 四层；领域模型按聚合分子包
    `domain/model/<聚合名小写>/`，聚合写仓储与领域事件放在 `domain/repository`、`domain/event`；读侧查询走
-   `application/port/*QueryRepository`。传统分层业务包为 `controller`、`service`（`impl`）、`mapper`、`entity`、
+   `application/port/*Queries`。传统分层业务包为 `controller`、`service`（`impl`）、`mapper`、`entity`、
    `model.{dto,vo,query,event}`、`listener`、`client`、`config`。目录树见架构规范第 2、9 节。
 3. **必须** 领域层不 import Spring、MyBatis、Servlet、JPA 与本业务包其余各层；接口层与 PO 不依赖领域层，领域枚举不进入
    `*Response` / `*Result` 字段 / `*PO`。
@@ -63,9 +63,9 @@
 | 业务服务（分层） | `*Service` / `*ServiceImpl` | `CustomerService` / `CustomerServiceImpl` |
 | 聚合根 / 实体 | 业务名词，无技术后缀 | `Order`、`SkuInventory` |
 | 聚合写仓储接口 / 实现 | `*Repository` / `*RepositoryImpl` | `OrderRepository` / `OrderRepositoryImpl` |
-| 读端口 / 实现 | `*QueryRepository` / `*QueryRepositoryImpl` | `OrderQueryRepository` |
-| 远程服务端口 / 适配器（DDD） | `*Port` / `*Adapter` | `OrderRemotePort` / `FeignOrderRemoteAdapter` |
-| 同服务门面 / 实现（DDD） | `*Facade` / `*FacadeImpl` | `InventoryFacade` |
+| 读端口 / 实现 | `*Queries` / `*QueriesImpl` | `OrderQueries` / `OrderQueriesImpl` |
+| 其他出站端口 / 适配器（DDD） | 按职责命名，不加 `Port` 后缀 / `*Adapter` | `OrderPlacement` / `FeignOrderRemoteAdapter` |
+| 同服务门面 / 实现（DDD） | `*Facade` / `*FacadeImpl`（在 `interfaces/facade`） | `InventoryFacade` / `InventoryFacadeImpl` |
 | 持久化对象 | DDD：`*PO`；分层：`*Entity` | `OrderPO`、`CustomerEntity` |
 | Mapper | `*Mapper` | `OrderMapper` |
 | 命令 / 查询 / 结果（DDD 应用层） | `*Command` / `*Query`、`*PageQuery` / `*Result` | `CreateOrderCommand` |
@@ -155,7 +155,7 @@
    校验注解与 `optional` 的 OpenFeign。
 2. **必须** `*ApiClient` 与 `*HttpApi` 的方法、路径与参数一致，HTTP 方法均为抽象方法，不得写 `default` 方法（Feign 不会对其发起调用）。
 3. **必须** 枚举语义字段以 `String` 传输，并在 DTO 中以 `STATUS_*` 常量发布全部合法取值；调用方引用常量，不手写字面量。
-4. **必须** 调用方只依赖对方的 `*-api`，经本服务的端口接口（DDD：`application/port/*Port`；分层：`client/*Client`）隔离，
+4. **必须** 调用方只依赖对方的 `*-api`，经本服务的端口接口（DDD：`application/port` 下按职责命名的端口，如 `OrderPlacement`；分层：`client/*Client`）隔离，
    具体实现放在适配器（DDD：`infrastructure/client/adapter`；分层：`client/impl`），只做调用与防腐转换，外部 DTO 不离开适配器；
    多个实现按配置属性 + `@ConditionalOnProperty` 选择，不使用 `@Primary`。业务规则写在本服务的应用层或服务层。
 5. **必须** 远程调用放在本地数据库事务之外。

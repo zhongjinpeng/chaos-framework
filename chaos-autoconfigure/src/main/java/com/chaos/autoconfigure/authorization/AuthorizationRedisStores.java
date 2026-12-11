@@ -3,6 +3,7 @@ package com.chaos.autoconfigure.authorization;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.authorization.captcha.CaptchaStore;
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
+import com.chaos.authorization.email.EmailCodeStore;
 import com.chaos.authorization.kickout.AuthorizationKickoutService;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.password.LoginFailureLimiter;
@@ -18,6 +19,7 @@ import com.chaos.security.redis.authorization.RedisAuthorizationKickoutService;
 import com.chaos.security.redis.authorization.RedisAuthorizationRateLimiter;
 import com.chaos.security.redis.authorization.RedisAuthorizationSessionRegistry;
 import com.chaos.security.redis.authorization.RedisCaptchaStore;
+import com.chaos.security.redis.authorization.RedisEmailCodeStore;
 import com.chaos.security.redis.authorization.RedisJwkSource;
 import com.chaos.security.redis.authorization.RedisLoginFailureLimiter;
 import com.chaos.security.redis.authorization.RedisOAuth2AuthorizationConsentService;
@@ -119,6 +121,13 @@ final class AuthorizationRedisStores {
         return new RedisSmsCodeStore(
                 beanFactory.getBean(StringRedisTemplate.class),
                 properties.getSms().getRedisKeyPrefix()
+        );
+    }
+
+    static EmailCodeStore emailCodeStore(BeanFactory beanFactory, ChaosAuthorizationProperties properties) {
+        return new RedisEmailCodeStore(
+                beanFactory.getBean(StringRedisTemplate.class),
+                properties.getEmail().getRedisKeyPrefix()
         );
     }
 

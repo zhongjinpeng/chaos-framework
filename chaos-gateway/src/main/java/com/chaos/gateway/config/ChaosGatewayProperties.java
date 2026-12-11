@@ -431,13 +431,13 @@ public class ChaosGatewayProperties {
         private String clientSecret;
 
         /**
-         * 允许通过该路由代理的 OAuth2 {@code grant_type}。默认 password、refresh_token、authorization_code、sms_code，
+         * 允许通过该路由代理的 OAuth2 {@code grant_type}。默认 password、refresh_token、authorization_code、sms_code、email_code，
          * 不含 client_credentials：网关会为请求注入保密客户端凭据，如果放行 client_credentials，任何匿名调用方都能直接
          * 以该客户端身份换取 token。请求的 grant_type 缺失、重复或不在列表内时返回 400。
          */
         @NotNull(message = "chaos.gateway.oauth2-clients.*.allowed-grant-types must not be null")
         private Set<String> allowedGrantTypes = new LinkedHashSet<>(
-                List.of("password", "refresh_token", "authorization_code", "sms_code"));
+                List.of("password", "refresh_token", "authorization_code", "sms_code", "email_code"));
 
         public Set<String> getAllowedGrantTypes() {
             return allowedGrantTypes;

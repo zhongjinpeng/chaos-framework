@@ -2,7 +2,7 @@ package com.chaos.examples.mall.checkout.infrastructure.client.adapter;
 
 import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.CommonErrorCode;
-import com.chaos.examples.mall.checkout.application.port.OrderRemotePort;
+import com.chaos.examples.mall.checkout.application.port.OrderPlacement;
 import com.chaos.examples.mall.checkout.application.port.dto.RemoteOrderDTO;
 import com.chaos.examples.order.api.client.OrderHttpApi;
 import com.chaos.examples.order.api.dto.OrderDTO;
@@ -20,7 +20,7 @@ import java.util.Objects;
  * @author Michael
  * @since 1.0.0
  */
-public class RestClientOrderRemoteAdapter implements OrderRemotePort {
+public class RestClientOrderRemoteAdapter implements OrderPlacement {
 
     private final OrderHttpApi orderHttpApi;
 

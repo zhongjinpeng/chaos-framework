@@ -60,9 +60,10 @@ chaos:
       session-registry-type: auto
       redis-key-prefix: chaos:authorization:kickout
       max-local-sessions: 10000
-    grant:
+    grant:                            # 处理器默认都注册，客户端 registrations.*.grant-types 声明后才能使用；false 可整体关闭
       default-password-enabled: true
       default-sms-enabled: true
+      default-email-enabled: true
     captcha:
       enabled: false
       path: /api/v1/auth/captcha
@@ -155,13 +156,13 @@ SmsCodeVerifier smsCodeVerifier() {
 
 ## 多租户短信验证码与 `SmsSender` SPI
 
-除自行实现 `SmsCodeVerifier` 外，框架内置了按“租户 + 手机号”隔离的短信验证码生成、冷却防刷、Redis 存储与核销闭环（配置 `chaos.authorization.sms.enabled=true` 或注册 `SmsSender` Bean 即自动激活）：
+除自行实现 `SmsCodeVerifier` 外，框架内置了按“租户 + 手机号”隔离的短信验证码生成、冷却防刷、Redis 存储与核销闭环。
+与 password 一样，`sms_code` 处理器与验证码服务始终注册，客户端在 grant-types 中声明 `sms_code` 即可使用（`sms.enabled` 自 4.3.0 废弃）：
 
 ```yaml
 chaos:
   authorization:
     sms:
-      enabled: true
       code-length: 6
       ttl: 5m
       send-cooldown: 60s
@@ -171,6 +172,9 @@ chaos:
       redis-key-prefix: chaos:authorization:sms-code
 ```
 
+生产模式下短信验证码启用时必须使用 Redis 存储（`RedisSmsCodeStore`，引入 `chaos-redis-starter` 后自动选用）：本地内存存储
+`InMemorySmsCodeStore` 在多实例间不共享验证码与重发冷却，启动会被拒绝（放行名称 `in-memory-sms-code-store`）。
+
 业务侧只需实现短信网关发送 SPI `SmsSender`：
 
 ```java
@@ -179,6 +183,99 @@ SmsSender smsSender(CloudSmsClient cloudSmsClient) {
     return (tenantId, mobile, code, ttl) -> cloudSmsClient.sendVerificationCode(mobile, code, ttl);
 }
 ```
+
+## 邮箱验证码登录（`grant_type=email_code`，4.3.0+）
+
+与 password 一样：`email_code` 处理器默认注册，客户端在 grant-types 中声明 `email_code` 才能使用，没有声明的项目不受影响。
+与短信验证码共用同一套规则（`com.chaos.authorization.code`）：重发冷却、按 IP / 邮箱 / 全局的发码配额、只存 SHA-256 摘要、
+一次性消费、Redis 存储下同一验证码核验失败 5 次即作废、登录失败锁定。邮箱去首尾空格并转小写后参与存储、冷却和锁定。
+
+```yaml
+spring:
+  mail:                               # 引入 spring-boot-starter-mail 后自动使用 MailEmailSender
+    host: smtp.example.com
+    port: 465
+    username: noreply@example.com
+    password: ${SMTP_PASSWORD}        # 用环境变量注入，不写明文
+    properties:
+      mail.smtp.ssl.enable: true
+
+chaos:
+  authorization:
+    captcha:
+      enabled: true                   # email.require-captcha 默认 true，有客户端声明 email_code 而未开启图形验证码时启动失败
+    email:                            # 以下都是默认值，可整段省略；发件人默认取 spring.mail.username
+      code-length: 6
+      ttl: 5m
+      send-cooldown: 60s
+      subject: 登录验证码
+      text-template: 您的登录验证码是 {code}，{minutes} 分钟内有效。如非本人操作，请忽略本邮件。
+    client:
+      registrations:
+        web:
+          grant-types: [password, email_code, refresh_token]   # 声明 email_code 即可使用邮箱验证码登录
+```
+
+### 发码接口的客户端认证与按客户端配置（4.3.0+）
+
+邮箱发码接口要求认证客户端，方式与令牌端点相同（HTTP Basic 或表单参数 `client_id` / `client_secret`），且客户端声明了 `email_code`；
+短信发码接口带了客户端凭据时同样校验，不带凭据的匿名请求由 `chaos.authorization.sms.allow-anonymous-send`（默认 `true`）决定。
+典型调用链是"浏览器 → 业务系统后端 → 授权服务器"：后端持有客户端密钥，并用 `user_ip` 参数传入终端用户 IP，按 IP 的配额才按用户计算。
+
+| 响应 | 含义 |
+| --- | --- |
+| 401 `invalid_client` | 没有凭据（邮箱 / 关闭匿名的短信）、客户端不存在、认证方式未允许或密钥错误 |
+| 403 `unauthorized_client` | 客户端没有声明 `email_code` / `sms_code` |
+
+每个客户端可以覆盖发码配置，未配置的项使用全局值：
+
+```yaml
+chaos:
+  authorization:
+    client:
+      registrations:
+        tianyan:
+          secret: ${TIANYAN_CLIENT_SECRET_HASH}
+          grant-types: [password, email_code, refresh_token]
+          email:
+            require-captcha: false          # 天眼后端自己做了人机校验
+            from: noreply@tianyan.example.com
+            subject: 【天眼】登录验证码
+            text-template: 【天眼】您的验证码是 {code}，{minutes} 分钟内有效。
+          sms:
+            require-captcha: true
+```
+
+这些值写入客户端的 `ClientSettings`（键名见 `ClientCodeSettings`），随客户端保存到 Redis / JDBC 客户端仓储，运行期动态注册的客户端也可以设置。
+`EmailSender.send(EmailCodeMessage)` 和 `SmsSender.send(SmsCodeMessage)` 都能拿到发码客户端 ID，自定义实现可以按客户端选择模板或短信签名。
+
+业务在 `ChaosAuthorizationUserService` 中实现按邮箱加载用户（配置的客户端声明了 `email_code` 而没有覆盖时启动失败）：
+
+```java
+@Override
+public LoginUser loadByEmail(String tenant, String email) {
+    // email 已转小写；用户不存在或停用时抛出 AuthenticationException 子类（如 UsernameNotFoundException、DisabledException）
+    return userRepository.findLoginUserByEmail(tenant, email)
+            .orElseThrow(() -> new UsernameNotFoundException("user not found"));
+}
+```
+
+调用方式：
+
+```bash
+# 1. 获取图形验证码（GET /api/v1/auth/captcha），再发送邮箱验证码
+curl -X POST http://localhost:9000/api/v1/auth/email/send \
+  -d 'email=alice@example.com&tenant_id=1&captcha_id=<id>&captcha_code=<答案>'
+# {"sent":true,"expiresIn":300}；失败：400 invalid_email / invalid_captcha，429 rate_limited
+
+# 2. 用验证码换取令牌
+curl -u web:<secret> -X POST http://localhost:9000/oauth2/token \
+  -d 'grant_type=email_code&email=alice@example.com&code=123456&tenant_id=1&scope=read'
+```
+
+- 发码不查询邮箱是否注册，未注册的邮箱同样返回 `sent=true`，接口不泄露账号是否存在；未注册邮箱登录时由 `loadByEmail` 拒绝。
+- 需要 HTML 邮件或第三方邮件服务时注册自己的 `EmailSender`；完全自定义核验时注册 `EmailCodeVerifier`。
+- 生产模式下邮箱验证码在用（有客户端声明 `email_code`）时，本地内存存储 `InMemoryEmailCodeStore` 会被拒绝启动，引入 `chaos-redis-starter` 后自动使用 `RedisEmailCodeStore`（key 前缀 `chaos.authorization.email.redis-key-prefix`）。
 
 ## 图形验证码
 
@@ -310,6 +407,8 @@ client.secret 使用 {noop} 明文密钥
 实际未装配 AuditEventPublisher 或装配 NoopAuditEventPublisher
 启用 kickout 后仍使用 InMemoryAuthorizationSessionRegistry 或 NoopAuthorizationKickoutService
 未配置固定 public/private JWK，依赖启动期临时生成密钥
+启用短信验证码后仍使用 InMemorySmsCodeStore（放行名称 in-memory-sms-code-store）
+启用邮箱验证码后仍使用 InMemoryEmailCodeStore（放行名称 in-memory-email-code-store）
 ```
 
 以下两项只输出告警，不阻止启动（重启丢失动态注册客户端，但不影响已配置客户端签发 token）：
@@ -381,7 +480,8 @@ JWT 自包含 token 在资源服务器本地验签，只删除授权记录不会
 | 端点 | 维度与默认值 | 超限响应 |
 | --- | --- | --- |
 | 短信发码 `POST /api/v1/auth/sms/send` | 每 IP 10 次/分钟、每手机号 10 次/小时、全局 1000 条/分钟 | `429`，`{"sent":false,"error":"rate_limited"}`，`Retry-After: 60` |
-| token 端点 `grant_type=password` / `sms_code` | 每 IP 60 次/分钟；全局默认关闭 | `429`，OAuth2 错误体 `{"error":"rate_limited",...}`，`Retry-After` 为 IP 窗口秒数 |
+| 邮箱发码 `POST /api/v1/auth/email/send` | 每 IP 10 次/分钟、每邮箱 10 次/小时、全局 1000 封/分钟 | 同短信发码 |
+| token 端点 `grant_type=password` / `sms_code` / `email_code` | 每 IP 60 次/分钟；全局默认关闭 | `429`，OAuth2 错误体 `{"error":"rate_limited",...}`，`Retry-After` 为 IP 窗口秒数 |
 | 图形验证码 `GET /api/v1/auth/captcha` | 每 IP 30 次/分钟；全局默认关闭 | `429`，无响应体 |
 
 ```yaml
@@ -394,8 +494,12 @@ chaos:
         per-ip: 10/1m
         per-mobile: 10/1h
         global: 1000/1m
+      email-send:
+        per-ip: 10/1m
+        per-email: 10/1h
+        global: 1000/1m
       login:
-        grant-types: [password, sms_code]
+        grant-types: [password, sms_code, email_code]
         per-ip: 60/1m
         global: 0
       captcha:
@@ -529,6 +633,7 @@ auth.refresh.success
 - 不跨层调用 infra 实现，domain/application 只依赖接口。
 - `client.store-type=jdbc` 可接入官方 JDBC 客户端和授权存储；覆盖 `RegisteredClientRepository` 可接入自研客户端中心。
 - 覆盖 `SmsCodeVerifier` 可接入短信平台、图形验证码或风控校验。
+- 注册 `EmailSender` 可替换默认 SMTP 投递（HTML 模板、第三方邮件服务）；覆盖 `EmailCodeVerifier` 可完全接管邮箱验证码核验。
 - 覆盖 `AuthorizationSessionRegistry` 可接入自研会话中心。
 - 覆盖 `JwtRevocationService` 可接入外部黑名单、网关会话中心或 introspection。
 

@@ -18,7 +18,7 @@ import com.chaos.examples.order.infrastructure.messaging.LoggingMessagePublisher
 import com.chaos.examples.order.infrastructure.persistence.converter.OrderConverter;
 import com.chaos.examples.order.infrastructure.persistence.mapper.OrderMapper;
 import com.chaos.examples.order.infrastructure.persistence.po.OrderPO;
-import com.chaos.examples.order.infrastructure.persistence.repository.OrderQueryRepositoryImpl;
+import com.chaos.examples.order.infrastructure.persistence.query.OrderQueriesImpl;
 import com.chaos.examples.order.infrastructure.persistence.repository.OrderRepositoryImpl;
 import com.chaos.examples.order.interfaces.rest.OrderController;
 import com.chaos.examples.order.interfaces.rest.request.CreateOrderRequest;
@@ -64,7 +64,7 @@ class OrderComponentsAndControllerTest {
     void shouldCoverPersistenceConverterAndRepository() {
         OrderMapper mapper = mock(OrderMapper.class);
         OrderRepositoryImpl repository = new OrderRepositoryImpl(mapper);
-        OrderQueryRepositoryImpl queryRepository = new OrderQueryRepositoryImpl(mapper);
+        OrderQueriesImpl queries = new OrderQueriesImpl(mapper);
 
         Order domainOrder = Order.create("ORD-2", "tenant-a", "u2", new BigDecimal("88.00"));
         OrderPO converted = OrderConverter.toPO(domainOrder);
@@ -90,7 +90,7 @@ class OrderComponentsAndControllerTest {
         converted.setCreatedAt(LocalDateTime.of(2026, 1, 1, 12, 0));
         when(mapper.selectPage(any(), any())).thenReturn(mpPage);
 
-        PageResult<OrderResult> page = queryRepository.pageOrders(new OrderPageQuery(1, 5));
+        PageResult<OrderResult> page = queries.pageOrders(new OrderPageQuery(1, 5));
         assertThat(page.records()).singleElement().extracting(OrderResult::id).isEqualTo(99L);
     }
 

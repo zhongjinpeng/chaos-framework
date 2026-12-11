@@ -274,7 +274,7 @@ CREATE INDEX IF NOT EXISTS chaos_process_task_tenant_status_ix ON chaos_process_
 
 ```java
 @Bean
-SagaDefinition<CheckoutContext> checkoutSaga(InventoryFacade inventoryFacade, OrderRemotePort orderRemotePort,
+SagaDefinition<CheckoutContext> checkoutSaga(InventoryFacade inventoryFacade, OrderPlacement orderPlacement,
         ObjectMapper objectMapper) {
     SagaStep<CheckoutContext> reserveStock = new SagaStep<>() {
         public String name() { return "reserve-stock"; }

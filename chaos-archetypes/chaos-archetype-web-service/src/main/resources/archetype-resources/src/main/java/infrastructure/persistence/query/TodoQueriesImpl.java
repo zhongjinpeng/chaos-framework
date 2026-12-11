@@ -1,6 +1,6 @@
-package ${package}.infrastructure.persistence.repository;
+package ${package}.infrastructure.persistence.query;
 
-import ${package}.application.port.TodoQueryRepository;
+import ${package}.application.port.TodoQueries;
 import ${package}.application.result.TodoResult;
 import ${package}.domain.model.todo.Todo;
 import ${package}.infrastructure.persistence.InMemoryTodoStore;
@@ -15,11 +15,11 @@ import org.springframework.stereotype.Repository;
  * @since 1.0.0
  */
 @Repository
-public class TodoQueryRepositoryImpl implements TodoQueryRepository {
+public class TodoQueriesImpl implements TodoQueries {
 
     private final InMemoryTodoStore inMemoryTodoStore;
 
-    public TodoQueryRepositoryImpl(InMemoryTodoStore inMemoryTodoStore) {
+    public TodoQueriesImpl(InMemoryTodoStore inMemoryTodoStore) {
         this.inMemoryTodoStore = inMemoryTodoStore;
     }
 

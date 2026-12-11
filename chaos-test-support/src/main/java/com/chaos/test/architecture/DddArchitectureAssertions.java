@@ -45,6 +45,9 @@ public final class DddArchitectureAssertions {
             "RepositoryImpl", "Controller"
     );
 
+    private static final List<String> PORT_FORBIDDEN_SUFFIXES = List.of(
+            "QueryRepository", "Repository", "Port", "Impl");
+
     private static final Pattern IMPORT_STATEMENT = Pattern.compile("\\bimport\\s+(?:static\\s+)?([A-Za-z0-9_.*]+)\\s*;");
 
     private static final Pattern CONFIGURATION_ANNOTATION = Pattern.compile(
@@ -100,6 +103,8 @@ public final class DddArchitectureAssertions {
                     "PO 禁止依赖领域层（只保存稳定编码，枚举映射放在 persistence.converter）", violations);
             inspectRepositoryImplementations(
                     boundedContext.resolve("infrastructure/persistence/repository"), basePackage, violations);
+            inspectQueryImplementations(
+                    boundedContext.resolve("infrastructure/persistence/query"), basePackage, violations);
             inspectConfigurationPlacement(boundedContext, violations);
         }
         assertTrue(violations.isEmpty(), () -> "DDD 架构约束不满足:\n" + String.join("\n", violations));
@@ -163,7 +168,8 @@ public final class DddArchitectureAssertions {
      *     {@code interfaces}，避免内部类型经门面签名泄漏；</li>
      *     <li>{@code facade} 根包下的类型以 {@code Facade} 结尾，{@code facade/command}、{@code facade/dto}、
      *     {@code facade/event} 分别以 {@code Command}、{@code DTO}、{@code Event} 结尾；</li>
-     *     <li>门面实现 {@code *FacadeImpl} 放在本业务包的 {@code application/service}。</li>
+     *     <li>门面实现 {@code *FacadeImpl} 是进程内调用的入站适配器，与 Controller 同属接口层，放在本业务包的
+     *     {@code interfaces/facade}：只做门面类型与应用层命令、结果之间的转换，业务和事务由应用服务负责。</li>
      * </ul>
      *
      * @param javaSourceRoot Maven 主源码目录
@@ -192,8 +198,8 @@ public final class DddArchitectureAssertions {
                         }
                     }
                     String normalized = file.toString().replace('\\', '/');
-                    if (typeName(file).endsWith("FacadeImpl") && !normalized.contains("/application/service/")) {
-                        violations.add(file + " 门面实现 *FacadeImpl 应放在 application/service");
+                    if (typeName(file).endsWith("FacadeImpl") && !normalized.contains("/interfaces/facade/")) {
+                        violations.add(file + " 门面实现 *FacadeImpl 应放在 interfaces/facade");
                     }
                 }
                 Path facade = moduleDir.resolve("facade");
@@ -293,7 +299,7 @@ public final class DddArchitectureAssertions {
                 violations.add(file + " domain/repository 类型应以 Repository 结尾");
             }
             if (name.endsWith("QueryRepository")) {
-                violations.add(file + " 读侧查询仓储应放在 application/port，领域仓储只负责聚合写入");
+                violations.add(file + " 读侧查询应放在 application/port/*Queries，领域仓储只负责聚合写入");
             }
             if (codeOnly.contains(" interface ") || codeOnly.startsWith("interface ")) {
                 if (!AGGREGATE_REPOSITORY_EXTENDS.matcher(codeOnly).find()) {
@@ -316,8 +322,12 @@ public final class DddArchitectureAssertions {
     private static void inspectApplicationPorts(Path port, List<String> violations) {
         for (Path file : directJavaFiles(port, violations)) {
             String name = typeName(file);
-            if (!name.endsWith("QueryRepository") && !name.endsWith("Port")) {
-                violations.add(file + " application/port 类型应以 QueryRepository 或 Port 结尾");
+            for (String suffix : PORT_FORBIDDEN_SUFFIXES) {
+                if (name.endsWith(suffix)) {
+                    violations.add(file + " application/port 端口按职责命名（读端口 *Queries，外部能力如 OrderPlacement、"
+                            + "SessionRevoker），不使用 " + suffix + " 后缀");
+                    break;
+                }
             }
         }
         inspectPathSuffix(port.resolve("dto"), "DTO", violations);
@@ -359,14 +369,19 @@ public final class DddArchitectureAssertions {
         for (Path file : javaFiles(repository, violations)) {
             String name = typeName(file);
             List<String> imported = imports(read(file, violations));
-            if (name.endsWith("QueryRepositoryImpl")) {
-                imported.stream().filter(type -> type.startsWith(basePackage + ".domain.repository."))
-                        .forEach(type -> violations.add(file + " 读端口实现不得同时实现聚合写仓储: " + type));
-            } else if (name.endsWith("RepositoryImpl")) {
+            if (name.endsWith("RepositoryImpl")) {
                 imported.stream().filter(type -> type.startsWith(basePackage + ".application.port."))
-                        .forEach(type -> violations.add(file + " 聚合写仓储实现不得同时实现读端口，拆为 *QueryRepositoryImpl: "
-                                + type));
+                        .forEach(type -> violations.add(file
+                                + " 聚合写仓储实现不得同时实现读端口，读端口实现放 persistence/query/*QueriesImpl: " + type));
             }
+        }
+    }
+
+    private static void inspectQueryImplementations(Path query, String basePackage, List<String> violations) {
+        for (Path file : javaFiles(query, violations)) {
+            imports(read(file, violations)).stream()
+                    .filter(type -> type.startsWith(basePackage + ".domain.repository."))
+                    .forEach(type -> violations.add(file + " 读端口实现不得同时实现聚合写仓储: " + type));
         }
     }
 
@@ -452,6 +467,9 @@ public final class DddArchitectureAssertions {
             if (normalized.contains("/response/") && !name.endsWith("Response")) {
                 violations.add(file + " response 包类型应以 Response 结尾");
             }
+            if (normalized.contains("/interfaces/facade/") && !name.endsWith("FacadeImpl")) {
+                violations.add(file + " interfaces/facade 包类型应以 FacadeImpl 结尾");
+            }
             if (name.endsWith("Controller") && codeOnly.contains(" record ")) {
                 violations.add(file + " Controller 不应内嵌声明 Request/Response");
             }
@@ -518,6 +536,7 @@ public final class DddArchitectureAssertions {
         inspectPathSuffix(persistence.resolve("mapper"), "Mapper", violations);
         inspectPathSuffix(persistence.resolve("converter"), "Converter", violations);
         inspectPathSuffix(persistence.resolve("repository"), "RepositoryImpl", violations);
+        inspectPathSuffix(persistence.resolve("query"), "QueriesImpl", violations);
     }
 
     static void inspectPathSuffix(Path directory, String suffix, List<String> violations) {

@@ -1,6 +1,6 @@
 package com.chaos.examples.mall.checkout.infrastructure.client.adapter;
 
-import com.chaos.examples.mall.checkout.application.port.OrderRemotePort;
+import com.chaos.examples.mall.checkout.application.port.OrderPlacement;
 import com.chaos.examples.mall.checkout.application.port.dto.RemoteOrderDTO;
 import com.chaos.examples.order.api.client.OrderApiClient;
 import com.chaos.examples.order.api.dto.OrderDTO;
@@ -13,14 +13,14 @@ import org.springframework.stereotype.Component;
  * 基于外部订单服务公开契约 {@link OrderApiClient}（{@code example-order-api}）的 OpenFeign 防腐层适配器。
  *
  * <p>默认实现：{@code example.order-client.type=feign} 或未配置时启用；
- * 设置为 {@code http-exchange} 时改由 {@link RestClientOrderRemoteAdapter} 提供 {@link OrderRemotePort}。</p>
+ * 设置为 {@code http-exchange} 时改由 {@link RestClientOrderRemoteAdapter} 提供 {@link OrderPlacement}。</p>
  *
  * @author Michael
  * @since 1.0.0
  */
 @Component
 @ConditionalOnProperty(name = "example.order-client.type", havingValue = "feign", matchIfMissing = true)
-public class FeignOrderRemoteAdapter implements OrderRemotePort {
+public class FeignOrderRemoteAdapter implements OrderPlacement {
 
     private final OrderApiClient orderApiClient;
 

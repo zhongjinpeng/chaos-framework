@@ -4,7 +4,7 @@ import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.result.PageResult;
 import com.chaos.examples.order.application.command.CreateOrderCommand;
-import com.chaos.examples.order.application.port.OrderQueryRepository;
+import com.chaos.examples.order.application.port.OrderQueries;
 import com.chaos.examples.order.application.query.OrderPageQuery;
 import com.chaos.examples.order.application.result.OrderResult;
 import com.chaos.examples.order.domain.model.order.Order;
@@ -32,7 +32,7 @@ public class OrderApplicationService {
 
     private final OrderRepository orderRepository;
 
-    private final OrderQueryRepository orderQueryRepository;
+    private final OrderQueries orderQueries;
 
     private final OutboxIntegrationEventRelay outboxIntegrationEventRelay;
 
@@ -44,19 +44,19 @@ public class OrderApplicationService {
      * 创建订单应用服务。
      *
      * @param orderRepository 订单聚合仓储（写模型）
-     * @param orderQueryRepository 订单查询端口（读模型）
+     * @param orderQueries 订单查询端口（读模型）
      * @param outboxIntegrationEventRelay 领域事件与 outbox 集成事件中继器
      * @param transactionExecutor 编程式事务执行器
      * @param loginUserProvider 当前登录用户提供者
      */
     public OrderApplicationService(
             OrderRepository orderRepository,
-            OrderQueryRepository orderQueryRepository,
+            OrderQueries orderQueries,
             OutboxIntegrationEventRelay outboxIntegrationEventRelay,
             TransactionExecutor transactionExecutor,
             LoginUserProvider loginUserProvider) {
         this.orderRepository = orderRepository;
-        this.orderQueryRepository = orderQueryRepository;
+        this.orderQueries = orderQueries;
         this.outboxIntegrationEventRelay = outboxIntegrationEventRelay;
         this.transactionExecutor = transactionExecutor;
         this.loginUserProvider = loginUserProvider;
@@ -67,7 +67,7 @@ public class OrderApplicationService {
      */
     @DataScope("order")
     public PageResult<OrderResult> pageOrders(OrderPageQuery query) {
-        return orderQueryRepository.pageOrders(query);
+        return orderQueries.pageOrders(query);
     }
 
     /**
@@ -75,7 +75,7 @@ public class OrderApplicationService {
      */
     @DataScope("order")
     public OrderResult getByOrderNo(String orderNo) {
-        return orderQueryRepository.findByOrderNo(orderNo)
+        return orderQueries.findByOrderNo(orderNo)
                 .orElseThrow(() -> new BizException(CommonErrorCode.NOT_FOUND, "订单不存在: " + orderNo));
     }
 

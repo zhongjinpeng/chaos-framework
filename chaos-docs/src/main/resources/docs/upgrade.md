@@ -2,6 +2,36 @@
 
 本文集中列出升级时需要动手的地方。行为变化的完整列表见仓库根目录 `CHANGELOG.md`。
 
+## 4.2.x → 4.3.0
+
+平台版本不变（Spring Boot 4.2、Spring Cloud 2026.0）。DDD 架构断言的命名规则有不兼容变化，使用 `DddArchitectureAssertions` 的项目需要重命名：
+
+| 原来 | 现在 |
+| --- | --- |
+| 读端口 `application/port/*QueryRepository` | `application/port/*Queries` |
+| 读端口实现 `infrastructure/persistence/repository/*QueryRepositoryImpl` | `infrastructure/persistence/query/*QueriesImpl` |
+| 其他出站端口 `application/port/*Port` | 按职责命名，不加 `Port` 后缀（如 `OrderPlacement`、`SessionRevoker`） |
+| 门面实现 `application/service/*FacadeImpl` | `interfaces/facade/*FacadeImpl` |
+
+- 自定义 codegen 模板目录：`ddd/QueryRepository.java.tpl`、`ddd/QueryRepositoryImpl.java.tpl` 改名为 `ddd/Queries.java.tpl`、`ddd/QueriesImpl.java.tpl`。
+- **短信验证码内存存储在生产模式下拒绝启动**：短信实际在用（客户端声明 `sms_code`、开启发码端点或注册了 `SmsSender`）且没有 Redis 的授权服务器，
+  升级后生产启动失败。引入 `chaos-redis-starter`（自动使用 `RedisSmsCodeStore`）；单实例部署确需保留时配置
+  `chaos.production-safety.allowed-unsafe-defaults: in-memory-sms-code-store`。
+- `chaos.authorization.sms.enabled` 废弃：短信验证码服务与 password 一样始终注册，客户端 grant-types 声明 `sms_code` 即可使用，可删除该配置。
+  开启了 `sms.send-endpoint-enabled` 的项目必须注册 `SmsSender`（此前缺少时在请求时报错，现在启动时报错）。
+- 新增邮箱验证码登录，与 password 一样由客户端 grant-types 决定是否使用，没有客户端声明 `email_code` 的项目不受影响。启用步骤：
+  1. 给需要的客户端加授权类型：`chaos.authorization.client.registrations.<id>.grant-types` 加入 `email_code`；
+  2. 在 `ChaosAuthorizationUserService` 中覆盖 `loadByEmail(tenant, email)`（入参邮箱已转小写）；
+  3. 使用内置发码接口时：引入 `spring-boot-starter-mail` 并配置 `spring.mail.*`（密码用环境变量注入）或注册自己的 `EmailSender`，
+     开启图形验证码 `chaos.authorization.captcha.enabled=true`（需要 Redis）；发码接口 `POST /api/v1/auth/email/send` 随邮箱登录默认注册，
+     不需要单独开关，发件人默认取 `spring.mail.username`；
+  4. 发码接口要求客户端认证（与令牌端点相同的 `client_id` / `client_secret`），由业务系统后端调用，并用 `user_ip` 传入终端用户 IP；
+     需要按客户端区分时配置 `registrations.<id>.email.{require-captcha,from,subject,text-template}`；
+  5. 生产环境需要 Redis 存储邮箱验证码（引入 `chaos-redis-starter`）。
+- 短信发码接口新增客户端认证（可选）与 `chaos.authorization.sms.allow-anonymous-send`（默认 `true`，行为不变）。
+  调用方都改为带客户端凭据后，建议设为 `false`。
+- 显式配置了 `chaos.authorization.rate-limit.login.grant-types` 的项目，如需对 `email_code` 限流请自行加上。
+
 ## 4.1.x → 4.2.0
 
 兼容升级：平台版本不变（Spring Boot 4.2、Spring Cloud 2026.0），没有框架 API 变化；Servlet 栈大 Long 的默认 JSON 输出有变化。

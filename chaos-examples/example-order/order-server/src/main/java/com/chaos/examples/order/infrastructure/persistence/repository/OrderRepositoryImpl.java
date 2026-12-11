@@ -13,7 +13,7 @@ import org.springframework.stereotype.Repository;
 /**
  * 基于 MyBatis Plus 的订单聚合仓储实现（写模型）。
  *
- * <p>读模型查询由 {@link OrderQueryRepositoryImpl} 实现，两者共享同一个 {@link OrderMapper}。</p>
+ * <p>读模型查询由 {@code OrderQueriesImpl} 实现，两者共享同一个 {@link OrderMapper}。</p>
  *
  * @author Michael
  * @since 1.0.0

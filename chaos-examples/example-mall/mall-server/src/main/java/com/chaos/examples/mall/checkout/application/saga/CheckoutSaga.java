@@ -1,6 +1,6 @@
 package com.chaos.examples.mall.checkout.application.saga;
 
-import com.chaos.examples.mall.checkout.application.port.OrderRemotePort;
+import com.chaos.examples.mall.checkout.application.port.OrderPlacement;
 import com.chaos.examples.mall.checkout.application.port.dto.RemoteOrderDTO;
 import com.chaos.examples.mall.inventory.facade.InventoryFacade;
 import com.chaos.examples.mall.inventory.facade.command.ReserveStockCommand;
@@ -33,14 +33,14 @@ public final class CheckoutSaga {
      * 构建结算 Saga 定义。
      *
      * @param inventoryFacade 库存门面
-     * @param orderRemotePort 远程订单端口
+     * @param orderPlacement 远程订单端口
      * @param encoder 上下文编码（通常为 JSON 序列化）
      * @param decoder 上下文解码
      * @return Saga 定义
      */
     public static SagaDefinition<CheckoutSagaContext> definition(
             InventoryFacade inventoryFacade,
-            OrderRemotePort orderRemotePort,
+            OrderPlacement orderPlacement,
             Function<CheckoutSagaContext, String> encoder,
             Function<String, CheckoutSagaContext> decoder) {
         SagaStep<CheckoutSagaContext> reserveInventory = new SagaStep<>() {
@@ -71,7 +71,7 @@ public final class CheckoutSaga {
 
             @Override
             public void execute(CheckoutSagaContext context) {
-                RemoteOrderDTO remoteOrder = orderRemotePort.createRemoteOrder(
+                RemoteOrderDTO remoteOrder = orderPlacement.createRemoteOrder(
                         context.getOrderNo(), context.getBuyerId(), context.getPayableAmount());
                 context.setRemoteOrderId(remoteOrder.orderId());
                 context.setRemoteOrderNo(remoteOrder.orderNo());

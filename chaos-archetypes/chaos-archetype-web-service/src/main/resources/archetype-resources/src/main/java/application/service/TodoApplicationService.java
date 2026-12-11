@@ -1,7 +1,7 @@
 package ${package}.application.service;
 
 import ${package}.application.command.CreateTodoCommand;
-import ${package}.application.port.TodoQueryRepository;
+import ${package}.application.port.TodoQueries;
 import ${package}.application.result.TodoResult;
 import ${package}.domain.model.todo.Todo;
 import ${package}.domain.repository.TodoRepository;
@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
  * 待办应用服务：编排用例、声明权限、发布领域事件。
  *
  * <p>写操作通过领域层 {@link TodoRepository} 按聚合整体加载和保存；列表等读视图走应用层读端口
- * {@link TodoQueryRepository}，直接返回 {@link TodoResult}，不重建聚合。</p>
+ * {@link TodoQueries}，直接返回 {@link TodoResult}，不重建聚合。</p>
  *
  * <p>租户 ID 从 {@link RequestContext} 读取，由 chaos-security 在认证通过后根据登录用户写入，
  * 不接受客户端请求头传入，避免越权访问其他租户数据。</p>
@@ -33,16 +33,16 @@ public class TodoApplicationService {
 
     private final TodoRepository todoRepository;
 
-    private final TodoQueryRepository todoQueryRepository;
+    private final TodoQueries todoQueries;
 
     private final DomainEventPublisher domainEventPublisher;
 
     public TodoApplicationService(
             TodoRepository todoRepository,
-            TodoQueryRepository todoQueryRepository,
+            TodoQueries todoQueries,
             DomainEventPublisher domainEventPublisher) {
         this.todoRepository = todoRepository;
-        this.todoQueryRepository = todoQueryRepository;
+        this.todoQueries = todoQueries;
         this.domainEventPublisher = domainEventPublisher;
     }
 
@@ -51,7 +51,7 @@ public class TodoApplicationService {
      */
     @Permission("todo:read")
     public List<TodoResult> list() {
-        return todoQueryRepository.listByTenant(currentTenant());
+        return todoQueries.listByTenant(currentTenant());
     }
 
     /**

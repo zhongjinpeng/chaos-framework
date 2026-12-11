@@ -114,7 +114,7 @@ class DddArchitectureAssertionsTest {
         AssertionFailedError error = assertThrows(AssertionFailedError.class,
                 () -> DddArchitectureAssertions.assertLayeredArchitecture(sourceRoot, "com.example.order"));
         assertContains(error, "OrderStatus.java 领域模型应放在 domain/model/<聚合名小写>/");
-        assertContains(error, "OrderQueryRepository.java 读侧查询仓储应放在 application/port");
+        assertContains(error, "OrderQueryRepository.java 读侧查询应放在 application/port/*Queries");
         assertContains(error, "聚合仓储不得引用分页或读模型类型: PageResult");
         assertContains(error, "PaymentRepository.java 聚合仓储应继承");
         assertContains(error, "OrderPaid.java 应以 Event 结尾");
@@ -148,28 +148,34 @@ class DddArchitectureAssertionsTest {
         writeCompliantOrderContext();
         write("com/example/order/infrastructure/persistence/repository/OrderReadWriteRepositoryImpl.java",
                 "package com.example.order.infrastructure.persistence.repository;\n"
-                        + "import com.example.order.application.port.OrderQueryRepository;\n"
+                        + "import com.example.order.application.port.OrderQueries;\n"
                         + "import com.example.order.domain.repository.OrderRepository;\n"
-                        + "public class OrderReadWriteRepositoryImpl implements OrderRepository, OrderQueryRepository {}");
-        write("com/example/order/infrastructure/persistence/repository/PaymentQueryRepositoryImpl.java",
-                "package com.example.order.infrastructure.persistence.repository;\n"
+                        + "public class OrderReadWriteRepositoryImpl implements OrderRepository, OrderQueries {}");
+        write("com/example/order/infrastructure/persistence/query/PaymentQueriesImpl.java",
+                "package com.example.order.infrastructure.persistence.query;\n"
                         + "import com.example.order.domain.repository.OrderRepository;\n"
-                        + "public class PaymentQueryRepositoryImpl {}");
+                        + "public class PaymentQueriesImpl {}");
+        write("com/example/order/infrastructure/persistence/query/PaymentReader.java",
+                "package com.example.order.infrastructure.persistence.query; public class PaymentReader {}");
         write("com/example/order/application/service/PaymentApplicationService.java",
                 "package com.example.order.application.service;\n"
                         + "import com.example.order.infrastructure.persistence.mapper.OrderMapper;\n"
                         + "public class PaymentApplicationService {}");
-        write("com/example/order/application/port/OrderGateway.java",
-                "package com.example.order.application.port; public interface OrderGateway {}");
+        write("com/example/order/application/port/PaymentRemotePort.java",
+                "package com.example.order.application.port; public interface PaymentRemotePort {}");
+        write("com/example/order/application/port/OrderQueryRepository.java",
+                "package com.example.order.application.port; public interface OrderQueryRepository {}");
         write("com/example/order/config/OrderConfiguration.java",
                 "package com.example.order.config;\n@Configuration(proxyBeanMethods = false)\npublic class OrderConfiguration {}");
 
         AssertionFailedError error = assertThrows(AssertionFailedError.class,
                 () -> DddArchitectureAssertions.assertLayeredArchitecture(sourceRoot, "com.example.order"));
         assertContains(error, "OrderReadWriteRepositoryImpl.java 聚合写仓储实现不得同时实现读端口");
-        assertContains(error, "PaymentQueryRepositoryImpl.java 读端口实现不得同时实现聚合写仓储");
+        assertContains(error, "PaymentQueriesImpl.java 读端口实现不得同时实现聚合写仓储");
+        assertContains(error, "PaymentReader.java 应以 QueriesImpl 结尾");
         assertContains(error, "PaymentApplicationService.java 应用层禁止依赖基础设施层或接口层");
-        assertContains(error, "OrderGateway.java application/port 类型应以 QueryRepository 或 Port 结尾");
+        assertContains(error, "PaymentRemotePort.java application/port 端口按职责命名");
+        assertContains(error, "OrderQueryRepository.java application/port 端口按职责命名");
         assertContains(error, "OrderConfiguration.java Spring @Configuration 应放在 infrastructure/config");
     }
 
@@ -183,8 +189,8 @@ class DddArchitectureAssertionsTest {
                 "package com.example.app.inventory.facade.dto; public record StockDTO(String sku) {}");
         write("com/example/app/inventory/facade/event/StockReservedEvent.java",
                 "package com.example.app.inventory.facade.event; public record StockReservedEvent(String sku) {}");
-        write("com/example/app/inventory/application/service/InventoryFacadeImpl.java",
-                "package com.example.app.inventory.application.service;\n"
+        write("com/example/app/inventory/interfaces/facade/InventoryFacadeImpl.java",
+                "package com.example.app.inventory.interfaces.facade;\n"
                         + "import com.example.app.inventory.facade.InventoryFacade;\n"
                         + "public class InventoryFacadeImpl implements InventoryFacade {}");
         write("com/example/app/checkout/application/service/CheckoutApplicationService.java",
@@ -212,16 +218,16 @@ class DddArchitectureAssertionsTest {
                         sourceRoot, "com.example.app", List.of("inventory", "checkout")));
         assertContains(error, "CheckoutQueryService.java 跨业务包只允许依赖 inventory.facade");
         assertContains(error, "LeakyDTO.java facade 只能暴露");
-        assertContains(error, "facade/InventoryFacadeImpl.java 门面实现 *FacadeImpl 应放在 application/service");
+        assertContains(error, "inventory/facade/InventoryFacadeImpl.java 门面实现 *FacadeImpl 应放在 interfaces/facade");
         assertContains(error, "facade/InventoryFacadeImpl.java facade 根包类型应以 Facade 结尾");
     }
 
     @Test
     void externalApiTypesShouldStayInsideAdapters() throws IOException {
-        write("com/example/mall/checkout/application/port/OrderRemotePort.java",
+        write("com/example/mall/checkout/application/port/OrderPlacement.java",
                 "package com.example.mall.checkout.application.port;\n"
                         + "import com.example.mall.checkout.application.port.dto.RemoteOrderDTO;\n"
-                        + "public interface OrderRemotePort { RemoteOrderDTO create(); }");
+                        + "public interface OrderPlacement { RemoteOrderDTO create(); }");
         write("com/example/mall/checkout/infrastructure/client/adapter/FeignOrderRemoteAdapter.java",
                 "package com.example.mall.checkout.infrastructure.client.adapter;\n"
                         + "import com.example.order.api.dto.OrderDTO;\n"
@@ -281,17 +287,17 @@ class DddArchitectureAssertionsTest {
                 "package com.example.order.domain.repository;\n"
                         + "import com.chaos.domain.repository.Repository;\n"
                         + "import com.example.order.domain.model.order.Order;\n"
-                        + "/** 不提供分页，读侧见 OrderQueryRepository 返回 OrderResult。 */\n"
+                        + "/** 不提供分页，读侧见 OrderQueries 返回 OrderResult。 */\n"
                         + "public interface OrderRepository extends Repository<Order, Long> {}");
         write("com/example/order/domain/event/OrderCreatedEvent.java",
                 "package com.example.order.domain.event; public record OrderCreatedEvent(String id) {}");
-        write("com/example/order/application/port/OrderQueryRepository.java",
+        write("com/example/order/application/port/OrderQueries.java",
                 "package com.example.order.application.port;\n"
                         + "import com.chaos.core.result.PageResult;\n"
                         + "import com.example.order.application.result.OrderResult;\n"
-                        + "public interface OrderQueryRepository { PageResult<OrderResult> page(); }");
-        write("com/example/order/application/port/PaymentRemotePort.java",
-                "package com.example.order.application.port; public interface PaymentRemotePort {}");
+                        + "public interface OrderQueries { PageResult<OrderResult> page(); }");
+        write("com/example/order/application/port/PaymentGateway.java",
+                "package com.example.order.application.port; public interface PaymentGateway {}");
         write("com/example/order/application/port/dto/RemotePaymentDTO.java",
                 "package com.example.order.application.port.dto; public record RemotePaymentDTO(String id) {}");
         write("com/example/order/application/result/OrderResult.java",
@@ -301,7 +307,7 @@ class DddArchitectureAssertionsTest {
                         + "    public static OrderResult from(Order order) { return new OrderResult(\"\", \"\"); }\n}");
         write("com/example/order/application/service/OrderApplicationService.java",
                 "package com.example.order.application.service;\n"
-                        + "import com.example.order.application.port.OrderQueryRepository;\n"
+                        + "import com.example.order.application.port.OrderQueries;\n"
                         + "import com.example.order.domain.repository.OrderRepository;\n"
                         + "public class OrderApplicationService {}");
         write("com/example/order/interfaces/rest/OrderController.java",
@@ -322,10 +328,10 @@ class DddArchitectureAssertionsTest {
                 "package com.example.order.infrastructure.persistence.repository;\n"
                         + "import com.example.order.domain.repository.OrderRepository;\n"
                         + "public class OrderRepositoryImpl implements OrderRepository {}");
-        write("com/example/order/infrastructure/persistence/repository/OrderQueryRepositoryImpl.java",
-                "package com.example.order.infrastructure.persistence.repository;\n"
-                        + "import com.example.order.application.port.OrderQueryRepository;\n"
-                        + "public class OrderQueryRepositoryImpl implements OrderQueryRepository {}");
+        write("com/example/order/infrastructure/persistence/query/OrderQueriesImpl.java",
+                "package com.example.order.infrastructure.persistence.query;\n"
+                        + "import com.example.order.application.port.OrderQueries;\n"
+                        + "public class OrderQueriesImpl implements OrderQueries {}");
         write("com/example/order/infrastructure/config/OrderConfiguration.java",
                 "package com.example.order.infrastructure.config;\n"
                         + "@Configuration(proxyBeanMethods = false)\npublic class OrderConfiguration {}");

@@ -1,45 +1,28 @@
 package com.chaos.authorization.sms;
 
 import com.chaos.authorization.captcha.CaptchaService;
+import com.chaos.authorization.code.ClientCodeSettings;
+import com.chaos.authorization.code.VerificationCodeIssuer;
 import com.chaos.authorization.ratelimit.AuthorizationRateLimiter;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Duration;
-import java.util.HexFormat;
-import java.util.Objects;
+import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 
 /**
  * 默认短信验证码生成、冷却防刷、哈希存储与一次性核验服务。
+ *
+ * <p>与渠道无关的规则（图形验证码、冷却、配额顺序、摘要存储、一次性消费）由 {@link VerificationCodeIssuer} 实现，
+ * 本类负责手机号规范化、按 IP 的配额与调用 {@link SmsSender}。</p>
  *
  * @author Michael
  * @since 1.0.0
  */
 public class DefaultSmsCodeService implements SmsCodeVerifier {
 
-    private final SmsCodeStore store;
+    private final VerificationCodeIssuer issuer;
 
     private final SmsSender smsSender;
 
-    private final CaptchaService captchaService;
-
-    private final int codeLength;
-
-    private final Duration ttl;
-
-    private final Duration sendCooldown;
-
-    private final boolean requireCaptcha;
-
     private final AuthorizationRateLimiter rateLimiter;
-
-    /**
-     * 发送冷却使用的固定作用域：与租户无关。
-     */
-    private static final String COOLDOWN_SCOPE = "";
-
-    private final SecureRandom secureRandom = new SecureRandom();
 
     /**
      * 创建短信验证码服务。
@@ -84,14 +67,9 @@ public class DefaultSmsCodeService implements SmsCodeVerifier {
             Duration sendCooldown,
             boolean requireCaptcha,
             AuthorizationRateLimiter rateLimiter) {
-        this.rateLimiter = rateLimiter;
-        this.store = Objects.requireNonNull(store, "store must not be null");
+        this.issuer = new VerificationCodeIssuer(store, captchaService, codeLength, ttl, sendCooldown, requireCaptcha);
         this.smsSender = smsSender;
-        this.captchaService = captchaService;
-        this.codeLength = Math.max(4, codeLength);
-        this.ttl = (ttl == null || ttl.isZero() || ttl.isNegative()) ? Duration.ofMinutes(5) : ttl;
-        this.sendCooldown = sendCooldown == null ? Duration.ZERO : sendCooldown;
-        this.requireCaptcha = requireCaptcha;
+        this.rateLimiter = rateLimiter;
     }
 
     /**
@@ -122,6 +100,26 @@ public class DefaultSmsCodeService implements SmsCodeVerifier {
      * @return 发送结果状态
      */
     public SendResult sendCode(String tenant, String mobile, String captchaId, String captchaCode, String clientIp) {
+        return sendCode(tenant, mobile, captchaId, captchaCode, clientIp, null);
+    }
+
+    /**
+     * 按发码客户端的配置生成并发送一次性短信验证码。
+     *
+     * <p>检查顺序同 {@link #sendCode(String, String, String, String, String)}；图形验证码要求优先使用客户端的
+     * {@link ClientCodeSettings#SMS_REQUIRE_CAPTCHA}，客户端 ID 通过 {@link SmsCodeMessage} 传给 {@link SmsSender}。</p>
+     *
+     * @param tenant 租户标识，可为空字符串
+     * @param mobile 手机号
+     * @param captchaId 图形验证码 ID
+     * @param captchaCode 图形验证码答案
+     * @param clientIp 用户的客户端 IP，为空时跳过 IP 维度
+     * @param client 已认证的发码客户端，可为 {@code null}（匿名，按全局配置）
+     * @return 发送结果状态
+     * @since 4.3.0
+     */
+    public SendResult sendCode(
+            String tenant, String mobile, String captchaId, String captchaCode, String clientIp, RegisteredClient client) {
         if (rateLimiter != null && !rateLimiter.tryAcquireSmsSendByIp(clientIp)) {
             return SendResult.RATE_LIMITED;
         }
@@ -132,38 +130,20 @@ public class DefaultSmsCodeService implements SmsCodeVerifier {
         if (smsSender == null) {
             throw new IllegalStateException("SmsSender bean is required to send sms verification codes");
         }
-        if (requireCaptcha) {
-            if (captchaService == null
-                    || captchaId == null || captchaId.isBlank()
-                    || captchaCode == null || captchaCode.isBlank()
-                    || !captchaService.verify(captchaId, captchaCode)) {
-                return SendResult.INVALID_CAPTCHA;
-            }
-        }
-        String normalizedTenant = normalizeTenant(tenant);
-        // 冷却只按手机号计：tenant_id 由客户端随意填写，按租户分桶会让攻击者换租户无限次轰炸同一号码。
-        if (!store.tryAcquireSendCooldown(COOLDOWN_SCOPE, normalizedMobile, sendCooldown)) {
-            return SendResult.RATE_LIMITED;
-        }
-        if (rateLimiter != null && !rateLimiter.tryAcquireSmsSendByMobileAndGlobal(normalizedMobile)) {
-            // 被配额拒绝的请求没有发码，释放刚占用的冷却，配额恢复后可立即重试
-            store.releaseSendCooldown(COOLDOWN_SCOPE, normalizedMobile);
-            return SendResult.RATE_LIMITED;
-        }
-        String code = generateNumericCode(codeLength);
-        store.save(normalizedTenant, normalizedMobile, digest(normalizedTenant, normalizedMobile, code), ttl);
-        try {
-            smsSender.send(normalizedTenant, mobile.trim(), code, ttl);
-        } catch (RuntimeException ex) {
-            // 网关发送失败时用户没有收到验证码，释放冷却让用户可以立即重试；配额已扣减，仍能挡住借失败刷接口
-            try {
-                store.releaseSendCooldown(COOLDOWN_SCOPE, normalizedMobile);
-            } catch (RuntimeException releaseEx) {
-                ex.addSuppressed(releaseEx);
-            }
-            throw ex;
-        }
-        return SendResult.SENT;
+        VerificationCodeIssuer.IssueResult result = issuer.issue(
+                tenant,
+                normalizedMobile,
+                captchaId,
+                captchaCode,
+                ClientCodeSettings.bool(client, ClientCodeSettings.SMS_REQUIRE_CAPTCHA, issuer.requireCaptcha()),
+                rateLimiter == null ? null : rateLimiter::tryAcquireSmsSendByMobileAndGlobal,
+                (normalizedTenant, code, codeTtl) -> smsSender.send(new SmsCodeMessage(
+                        normalizedTenant, client == null ? null : client.getClientId(), mobile.trim(), code, codeTtl)));
+        return switch (result) {
+            case ISSUED -> SendResult.SENT;
+            case INVALID_CAPTCHA -> SendResult.INVALID_CAPTCHA;
+            case RATE_LIMITED -> SendResult.RATE_LIMITED;
+        };
     }
 
     /**
@@ -173,9 +153,7 @@ public class DefaultSmsCodeService implements SmsCodeVerifier {
         if (mobile == null || mobile.isBlank() || code == null || code.isBlank()) {
             throw new IllegalArgumentException("mobile and code must not be blank");
         }
-        String normalizedTenant = normalizeTenant(tenant);
-        String normalizedMobile = normalizeMobile(mobile);
-        store.save(normalizedTenant, normalizedMobile, digest(normalizedTenant, normalizedMobile, code.trim()), ttl);
+        issuer.store(tenant, normalizeMobile(mobile), code);
     }
 
     @Override
@@ -185,34 +163,17 @@ public class DefaultSmsCodeService implements SmsCodeVerifier {
 
     @Override
     public boolean verify(String tenant, String mobile, String code) {
-        if (mobile == null || mobile.isBlank() || code == null || code.isBlank()) {
+        if (mobile == null || mobile.isBlank()) {
             return false;
         }
-        String normalizedTenant = normalizeTenant(tenant);
-        String normalizedMobile = normalizeMobile(mobile);
-        if (normalizedMobile.isEmpty()) {
-            return false;
-        }
-        return store.consume(
-                normalizedTenant,
-                normalizedMobile,
-                digest(normalizedTenant, normalizedMobile, code.trim())
-        );
+        return issuer.verify(tenant, normalizeMobile(mobile), code);
     }
 
     /**
      * 返回配置的验证码有效期（秒）。
      */
     public long ttlSeconds() {
-        return ttl.toSeconds();
-    }
-
-    private String generateNumericCode(int length) {
-        StringBuilder builder = new StringBuilder(length);
-        for (int i = 0; i < length; i++) {
-            builder.append(secureRandom.nextInt(10));
-        }
-        return builder.toString();
+        return issuer.ttl().toSeconds();
     }
 
     /**
@@ -236,18 +197,8 @@ public class DefaultSmsCodeService implements SmsCodeVerifier {
         return digits.toString();
     }
 
-    private static String normalizeTenant(String tenant) {
-        return tenant == null ? "" : tenant.trim();
-    }
-
     static String digest(String tenant, String mobile, String code) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            String payload = tenant + ":" + mobile + ":" + code;
-            return HexFormat.of().formatHex(digest.digest(payload.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 is unavailable", ex);
-        }
+        return VerificationCodeIssuer.digest(tenant, mobile, code);
     }
 
     /**

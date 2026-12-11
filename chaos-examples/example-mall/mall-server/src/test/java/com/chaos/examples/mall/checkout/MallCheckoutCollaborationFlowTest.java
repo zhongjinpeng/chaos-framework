@@ -7,7 +7,7 @@ import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.result.PageResult;
 import com.chaos.examples.mall.checkout.application.command.SubmitCheckoutCommand;
-import com.chaos.examples.mall.checkout.application.port.OrderRemotePort;
+import com.chaos.examples.mall.checkout.application.port.OrderPlacement;
 import com.chaos.examples.mall.checkout.application.saga.CheckoutSaga;
 import com.chaos.examples.mall.checkout.application.service.CheckoutApplicationService;
 import com.chaos.examples.mall.checkout.infrastructure.client.adapter.FeignOrderRemoteAdapter;
@@ -16,12 +16,14 @@ import com.chaos.examples.order.api.client.OrderHttpApi;
 import com.chaos.examples.mall.checkout.interfaces.rest.CheckoutController;
 import com.chaos.examples.mall.checkout.interfaces.rest.request.SubmitCheckoutRequest;
 import com.chaos.examples.mall.checkout.interfaces.rest.response.CheckoutResponse;
-import com.chaos.examples.mall.inventory.application.service.InventoryFacadeImpl;
+import com.chaos.examples.mall.inventory.application.service.InventoryApplicationService;
+import com.chaos.examples.mall.inventory.interfaces.facade.InventoryFacadeImpl;
 import com.chaos.examples.mall.inventory.facade.InventoryFacade;
 import com.chaos.examples.mall.inventory.facade.command.ReserveStockCommand;
 import com.chaos.examples.mall.inventory.facade.event.StockReleasedEvent;
 import com.chaos.examples.mall.inventory.facade.event.StockReservedEvent;
-import com.chaos.examples.mall.promotion.application.service.PromotionFacadeImpl;
+import com.chaos.examples.mall.promotion.application.service.PromotionApplicationService;
+import com.chaos.examples.mall.promotion.interfaces.facade.PromotionFacadeImpl;
 import com.chaos.examples.order.api.client.OrderApiClient;
 import com.chaos.examples.order.api.dto.OrderDTO;
 import com.chaos.examples.order.api.request.CreateOrderApiRequest;
@@ -56,14 +58,15 @@ class MallCheckoutCollaborationFlowTest {
 
     @Test
     void shouldCollaborateAcrossInternalSubmodulesAndInvokeRemoteOrderApi() {
-        PromotionFacadeImpl promotionModule = new PromotionFacadeImpl();
+        PromotionApplicationService promotion = new PromotionApplicationService();
+        PromotionFacadeImpl promotionModule = new PromotionFacadeImpl(promotion);
         ApplicationEventPublisher inProcessBus = event -> {
             if (event instanceof StockReservedEvent reserved) {
-                promotionModule.onStockReserved(reserved);
+                promotion.onStockReserved(reserved);
             }
         };
-        InventoryFacadeImpl inventoryModule = new InventoryFacadeImpl(
-                new TransactionalDomainEventPublisher(inProcessBus));
+        InventoryFacadeImpl inventoryModule = new InventoryFacadeImpl(new InventoryApplicationService(
+                new TransactionalDomainEventPublisher(inProcessBus)));
 
         OrderApiClient stubOrderFeignClient = new OrderApiClient() {
             @Override
@@ -110,15 +113,17 @@ class MallCheckoutCollaborationFlowTest {
 
     @Test
     void shouldCompensateLocalInventoryWhenRemoteOrderServiceFails() {
-        PromotionFacadeImpl promotionModule = new PromotionFacadeImpl();
-        InventoryFacadeImpl inventoryModule = new InventoryFacadeImpl(event -> {
+        PromotionApplicationService promotion = new PromotionApplicationService();
+        PromotionFacadeImpl promotionModule = new PromotionFacadeImpl(promotion);
+        InventoryApplicationService inventory = new InventoryApplicationService(event -> {
             if (event instanceof StockReservedEvent reserved) {
-                promotionModule.onStockReserved(reserved);
+                promotion.onStockReserved(reserved);
             } else if (event instanceof StockReleasedEvent released) {
-                promotionModule.onStockReleased(released);
+                promotion.onStockReleased(released);
             }
         });
-        inventoryModule.seedStock("tenant-a", "SKU-LIMITED", 5);
+        inventory.seedStock("tenant-a", "SKU-LIMITED", 5);
+        InventoryFacadeImpl inventoryModule = new InventoryFacadeImpl(inventory);
 
         LoginUser buyer = new LoginUser("10001", "alice", "tenant-a", Set.of("user"), Set.of("checkout:submit"));
         CheckoutApplicationService appService = checkoutService(
@@ -141,9 +146,11 @@ class MallCheckoutCollaborationFlowTest {
 
     @Test
     void inventoryShouldBeIsolatedPerTenant() {
-        InventoryFacadeImpl inventoryModule = new InventoryFacadeImpl(new TransactionalDomainEventPublisher(event -> {
-        }));
-        inventoryModule.seedStock("tenant-a", "SKU-LIMITED", 2);
+        InventoryApplicationService inventory = new InventoryApplicationService(
+                new TransactionalDomainEventPublisher(event -> {
+                }));
+        inventory.seedStock("tenant-a", "SKU-LIMITED", 2);
+        InventoryFacadeImpl inventoryModule = new InventoryFacadeImpl(inventory);
 
         inventoryModule.reserve(new ReserveStockCommand("ORD-A-1", "tenant-a", "SKU-LIMITED", 2));
 
@@ -159,12 +166,12 @@ class MallCheckoutCollaborationFlowTest {
     }
 
     private static CheckoutApplicationService checkoutService(PromotionFacadeImpl promotionModule,
-            InventoryFacade inventoryModule, OrderRemotePort orderRemotePort, LoginUser buyer) {
+            InventoryFacade inventoryModule, OrderPlacement orderPlacement, LoginUser buyer) {
         return new CheckoutApplicationService(
                 promotionModule,
                 () -> Optional.of(buyer),
                 new SagaCoordinator(),
-                CheckoutSaga.definition(inventoryModule, orderRemotePort, context -> "", json -> null));
+                CheckoutSaga.definition(inventoryModule, orderPlacement, context -> "", json -> null));
     }
 
     @Test

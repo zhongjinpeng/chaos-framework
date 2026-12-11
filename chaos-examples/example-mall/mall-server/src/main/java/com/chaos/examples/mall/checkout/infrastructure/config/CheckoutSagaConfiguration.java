@@ -1,6 +1,6 @@
 package com.chaos.examples.mall.checkout.infrastructure.config;
 
-import com.chaos.examples.mall.checkout.application.port.OrderRemotePort;
+import com.chaos.examples.mall.checkout.application.port.OrderPlacement;
 import com.chaos.examples.mall.checkout.application.saga.CheckoutSaga;
 import com.chaos.examples.mall.checkout.application.saga.CheckoutSagaContext;
 import com.chaos.examples.mall.inventory.facade.InventoryFacade;
@@ -27,14 +27,14 @@ public class CheckoutSagaConfiguration {
      * 注册结算 Saga 定义。
      *
      * @param inventoryFacade 库存门面
-     * @param orderRemotePort 远程订单端口
+     * @param orderPlacement 远程订单端口
      * @param objectMapper JSON 编解码
      * @return Saga 定义
      */
     @Bean
     public SagaDefinition<CheckoutSagaContext> checkoutSagaDefinition(
-            InventoryFacade inventoryFacade, OrderRemotePort orderRemotePort, ObjectMapper objectMapper) {
-        return CheckoutSaga.definition(inventoryFacade, orderRemotePort,
+            InventoryFacade inventoryFacade, OrderPlacement orderPlacement, ObjectMapper objectMapper) {
+        return CheckoutSaga.definition(inventoryFacade, orderPlacement,
                 context -> {
                     try {
                         return objectMapper.writeValueAsString(context);

@@ -10,7 +10,7 @@ src/main/java/.../
 ├── interfaces/rest        HTTP 接口：参数校验、Request/Response 转换（TodoController）
 ├── application
 │   ├── service            用例编排、权限声明、事件发布（TodoApplicationService）
-│   ├── port               读侧查询端口，返回 Result（TodoQueryRepository）
+│   ├── port               读侧查询端口，返回 Result（TodoQueries）
 │   ├── command            写用例入参（CreateTodoCommand）
 │   └── result             应用层读结果（TodoResult）
 ├── domain                 不依赖 Spring：model/todo（聚合根 Todo 及其枚举、值对象）、
@@ -18,7 +18,7 @@ src/main/java/.../
 └── infrastructure
     ├── config             本服务的 Spring @Configuration 装配（按需新增）
     └── persistence        InMemoryTodoStore；repository/TodoRepositoryImpl（写）、
-                           repository/TodoQueryRepositoryImpl（读）
+                           query/TodoQueriesImpl（读）
 ```
 
 ## 本地运行

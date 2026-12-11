@@ -20,6 +20,13 @@ public final class ChaosAuthorizationGrantTypes {
      */
     public static final AuthorizationGrantType SMS_CODE = new AuthorizationGrantType("sms_code");
 
+    /**
+     * 邮箱验证码登录：参数 {@code email}、{@code code}。
+     *
+     * @since 4.3.0
+     */
+    public static final AuthorizationGrantType EMAIL_CODE = new AuthorizationGrantType("email_code");
+
     private ChaosAuthorizationGrantTypes() {
     }
 }

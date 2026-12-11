@@ -3,7 +3,7 @@ package com.chaos.examples.mall.checkout.infrastructure.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
-import com.chaos.examples.mall.checkout.application.port.OrderRemotePort;
+import com.chaos.examples.mall.checkout.application.port.OrderPlacement;
 import com.chaos.examples.mall.checkout.application.port.dto.RemoteOrderDTO;
 import com.chaos.examples.mall.checkout.infrastructure.client.adapter.FeignOrderRemoteAdapter;
 import com.chaos.examples.mall.checkout.infrastructure.client.adapter.RestClientOrderRemoteAdapter;
@@ -37,14 +37,14 @@ class OrderClientTypeSelectionTest {
     @Test
     void shouldUseFeignAdapterWhenTypeIsMissing() {
         contextRunner.run(context -> assertThat(context)
-                .hasSingleBean(OrderRemotePort.class)
-                .getBean(OrderRemotePort.class).isInstanceOf(FeignOrderRemoteAdapter.class));
+                .hasSingleBean(OrderPlacement.class)
+                .getBean(OrderPlacement.class).isInstanceOf(FeignOrderRemoteAdapter.class));
     }
 
     @Test
     void shouldUseFeignAdapterWhenTypeIsFeign() {
         contextRunner.withPropertyValues("example.order-client.type=feign")
-                .run(context -> assertThat(context.getBean(OrderRemotePort.class))
+                .run(context -> assertThat(context.getBean(OrderPlacement.class))
                         .isInstanceOf(FeignOrderRemoteAdapter.class));
     }
 
@@ -70,9 +70,9 @@ class OrderClientTypeSelectionTest {
                             "example.order-client.type=http-exchange",
                             "example.order-client.base-url=http://127.0.0.1:" + server.getAddress().getPort())
                     .run(context -> {
-                        assertThat(context).hasSingleBean(OrderRemotePort.class);
+                        assertThat(context).hasSingleBean(OrderPlacement.class);
                         assertThat(context).doesNotHaveBean(FeignOrderRemoteAdapter.class);
-                        OrderRemotePort port = context.getBean(OrderRemotePort.class);
+                        OrderPlacement port = context.getBean(OrderPlacement.class);
                         assertThat(port).isInstanceOf(RestClientOrderRemoteAdapter.class);
 
                         RemoteOrderDTO created = port.createRemoteOrder("MALL-31", "10001", new BigDecimal("12.50"));

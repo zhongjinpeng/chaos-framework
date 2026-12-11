@@ -2,6 +2,7 @@ package com.chaos.authorization.core;
 
 import com.chaos.security.api.auth.LoginUser;
 import java.util.Optional;
+import org.springframework.security.authentication.AuthenticationServiceException;
 
 /**
  * 连接授权服务器与业务身份存储的扩展点。
@@ -57,6 +58,22 @@ public interface ChaosAuthorizationUserService {
      */
     default LoginUser loadByMobile(String tenant, String mobile) {
         return loadByMobile(mobile);
+    }
+
+    /**
+     * 邮箱验证码核验通过后，按租户和邮箱加载登录用户（{@code grant_type=email_code}）。
+     *
+     * <p>默认不支持；有客户端在 grant-types 中声明 {@code email_code} 时必须覆盖，否则启动失败。
+     * 用户不存在或不可用时抛出 {@link org.springframework.security.core.AuthenticationException} 的子类。</p>
+     *
+     * @param tenant 租户标识，可为空字符串
+     * @param email 规范化后的邮箱（小写、去除首尾空格）
+     * @return 登录用户
+     * @since 4.3.0
+     */
+    default LoginUser loadByEmail(String tenant, String email) {
+        throw new AuthenticationServiceException(
+                "ChaosAuthorizationUserService does not support email login; override loadByEmail");
     }
 
     /**

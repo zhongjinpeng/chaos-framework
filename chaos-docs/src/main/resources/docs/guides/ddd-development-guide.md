@@ -19,19 +19,20 @@ com.acme.trade
 │   │   ├── TradeOrderController.java
 │   │   ├── request/                  入参校验对象（*Request，使用 Jakarta Validation + @Schema）
 │   │   └── response/                 出参视图对象（*Response，支持 @Sensitive 脱敏注解）
-│   └── messaging/                    MQ / 集成事件监听器（*Listener，按事件 ID 幂等，先转换为本地 *Command）
+│   ├── messaging/                    MQ / 集成事件监听器（*Listener，按事件 ID 幂等，先转换为本地 *Command）
+│   └── facade/                       门面实现（*FacadeImpl，仅多业务包服务：兄弟业务包的进程内入口，只做类型转换）
 ├── application                       应用层（用例编排、事务边界、数据权限、CQRS、事件中继）
 │   ├── service/                      应用服务（TradeOrderApplicationService，不直接放在 application 根下；可选 *CommandHandler / *QueryHandler 也放这里）
 │   ├── command/                      写命令（*Command）
 │   ├── query/                        读查询（*Query、*PageQuery）
 │   ├── result/                       应用层输出模型（*Result）
-│   └── port/                         出站端口：读侧查询（TradeOrderQueryRepository，返回 *Result / PageResult<*Result>）、外部服务（*Port）
+│   └── port/                         出站端口，按职责命名：读侧查询（TradeOrderQueries，返回 *Result / PageResult<*Result>）、外部服务（如 OrderPlacement）
 ├── domain                            领域层（纯 Java 业务核心，零 Spring/MyBatis/Redis/MQ 依赖）
 │   ├── model/                        领域模型：一个聚合一个子包，只放聚合根和它自己的枚举、值对象、规约
 │   │   ├── tradeorder/
 │   │   │   ├── TradeOrder.java       聚合根（继承 AggregateRoot<ID>）
 │   │   │   ├── OrderNo.java          强类型标识符或值对象（实现 Identifier<String> / ValueObject）
-│   │   │   ├── TradeOrderStatus.java 领域状态枚举
+│   │   │   ├── TradeOrderStatus.java 领域状态枚举（领域自己定义的协作接口如 PasswordHasher 也放在所属聚合子包）
 │   │   │   └── spec/                 业务规约（实现 Specification<TradeOrder>）
 │   │   └── shared/                   多个聚合共用的值对象（如 Money），按需创建
 │   ├── repository/                   聚合写仓储（TradeOrderRepository extends Repository<TradeOrder, Long>，只有 save/findById/remove，不含分页与读视图）
@@ -42,8 +43,9 @@ com.acme.trade
     │   ├── po/                       数据库表映射对象（*PO extends BaseEntity，含 @Version 乐观锁）
     │   ├── mapper/                   MyBatis Mapper（*Mapper extends BaseMapper<*PO>）
     │   ├── converter/                聚合根 <-> PO 双向转换、PO -> *Result 投影（*Converter）
-    │   └── repository/               TradeOrderRepositoryImpl（写仓储实现）、TradeOrderQueryRepositoryImpl（读端口实现）
-    ├── client/adapter/               外部服务防腐层适配器（*Adapter 实现 application/port/*Port，外部 *-api 类型不出此包）
+    │   ├── repository/               TradeOrderRepositoryImpl（写仓储实现）
+    │   └── query/                    TradeOrderQueriesImpl（读端口实现）
+    ├── client/adapter/               外部服务防腐层适配器（*Adapter 实现 application/port 的远程端口，外部 *-api 类型不出此包）
     └── messaging/                    消息发布、IntegrationEventConverter
 ```
 
@@ -57,7 +59,7 @@ flowchart TB
 
 **强约束规则**（完整列表与守护断言见 [架构规范](../standards/service-architecture-standards.md)，`DddArchitectureAssertions.assertLayeredArchitecture` 默认检查）：
 1. `domain` 禁止依赖 Spring、MyBatis、Servlet、JPA 及本上下文的 `application` / `interfaces` / `infrastructure`，禁止 `*PO`、`*DTO`、`*Mapper` 等技术后缀；`domain/model` 根下不放类型。
-2. `domain/repository` 只放继承 `Repository<A, ID>` 的聚合写仓储，不出现分页与 `*Result`；读查询放 `application/port/*QueryRepository`，写、读实现分属 `*RepositoryImpl` 与 `*QueryRepositoryImpl`。
+2. `domain/repository` 只放继承 `Repository<A, ID>` 的聚合写仓储，不出现分页与 `*Result`；读查询放 `application/port/*Queries`，写、读实现分属 `persistence/repository/*RepositoryImpl` 与 `persistence/query/*QueriesImpl`；`application/port` 端口按职责命名，不使用 `Port` / `Repository` 后缀。
 3. `application` 禁止依赖 `infrastructure` / `interfaces`；`interfaces` 与 `persistence/po` 禁止依赖 `domain`；`*Result` 字段不使用领域枚举。
 4. `@Configuration` 只放在 `infrastructure/config`；`Controller` 与 `ApplicationService` 禁止内嵌声明 `record`。
 
@@ -95,7 +97,7 @@ public class Order extends AggregateRoot<Long> {
 
 ### 3.1 按需启用轻量 CQRS（`com.chaos.service.cqrs`）
 - **写路径（Command）**：修改业务状态的操作通过 `Command<R>` + `CommandHandler<C, R>`（由 `CommandBus` 路由）或 `ApplicationService` 执行，加载完整聚合根并在同一本地事务内落库。
-- **读路径（Query）**：分页列表、详情与复杂多表投影通过 `Query<R>` + `QueryHandler<Q, R>`（由 `QueryBus` 路由）或 `application/port` 下的 `OrderQueryRepository` 直接映射为只读 `*Result`，无需还原聚合根；实现 `OrderQueryRepositoryImpl` 放在 `infrastructure/persistence/repository`。领域层 `OrderRepository` 只负责聚合写入，不承载 `page(...)` 等读方法。
+- **读路径（Query）**：分页列表、详情与复杂多表投影通过 `Query<R>` + `QueryHandler<Q, R>`（由 `QueryBus` 路由）或 `application/port` 下的 `OrderQueries` 直接映射为只读 `*Result`，无需还原聚合根；实现 `OrderQueriesImpl` 放在 `infrastructure/persistence/query`。领域层 `OrderRepository` 只负责聚合写入，不承载 `page(...)` 等读方法。
 
 ### 3.2 领域枚举不要直接暴露到接口层和表映射
 

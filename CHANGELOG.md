@@ -2,6 +2,65 @@
 
 所有重要变更都记录在这里。版本格式遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## 4.3.0 — 2026-12-11
+
+### 新增
+
+- `chaos-authorization` 邮箱验证码登录（`grant_type=email_code`，参数 `email`、`code`，可选 `tenant_id` / `tenant_code`），与 password 一样：
+  - 处理器默认注册，客户端在 `chaos.authorization.client.registrations.<id>.grant-types` 中声明 `email_code` 才能使用，没有声明的项目不受影响；
+    `chaos.authorization.grant.default-email-enabled=false` 可整体关闭。
+  - 发码端点 `POST /api/v1/auth/email/send` 随邮箱登录默认注册（自动加入放行路径），没有单独开关；发件人默认取 `spring.mail.username`。
+    发码端点要求客户端认证（`client_secret_basic` / `client_secret_post`，与令牌端点相同），客户端须声明 `email_code`，
+    否则返回 401 `invalid_client` / 403 `unauthorized_client`；业务后端代用户调用时用 `user_ip` 参数传入终端用户 IP。
+  - 按客户端配置：`chaos.authorization.client.registrations.<id>.email.{require-captcha,from,subject,text-template}`，
+    写入客户端的 `ClientSettings`（键见 `ClientCodeSettings`），随客户端持久化到 Redis / JDBC；未配置的项用全局值。
+  - `EmailSender.send(EmailCodeMessage)` 收到租户、发码客户端 ID 和客户端覆盖的发件人与模板。
+  - 业务在 `ChaosAuthorizationUserService` 中覆盖新增的 `loadByEmail(tenant, email)`；配置的客户端声明了 `email_code` 而没有覆盖时启动失败。
+  - 投递：存在 Spring `MailSender`（`spring-boot-starter-mail` + `spring.mail.*`）时自动使用 `MailEmailSender`，
+    主题与正文由 `chaos.authorization.email.subject` / `text-template` 配置（占位符 `{code}`、`{minutes}`、`{tenant}`）；
+    也可注册自己的 `EmailSender`。
+  - 防刷规则与短信一致：重发冷却、`chaos.authorization.rate-limit.email-send.{per-ip,per-email,global}` 配额、验证码只存 SHA-256 摘要、
+    一次性消费、Redis 存储下同一验证码最多核验失败 5 次、登录失败锁定（`email:<邮箱>` 维度）。
+    邮箱去空格并转小写；发码不查询邮箱是否注册，接口不泄露账号是否存在。
+  - `chaos.authorization.email.require-captcha` 默认 `true`：有客户端声明 `email_code` 而没有开启图形验证码（且该客户端没有关闭 `require-captcha`）时启动失败；没有 `EmailSender` 时同样启动失败。
+  - 生产模式下邮箱验证码实际在用（有客户端声明 `email_code`）且使用本地内存存储（`InMemoryEmailCodeStore`）时拒绝启动，
+    需引入 `chaos-redis-starter`（存储 `RedisEmailCodeStore`）。
+  - `chaos.authorization.rate-limit.login.grant-types` 默认值加入 `email_code`。
+- 与渠道无关的验证码组件 `com.chaos.authorization.code`（`VerificationCodeStore`、`InMemoryVerificationCodeStore`、
+  `VerificationCodeIssuer`、`VerificationCodeLoginSupport`）与 `chaos-security-redis` 的 `RedisVerificationCodeStore`；
+  短信验证码改为基于它们实现，公开 API 与行为不变（`SmsCodeStore`、`InMemorySmsCodeStore`、`RedisSmsCodeStore` 改为其子类型）。
+
+### 变更
+
+- 短信验证码与 password 对齐：`DefaultSmsCodeService` 始终注册（此前只在 `sms.enabled`、发码端点或注册 `SmsSender` 时注册，
+  否则使用 `RejectingSmsCodeVerifier`），客户端在 grant-types 中声明 `sms_code` 即可使用。`chaos.authorization.sms.enabled` 废弃，不再有作用。
+- 生产模式下短信验证码实际在用（客户端声明 `sms_code`、开启发码端点或注册了 `SmsSender`）且使用本地内存存储
+  `InMemorySmsCodeStore` 时拒绝启动（此前不检查），需引入 `chaos-redis-starter`；迁移期可用
+  `chaos.production-safety.allowed-unsafe-defaults=in-memory-sms-code-store` 放行。未使用短信的授权服务器不受影响。
+- 短信发码端点支持客户端认证：带客户端凭据时必须有效且客户端声明了 `sms_code`，按客户端配置
+  （`registrations.<id>.sms.require-captcha`）发码，客户端 ID 通过新增的默认方法 `SmsSender.send(SmsCodeMessage)` 传给发送实现。
+  不带凭据的匿名请求由新增的 `chaos.authorization.sms.allow-anonymous-send` 决定，默认 `true` 兼容旧调用方，建议关闭。
+- 开启短信发码端点（`sms.send-endpoint-enabled=true`）而没有 `SmsSender`，或 `sms.require-captcha=true` 而没有开启图形验证码时，启动失败（此前在请求时才失败）。
+
+### 不兼容变更
+
+DDD 端口命名与门面实现位置调整（`DddArchitectureAssertions`、规范文档、代码生成器、archetype 与示例同步修改），升级时按下表重命名：
+
+| 原来 | 现在 |
+| --- | --- |
+| 读端口 `application/port/*QueryRepository` | `application/port/*Queries` |
+| 读端口实现 `infrastructure/persistence/repository/*QueryRepositoryImpl` | `infrastructure/persistence/query/*QueriesImpl` |
+| 其他出站端口 `application/port/*Port`（如 `OrderRemotePort`） | 按职责命名，不加 `Port` 后缀（如 `OrderPlacement`） |
+| 门面实现 `application/service/*FacadeImpl` | `interfaces/facade/*FacadeImpl`，只做类型转换并调用应用服务 |
+
+- `assertLayeredArchitecture`：`application/port` 下以 `Port`、`Repository`、`Impl` 结尾的类型视为违规；
+  `infrastructure/persistence/query` 只放 `*QueriesImpl`，且不得实现聚合写仓储；`interfaces/facade` 只放 `*FacadeImpl`。
+- `assertCrossModuleAccessOnlyViaFacade`：`*FacadeImpl` 必须位于 `interfaces/facade`。
+- `chaos generate --style ddd` 生成 `*Queries` 与 `persistence/query/*QueriesImpl`；自定义模板目录中的
+  `ddd/QueryRepository.java.tpl`、`ddd/QueryRepositoryImpl.java.tpl` 需改名为 `ddd/Queries.java.tpl`、`ddd/QueriesImpl.java.tpl`。
+- 架构规范新增建议：属于领域概念的协作接口（如 `PasswordHasher`）定义在所属聚合子包；跨业务包的同步写在设计文档写明理由。
+- `example-mall`：库存、营销的业务逻辑移到 `InventoryApplicationService`、`PromotionApplicationService`，门面实现移到 `interfaces/facade`。
+
 ## 4.2.0 — 2026-12-11
 
 ### 变更

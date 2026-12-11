@@ -33,13 +33,14 @@
 │   ├── rest/                      *Controller
 │   │   ├── request/               *Request
 │   │   └── response/              *Response
-│   └── messaging/                 *Listener（MQ / 集成事件消费入口）
+│   ├── messaging/                 *Listener（MQ / 集成事件消费入口）
+│   └── facade/                    *FacadeImpl（兄弟业务包进程内调用的入口，仅多业务包服务）
 ├── application                    用例编排、事务边界
-│   ├── service/                   *ApplicationService；本业务包门面实现 *FacadeImpl
+│   ├── service/                   *ApplicationService
 │   ├── command/                   *Command
 │   ├── query/                     *Query、*PageQuery
 │   ├── result/                    *Result
-│   └── port/                      *QueryRepository（读端口）、*Port（远程服务端口）
+│   └── port/                      出站端口，按职责命名：*Queries（读端口）、OrderPlacement、SessionRevoker 等
 │       └── dto/                   端口自有的 *DTO（远程结果的本地表示）
 ├── domain                         纯业务核心
 │   ├── model/
@@ -53,8 +54,9 @@
 │   │   ├── po/                    *PO
 │   │   ├── mapper/                *Mapper
 │   │   ├── converter/             *Converter（聚合 <-> PO、PO -> *Result）
-│   │   └── repository/            *RepositoryImpl（写）、*QueryRepositoryImpl（读）
-│   ├── client/                    远程调用：adapter/*Adapter（实现 *Port）
+│   │   ├── repository/            *RepositoryImpl（写仓储实现）
+│   │   └── query/                 *QueriesImpl（读端口实现）
+│   ├── client/                    远程调用：adapter/*Adapter（实现 application/port 的远程端口）
 │   └── messaging/                 消息发布、IntegrationEventConverter
 └── facade                         仅多业务包服务：对兄弟业务包公开的门面（第 7 节）
 ```
@@ -66,16 +68,21 @@
 3. **禁止** 领域层依赖 Spring、MyBatis、Servlet、JPA，以及本业务包的 `application`、`interfaces`、`infrastructure`；
    领域类型不使用 `*PO`、`*DTO`、`*Command`、`*Result`、`*Mapper` 等技术后缀。守护：`DDD`。
 4. **禁止** 应用层依赖本业务包的 `infrastructure` 与 `interfaces`；需要外部能力时在 `application/port` 定义端口，由基础设施实现。守护：`DDD`。
-5. **禁止** 接口层依赖 `infrastructure`（含 `*PO`、`*Mapper`）与 `domain`；Controller 只调用应用服务。守护：`DDD`。
+5. **禁止** 接口层依赖 `infrastructure`（含 `*PO`、`*Mapper`）与 `domain`；Controller、`*FacadeImpl` 只调用应用服务。守护：`DDD`。
 6. **禁止** 在 Controller 或 ApplicationService 内嵌声明 `record`；Request / Response / Command / Query / Result 各自独立成文件。守护：`DDD`。
+7. **必须** 出站端口按职责命名，说明它做什么，而不是它在架构里的角色：读端口 `*Queries`（`OrderQueries`），其他外部能力用
+   “对象 + 动作”的名词（`OrderPlacement`、`SessionRevoker`、`TenantStatusPublisher`）；**禁止** 使用 `*Port`、`*Repository`、`*Impl` 后缀。
+   守护：`DDD`。理由：端口已经在 `port` 包里，`Port` 后缀不提供新信息；`Repository` 专指聚合的集合（§3），读投影不是聚合。
+8. **建议** 属于领域概念的协作接口（如密码哈希 `PasswordHasher`）定义在使用它的聚合子包 `domain/model/<聚合>/`，由基础设施实现，
+   而不是放进 `application/port`：`application/port` 放的是应用层编排用到的外部集成（读模型、远程服务、消息发布）。
 
 ## 3. 读写分离
 
 1. **必须** 聚合写仓储 `domain/repository/*Repository` 继承 `com.chaos.domain.repository.Repository<A, ID>`，只有
    `save` / `findById` / `remove` 及按业务键加载聚合的方法；**禁止** 出现分页、`PageResult`、`PageQuery`、`*Result`、`*DTO`、`*Response`、`*VO`。守护：`DDD`。
-2. **必须** 列表、分页、详情等读场景走 `application/port/*QueryRepository`，直接返回 `*Result` / `PageResult<*Result>`，不还原聚合根；
-   **禁止** 把 `*QueryRepository` 放在 `domain/repository`。守护：`DDD`。
-3. **必须** 写仓储实现 `*RepositoryImpl` 与读端口实现 `*QueryRepositoryImpl` 是两个类（可共享同一个 Mapper），
+2. **必须** 列表、分页、详情等读场景走 `application/port/*Queries`，直接返回 `*Result` / `PageResult<*Result>`，不还原聚合根；
+   **禁止** 把读查询放在 `domain/repository`。守护：`DDD`。
+3. **必须** 写仓储实现 `persistence/repository/*RepositoryImpl` 与读端口实现 `persistence/query/*QueriesImpl` 是两个类（可共享同一个 Mapper），
    **禁止** 一个类同时实现两者。守护：`DDD`。
 4. **建议** 读写共用同一张表；只有读模型与写模型差异显著（多表宽表投影、搜索引擎、独立报表库）时才建独立读模型存储或投影，
    并在设计文档说明同步方式与延迟。
@@ -87,7 +94,7 @@ public interface OrderRepository extends Repository<Order, Long> {
 
 // 错误：写仓储承载分页读视图
 public interface OrderRepository extends Repository<Order, Long> {
-    PageResult<OrderResult> page(OrderPageQuery query);   // 应放到 application/port/OrderQueryRepository
+    PageResult<OrderResult> page(OrderPageQuery query);   // 应放到 application/port/OrderQueries
 }
 ```
 
@@ -127,7 +134,7 @@ interfaces ──▶ application ──▶ domain ◀── infrastructure
 
 | 层 | 可以依赖 | 禁止依赖 |
 | --- | --- | --- |
-| `interfaces` | 本包 `application`；框架 Web/安全注解 | 本包 `domain`、`infrastructure` |
+| `interfaces` | 本包 `application`、本包 `facade`（`*FacadeImpl` 实现门面）；框架 Web/安全注解 | 本包 `domain`、`infrastructure` |
 | `application` | 本包 `domain`、`application`；兄弟业务包 `facade`；框架 `chaos-service` 等 | 本包 `infrastructure`、`interfaces`；外部 `*-api` 类型 |
 | `domain` | `chaos-domain`、`chaos-core`、JDK | Spring、MyBatis、Servlet、JPA；本包其余三层 |
 | `infrastructure` | 本包 `domain`、`application`（端口、Result）；外部 `*-api`（仅 `client`、`config`） | 本包 `interfaces` |
@@ -138,11 +145,17 @@ interfaces ──▶ application ──▶ domain ◀── infrastructure
 1. **必须** 业务包只通过 `facade` 对外：根下 `*Facade` 接口，`facade/command/*Command`、`facade/dto/*DTO`、`facade/event/*Event`。
 2. **必须** 其他业务包只依赖对方的 `facade`，**禁止** import 对方 `domain`、`application`、`infrastructure`（守护：`DDD-模块`），
    也不依赖对方 `interfaces`（守护：opt-in `assertCrossModuleAccessOnlyViaFacade`）。
-3. **必须** `facade` 只引用自身类型，**禁止** 在门面签名中暴露本包聚合、Result 或 PO；门面实现 `*FacadeImpl` 放在本包 `application/service`。
-   守护：opt-in `assertCrossModuleAccessOnlyViaFacade`。
-4. **必须** 门面调用是进程内同步调用，可与调用方共享本地事务；业务包之间**不共享**聚合与表，各自的仓储只访问自己的表。
-5. **必须** 跨业务包异步协作发布 `facade/event/*Event`（经 `DomainEventPublisher`），兄弟包监听；订阅可被补偿动作的事件时同时订阅其补偿事件。
-6. **必须** 业务包之间单向依赖、无环；在架构测试中按层级写出禁止的反向依赖。
+3. **必须** `facade` 只引用自身类型，**禁止** 在门面签名中暴露本包聚合、Result 或 PO。守护：opt-in `assertCrossModuleAccessOnlyViaFacade`。
+4. **必须** 门面实现 `*FacadeImpl` 放在本包 `interfaces/facade`：它和 Controller 一样是入站适配器，只做门面类型与应用层
+   `*Command` / `*Result` 之间的转换，然后调用应用服务的公开方法；业务规则与事务边界只在应用服务里，应用服务不认识门面类型。
+   守护：opt-in `assertCrossModuleAccessOnlyViaFacade`（位置）、`assertLayeredArchitecture`（不依赖领域层）。
+   理由：HTTP 与进程内调用两种入口对称，应用服务只有一套 API；门面方法的事务由应用服务的 `@Transactional`（默认 `REQUIRED`）
+   决定，调用方有事务就加入，没有就自己开，不依赖调用方。
+5. **必须** 门面调用是进程内同步调用，可与调用方共享本地事务；业务包之间**不共享**聚合与表，各自的仓储只访问自己的表。
+6. **必须** 跨业务包异步协作发布 `facade/event/*Event`（经 `DomainEventPublisher`），兄弟包监听；订阅可被补偿动作的事件时同时订阅其补偿事件。
+7. **必须** 业务包之间单向依赖、无环；在架构测试中按层级写出禁止的反向依赖。
+8. **建议** 一个事务只改一个业务包的聚合；跨业务包的同步写（如开通租户时同时创建管理员角色和账号）要在服务设计文档写明理由，
+   并说明将来拆分服务时改成事件驱动 + 补偿的代价。
 
 ```java
 // 正确：checkout 只认识 inventory 的门面
@@ -166,7 +179,7 @@ import com.acme.mall.inventory.domain.model.skuinventory.SkuInventory;
 **消费方**
 
 4. **必须** 只依赖对方 `*-api`，**禁止** 依赖对方 `*-server`；消费方不再自行声明对方的 HTTP 接口，用 `ServiceRestClients#createProxy` 为 `*HttpApi` 生成代理或使用 `*ApiClient`。
-5. **必须** DDD：在 `application/port` 定义 `*Port` 与 `port/dto/*DTO`，适配器放 `infrastructure/client/adapter`；
+5. **必须** DDD：在 `application/port` 定义按职责命名的端口（如 `OrderPlacement`）与 `port/dto/*DTO`，适配器放 `infrastructure/client/adapter`；
    LAYERED：在 `client` 定义 `*Client` 接口与本地 DTO（`client/dto`），实现放 `client/impl`。
 6. **禁止** 外部 `*-api` 类型离开适配器（防腐层）：只允许出现在 DDD 的 `infrastructure/client`、`infrastructure/config`、`interfaces/messaging`，
    LAYERED 的 `client` 子包、`config`、`listener`。守护：opt-in `assertExternalApiConfinedToAdapters` / `assertExternalApiConfinedToClientImplementations`。
@@ -215,12 +228,13 @@ import com.acme.mall.inventory.domain.model.skuinventory.SkuInventory;
 | `interfaces/rest` | `*Controller` | `OrderController` |
 | `interfaces/rest/request`、`response` | `*Request`、`*Response` | `CreateOrderRequest` |
 | `interfaces/messaging` | `*Listener` | `OrderCreatedListener` |
-| `application/service` | `*ApplicationService`、`*FacadeImpl` | `OrderApplicationService` |
+| `interfaces/facade` | `*FacadeImpl` | `InventoryFacadeImpl` |
+| `application/service` | `*ApplicationService` | `OrderApplicationService` |
 | `application/command`、`query`、`result` | `*Command`、`*Query` / `*PageQuery`、`*Result` | `OrderPageQuery` |
-| `application/port` | `*QueryRepository`、`*Port`；`port/dto/*DTO` | `OrderRemotePort` |
+| `application/port` | 读端口 `*Queries`；其他按职责命名，禁止 `*Port` / `*Repository` / `*Impl`；`port/dto/*DTO` | `OrderQueries`、`OrderPlacement` |
 | `domain/model/<聚合>` | 业务名词，无技术后缀 | `Order`、`OrderStatus` |
 | `domain/repository`、`domain/event` | `*Repository`、`*Event` | `OrderCreatedEvent` |
-| `infrastructure/persistence` | `*PO`、`*Mapper`、`*Converter`、`*RepositoryImpl`、`*QueryRepositoryImpl` | `OrderQueryRepositoryImpl` |
+| `infrastructure/persistence` | `po/*PO`、`mapper/*Mapper`、`converter/*Converter`、`repository/*RepositoryImpl`、`query/*QueriesImpl` | `OrderQueriesImpl` |
 | `infrastructure/client/adapter` | `*Adapter` | `FeignOrderRemoteAdapter` |
 | `infrastructure/config` | `*Configuration`、`*Properties` | `CheckoutRemoteClientConfiguration` |
 | `facade` | `*Facade`；`command/*Command`、`dto/*DTO`、`event/*Event` | `InventoryFacade` |
@@ -254,14 +268,14 @@ class ArchitectureTest {
 
 | 规则 | 默认门禁 | 按需（opt-in） |
 | --- | --- | --- |
-| 分层依赖、领域纯净、聚合子包、仓储/事件后缀（§2） | `assertLayeredArchitecture` | — |
+| 分层依赖、领域纯净、聚合子包、仓储/事件后缀、端口命名（§2） | `assertLayeredArchitecture` | — |
 | 读写分离（§3）、领域枚举不外泄（§4）、DDD 装配位置（§5） | `assertLayeredArchitecture` | — |
 | 跨业务包不穿透内部层（§7.2） | `assertModularBoundaries` | — |
-| 只经 facade、facade 自包含、`*FacadeImpl` 位置（§7.2–7.3） | — | `assertCrossModuleAccessOnlyViaFacade` |
+| 只经 facade、facade 自包含、`*FacadeImpl` 位置（§7.2–7.4） | — | `assertCrossModuleAccessOnlyViaFacade` |
 | 外部 `*-api` 类型只在适配器（§8.6） | — | `assertExternalApiConfinedToAdapters`、`assertExternalApiConfinedToClientImplementations` |
 | 远程实现按属性选择、禁止 `@Primary`（§8.7） | — | `assertRemoteAdaptersSelectedByProperty`、`assertRemoteClientsSelectedByProperty` |
 | LAYERED 结构、后缀、装配位置（§9） | `assertFourTierStructure` | — |
 | LAYERED 兄弟包边界（§9.4） | `assertSiblingModuleBoundaries` | — |
-| `*-api` HTTP 契约一致（§8.2）、监听幂等（§8.10）、业务包无环（§7.6） | — | 服务自己的契约测试 / 代码评审 |
+| `*-api` HTTP 契约一致（§8.2）、监听幂等（§8.10）、业务包无环（§7.7） | — | 服务自己的契约测试 / 代码评审 |
 
 按需规则默认不启用，是因为它们假设服务已采用 `*HttpApi` + 端口/适配器 + 按属性选择实现的完整形态；存量服务逐步改造后再打开。新服务**建议**从第一天起全部启用。

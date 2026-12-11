@@ -140,7 +140,7 @@ class ServiceArchitectureTest {
 
 | 方法 | 检查内容 |
 | --- | --- |
-| `DddArchitectureAssertions.assertLayeredArchitecture` | 领域层不依赖 Spring/MyBatis/Servlet/JPA 及本包 `application`/`interfaces`/`infrastructure`；`domain/model` 根下不放类型（按聚合分子包）；`domain/repository` 为继承 `Repository<A, ID>` 的 `*Repository`，不含 `*QueryRepository`、分页与 `*Result`/`*DTO`；`domain/event` 为 `*Event`；`application` 不依赖 `infrastructure`/`interfaces`；`application/port` 为 `*QueryRepository`/`*Port`、`port/dto` 为 `*DTO`；`*Result` 字段不使用领域枚举；`interfaces` 与 `persistence/po` 不依赖 `domain`；`*RepositoryImpl` 与 `*QueryRepositoryImpl` 不互相实现对方端口；`@Configuration` 只在 `infrastructure/config`；以及原有的命名后缀与禁止内嵌 `record` |
+| `DddArchitectureAssertions.assertLayeredArchitecture` | 领域层不依赖 Spring/MyBatis/Servlet/JPA 及本包 `application`/`interfaces`/`infrastructure`；`domain/model` 根下不放类型（按聚合分子包）；`domain/repository` 为继承 `Repository<A, ID>` 的 `*Repository`，不含读查询、分页与 `*Result`/`*DTO`；`domain/event` 为 `*Event`；`application` 不依赖 `infrastructure`/`interfaces`；`application/port` 端口按职责命名（读端口 `*Queries`，禁止 `*Port`/`*Repository`/`*Impl` 后缀）、`port/dto` 为 `*DTO`；`*Result` 字段不使用领域枚举；`interfaces` 与 `persistence/po` 不依赖 `domain`；`persistence/repository/*RepositoryImpl` 与 `persistence/query/*QueriesImpl` 不互相实现对方端口；`interfaces/facade` 只放 `*FacadeImpl`；`@Configuration` 只在 `infrastructure/config`；以及原有的命名后缀与禁止内嵌 `record` |
 | `DddArchitectureAssertions.assertModularBoundaries` | 业务包之间不 import 对方 `application`/`domain`/`infrastructure` |
 | `LayeredArchitectureAssertions.assertFourTierStructure` | 各目录后缀（含 `model/query` 的 `*Query`）、Controller 不依赖 Mapper/Entity、`@Configuration` 只在本业务包 `config` |
 | `LayeredArchitectureAssertions.assertSiblingModuleBoundaries` | 兄弟业务包只依赖 `service` 接口与 `model.*` |
@@ -148,7 +148,7 @@ class ServiceArchitectureTest {
 按需（opt-in）规则，更严格，新服务建议全部启用（2.0.0 起）：
 
 ```java
-// DDD：业务包之间只经 facade；facade 不暴露内部类型；*FacadeImpl 在 application/service
+// DDD：业务包之间只经 facade；facade 不暴露内部类型；*FacadeImpl 在 interfaces/facade
 DddArchitectureAssertions.assertCrossModuleAccessOnlyViaFacade(mainJava, "com.acme.mall", List.of("inventory", "checkout"));
 // DDD：外部 *-api 类型只出现在 infrastructure/client、infrastructure/config、interfaces/messaging
 DddArchitectureAssertions.assertExternalApiConfinedToAdapters(mainJava, "com.acme.mall.checkout", List.of("com.acme.order.api"));

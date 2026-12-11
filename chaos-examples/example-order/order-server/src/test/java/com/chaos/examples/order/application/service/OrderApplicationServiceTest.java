@@ -8,7 +8,7 @@ import com.chaos.core.result.PageResult;
 import com.chaos.domain.event.IntegrationEvent;
 import com.chaos.examples.order.api.event.OrderCreatedIntegrationEvent;
 import com.chaos.examples.order.application.command.CreateOrderCommand;
-import com.chaos.examples.order.application.port.OrderQueryRepository;
+import com.chaos.examples.order.application.port.OrderQueries;
 import com.chaos.examples.order.application.query.OrderPageQuery;
 import com.chaos.examples.order.application.result.OrderResult;
 import com.chaos.examples.order.domain.model.order.Order;
@@ -52,7 +52,7 @@ class OrderApplicationServiceTest {
                     return saved.stream().filter(order -> id.equals(order.id())).findFirst();
                 }
             },
-            new OrderQueryRepository() {
+            new OrderQueries() {
                 @Override
                 public PageResult<OrderResult> pageOrders(OrderPageQuery query) {
                     return new PageResult<>(List.of(), 0, query.current(), query.size());

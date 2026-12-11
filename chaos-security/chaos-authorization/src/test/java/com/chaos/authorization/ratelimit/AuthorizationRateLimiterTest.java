@@ -11,7 +11,11 @@ import com.chaos.audit.AuditEvent;
 import com.chaos.authorization.captcha.CaptchaChallenge;
 import com.chaos.authorization.captcha.CaptchaController;
 import com.chaos.authorization.captcha.CaptchaService;
+import com.chaos.authorization.code.SendCodeClientAuthenticator;
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
+import com.chaos.authorization.email.DefaultEmailCodeService;
+import com.chaos.authorization.email.EmailCodeController;
+import com.chaos.authorization.email.InMemoryEmailCodeStore;
 import com.chaos.authorization.grant.ChaosAuthorizationGrantTypes;
 import com.chaos.authorization.grant.ChaosGrantAuthenticationHandler;
 import com.chaos.authorization.grant.ChaosGrantAuthenticationProvider;
@@ -38,6 +42,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
@@ -47,6 +52,7 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.core.OAuth2Token;
 import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientAuthenticationToken;
+import org.springframework.security.oauth2.server.authorization.client.InMemoryRegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.context.AuthorizationServerContext;
 import org.springframework.security.oauth2.server.authorization.context.AuthorizationServerContextHolder;
@@ -58,6 +64,48 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Toke
  * 认证端点配额（短信发码、登录、图形验证码）测试。
  */
 class AuthorizationRateLimiterTest {
+
+    /**
+     * 邮箱发码：按客户端 IP、邮箱（忽略大小写）与全局三个维度限流，超限返回 429。
+     */
+    @Test
+    void shouldLimitEmailSendPerIpPerEmailAndGlobally() {
+        ChaosAuthorizationProperties.RateLimit config = new ChaosAuthorizationProperties.RateLimit();
+        config.getEmailSend().setPerIp(new RateQuota(2, Duration.ofMinutes(1)));
+        config.getEmailSend().setPerEmail(new RateQuota(1, Duration.ofHours(1)));
+        config.getEmailSend().setGlobal(new RateQuota(3, Duration.ofMinutes(1)));
+        AuthorizationRateLimiter limiter = new AuthorizationRateLimiter(new InMemoryRateLimiter(), config);
+        AtomicInteger sent = new AtomicInteger();
+        DefaultEmailCodeService service = new DefaultEmailCodeService(
+                new InMemoryEmailCodeStore(100),
+                message -> sent.incrementAndGet(),
+                null,
+                6,
+                Duration.ofMinutes(5),
+                Duration.ZERO,
+                false,
+                limiter);
+        EmailCodeController controller = new EmailCodeController(
+                service, new ForwardedClientIpResolver(List.of("10.0.0.0/8")), emailClientAuthenticator());
+
+        assertThat(sendEmail(controller, "a1@example.com", "1.1.1.1").getStatusCode()).isEqualTo(HttpStatus.OK);
+        ResponseEntity<Map<String, Object>> sameEmail = sendEmail(controller, "A1@Example.com", "2.2.2.2");
+        assertThat(sameEmail.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(sameEmail.getBody()).containsEntry("error", "rate_limited");
+
+        assertThat(sendEmail(controller, "a2@example.com", "1.1.1.1").getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(sendEmail(controller, "a3@example.com", "1.1.1.1").getStatusCode())
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+
+        assertThat(sendEmail(controller, "a4@example.com", "3.3.3.3").getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(sendEmail(controller, "a5@example.com", "4.4.4.4").getStatusCode())
+                .as("全局配额 3 次")
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(sent).hasValue(3);
+
+        assertThat(sendEmail(controller, "not-an-email", "5.5.5.5").getBody())
+                .containsEntry("error", "invalid_email");
+    }
 
     /**
      * 短信发码：按客户端 IP（可信代理解析）、手机号与全局三个维度限流，超限返回 429。
@@ -279,6 +327,24 @@ class AuthorizationRateLimiterTest {
 
     private static ResponseEntity<Map<String, Object>> send(SmsCodeController controller, String mobile, String ip) {
         return controller.send(mobile, "", null, null, null, request("10.0.0.5", ip));
+    }
+
+    private static ResponseEntity<Map<String, Object>> sendEmail(EmailCodeController controller, String email, String ip) {
+        MockHttpServletRequest request = request("10.0.0.5", ip);
+        request.addHeader("Authorization", "Basic " + java.util.Base64.getEncoder()
+                .encodeToString("web:web-secret".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        return controller.send(email, "", null, null, null, null, request);
+    }
+
+    private static SendCodeClientAuthenticator emailClientAuthenticator() {
+        RegisteredClient client = RegisteredClient.withId("web")
+                .clientId("web")
+                .clientSecret("{noop}web-secret")
+                .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.EMAIL_CODE)
+                .build();
+        return new SendCodeClientAuthenticator(new InMemoryRegisteredClientRepository(client),
+                PasswordEncoderFactories.createDelegatingPasswordEncoder());
     }
 
     private static MockHttpServletRequest request(String remoteAddr, String forwardedFor) {

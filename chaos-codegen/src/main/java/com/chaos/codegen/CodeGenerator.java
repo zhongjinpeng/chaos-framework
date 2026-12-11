@@ -212,9 +212,9 @@ public class CodeGenerator {
                     pkgPath + "/infrastructure/persistence/repository/" + entity + "RepositoryImpl.java", "ddd/RepositoryImpl.java.tpl",
                     () -> renderDddRepositoryImpl(req, table)));
             files.add(new PlannedFile(
-                    pkgPath + "/infrastructure/persistence/repository/" + entity + "QueryRepositoryImpl.java",
-                    "ddd/QueryRepositoryImpl.java.tpl",
-                    () -> renderDddQueryRepositoryImpl(req, table)));
+                    pkgPath + "/infrastructure/persistence/query/" + entity + "QueriesImpl.java",
+                    "ddd/QueriesImpl.java.tpl",
+                    () -> renderDddQueriesImpl(req, table)));
         }
         if (req.includes(ArtifactKind.DTO)) {
             files.add(new PlannedFile(pkgPath + "/application/command/Create" + entity + "Command.java", "ddd/CreateCommand.java.tpl",
@@ -247,8 +247,8 @@ public class CodeGenerator {
                     () -> renderDddResponse(req, table)));
         }
         if (req.includes(ArtifactKind.SERVICE)) {
-            files.add(new PlannedFile(pkgPath + "/application/port/" + entity + "QueryRepository.java", "ddd/QueryRepository.java.tpl",
-                    () -> renderDddQueryRepository(req, table)));
+            files.add(new PlannedFile(pkgPath + "/application/port/" + entity + "Queries.java", "ddd/Queries.java.tpl",
+                    () -> renderDddQueries(req, table)));
             files.add(new PlannedFile(pkgPath + "/application/service/" + entity + "ApplicationService.java", "ddd/ApplicationService.java.tpl",
                     () -> renderDddApplicationService(req, table)));
         }
@@ -601,7 +601,7 @@ public class CodeGenerator {
                 + "// @chaos-preserve-end:custom-imports\n\n"
                 + "/**\n * " + doc(table.comment()) + "聚合写仓储端口。\n *\n"
                 + " * <p>只按聚合整体读写（{@code findById}/{@code save}/{@code remove}），不承载分页和读视图；\n"
-                + " * 列表与详情查询走应用层读端口 {@code " + entity + "QueryRepository}。</p>\n *\n"
+                + " * 列表与详情查询走应用层读端口 {@code " + entity + "Queries}。</p>\n *\n"
                 + " * @author " + req.author() + "\n * @since 1.0.0\n */\n"
                 + "public interface " + entity + "Repository extends Repository<" + entity + ", " + pk.javaType() + "> {\n\n"
                 + "    // @chaos-preserve-start:repository-methods\n"
@@ -855,7 +855,7 @@ public class CodeGenerator {
     /**
      * 渲染应用层读端口：分页与详情直接返回 {@code Result} 读模型，不经过聚合重建，实现位于基础设施层。
      */
-    private static String renderDddQueryRepository(GenerationRequest req, TableModel table) {
+    private static String renderDddQueries(GenerationRequest req, TableModel table) {
         ColumnModel pk = table.primaryKeyColumn();
         String entity = table.entityName();
         Set<String> imports = new TreeSet<>();
@@ -872,7 +872,7 @@ public class CodeGenerator {
                 .append(" * <p>列表、详情等读视图直接投影为 {@code ").append(entity)
                 .append("Result}，不重建聚合；写操作走领域层 {@code ").append(entity).append("Repository}。</p>\n *\n")
                 .append(" * @author ").append(req.author()).append("\n * @since 1.0.0\n */\n")
-                .append("public interface ").append(entity).append("QueryRepository {\n\n")
+                .append("public interface ").append(entity).append("Queries {\n\n")
                 .append("    /**\n     * 按主键查询").append(doc(table.comment())).append("读模型。\n     *\n")
                 .append("     * @param id 主键\n     * @return 读模型，不存在时为空\n     */\n")
                 .append("    Optional<").append(entity).append("Result> findResultById(").append(pk.javaType()).append(" id);\n\n")
@@ -888,7 +888,7 @@ public class CodeGenerator {
     /**
      * 渲染读端口的 MyBatis-Plus 实现：通过 Mapper 查询 PO，由 Converter 直接投影为 {@code Result}。
      */
-    private static String renderDddQueryRepositoryImpl(GenerationRequest req, TableModel table) {
+    private static String renderDddQueriesImpl(GenerationRequest req, TableModel table) {
         // 字段与变量名与类型名一致（开发规范 4）
         String entity = table.entityName();
         String mapperVar = lowerFirst(entity) + "Mapper";
@@ -902,7 +902,7 @@ public class CodeGenerator {
         imports.add("com.baomidou.mybatisplus.extension.plugins.pagination.Page");
         imports.add("com.chaos.core.result.PageQuery");
         imports.add("com.chaos.core.result.PageResult");
-        imports.add(applicationPortPackage(req) + "." + entity + "QueryRepository");
+        imports.add(applicationPortPackage(req) + "." + entity + "Queries");
         imports.add(req.basePackage() + ".application.query." + entity + "PageQuery");
         imports.add(req.basePackage() + ".application.result." + entity + "Result");
         imports.add(req.basePackage() + ".infrastructure.persistence.converter." + entity + "Converter");
@@ -913,15 +913,15 @@ public class CodeGenerator {
         imports.add("org.springframework.stereotype.Repository");
 
         StringBuilder sb = new StringBuilder("package ")
-                .append(req.basePackage()).append(".infrastructure.persistence.repository;\n\n");
+                .append(req.basePackage()).append(".infrastructure.persistence.query;\n\n");
         appendImportsWithPreserveRegion(sb, imports);
         sb.append("/**\n * ").append(doc(table.comment())).append("读侧查询 MyBatis-Plus 适配器实现。\n *\n * @author ")
                 .append(req.author()).append("\n * @since 1.0.0\n */\n")
                 .append("@Repository\n")
-                .append("public class ").append(entity).append("QueryRepositoryImpl implements ")
-                .append(entity).append("QueryRepository {\n\n")
+                .append("public class ").append(entity).append("QueriesImpl implements ")
+                .append(entity).append("Queries {\n\n")
                 .append("    private final ").append(entity).append("Mapper ").append(mapperVar).append(";\n\n")
-                .append("    public ").append(entity).append("QueryRepositoryImpl(").append(entity).append("Mapper ")
+                .append("    public ").append(entity).append("QueriesImpl(").append(entity).append("Mapper ")
                 .append(mapperVar).append(") {\n")
                 .append("        this.").append(mapperVar).append(" = ").append(mapperVar).append(";\n")
                 .append("    }\n\n")
@@ -1180,7 +1180,7 @@ public class CodeGenerator {
             }
             bizArgs.append("command.").append(bizCols.get(i).fieldName()).append("()");
         }
-        String queryRepositoryVar = lowerFirst(entity) + "QueryRepository";
+        String queriesVar = lowerFirst(entity) + "Queries";
         return "package " + applicationServicePackage(req) + ";\n\n"
                 + "import com.chaos.audit.operation.OperationLog;\n"
                 + "import com.chaos.core.exception.BizException;\n"
@@ -1188,7 +1188,7 @@ public class CodeGenerator {
                 + "import com.chaos.core.result.PageResult;\n"
                 + "import " + req.basePackage() + ".application.command.Create" + entity + "Command;\n"
                 + "import " + req.basePackage() + ".application.command.Update" + entity + "Command;\n"
-                + "import " + applicationPortPackage(req) + "." + entity + "QueryRepository;\n"
+                + "import " + applicationPortPackage(req) + "." + entity + "Queries;\n"
                 + "import " + req.basePackage() + ".application.query." + entity + "PageQuery;\n"
                 + "import " + req.basePackage() + ".application.result." + entity + "Result;\n"
                 + "import " + domainPackage(req, entity) + "." + entity + ";\n"
@@ -1202,16 +1202,16 @@ public class CodeGenerator {
                 + "@Service\n"
                 + "public class " + entity + "ApplicationService {\n\n"
                 + "    private final " + entity + "Repository " + repositoryVar + ";\n"
-                + "    private final " + entity + "QueryRepository " + queryRepositoryVar + ";\n"
+                + "    private final " + entity + "Queries " + queriesVar + ";\n"
                 + "    private final TransactionExecutor transactionExecutor;\n"
                 + "    private final DomainEventPublisher domainEventPublisher;\n\n"
                 + "    public " + entity + "ApplicationService(\n"
                 + "            " + entity + "Repository " + repositoryVar + ",\n"
-                + "            " + entity + "QueryRepository " + queryRepositoryVar + ",\n"
+                + "            " + entity + "Queries " + queriesVar + ",\n"
                 + "            TransactionExecutor transactionExecutor,\n"
                 + "            DomainEventPublisher domainEventPublisher) {\n"
                 + "        this." + repositoryVar + " = " + repositoryVar + ";\n"
-                + "        this." + queryRepositoryVar + " = " + queryRepositoryVar + ";\n"
+                + "        this." + queriesVar + " = " + queriesVar + ";\n"
                 + "        this.transactionExecutor = transactionExecutor;\n"
                 + "        this.domainEventPublisher = domainEventPublisher;\n"
                 + "    }\n\n"
@@ -1244,11 +1244,11 @@ public class CodeGenerator {
                 + "        });\n"
                 + "    }\n\n"
                 + "    public " + entity + "Result getById(" + pk.javaType() + " id) {\n"
-                + "        return " + queryRepositoryVar + ".findResultById(id)\n"
+                + "        return " + queriesVar + ".findResultById(id)\n"
                 + "                .orElseThrow(() -> new BizException(CommonErrorCode.NOT_FOUND));\n"
                 + "    }\n\n"
                 + "    public PageResult<" + entity + "Result> page(" + entity + "PageQuery query) {\n"
-                + "        return " + queryRepositoryVar + ".page(query);\n"
+                + "        return " + queriesVar + ".page(query);\n"
                 + "    }\n\n"
                 + "    // @chaos-preserve-start:app-methods\n"
                 + "    // @chaos-preserve-end:app-methods\n"
@@ -1599,7 +1599,7 @@ public class CodeGenerator {
         ColumnModel pk = table.primaryKeyColumn();
         List<ColumnModel> bizCols = editableColumns(table);
         String repositoryVar = lowerFirst(entity) + "Repository";
-        String queryRepositoryVar = lowerFirst(entity) + "QueryRepository";
+        String queriesVar = lowerFirst(entity) + "Queries";
         String appServiceVar = lowerFirst(entity) + "ApplicationService";
         Set<String> imports = collectImports(bizCols);
         if (!pk.javaImport().isEmpty()) {
@@ -1607,7 +1607,7 @@ public class CodeGenerator {
         }
         imports.add("com.chaos.core.exception.BizException");
         imports.add(req.basePackage() + ".application.command.Create" + entity + "Command");
-        imports.add(applicationPortPackage(req) + "." + entity + "QueryRepository");
+        imports.add(applicationPortPackage(req) + "." + entity + "Queries");
         imports.add(req.basePackage() + ".application.result." + entity + "Result");
         imports.add(domainPackage(req, entity) + "." + entity);
         imports.add(repositoryPackage(req) + "." + entity + "Repository");
@@ -1644,7 +1644,7 @@ public class CodeGenerator {
                 .append("@ExtendWith(MockitoExtension.class)\n")
                 .append("class ").append(entity).append("ApplicationServiceTest {\n\n")
                 .append("    @Mock\n    private ").append(entity).append("Repository ").append(repositoryVar).append(";\n\n")
-                .append("    @Mock\n    private ").append(entity).append("QueryRepository ").append(queryRepositoryVar).append(";\n\n")
+                .append("    @Mock\n    private ").append(entity).append("Queries ").append(queriesVar).append(";\n\n")
                 .append("    @Mock\n    private TransactionExecutor transactionExecutor;\n\n")
                 .append("    @Mock\n    private DomainEventPublisher domainEventPublisher;\n\n")
                 .append("    private ").append(entity).append("ApplicationService ").append(appServiceVar).append(";\n\n")
@@ -1653,7 +1653,7 @@ public class CodeGenerator {
                 .append("        lenient().when(transactionExecutor.execute(any(Supplier.class)))\n")
                 .append("                .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(0)).get());\n")
                 .append("        ").append(appServiceVar).append(" = new ").append(entity).append("ApplicationService(")
-                .append(repositoryVar).append(", ").append(queryRepositoryVar).append(", transactionExecutor, domainEventPublisher);\n")
+                .append(repositoryVar).append(", ").append(queriesVar).append(", transactionExecutor, domainEventPublisher);\n")
                 .append("    }\n\n")
                 .append("    @Test\n")
                 .append("    void shouldCreateAndPublishDomainEvents() {\n")
@@ -1669,7 +1669,7 @@ public class CodeGenerator {
                 .append("    }\n\n")
                 .append("    @Test\n")
                 .append("    void shouldThrowNotFoundWhenAggregateDoesNotExist() {\n")
-                .append("        when(").append(queryRepositoryVar).append(".findResultById(").append(pkSample)
+                .append("        when(").append(queriesVar).append(".findResultById(").append(pkSample)
                 .append(")).thenReturn(Optional.empty());\n\n")
                 .append("        assertThatThrownBy(() -> ").append(appServiceVar).append(".getById(").append(pkSample).append("))\n")
                 .append("                .isInstanceOf(BizException.class);\n")

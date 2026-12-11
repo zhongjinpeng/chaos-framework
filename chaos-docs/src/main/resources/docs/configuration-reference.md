@@ -16,7 +16,7 @@ python3 scripts/generate-configuration-reference.py
 
 - [`chaos.ai`](#chaosai)（15 项）
 - [`chaos.audit`](#chaosaudit)（14 项）
-- [`chaos.authorization`](#chaosauthorization)（72 项）
+- [`chaos.authorization`](#chaosauthorization)（87 项）
 - [`chaos.cloud`](#chaoscloud)（9 项）
 - [`chaos.diagnostics`](#chaosdiagnostics)（4 项）
 - [`chaos.feature`](#chaosfeature)（1 项）
@@ -98,8 +98,19 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.authorization.client.store-type` | `ClientStoreType` | `memory` | 客户端仓储模式。 | `memory`, `jdbc`, `redis` | `chaos-authorization` |
 | `chaos.authorization.consent.redis-key-prefix` | `String` | `chaos:authorization:consent` | 授权同意记录在 Redis 中的 key 前缀。 |  | `chaos-authorization` |
 | `chaos.authorization.consent.store-type` | `ConsentStoreType` | `auto` | OAuth2 授权同意记录的存储方式；AUTO 按 token/client 存储方式自动选择。 | `auto`, `memory`, `jdbc`, `redis` | `chaos-authorization` |
-| `chaos.authorization.grant.default-password-enabled` | `Boolean` | `true` | 是否启用默认用户名密码登录。 |  | `chaos-authorization` |
-| `chaos.authorization.grant.default-sms-enabled` | `Boolean` | `true` | 是否启用默认手机号验证码登录。 |  | `chaos-authorization` |
+| `chaos.authorization.email.code-length` | `Integer` | `6` | 随机生成的数字验证码位数（最少 4 位）。 |  | `chaos-authorization` |
+| `chaos.authorization.email.from` | `String` |  | 发件人地址（所有客户端的默认值）；为空时使用 spring.mail.username，即 SMTP 登录账号。 |  | `chaos-authorization` |
+| `chaos.authorization.email.max-local-entries` | `Integer` | `10000` | 本地内存邮箱验证码存储最大条目数。 |  | `chaos-authorization` |
+| `chaos.authorization.email.redis-key-prefix` | `String` | `chaos:authorization:email-code` | Redis 邮箱验证码存储 key 前缀。 |  | `chaos-authorization` |
+| `chaos.authorization.email.require-captcha` | `Boolean` | `true` | 发送邮件前是否要求通过图形验证码；默认开启，防止发码接口被用来批量发信。开启时必须同时开启 chaos.authorization.captcha.enabled。 |  | `chaos-authorization` |
+| `chaos.authorization.email.send-cooldown` | `Duration` | `60s` | 同一邮箱的最小重发间隔。 |  | `chaos-authorization` |
+| `chaos.authorization.email.send-path` | `String` | `/api/v1/auth/email/send` | 邮箱验证码发送接口路径。 |  | `chaos-authorization` |
+| `chaos.authorization.email.subject` | `String` | `登录验证码` | 内置 SMTP 投递的邮件主题模板，支持占位符 {code}、{minutes}、{tenant}。 |  | `chaos-authorization` |
+| `chaos.authorization.email.text-template` | `String` | `您的登录验证码是 {code}，{minutes} 分钟内有效。如非本人操作，请忽略本邮件。` | 内置 SMTP 投递的纯文本正文模板，支持占位符 {code}、{minutes}、{tenant}。 |  | `chaos-authorization` |
+| `chaos.authorization.email.ttl` | `Duration` | `5m` | 邮箱验证码有效期。 |  | `chaos-authorization` |
+| `chaos.authorization.grant.default-email-enabled` | `Boolean` | `true` | 是否注册邮箱验证码登录处理器（`grant_type=email_code`）。与 password 一样默认注册，客户端在 registrations.*.grant-types 中声明 email_code 后才能使用；声明了时 ChaosAuthorizationUserService 必须实现 loadByEmail。 |  | `chaos-authorization` |
+| `chaos.authorization.grant.default-password-enabled` | `Boolean` | `true` | 是否注册用户名密码登录处理器（`grant_type=password`）。客户端在 registrations.*.grant-types 中声明 password 后才能使用。 |  | `chaos-authorization` |
+| `chaos.authorization.grant.default-sms-enabled` | `Boolean` | `true` | 是否注册手机号验证码登录处理器（`grant_type=sms_code`）。客户端在 registrations.*.grant-types 中声明 sms_code 后才能使用。 |  | `chaos-authorization` |
 | `chaos.authorization.issuer` | `String` | `http://localhost:9000` | OAuth2 issuer 地址。 |  | `chaos-authorization` |
 | `chaos.authorization.jwk.cache-ttl` | `Duration` | `1m` | Redis JWK 本地短期缓存刷新周期。 |  | `chaos-authorization` |
 | `chaos.authorization.jwk.key-id` | `String` |  | JWK key id。 |  | `chaos-authorization` |
@@ -126,6 +137,9 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.authorization.permit-all-paths` | `List<String>` |  | 授权服务器默认安全链（非 OAuth2 协议端点）额外放行的匿名访问路径列表。 默认已包含 `/login`、`/error`、`/actuator/health/**` 以及按开关启用的验证码、退出登录、短信发码路径； 业务若需在内网暴露 `/actuator/prometheus`、`/actuator/info` 或自定义公开接口，可通过本配置项显式追加。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.captcha.global` | `RateQuota` | `0` | 全站创建配额（如 `2000/1m`），默认 `0` 关闭。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.captcha.per-ip` | `RateQuota` | `30/1m` | 单个客户端 IP 的创建配额，格式 `<次数>/<窗口>`，默认 `30/1m`；`0` 关闭。 |  | `chaos-authorization` |
+| `chaos.authorization.rate-limit.email-send.global` | `RateQuota` |  | 全站发送配额，默认 `1000/1m`，防止发信账号被刷到限额或进入垃圾邮件名单；`0` 关闭。 |  | `chaos-authorization` |
+| `chaos.authorization.rate-limit.email-send.per-email` | `RateQuota` |  | 单个邮箱的发送配额，默认 `10/1h`（另有 `chaos.authorization.email.send-cooldown` 重发冷却）；`0` 关闭。 |  | `chaos-authorization` |
+| `chaos.authorization.rate-limit.email-send.per-ip` | `RateQuota` |  | 单个客户端 IP 的发送配额，格式 `<次数>/<窗口>`，默认 `10/1m`；`0` 关闭。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.enabled` | `Boolean` | `true` | 是否启用认证端点配额。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.fail-open` | `Boolean` | `true` | 限流后端故障（例如 Redis 不可用）时是否放行；默认放行并记录告警，避免限流组件故障导致全员无法登录。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.login.global` | `RateQuota` | `0` | 全站登录请求配额（如 `5000/1m`），默认 `0` 关闭：全局登录配额本身可被攻击者耗尽而拒绝所有正常用户，按容量规划谨慎开启。 |  | `chaos-authorization` |
@@ -143,8 +157,9 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.authorization.refresh-token.security-enabled` | `Boolean` | `true` | 是否启用 refresh token 安全增强。 |  | `chaos-authorization` |
 | `chaos.authorization.reuse-refresh-tokens` | `Boolean` | `false` | 是否复用 refresh token。 |  | `chaos-authorization` |
 | `chaos.authorization.session-endpoint.enabled` | `Boolean` | `false` | 是否暴露 `chaosAuthSessions` Actuator 会话查询与强制下线端点，默认关闭。 |  | `chaos-authorization` |
+| `chaos.authorization.sms.allow-anonymous-send` | `Boolean` | `true` | 短信发码接口是否接受不带客户端凭据的匿名请求（默认 `true`，兼容 4.3.0 之前的调用方式）。 建议关闭：关闭后调用方必须像令牌端点一样用 client_secret_basic / client_secret_post 认证， 且客户端声明了 sms_code，发码按该客户端的配置执行。 |  | `chaos-authorization` |
 | `chaos.authorization.sms.code-length` | `Integer` | `6` | 随机生成的数字验证码位数（最少 4 位）。 |  | `chaos-authorization` |
-| `chaos.authorization.sms.enabled` | `Boolean` | `false` | 是否启用内置短信验证码存储与校验服务；提供 `SmsSender` Bean 时也会自动激活。 |  | `chaos-authorization` |
+| `chaos.authorization.sms.enabled` | `Boolean` | `false` | **已废弃**。4.3.0 起没有作用：短信验证码服务与 password 一样始终注册，客户端在 grant-types 中声明 sms_code 即可使用。 |  | `chaos-authorization` |
 | `chaos.authorization.sms.max-local-entries` | `Integer` | `10000` | 本地内存短信验证码存储最大条目数。 |  | `chaos-authorization` |
 | `chaos.authorization.sms.redis-key-prefix` | `String` | `chaos:authorization:sms-code` | Redis 短信验证码存储 key 前缀。 |  | `chaos-authorization` |
 | `chaos.authorization.sms.require-captcha` | `Boolean` | `false` | 发送短信前是否强制要求通过图形验证码挑战。 |  | `chaos-authorization` |
