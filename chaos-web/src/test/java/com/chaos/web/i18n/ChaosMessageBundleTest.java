@@ -2,6 +2,7 @@ package com.chaos.web.i18n;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.chaos.ai.AiErrorCode;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.importing.ImportErrorCode;
 import java.io.IOException;
@@ -99,6 +100,9 @@ class ChaosMessageBundleTest {
         assertThat(Arrays.stream(ImportErrorCode.values()).map(ImportErrorCode::messageKey).collect(Collectors.toSet()))
                 .allMatch(coreKeys::contains);
         assertThat(MODULE_ERROR_CODE_KEYS).allMatch(coreKeys::contains);
+        // AI 错误码的文案同样放在 chaos-core，chaos-ai 是本模块的可选依赖，测试类路径上可直接引用
+        assertThat(Arrays.stream(AiErrorCode.values()).map(AiErrorCode::messageKey).collect(Collectors.toSet()))
+                .allMatch(coreKeys::contains);
     }
 
     /**
@@ -130,6 +134,7 @@ class ChaosMessageBundleTest {
         Arrays.stream(CommonErrorCode.values()).map(CommonErrorCode::messageKey).forEach(referenced::add);
         Arrays.stream(ImportErrorCode.values()).map(ImportErrorCode::messageKey).forEach(referenced::add);
         referenced.addAll(MODULE_ERROR_CODE_KEYS);
+        Arrays.stream(AiErrorCode.values()).map(AiErrorCode::messageKey).forEach(referenced::add);
 
         for (String bundle : BUNDLES) {
             assertThat(load(bundle, "").stringPropertyNames()).as(bundle).isSubsetOf(referenced);
