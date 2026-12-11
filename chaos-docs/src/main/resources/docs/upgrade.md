@@ -4,6 +4,8 @@
 
 ## 4.1.x → 4.2.0
 
+兼容升级：平台版本不变（Spring Boot 4.2、Spring Cloud 2026.0），没有框架 API 变化；Servlet 栈大 Long 的默认 JSON 输出有变化。
+
 - **Servlet 服务的大 Long 改为字符串输出**：`chaos.web.safe-long-serialization` 默认值由 `false` 改为 `true`，与 WebFlux 一致。
   使用雪花 ID 的接口，`id` 等字段在响应里从数字变为字符串（如 `"1869000000000000000"`），数据库与 Java 代码不受影响。
   - 前端：把这类 ID 当作字符串处理，不做 `Number()`/`parseInt` 或运算，回传时原样传字符串（服务端 Jackson 可把字符串读回 `Long`）。
