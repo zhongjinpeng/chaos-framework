@@ -2,6 +2,15 @@
 
 本文集中列出升级时需要动手的地方。行为变化的完整列表见仓库根目录 `CHANGELOG.md`。
 
+## 4.0.x → 4.1.0（新增 chaos-ai）
+
+兼容升级：平台版本不变（Spring Boot 4.2、Spring Cloud 2026.0），没有不兼容的框架 API 变化，改版本号即可。
+
+- 新增 `chaos-ai` 与 `chaos-ai-starter`（对话模型、Claude 与 OpenAI 兼容适配、回退、配额、脱敏、对话助手与 `@AiTool`），
+  不引入就没有任何影响。详见 [chaos-ai](modules/chaos-ai.md)。
+- `chaos-web` / `chaos-web-reactive` 新增可选依赖 `chaos-ai`（`AssistantSse` / `AssistantFlux`），不会传递到业务项目。
+- chaos-core 文案包新增 `AI_*` 错误码文案；如果业务项目的测试校验了"文案包没有多余 key"，把 `AiErrorCode` 加入引用列表。
+
 ## 3.0.x → 4.0.0（Spring Boot 4.2）
 
 4.0 把底座从 Spring Boot 3.5（2026-06-30 结束开源支持）升级到 **Spring Boot 4.2 / Spring Framework 7.1 / Spring Security 7.2 /
