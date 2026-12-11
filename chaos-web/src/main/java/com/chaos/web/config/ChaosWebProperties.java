@@ -26,7 +26,8 @@ public class ChaosWebProperties {
     /**
      * 是否把超过 JavaScript 安全整数范围（{@code ±(2^53 - 1)}）的 Long 序列化为字符串，避免前端精度丢失。
      *
-     * <p>未配置时按运行栈取默认值：Servlet 为 {@code false}（保持既有 JSON 契约），WebFlux 为 {@code true}。</p>
+     * <p>默认开启（Servlet 与 WebFlux 一致，自 4.2.0 起）：雪花 ID 等大整数以字符串输出，范围内的数值仍是数字。
+     * 需要保持旧 JSON 契约（大 Long 输出为数字）时显式配置 {@code false}。</p>
      */
     private Boolean safeLongSerialization;
 
@@ -39,10 +40,10 @@ public class ChaosWebProperties {
     }
 
     /**
-     * Servlet 栈实际生效的大 Long 序列化开关（未配置时为 {@code false}）。
+     * 实际生效的大 Long 序列化开关（未配置时为 {@code true}）。
      */
     public boolean safeLongSerializationEnabled() {
-        return Boolean.TRUE.equals(safeLongSerialization);
+        return safeLongSerialization == null || safeLongSerialization;
     }
 
 

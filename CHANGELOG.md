@@ -2,6 +2,14 @@
 
 所有重要变更都记录在这里。版本格式遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## 未发布
+
+### 变更
+
+- `chaos.web.safe-long-serialization` 在 Servlet 栈也默认开启（此前只有 WebFlux 默认开启）：超出 JavaScript 安全整数范围
+  （±(2^53−1)）的 `Long`（如雪花 ID）在响应 JSON 中输出为字符串，范围内的数值仍为数字，避免前端精度丢失。
+  需要保持旧契约的项目显式配置 `chaos.web.safe-long-serialization=false`。
+
 ## 4.1.0 — 2026-12-11
 
 ### 新增

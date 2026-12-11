@@ -586,7 +586,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.web.request-timing-enabled` | `Boolean` | `true` | 是否输出结构化访问与耗时日志；Servlet、WebFlux 与网关共用。 |  | `chaos-autoconfigure` |
 | `chaos.web.response-wrap-enabled` | `Boolean` | `true` | 是否启用统一响应包装。 |  | `chaos-web` |
 | `chaos.web.response-wrap-exclude-paths` | `List<String>` |  | 跳过统一响应自动包装的请求路径模式（Ant 风格）。 |  | `chaos-web` |
-| `chaos.web.safe-long-serialization` | `Boolean` |  | 是否把超过 JavaScript 安全整数范围（`±(2^53 - 1)`）的 Long 序列化为字符串，避免前端精度丢失。 未配置时按运行栈取默认值：Servlet 为 `false`（保持既有 JSON 契约），WebFlux 为 `true`。 |  | `chaos-web` |
+| `chaos.web.safe-long-serialization` | `Boolean` |  | 是否把超过 JavaScript 安全整数范围（`±(2^53 - 1)`）的 Long 序列化为字符串，避免前端精度丢失。 默认开启（Servlet 与 WebFlux 一致，自 4.2.0 起）：雪花 ID 等大整数以字符串输出，范围内的数值仍是数字。 需要保持旧 JSON 契约（大 Long 输出为数字）时显式配置 `false`。 |  | `chaos-web` |
 | `chaos.web.trace-enabled` | `Boolean` | `true` | 是否启用 trace 过滤器。 |  | `chaos-web` |
 | `chaos.web.xss-enabled` | `Boolean` |  | 是否启用输入端 XSS 处理（处理策略见 `xss-mode`；WebFlux 栈同时输出基础安全响应头）。 未配置时按运行栈取默认值：Servlet 为 `false`（输入端转义会污染入库数据且无法覆盖 JSON 请求体， 推荐在输出端按上下文编码），WebFlux 为 `true`（拒绝模式只拦截可疑查询参数，不改写数据）。 |  | `chaos-web` |
 | `chaos.web.xss-exclude-paths` | `List<String>` |  | XSS 过滤排除路径（Ant 风格），匹配的路径不做 XSS 转义。 |  | `chaos-web` |

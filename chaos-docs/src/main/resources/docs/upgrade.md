@@ -2,6 +2,14 @@
 
 本文集中列出升级时需要动手的地方。行为变化的完整列表见仓库根目录 `CHANGELOG.md`。
 
+## 4.1.x → 4.2.0
+
+- **Servlet 服务的大 Long 改为字符串输出**：`chaos.web.safe-long-serialization` 默认值由 `false` 改为 `true`，与 WebFlux 一致。
+  使用雪花 ID 的接口，`id` 等字段在响应里从数字变为字符串（如 `"1869000000000000000"`），数据库与 Java 代码不受影响。
+  - 前端：把这类 ID 当作字符串处理，不做 `Number()`/`parseInt` 或运算，回传时原样传字符串（服务端 Jackson 可把字符串读回 `Long`）。
+  - 暂时不能改前端的项目：配置 `chaos.web.safe-long-serialization: false` 保持旧行为。
+  - 自增 ID、数量、金额等小于 2^53 的数值仍输出为数字，不受影响。
+
 ## 4.0.x → 4.1.0（新增 chaos-ai）
 
 兼容升级：平台版本不变（Spring Boot 4.2、Spring Cloud 2026.0），没有不兼容的框架 API 变化，改版本号即可。

@@ -66,6 +66,25 @@ class ChaosWebAutoConfigurationTest {
     }
 
     @Test
+    void shouldSerializeUnsafeLongsAsStringsByDefault() {
+        contextRunner.run(context -> {
+            var builder = tools.jackson.databind.json.JsonMapper.builder();
+            context.getBean("chaosSafeLongCustomizer",
+                    org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer.class).customize(builder);
+            String json = builder.build().writeValueAsString(java.util.Map.of("id", 1_869_000_000_000_000_000L,
+                    "count", 12L));
+            assertThat(json).contains("\"id\":\"1869000000000000000\"").contains("\"count\":12");
+        });
+        contextRunner.withPropertyValues("chaos.web.safe-long-serialization=false").run(context -> {
+            var builder = tools.jackson.databind.json.JsonMapper.builder();
+            context.getBean("chaosSafeLongCustomizer",
+                    org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer.class).customize(builder);
+            assertThat(builder.build().writeValueAsString(java.util.Map.of("id", 1_869_000_000_000_000_000L)))
+                    .contains("\"id\":1869000000000000000");
+        });
+    }
+
+    @Test
     void shouldDisableRequestTimingWithTheSingleSwitch() {
         contextRunner.withPropertyValues("chaos.web.request-timing-enabled=false")
                 .run(context -> assertThat(context).doesNotHaveBean("accessLogFilter"));
