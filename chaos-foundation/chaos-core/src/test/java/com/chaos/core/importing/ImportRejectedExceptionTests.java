@@ -28,4 +28,19 @@ class ImportRejectedExceptionTests {
     assertTrue(exception.userMessage().contains("表头"));
     assertTrue(exception.userMessage().contains("最新模板"));
   }
+
+  @Test
+  void shouldBeBusinessRejectionCarryingStableCodeAndUserMessage() {
+    var exception =
+        new ImportRejectedException(
+            ImportRejectedException.Reason.HEADER_MISMATCH, "第 2 列表头为 phone，期望 mobile");
+
+    assertTrue(exception instanceof com.chaos.core.exception.BizException);
+    org.junit.jupiter.api.Assertions.assertEquals("IMPORT_HEADER_MISMATCH", exception.errorCode().code());
+    // 返回给调用方的是用户提示；内部说明只用于日志
+    org.junit.jupiter.api.Assertions.assertEquals(exception.userMessage(), exception.getMessage());
+    org.junit.jupiter.api.Assertions.assertEquals("第 2 列表头为 phone，期望 mobile", exception.detail());
+    org.junit.jupiter.api.Assertions.assertEquals(
+        400, com.chaos.core.exception.ErrorCodeConventions.httpStatus(exception.errorCode().code(), true));
+  }
 }

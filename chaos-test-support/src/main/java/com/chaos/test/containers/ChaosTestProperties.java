@@ -17,6 +17,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
  *     ChaosContainers.registerDataSource(registry, MYSQL);
  * }
  * }</pre>
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosTestProperties {
 

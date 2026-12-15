@@ -2,6 +2,9 @@ package com.chaos.core.ratelimit;
 
 /**
  * 限流端口。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface RateLimiter {
 

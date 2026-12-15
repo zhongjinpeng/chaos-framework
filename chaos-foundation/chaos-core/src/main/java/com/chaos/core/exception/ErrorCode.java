@@ -4,6 +4,9 @@ package com.chaos.core.exception;
  * 错误码契约。
  *
  * <p>错误码是框架、业务服务、网关和前端之间的稳定边界，不应直接依赖异常类名或消息文本做逻辑判断。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ErrorCode {
 

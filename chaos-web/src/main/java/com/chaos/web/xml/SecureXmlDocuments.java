@@ -1,6 +1,8 @@
 package com.chaos.web.xml;
 
 import com.chaos.core.exception.BizException;
+import com.chaos.core.exception.ChaosException;
+import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.exception.ErrorCode;
 
 import org.w3c.dom.Document;
@@ -20,6 +22,9 @@ import javax.xml.parsers.ParserConfigurationException;
  * 受限 XML 解析工具：禁用 DOCTYPE、外部实体、XInclude 和外部 DTD，解析失败时使用调用方提供的业务错误码。
  *
  * <p>所有入口共用同一套安全配置，避免不同调用方出现防护差异。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class SecureXmlDocuments {
 
@@ -89,9 +94,10 @@ public final class SecureXmlDocuments {
                     });
             return builder.parse(new ByteArrayInputStream(content));
         } catch (ParserConfigurationException ex) {
-            throw new IllegalStateException("XML 解析器初始化失败", ex);
+            throw new ChaosException(CommonErrorCode.INTERNAL_ERROR, CommonErrorCode.INTERNAL_ERROR.message(), ex);
         } catch (SAXException | IOException ex) {
-            throw new BizException(errorCode, "XML 文档不是合法格式");
+            ErrorCode resolved = errorCode != null ? errorCode : CommonErrorCode.BAD_REQUEST;
+            throw new BizException(resolved, resolved.message(), ex);
         }
     }
 }

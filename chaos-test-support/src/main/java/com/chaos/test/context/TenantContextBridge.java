@@ -9,6 +9,9 @@ import com.chaos.tenant.TenantDescriptor;
  * <p>chaos-tenant 是 optional 依赖：只用 chaos-core 的项目没有 {@code TenantContext}。
  * 真正引用租户类型的代码放在内部类 {@link TenantSupport} 中，只有检测到类存在时才会被加载，
  * 避免在缺少 chaos-tenant 的 classpath 上出现 {@code NoClassDefFoundError}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class TenantContextBridge {
 

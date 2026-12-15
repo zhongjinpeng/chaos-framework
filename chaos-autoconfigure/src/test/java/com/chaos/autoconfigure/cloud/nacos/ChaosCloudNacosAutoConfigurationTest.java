@@ -42,15 +42,6 @@ class ChaosCloudNacosAutoConfigurationTest {
     }
 
     /**
-     * 关闭开关后不注册约定 Bean。
-     */
-    @Test
-    void shouldBackOffWhenDisabled() {
-        contextRunner.withPropertyValues("chaos.nacos.enabled=false")
-                .run(context -> assertThat(context).doesNotHaveBean(NacosConventions.class));
-    }
-
-    /**
      * 未引入 nacos-client 的应用（网关、授权服务器）不应注册约定 Bean，启动报告也不应显示 cloud-nacos 已启用。
      */
     @Test

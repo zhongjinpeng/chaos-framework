@@ -1,30 +1,49 @@
 package com.chaos.web.config;
 
+import com.chaos.web.xss.XssMode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
 
 /**
  * Web 模块配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.web")
 public class ChaosWebProperties {
-    /** 是否把超过 JavaScript 安全整数范围的 Long 序列化为字符串；默认关闭以保持现有 JSON 契约。 */
-    private boolean safeLongSerialization = false;
+    /**
+     * 是否把超过 JavaScript 安全整数范围（{@code ±(2^53 - 1)}）的 Long 序列化为字符串，避免前端精度丢失。
+     *
+     * <p>默认开启（Servlet 与 WebFlux 一致，自 4.2.0 起）：雪花 ID 等大整数以字符串输出，范围内的数值仍是数字。
+     * 需要保持旧 JSON 契约（大 Long 输出为数字）时显式配置 {@code false}。</p>
+     */
+    private Boolean safeLongSerialization;
 
-    public boolean isSafeLongSerialization() {
+    public Boolean getSafeLongSerialization() {
         return safeLongSerialization;
     }
 
-    public void setSafeLongSerialization(boolean safeLongSerialization) {
+    public void setSafeLongSerialization(Boolean safeLongSerialization) {
         this.safeLongSerialization = safeLongSerialization;
+    }
+
+    /**
+     * 实际生效的大 Long 序列化开关（未配置时为 {@code true}）。
+     */
+    public boolean safeLongSerializationEnabled() {
+        return safeLongSerialization == null || safeLongSerialization;
     }
 
 
@@ -32,6 +51,13 @@ public class ChaosWebProperties {
      * 是否启用统一响应包装。
      */
     private boolean responseWrapEnabled = true;
+
+    /**
+     * 跳过统一响应自动包装的请求路径模式（Ant 风格）。
+     */
+    @NotNull(message = "chaos.web.response-wrap-exclude-paths must not be null")
+    private List<String> responseWrapExcludePaths = new ArrayList<>(
+            List.of("/actuator/**", "/v3/api-docs/**", "/swagger-ui/**"));
 
     /**
      * 是否启用 trace 过滤器。
@@ -44,12 +70,19 @@ public class ChaosWebProperties {
     private boolean requestTimingEnabled = true;
 
     /**
-     * 是否启用基础 XSS 参数转义。
+     * 是否启用输入端 XSS 处理（处理策略见 {@code xss-mode}；WebFlux 栈同时输出基础安全响应头）。
      *
-     * <p>默认关闭：输入端转义会污染入库数据且无法覆盖 JSON 请求体，推荐在输出端按上下文编码。
-     * 仅建议在渲染服务端模板且无法改造输出编码的遗留系统中开启。</p>
+     * <p>未配置时按运行栈取默认值：Servlet 为 {@code false}（输入端转义会污染入库数据且无法覆盖 JSON 请求体，
+     * 推荐在输出端按上下文编码），WebFlux 为 {@code true}（拒绝模式只拦截可疑查询参数，不改写数据）。</p>
      */
-    private boolean xssEnabled = false;
+    private Boolean xssEnabled;
+
+    /**
+     * 输入端 XSS 处理策略：REJECT 检测查询参数中的 HTML 标签、事件属性与脚本伪协议并返回 400；
+     * ESCAPE 对查询参数、表单参数与非协议请求头做 HTML 转义。未配置时 Servlet 为 ESCAPE、WebFlux 为 REJECT；
+     * Servlet 栈只支持 ESCAPE，配置 REJECT 会在启动时报错。
+     */
+    private XssMode xssMode;
 
     /**
      * XSS 过滤排除路径（Ant 风格），匹配的路径不做 XSS 转义。
@@ -96,6 +129,168 @@ public class ChaosWebProperties {
     @NotNull(message = "chaos.web.open-api must not be null")
     private OpenApi openApi = new OpenApi();
 
+    /**
+     * 字典翻译配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.web.dict must not be null")
+    private Dict dict = new Dict();
+
+    /**
+     * 服务端推送（SSE）配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.web.push must not be null")
+    private Push push = new Push();
+
+    public Push getPush() {
+        return push;
+    }
+
+    public void setPush(Push push) {
+        this.push = push == null ? new Push() : push;
+    }
+
+    /**
+     * 服务端推送（SSE）配置。
+     */
+    public static class Push {
+
+        /**
+         * 是否开启 SSE 推送：注册 GET /api/push/connect 与 PushService。多实例部署需要 chaos-redis-starter 转发消息。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 单个连接的最长时长，到期后浏览器 EventSource 自动重连。
+         */
+        private Duration connectionTimeout = Duration.ofMinutes(30);
+
+        /**
+         * 心跳间隔，应小于网关、Nginx、负载均衡的空闲超时。
+         */
+        private Duration heartbeatInterval = Duration.ofSeconds(25);
+
+        /**
+         * 同一用户在本实例上的最大连接数（多个标签页），超过时关闭最早的连接。
+         */
+        @Min(value = 1, message = "chaos.web.push.max-connections-per-user must be positive")
+        private int maxConnectionsPerUser = 5;
+
+        /**
+         * 本实例允许同时保持的全局最大 SSE 连接数，超出时拒绝新连接返回 429。
+         */
+        @Min(value = 1, message = "chaos.web.push.max-total-connections must be positive")
+        private int maxTotalConnections = 10_000;
+
+        /**
+         * 一次性短期 SSE 连接票据（{@code POST /api/push/tickets}）的有效期。
+         */
+        @NotNull(message = "chaos.web.push.ticket-ttl must not be null")
+        private Duration ticketTtl = Duration.ofSeconds(30);
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getConnectionTimeout() {
+            return connectionTimeout;
+        }
+
+        public void setConnectionTimeout(Duration connectionTimeout) {
+            this.connectionTimeout = connectionTimeout == null ? Duration.ofMinutes(30) : connectionTimeout;
+        }
+
+        public Duration getHeartbeatInterval() {
+            return heartbeatInterval;
+        }
+
+        public void setHeartbeatInterval(Duration heartbeatInterval) {
+            this.heartbeatInterval = heartbeatInterval == null ? Duration.ofSeconds(25) : heartbeatInterval;
+        }
+
+        public int getMaxConnectionsPerUser() {
+            return maxConnectionsPerUser;
+        }
+
+        public void setMaxConnectionsPerUser(int maxConnectionsPerUser) {
+            this.maxConnectionsPerUser = maxConnectionsPerUser;
+        }
+
+        public int getMaxTotalConnections() {
+            return maxTotalConnections;
+        }
+
+        public void setMaxTotalConnections(int maxTotalConnections) {
+            this.maxTotalConnections = maxTotalConnections;
+        }
+
+        public Duration getTicketTtl() {
+            return ticketTtl;
+        }
+
+        public void setTicketTtl(Duration ticketTtl) {
+            this.ticketTtl = ticketTtl == null ? Duration.ofSeconds(30) : ticketTtl;
+        }
+    }
+
+    public Dict getDict() {
+        return dict;
+    }
+
+    public void setDict(Dict dict) {
+        this.dict = dict == null ? new Dict() : dict;
+    }
+
+    /**
+     * 字典翻译配置。
+     */
+    public static class Dict {
+
+        /**
+         * 是否为标注 {@code @Dict} 的响应字段追加 {@code <字段名>Label}。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 枚举字典：字典类型 → 实现 DictEnum 的枚举类全名，如 order_status: com.acme.order.OrderStatus。
+         */
+        private Map<String, String> enums = new LinkedHashMap<>();
+
+        /**
+         * 是否开放字典查询接口 GET /api/dicts/items?type=，供前端渲染选项；需要登录访问。
+         */
+        private boolean endpointEnabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Map<String, String> getEnums() {
+            return enums;
+        }
+
+        public void setEnums(Map<String, String> enums) {
+            this.enums = enums == null ? new LinkedHashMap<>() : enums;
+        }
+
+        public boolean isEndpointEnabled() {
+            return endpointEnabled;
+        }
+
+        public void setEndpointEnabled(boolean endpointEnabled) {
+            this.endpointEnabled = endpointEnabled;
+        }
+    }
+
     public boolean isResponseWrapEnabled() {
         return responseWrapEnabled;
     }
@@ -120,12 +315,35 @@ public class ChaosWebProperties {
         this.requestTimingEnabled = requestTimingEnabled;
     }
 
-    public boolean isXssEnabled() {
+    public Boolean getXssEnabled() {
         return xssEnabled;
     }
 
-    public void setXssEnabled(boolean xssEnabled) {
+    public void setXssEnabled(Boolean xssEnabled) {
         this.xssEnabled = xssEnabled;
+    }
+
+    /**
+     * Servlet 栈实际生效的 XSS 开关（未配置时为 {@code false}）。
+     */
+    public boolean xssProcessingEnabled() {
+        return Boolean.TRUE.equals(xssEnabled);
+    }
+
+    public XssMode getXssMode() {
+        return xssMode;
+    }
+
+    public void setXssMode(XssMode xssMode) {
+        this.xssMode = xssMode;
+    }
+
+    public List<String> getResponseWrapExcludePaths() {
+        return responseWrapExcludePaths;
+    }
+
+    public void setResponseWrapExcludePaths(List<String> responseWrapExcludePaths) {
+        this.responseWrapExcludePaths = responseWrapExcludePaths == null ? new ArrayList<>() : responseWrapExcludePaths;
     }
 
     public List<String> getXssExcludePaths() {
@@ -244,6 +462,14 @@ public class ChaosWebProperties {
          */
         private boolean trustIdentityHeaders = false;
 
+        /**
+         * 是否无条件信任入站 {@code X-Gray-Tag} 灰度请求头（即使直连对端未配置在 {@link #trustedProxies} 中）。
+         *
+         * <p>默认 {@code false}：默认仅当请求来自 {@link #trustedProxies} 中的可信代理时才采纳灰度头；
+         * 内网直连调试或全链路灰度联调时可显式开启。</p>
+         */
+        private boolean trustGrayHeader = false;
+
         public List<String> getTrustedProxies() {
             return trustedProxies;
         }
@@ -258,6 +484,14 @@ public class ChaosWebProperties {
 
         public void setTrustIdentityHeaders(boolean trustIdentityHeaders) {
             this.trustIdentityHeaders = trustIdentityHeaders;
+        }
+
+        public boolean isTrustGrayHeader() {
+            return trustGrayHeader;
+        }
+
+        public void setTrustGrayHeader(boolean trustGrayHeader) {
+            this.trustGrayHeader = trustGrayHeader;
         }
     }
 
@@ -304,7 +538,20 @@ public class ChaosWebProperties {
         private boolean enabled = true;
 
         /**
-         * 默认每秒许可数，未在 {@code @RateLimit} 指定时生效。
+         * 限流生效模式（仅 Servlet 栈）：ANNOTATION_ONLY 只对标注 {@code @RateLimit} 的方法/类限流；GLOBAL 对所有未排除路径
+         * 应用默认阈值。WebFlux 栈没有 {@code @RateLimit} 注解，始终按 GLOBAL 方式对未排除路径限流。
+         */
+        @NotNull(message = "chaos.web.rate-limit.mode must not be null")
+        private RateLimitMode mode = RateLimitMode.ANNOTATION_ONLY;
+
+        /**
+         * 不参与 Web 限流拦截的路径模式（Ant 风格），例如健康检查、OpenAPI 与错误页。
+         */
+        private List<String> excludePaths = new ArrayList<>(List.of(
+                "/actuator/**", "/v3/api-docs/**", "/swagger-ui/**", "/error"));
+
+        /**
+         * 默认每秒许可数，在 {@code @RateLimit} 未指定阈值或 {@code mode=GLOBAL} 时生效。
          */
         @Min(value = 1, message = "chaos.web.rate-limit.default-permits-per-second must be positive")
         private int defaultPermitsPerSecond = 100;
@@ -315,12 +562,33 @@ public class ChaosWebProperties {
         @Min(value = 1, message = "chaos.web.rate-limit.max-local-keys must be positive")
         private int maxLocalKeys = 10_000;
 
+        /**
+         * 底层限流存储（如 Redis）异常时是否降级放行，默认开启以保护核心业务可用性。
+         */
+        private boolean failOpen = true;
+
         public boolean isEnabled() {
             return enabled;
         }
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+
+        public RateLimitMode getMode() {
+            return mode;
+        }
+
+        public void setMode(RateLimitMode mode) {
+            this.mode = mode == null ? RateLimitMode.ANNOTATION_ONLY : mode;
+        }
+
+        public List<String> getExcludePaths() {
+            return excludePaths;
+        }
+
+        public void setExcludePaths(List<String> excludePaths) {
+            this.excludePaths = excludePaths == null ? new ArrayList<>() : excludePaths;
         }
 
         public int getDefaultPermitsPerSecond() {
@@ -338,12 +606,37 @@ public class ChaosWebProperties {
         public void setMaxLocalKeys(int maxLocalKeys) {
             this.maxLocalKeys = maxLocalKeys;
         }
+
+        public boolean isFailOpen() {
+            return failOpen;
+        }
+
+        public void setFailOpen(boolean failOpen) {
+            this.failOpen = failOpen;
+        }
     }
 
     /**
      * Web 幂等配置。
      */
     public static class Idempotent {
+
+        /**
+         * 是否启用请求幂等校验：Servlet 栈校验标注 {@code @Idempotent} 的接口，WebFlux 栈校验携带幂等请求头的写请求。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 携带客户端幂等请求键的 HTTP 请求头名。
+         */
+        @NotBlank(message = "chaos.web.idempotent.header-name must not be blank")
+        private String headerName = "Idempotency-Key";
+
+        /**
+         * 需要做幂等校验的 HTTP 方法列表，不在列表中的请求直接放行。
+         */
+        @NotNull(message = "chaos.web.idempotent.methods must not be null")
+        private List<String> methods = new ArrayList<>(List.of("POST", "PUT", "PATCH", "DELETE"));
 
         /**
          * 幂等 key 保留时间。
@@ -358,18 +651,66 @@ public class ChaosWebProperties {
         private int maxLocalKeys = 10_000;
 
         /**
+         * 是否校验请求载荷指纹（查询参数、表单参数与请求体的 SHA-256），默认关闭。开启后同一幂等键携带不同载荷
+         * 再次提交返回 422（COMMON_IDEMPOTENT_PAYLOAD_MISMATCH），而不是作为新请求执行。
+         */
+        private boolean includePayloadDigest = false;
+
+        /**
+         * 开启载荷指纹时请求体的最大摘要长度。指纹覆盖完整请求体，不做截断：超过该大小的幂等请求直接返回 413
+         * （COMMON_PAYLOAD_TOO_LARGE），而不是只对前缀求摘要后把不同载荷误判为同一请求。请求体在校验前会整段缓存在内存中。
+         */
+        @NotNull(message = "chaos.web.idempotent.max-payload-digest-size must not be null")
+        private DataSize maxPayloadDigestSize = DataSize.ofMegabytes(1);
+
+        /**
          * 重复请求响应回放配置。
          */
         @Valid
         @NotNull(message = "chaos.web.idempotent.replay must not be null")
         private Replay replay = new Replay();
 
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getHeaderName() {
+            return headerName;
+        }
+
+        public void setHeaderName(String headerName) {
+            this.headerName = (headerName == null || headerName.isBlank()) ? "Idempotency-Key" : headerName.trim();
+        }
+
+        public List<String> getMethods() {
+            return methods;
+        }
+
+        public void setMethods(List<String> methods) {
+            this.methods = methods == null ? new ArrayList<>() : methods;
+        }
+
+        /**
+         * 判断 HTTP 方法是否需要幂等校验。
+         *
+         * @param method HTTP 方法名
+         * @return 在 {@code methods} 中（忽略大小写）时返回 {@code true}
+         */
+        public boolean appliesTo(String method) {
+            return method != null && methods.stream().anyMatch(candidate -> candidate != null
+                    && candidate.trim().equalsIgnoreCase(method));
+        }
+
         public Duration getTtl() {
             return ttl;
         }
 
         public void setTtl(Duration ttl) {
-            this.ttl = ttl;
+            this.ttl = ttl == null ? Duration.ofMinutes(5) : ttl;
         }
 
         public int getMaxLocalKeys() {
@@ -378,6 +719,32 @@ public class ChaosWebProperties {
 
         public void setMaxLocalKeys(int maxLocalKeys) {
             this.maxLocalKeys = maxLocalKeys;
+        }
+
+        public boolean isIncludePayloadDigest() {
+            return includePayloadDigest;
+        }
+
+        public void setIncludePayloadDigest(boolean includePayloadDigest) {
+            this.includePayloadDigest = includePayloadDigest;
+        }
+
+        public DataSize getMaxPayloadDigestSize() {
+            return maxPayloadDigestSize;
+        }
+
+        public void setMaxPayloadDigestSize(DataSize maxPayloadDigestSize) {
+            this.maxPayloadDigestSize = maxPayloadDigestSize == null ? DataSize.ofMegabytes(1) : maxPayloadDigestSize;
+        }
+
+        /**
+         * 返回限定在 int 范围内的最大摘要字节数。
+         *
+         * @return 最大摘要字节数，至少 1
+         */
+        public int maxPayloadDigestBytes() {
+            long bytes = maxPayloadDigestSize.toBytes();
+            return (int) Math.max(1L, Math.min(bytes, Integer.MAX_VALUE - 8L));
         }
 
         public Replay getReplay() {
@@ -454,5 +821,19 @@ public class ChaosWebProperties {
         public void setMaxLocalRecords(int maxLocalRecords) {
             this.maxLocalRecords = maxLocalRecords;
         }
+    }
+
+    /**
+     * Web 限流拦截模式。
+     */
+    public enum RateLimitMode {
+        /**
+         * 仅对标注 {@code @RateLimit} 的方法或类执行限流。
+         */
+        ANNOTATION_ONLY,
+        /**
+         * 对所有未在 exclude-paths 中的接口按默认阈值执行限流。
+         */
+        GLOBAL
     }
 }

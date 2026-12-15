@@ -1,7 +1,14 @@
-# 场景：OAuth2 授权服务器（chaos-auth-server-starter）—— 生产环境必填 / 强烈建议的配置
+# 场景：OAuth2 授权服务器（chaos-authorization-starter）—— 生产环境必填 / 强烈建议的配置
 #
 # 下列任一项缺失，生产安全检查都会阻断启动：非 localhost 的 issuer、非 {noop} 客户端密钥、固定 JWK 密钥对、
 # 持久化授权存储（本模板使用 Redis 引用 token）、Redis token 黑名单。
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 9090
+
 spring:
   data:
     redis:
@@ -11,6 +18,9 @@ spring:
 
 chaos:
   authorization:
+    # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
+    permit-all-paths:
+      - /actuator/prometheus
     # 对外可访问的 issuer，必须与网关 / 资源服务配置的 issuer 保持一致。
     issuer: ${CHAOS_AUTH_ISSUER_URI}
     token:
@@ -18,9 +28,11 @@ chaos:
       type: redis
     client:
       store-type: redis
-      id: ${CHAOS_CLIENT_ID}
-      # 使用 {bcrypt} 等加密格式的密钥，从 Secret / 配置中心注入。
-      secret: ${CHAOS_CLIENT_SECRET}
+      registrations:
+        default-client:
+          client-id: ${CHAOS_CLIENT_ID}
+          # 使用 {bcrypt} 等加密格式的密钥，从 Secret / 配置中心注入。
+          secret: ${CHAOS_CLIENT_SECRET}
     jwk:
       key-id: ${CHAOS_JWK_KEY_ID}
       private-key-location: ${CHAOS_JWK_PRIVATE_KEY_LOCATION}
@@ -31,3 +43,9 @@ chaos:
     login-lock:
       max-failures: 5
       lock-duration: 15m
+  web:
+    forwarding:
+      # 授权服务器前面的网关 / LB / Ingress 地址段。只有来自这些地址的 X-Forwarded-For 才会被采信。
+      # 认证端点配额（chaos.authorization.rate-limit.*）默认按客户端 IP 计数，不配置时所有用户共用代理 IP 的配额。
+      trusted-proxies:
+        - 10.0.0.0/8

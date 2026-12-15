@@ -19,6 +19,9 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
  *
  * <p>需要项目 test classpath 中存在 spring-security-test。与直接伪造 JWT 相比，这里跳过 token 解析，
  * 只验证业务接口在“已认证为某个 LoginUser”时的行为；token 解析本身应由安全模块的测试覆盖。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosMockMvcSecurity {
 

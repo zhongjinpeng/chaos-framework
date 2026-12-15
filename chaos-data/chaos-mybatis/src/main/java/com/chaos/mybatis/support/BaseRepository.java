@@ -14,6 +14,9 @@ import org.springframework.dao.DuplicateKeyException;
  *
  * <p>不持有 Mapper、领域模型或租户上下文，不决定聚合保存顺序、事务、重试或版本回填。
  * Spring 注入统一 IdGenerator；手动创建仓储的测试仅在需要发号时提供测试生成器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public abstract class BaseRepository {
     private IdGenerator idGenerator;

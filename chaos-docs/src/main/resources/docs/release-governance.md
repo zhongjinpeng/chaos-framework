@@ -8,12 +8,14 @@
 
 | chaos-framework | JDK | Spring Boot | Spring Cloud | Spring Cloud Alibaba | Maven | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `1.0.x` | `21` | `3.5.x`（当前 `3.5.16`） | `2025.0.x`（当前 `2025.0.3`） | `2025.0.0.0` | `3.9+` | 当前开发线 |
+| `4.0.x`–`4.3.x` | `21` | `4.2.x`（当前 `4.2.0`） | `2026.0.x`（当前 `2026.0.0`） | `2025.1.0.0` | `3.9+` | 当前开发线 |
+| `1.0.x`–`3.0.x` | `21` | `3.5.x`（最终 `3.5.16`） | `2025.0.x`（`2025.0.3`） | `2025.0.0.0` | `3.9+` | Spring Boot 3.5 已于 2026-06-30 结束开源支持，仅做安全修复 |
 
 说明：
 
-- Spring Cloud `2025.0.x` 与 Spring Boot `3.5.x` 对齐。补丁版本（含安全修复）应及时跟进，Dependabot 会每周提醒。
-- Spring Boot 4 / Spring Cloud `2025.1.x` / Spring Cloud Alibaba `2025.1.x` 属于大版本迁移，需要独立分支评估。
+- Spring Cloud `2026.0.x` 与 Spring Boot `4.2.x` 对齐。补丁版本（含安全修复）应及时跟进，由维护者在规划版本时检查。
+- Spring Cloud Alibaba 尚无面向 Boot 4.2 的版本，暂用面向 Boot 4.0 的 `2025.1.0.0`；其 `2026.0.x` 发布后升级。
+- 跳过 Spring Boot 4.0：其开源支持在 2026-12-31 结束。
 - 如果业务系统必须固定在 Spring Boot `3.4.x`，应切换到 Spring Cloud `2024.0.x`，并在独立兼容分支验证。
 - JDK 范围由 Maven Enforcer 固定为 `[21,22)`，避免编译产物误用更高版本 API。
 
@@ -22,7 +24,7 @@
 整个工程使用 Maven CI friendly 版本：
 
 - 所有 POM 的版本（含 `<parent>` 中的版本）写作 `${revision}`。
-- 默认值位于 `.mvn/maven.config`：`-Drevision=1.0.0`。发布新版本只需修改这一处，或临时 `-Drevision=1.0.1` 覆盖。
+- 默认值位于 `.mvn/maven.config`：`-Drevision=4.3.0`。发布新版本只需修改这一处，或临时 `-Drevision=<版本>` 覆盖。
 - `flatten-maven-plugin`（`resolveCiFriendliesOnly`）在 `process-resources` 阶段生成 `.flattened-pom.xml`，
   install/deploy 出去的 POM 中 `${revision}` 已被替换为真实版本，下游可以正常解析 parent 和 BOM。
 
@@ -66,7 +68,7 @@ pom.xml (chaos-parent)       parent 为 chaos-dependencies，只维护构建插�
 - `chaos-dependencies/pom.xml` 中 `chaos.project.url`、`chaos.scm.connection`、`chaos.scm.developer-connection` 指向真实仓库（enforcer 在 deploy 阶段校验）。
   `chaos-release` profile 在 `deploy` 阶段用 Enforcer `requireProperty` 拦截占位值。
 - `central-publishing-maven-plugin` 配置为 `autoPublish=false`，上传后需要在 Portal 上人工确认发布。
-- `chaos-examples`、`chaos-architecture-tests`、`chaos-docs` 设置了 `maven.deploy.skip=true`，不会被发布。
+- `chaos-examples`、`chaos-architecture-tests`、`chaos-benchmarks`、`chaos-docs` 设置了 `maven.deploy.skip=true`，不会被发布；`chaos-archetypes` 作为 Maven 工程脚手架随版本发布，但不进入运行时公共 BOM。
 
 ## API 兼容检查
 
@@ -74,18 +76,39 @@ API 兼容检查使用 `japicmp-maven-plugin`，绑定在 `chaos-release` profil
 
 ```bash
 ./mvnw -B -Pchaos-release \
-  -Dchaos.release.compareVersion=1.0.0 \
+  -Dchaos.release.compareVersion=1.0.1 \
   -Dgpg.skip=true \
   verify
 ```
 
-- **1.0.0 是首个对外发布版本，没有可比基线**，因此 `chaos.api.check.skip` 暂为 `true`。
-  发布 1.0.1 及之后的版本时，把 `chaos.release.compareVersion` 设为上一个已发布版本并把 skip 改回 `false`。
+- **1.0.0 是首个对外发布版本，没有可比基线**，当时 `chaos.api.check.skip` 为 `true`。从 1.0.1 起检查已启用
+  （`chaos.api.check.skip=false`），每次发布前把 `chaos.release.compareVersion` 设为上一个已发布版本。
 - 按语义化版本判定是否阻断（`breakBuildBasedOnSemanticVersioning=true`）：插件比较基线版本与当前 `revision`，
   `PATCH` 升级出现任何 API 变化、`MINOR` 升级出现不兼容变更时阻断；`MAJOR` 升级允许不兼容变更。
 - 基线制品在仓库中不存在（新模块、首次发布、私服未同步）时自动跳过（`ignoreMissingOldVersion=true`），不会阻断发布。
 - pom 打包模块（聚合 pom、starter）自动跳过（`skipPomModules=true`）。
 - `-Dchaos.api.check.skip=true` 仍可临时跳过检查，但只应用于排查插件问题，不作为大版本发布的常规手段。
+
+### 首版 API（`@Beta`）
+
+`com.chaos.core.annotation.Beta` 标记首版、仍可能调整的公开类型。japicmp 通过 `<exclude>@com.chaos.core.annotation.Beta</exclude>` 不检查这些类型，
+因此它们可以在 MINOR 版本中做不兼容修改；业务可以使用，升级时需阅读 CHANGELOG 中对应能力的说明。能力经过生产验证、接口稳定后移除注解，从此纳入兼容检查。
+
+当前版本标注 `@Beta` 的全部 **62 个**公开类型：
+
+| 能力域 | 数量 | 标注 `@Beta` 的公开类型 |
+| --- | --- | --- |
+| 流程引擎 / Saga | 17 | `ProcessEngine`、`DefaultProcessEngine`、`ProcessStore`、`ProcessDefinition`、`ProcessNode`、`ProcessTransition`、`MultiInstance`、`ProcessCondition`、`ProcessServiceTask`、`ProcessTaskQuery`、`ProcessTaskTransferCommand`、`ProcessInstanceOperation`、`ProcessTimeoutPolicy`、`ProcessTimeoutAction`、`SagaDefinition`、`SagaStateRepository`、`SagaInstance` |
+| 开放接口签名 | 6 | `ApiSignatureVerifier`、`ApiSignatures`、`ApiCredential`、`ApiCredentialProvider`、`NonceStore`、`ApiSignatureProperties` |
+| 字段加密与盲索引 | 5 | `FieldEncryptor`、`EncryptedStringTypeHandler`、`BlindIndex`、`BlindIndexMybatisInterceptor`、`FieldReencryptionService` |
+| 业务单号 | 3 | `BusinessNumberGenerator`、`BusinessNumberRule`、`SequenceStore` |
+| 字典与特性开关 | 6 | `Dict`、`DictionaryProvider`、`DictEnum`、`ContextAwareCompositeDictionaryProvider`、`FeatureFlags`、`FeatureRule` |
+| 服务端推送（SSE 与一次性票据） | 12 | `PushRelay`、`PushMessage`、`PushTicket`、`PushTicketStore`、`InMemoryPushTicketStore`、`RedisPushTicketStore`、`PushService`、`PushReplayHandler`、`PushTicketAuthenticationFilter`、`PushTicketResponse`、`ReactivePushService`、`ReactivePushReplayHandler` |
+| 数据变更追踪 | 2 | `TrackChanges`、`DataChange` |
+| 异步文件任务与消息通知 | 8 | `FileTaskService`、`FileTaskJob`、`FileTaskContext`、`FileTaskRepository`、`ExcelFileTaskHelper`、`NotificationService`、`NotificationChannel`、`Notification` |
+| 操作日志 / 审计查询 / 消费端幂等 | 3 | `OperationLog`、`JdbcAuditEventRepository`、`ReliableMessageConsumerFactory` |
+
+注解只约束 Java API；配置属性（`chaos.*`）的改名或删除仍按 CHANGELOG 的“迁移”小节说明。
 
 ### 防止门禁空转
 
@@ -102,22 +125,12 @@ enforcer 管不到第三种：基线制品在仓库中不存在时 `ignoreMissin
 
 ```bash
 ./mvnw -B -Pchaos-release -Dchaos.api.check.skip=false \
-       -Dchaos.release.compareVersion=1.0.0 -Dgpg.skip=true verify
-scripts/verify-api-compatibility.sh 1.0.0
+       -Dchaos.release.compareVersion=1.0.1 -Dgpg.skip=true verify
+scripts/verify-api-compatibility.sh 1.0.1
 ```
 
 脚本统计有多少个发布模块产出了兼容性报告：一个都没有直接失败并列出常见原因；有模块缺报告时列出来，
 其中本就该存在于基线版本里的模块需要人工确认（说明它的基线没解析到，检查被跳过了）。
-
-> **本地基线可能是陈旧的同名制品。** 内部迭代期间 `1.0.0` 这个版本号被复用过多次，
-> `~/.m2` 里可能留着几个月前的 `chaos-*-1.0.0.jar`，与实际发布的 1.0.0 内容不同。
-> 拿它当基线会得到错误结论（多报或漏报）。在本地做发布验证前先清掉：
->
-> ```bash
-> rm -rf ~/.m2/repository/com/chaos
-> ```
->
-> CI 从 Maven Central 解析基线，没有这个问题。
 
 规则：
 
@@ -151,35 +164,33 @@ BOM 管理：
 - `chaos-autoconfigure`（单一自动装配模块），供内部组合和高级扩展使用。
 - 框架使用、但 Spring Boot / Spring Cloud BOM 未管理的三方库版本（MyBatis-Plus、Redisson、springdoc、jjwt、MinIO、OSS、RocketMQ、nimbus-jose-jwt、oauth2-oidc-sdk 等）。
 
-BOM 不包含：`chaos-architecture-tests`（仓库内部架构测试，不发布）、`chaos-examples`、`chaos-docs`、各 `*-parent` 聚合 POM，
-（BOM 只管理当前有效坐标）。
+BOM 不包含：`chaos-architecture-tests`（仓库内部架构测试，不发布）、`chaos-benchmarks`（微基准测试套件，不发布）、`chaos-examples`（示例服务，不发布）、`chaos-docs`（文档模块，不发布）、`chaos-archetypes`（Maven 项目生成器，发布但通过 `archetype:generate` 直接引用坐标，不作为运行时依赖进入 BOM）、`chaos-boot-parent` 及各 `*-parent` 聚合 POM（BOM 只管理当前有效运行时与测试支持坐标）。
 
 ## Starter 依赖树
 
-`chaos-autoconfigure` 中的 chaos 功能库与三方框架全部声明为 `optional`，每个 starter 显式带入 `chaos-autoconfigure`、对应功能库和所需框架。
+`chaos-autoconfigure` 中的 chaos 功能库与三方框架全部声明为 `optional`，全部 **18 个 Starter**（3 个场景 starter + 15 个能力 starter）显式带入 `chaos-autoconfigure`、对应功能库和所需框架：
 
-| Starter | 聚合依赖 | 使用场景 |
-| --- | --- | --- |
-| `chaos-web-service-starter` | 场景 starter：`chaos-web-starter`、`chaos-security-starter`、`chaos-tenant-starter`、`chaos-audit-starter`、`chaos-application-starter` | Servlet 业务服务（推荐入口） |
-| `chaos-auth-server-starter` | 场景 starter：`chaos-authorization-starter`、Actuator、Prometheus | OAuth2 授权服务器（推荐入口） |
-| `chaos-web-starter` | `chaos-autoconfigure`（web）、Spring MVC、Validation、Actuator、OpenAPI | 普通 Web 服务 |
-| `chaos-security-starter` | `chaos-audit-starter`、`chaos-autoconfigure`（security）、OAuth2 Resource Server、AOP、Validation | 资源服务器和 RBAC |
-| `chaos-authorization-starter` | `chaos-audit-starter`、`chaos-autoconfigure`（authorization）、Web、Security、Authorization Server、Data Redis、Validation | OAuth2 授权服务器 |
-| `chaos-application-starter` | `chaos-autoconfigure`（service）、Cache、AOP、Retry、Prometheus | 应用层能力（事务、重试、领域事件、上下文传播）；1.0.0 前名为 `chaos-service-starter` |
-| `chaos-cloud-starter` | `chaos-autoconfigure`（cloud）、OpenFeign、LoadBalancer、Validation | Servlet 服务间 Feign 调用 |
-| `chaos-cloud-reactive-starter` | `chaos-autoconfigure`（cloud）、LoadBalancer、Actuator、Validation | 响应式服务，不带 OpenFeign |
-| `chaos-cloud-nacos-starter` | `chaos-autoconfigure`（cloud-nacos）、Nacos Discovery、Nacos Config | Nacos 注册与配置约定 |
-| `chaos-gateway-starter` | `chaos-audit-starter`、`chaos-autoconfigure`（gateway）、Spring Cloud Gateway、Resource Server、oauth2-oidc-sdk、Actuator、Prometheus、Validation | API Gateway（同时是网关场景 starter） |
-| `chaos-gateway-nacos-starter` | `chaos-gateway-starter`、`chaos-autoconfigure`（gateway-nacos）、Nacos Config、Validation | Gateway 动态路由 |
-| `chaos-job-starter` | `chaos-autoconfigure`（job）、Spring Boot Starter | 定时任务服务（不再强制带入 Actuator） |
-| `chaos-process-starter` | `chaos-autoconfigure`（process）、`chaos-process`、Spring Boot Starter | 状态机与流程引擎；内存实现仅用于开发和测试 |
-| `chaos-tenant-starter` | `chaos-autoconfigure`（tenant）、Validation | 租户治理 |
-| `chaos-redis-starter` | `chaos-autoconfigure`（redis）、Redisson | Redis 基础设施能力 |
-| `chaos-mybatis-starter` | `chaos-autoconfigure`（mybatis）、MyBatis Plus、JSQLParser、Validation | 数据访问服务 |
-| `chaos-mq-starter` | `chaos-autoconfigure`（mq）、`chaos-mq-kafka`、`chaos-mq-rocketmq`、`chaos-mq-jdbc` | 消息服务 |
-| `chaos-storage-starter` | `chaos-autoconfigure`（storage）、OSS、MinIO、Validation | 对象存储 |
-| `chaos-audit-starter` | `chaos-autoconfigure`（audit） | 默认结构化日志审计 |
-| `chaos-audit-jdbc-starter` | `chaos-audit-starter`、`chaos-autoconfigure`（audit-jdbc）、JDBC、Validation | JDBC 审计持久化 |
+| Starter | 层级 | 聚合依赖 | 使用场景 |
+| --- | --- | --- | --- |
+| `chaos-web-service-starter` | 场景 | `chaos-web-starter`、`chaos-security-starter`、`chaos-tenant-starter`、`chaos-audit-starter`、`chaos-observability-starter`、`chaos-application-starter` | Servlet 业务服务一站式入口（推荐） |
+| `chaos-gateway-starter` | 场景 | `chaos-autoconfigure`、`chaos-gateway`、`chaos-security-api`、`chaos-security-redis`、`chaos-tenant`、`chaos-audit`、Spring Cloud Gateway、OAuth2 Resource Server、`oauth2-oidc-sdk`、Actuator、Prometheus、Validation | WebFlux API 流量网关 |
+| `chaos-authorization-starter` | 场景 | `chaos-autoconfigure`、`chaos-authorization`、`chaos-security-redis`、`chaos-audit`、Spring MVC、Security、Authorization Server、Data Redis、Actuator、Prometheus、Validation | OAuth2 统一授权服务器 |
+| `chaos-application-starter` | 能力 | `chaos-autoconfigure`、`chaos-service`、`chaos-trace`、`spring-tx`、Cache、AOP、Retry、Validation、Actuator AutoConfigure、Prometheus、`context-propagation` | 应用层能力与非 Web 后台消费者/定时任务 |
+| `chaos-web-starter` | 能力 | `chaos-autoconfigure`、`chaos-web`、Spring MVC、Validation、Actuator、SpringDoc OpenAPI WebMVC UI | Servlet Web 基础治理 |
+| `chaos-security-starter` | 能力 | `chaos-autoconfigure`、`chaos-security`、`chaos-security-redis`、`chaos-audit`、OAuth2 Resource Server、`oauth2-oidc-sdk`、AOP、Validation | Servlet 资源服务器、RBAC/ABAC 与数据权限 |
+| `chaos-tenant-starter` | 能力 | `chaos-autoconfigure`、`chaos-tenant`、Validation | 多租户上下文、套餐配额与入口状态准入 |
+| `chaos-audit-starter` | 能力 | `chaos-autoconfigure`、`chaos-audit`、Validation | 结构化/异步审计、操作日志与可选 JDBC 审计 |
+| `chaos-observability-starter` | 能力 | `chaos-autoconfigure`、`chaos-trace`、Actuator、Prometheus、`logstash-logback-encoder` | W3C 链路追踪、JSON 日志编码与监控指标 |
+| `chaos-cloud-starter` | 能力 | `chaos-autoconfigure`、`chaos-trace`、`chaos-http-client`、OpenFeign、LoadBalancer、Validation | Servlet 跨服务 HTTP/Feign 调用与灰度/熔断治理 |
+| `chaos-cloud-reactive-starter` | 能力 | `chaos-autoconfigure`、`chaos-web-reactive`、`chaos-trace`、`chaos-tenant`、`chaos-security-api`、`chaos-security-redis`、WebFlux、OAuth2 Resource Server / JOSE、`oauth2-oidc-sdk`、LoadBalancer、Actuator、Validation | WebFlux 响应式业务服务（与 Gateway 互斥自动让位） |
+| `chaos-cloud-nacos-starter` | 能力 | `chaos-autoconfigure`、Nacos Discovery、Nacos Config、`jackson-dataformat-yaml`、Validation | Nacos 服务发现、配置中心与网关动态路由 |
+| `chaos-mybatis-starter` | 能力 | `chaos-autoconfigure`、`chaos-mybatis`、MyBatis-Plus、JSQLParser、Validation | 数据访问、多租户行/库/Schema 隔离、数据权限、字段加密 |
+| `chaos-redis-starter` | 能力 | `chaos-autoconfigure`、`chaos-redis`、Redisson、Caffeine、Validation | 分布式锁、幂等、集群限流、两级缓存、SSE 转发、单号计数 |
+| `chaos-mq-starter` | 能力 | `chaos-autoconfigure`、`chaos-mq`（含可选 JDBC Outbox / Kafka / RocketMQ 适配器）、Jackson Databind、Validation | 可靠消息 Outbox 投递与消费端幂等 |
+| `chaos-process-starter` | 能力 | `chaos-autoconfigure`、`chaos-process`（内存仅开发 / 可选 JDBC 持久化存储）、Spring Boot Starter、Validation | 状态机、分布式流程引擎与 Saga 编排 |
+| `chaos-ai-starter` | 能力 | `chaos-autoconfigure`、`chaos-ai`（OpenAI 兼容适配器；Claude 需另引 `anthropic-java`）、Jackson、Validation | 对话模型：国产模型、私有化部署、Claude，回退、配额、脱敏、指标与审计 |
+| `chaos-storage-starter` | 能力 | `chaos-autoconfigure`、`chaos-storage`（本地 / 可选 MinIO / OSS 适配器）、Validation | 统一对象存储与上传安全校验 |
+| `chaos-excel-starter` | 能力 | `chaos-autoconfigure`、`chaos-excel`、Validation | Apache POI 流式导入导出、模板下拉、字典映射与错误报告 |
 
 典型 Web 业务服务的组合（场景 starter + 能力 starter，选型说明见 [chaos-starters](modules/chaos-starters.md)）：
 
@@ -199,16 +210,14 @@ BOM 不包含：`chaos-architecture-tests`（仓库内部架构测试，不发�
 
 ## Changelog 规范
 
-每次发布必须更新仓库根目录 `CHANGELOG.md`。未发布的变更先记录在 `## Unreleased` 下，发布时改为版本号。
+每次发布必须更新仓库根目录 `CHANGELOG.md`，统一使用中文标题：未发布的变更先记录在 `## 未发布` 下，正式发版时改为 `## X.Y.Z — YYYY-MM-DD`。
 
-推荐分类：
+推荐二级分类标题（与 `CHANGELOG.md` 保持一致）：
 
-- `Added`：新增能力。
-- `Changed`：兼容性调整或默认行为变化。
-- `Deprecated`：即将废弃的 API 或配置。
-- `Removed`：已经移除的能力。
-- `Fixed`：缺陷修复。
-- `Security`：安全相关修复或治理变化。
+- `### 变更与生产安全加固`：兼容性调整、默认行为变化或安全门禁升级（升级时需重点关注）。
+- `### 新增`：新增模块、Starter、SPI 或闭环能力。
+- `### 修复`：缺陷与边界修复。
+- `### 废弃` / `### 移除`：即将废弃或已移除的公开 API 与配置属性。
 
 ## 发布验收清单
 

@@ -16,8 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.actuate.health.Health;
-import org.springframework.boot.actuate.health.Status;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.context.ApplicationContext;
 
@@ -113,5 +113,44 @@ class ChaosRuntimeHealthIndicatorTest {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> runtimeDetails(Health health) {
         return (Map<String, Object>) health.getDetails().get("runtime");
+    }
+
+    /**
+     * 报告在缓存期内复用，不在每次 health 访问时重新执行诊断规则与配置扫描。
+     */
+    @Test
+    void shouldCacheReportWithinTtl() {
+        ChaosFeatureReport report = new ChaosFeatureReport("order-service", List.of(), false, true, Map.of(),
+                List.of(), List.of(), new RuntimeDetails("SERVLET", "0.0.0.0", 8080, null, List.of(), List.of(),
+                        Map.of(), Map.of(), Map.of()));
+        ChaosFeatureReporter reporter = mock(ChaosFeatureReporter.class);
+        when(reporter.build()).thenReturn(report);
+        java.util.concurrent.atomic.AtomicReference<Instant> now =
+                new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-10-10T07:00:00Z"));
+        Clock clock = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
+        ChaosRuntimeHealthIndicator indicator = new ChaosRuntimeHealthIndicator(reporter, null, null, clock);
+
+        indicator.health();
+        indicator.health();
+        org.mockito.Mockito.verify(reporter, org.mockito.Mockito.times(1)).build();
+
+        now.set(now.get().plus(ChaosRuntimeHealthIndicator.REPORT_CACHE_TTL).plusSeconds(1));
+        indicator.health();
+        org.mockito.Mockito.verify(reporter, org.mockito.Mockito.times(2)).build();
     }
 }

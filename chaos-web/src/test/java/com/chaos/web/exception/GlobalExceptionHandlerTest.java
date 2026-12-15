@@ -36,7 +36,7 @@ class GlobalExceptionHandlerTest {
     void shouldKeepStatusOfResponseStatusException() throws Exception {
         mockMvc.perform(get("/status"))
                 .andExpect(status().isGone())
-                .andExpect(jsonPath("$.code").value("410"))
+                .andExpect(jsonPath("$.code").value("COMMON_GONE"))
                 .andExpect(content().string(not(containsString("secret"))));
     }
 
@@ -47,19 +47,19 @@ class GlobalExceptionHandlerTest {
     void shouldHideInternalMessageForServerErrors() throws Exception {
         mockMvc.perform(get("/server-error"))
                 .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.code").value("500"))
+                .andExpect(jsonPath("$.code").value("COMMON_INTERNAL_ERROR"))
                 .andExpect(jsonPath("$.message").value("internal server error"))
                 .andExpect(content().string(not(containsString("password"))));
     }
 
     /**
-     * 405 状态码与错误码保持一致。
+     * HTTP 405 与语义错误码独立返回。
      */
     @Test
     void shouldUseConsistentMethodNotAllowedCode() throws Exception {
         mockMvc.perform(put("/limited"))
                 .andExpect(status().isMethodNotAllowed())
-                .andExpect(jsonPath("$.code").value("405"));
+                .andExpect(jsonPath("$.code").value("COMMON_METHOD_NOT_ALLOWED"));
     }
 
     /**
@@ -99,6 +99,22 @@ class GlobalExceptionHandlerTest {
     }
 
     /**
+     * 4xx {@code BizException(ErrorCode)} 携带默认错误码文案时，应按 {@code Accept-Language} 正常国际化。
+     */
+    @Test
+    void shouldLocalize4xxBizExceptionWithDefaultErrorCodeMessage() throws Exception {
+        mockMvc.perform(get("/biz-too-many-requests").header(HttpHeaders.ACCEPT_LANGUAGE, "zh-CN"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("COMMON_TOO_MANY_REQUESTS"))
+                .andExpect(jsonPath("$.message").value("请求过于频繁，请稍后重试"));
+
+        mockMvc.perform(get("/biz-too-many-requests").header(HttpHeaders.ACCEPT_LANGUAGE, "en-US"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("COMMON_TOO_MANY_REQUESTS"))
+                .andExpect(jsonPath("$.message").value("too many requests"));
+    }
+
+    /**
      * 未知异常返回 500 且不泄露异常原文。
      */
     @Test
@@ -109,13 +125,64 @@ class GlobalExceptionHandlerTest {
     }
 
     /**
-     * 可预期的参数拒绝应返回 400 并保留业务文案，而不是被兜底成 500。
+     * 未知参数异常可能来自内部数据损坏，返回固定 500。
      */
     @Test
-    void shouldMapIllegalArgumentExceptionToBadRequest() throws Exception {
+    void shouldMapUnclassifiedIllegalArgumentToInternalError() throws Exception {
         mockMvc.perform(get("/invalid-argument"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("400"))
-                .andExpect(jsonPath("$.message").value("quantities must be positive"));
+                .andExpect(status().isInternalServerError())
+                .andExpect(content().string(not(containsString("quantities must be positive"))));
+    }
+
+    @Test
+    void malformedBodyDoesNotLogRejectedValue() {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            new GlobalExceptionHandler().handleMessageNotReadable(new org.springframework.http.converter.HttpMessageNotReadableException(
+                    "SECRET body", new IllegalArgumentException("SECRET password"), new org.springframework.mock.http.MockHttpInputMessage(new byte[0])));
+            org.assertj.core.api.Assertions.assertThat(appender.list).isNotEmpty().allSatisfy(event ->
+                    org.assertj.core.api.Assertions.assertThat(event.getFormattedMessage()).doesNotContain("SECRET"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    /**
+     * 405 必须带 Allow 响应头。
+     */
+    @Test
+    void shouldIncludeAllowHeaderOnMethodNotAllowed() throws Exception {
+        mockMvc.perform(put("/limited"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .exists(HttpHeaders.ALLOW));
+    }
+
+    /**
+     * 客户端断开不是服务端故障：不写响应体、不记 ERROR。
+     */
+    @Test
+    void shouldIgnoreClientAbort() throws Exception {
+        var handler = new GlobalExceptionHandler();
+        org.assertj.core.api.Assertions.assertThat(handler.handleException(
+                new org.springframework.web.context.request.async.AsyncRequestNotUsableException("gone"))).isNull();
+        org.assertj.core.api.Assertions.assertThat(handler.handleException(
+                new RuntimeException(new org.springframework.web.context.request.async.AsyncRequestNotUsableException(
+                        "gone", new java.io.IOException("Broken pipe")))))
+                .isNull();
+        // 服务端依赖（JDBC、Redis、下游 HTTP）的 broken pipe 被包装后仍按 500 处理
+        org.assertj.core.api.Assertions.assertThat(handler.handleException(
+                new RuntimeException(new java.io.IOException("Broken pipe")))).isNotNull();
+        // 顶层 IO 异常只在响应已提交时视为客户端断开
+        org.assertj.core.api.Assertions.assertThat(GlobalExceptionHandler.isClientAbort(
+                new java.io.IOException("Broken pipe"), true)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(GlobalExceptionHandler.isClientAbort(
+                new java.io.IOException("Broken pipe"), false)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(handler.handleException(new IllegalStateException("x")))
+                .isNotNull();
     }
 }

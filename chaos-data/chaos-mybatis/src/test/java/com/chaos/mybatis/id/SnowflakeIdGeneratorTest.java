@@ -29,4 +29,74 @@ class SnowflakeIdGeneratorTest {
         assertThat(new MybatisIdentifierGeneratorAdapter(() -> 9007199254740993L).nextId(null))
                 .isEqualTo(9007199254740993L);
     }
+
+    @Test
+    void leasedNodeShouldFollowLeaseAndRefuseAfterLoss() {
+        var lease = new MutableLease(5, 2);
+        var generator = new SnowflakeIdGenerator(lease);
+
+        assertThat(generator.isLeasedNode()).isTrue();
+        assertThat(generator.isAutoAssignedNode()).isFalse();
+        assertThat(generator.isLeaseHealthy()).isTrue();
+        assertThat((generator.nextId() >> 12) & 31).isEqualTo(5);
+
+        lease.workerId = 6;
+        assertThat((generator.nextId() >> 12) & 31).isEqualTo(6);
+
+        lease.valid = false;
+        assertThat(generator.isLeaseHealthy()).isFalse();
+        assertThatThrownBy(generator::nextId).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("worker=6");
+        generator.close();
+        assertThat(lease.closed).isTrue();
+    }
+
+    @Test
+    void autoAssignedAndFixedNodesShouldReportTheirMode() {
+        var auto = new SnowflakeIdGenerator();
+        var fixed = new SnowflakeIdGenerator(1, 1);
+
+        assertThat(auto.isAutoAssignedNode()).isTrue();
+        assertThat(auto.isLeasedNode()).isFalse();
+        assertThat(auto.isLeaseHealthy()).isTrue();
+        assertThat(auto.nextId()).isPositive();
+        assertThat(fixed.isAutoAssignedNode()).isFalse();
+        fixed.close();
+    }
+
+    private static final class MutableLease implements com.chaos.core.id.SnowflakeNodeLease {
+
+        private volatile long workerId;
+
+        private final long datacenterId;
+
+        private volatile boolean valid = true;
+
+        private volatile boolean closed;
+
+        private MutableLease(long workerId, long datacenterId) {
+            this.workerId = workerId;
+            this.datacenterId = datacenterId;
+        }
+
+        @Override
+        public long workerId() {
+            return workerId;
+        }
+
+        @Override
+        public long datacenterId() {
+            return datacenterId;
+        }
+
+        @Override
+        public boolean isValid() {
+            return valid;
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
 }

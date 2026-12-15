@@ -10,6 +10,9 @@ import java.util.Objects;
  * （{@link AuthorizationPolicySource}）接入顶层的策略列表，而不必改动 {@link AuthorizationManager} 的装配。</p>
  *
  * <p>组内按指定算法合并，组内全部弃权时整体弃权，由顶层继续与 RBAC 等策略合并。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class CompositeAuthorizationPolicy implements AuthorizationPolicy {
 

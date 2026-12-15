@@ -12,6 +12,9 @@ import java.util.Objects;
  *   <li>{@code order:*} 匹配 {@code order:read}、{@code order:read:self}（末段通配吃掉剩余所有分段）；</li>
  *   <li>{@code order:*:self} 匹配 {@code order:read:self}，不匹配 {@code order:read}（中间通配只吃一段）。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class PermissionPatterns {
 

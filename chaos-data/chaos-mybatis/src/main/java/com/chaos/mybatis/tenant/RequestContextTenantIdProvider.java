@@ -5,6 +5,9 @@ import com.chaos.tenant.TenantContext;
 
 /**
  * 从 {@link RequestContext} 获取租户 ID 的默认实现。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RequestContextTenantIdProvider implements TenantIdProvider {
 

@@ -15,6 +15,9 @@ import org.slf4j.MDC;
  * 以及 {@code clientIp}、{@code uri}（来自 MDC，由 chaos-web 的 TraceFilter 按可信代理规则写入）。</p>
  *
  * <p>客户端 IP 复用 MDC 而不是在这里重新解析转发头，避免可信代理配置出现第二份、两处解析结果不一致。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RequestContextContributor implements AuthorizationContextContributor {
 

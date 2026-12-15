@@ -1,0 +1,136 @@
+server:
+  port: 8083
+  shutdown: graceful
+
+spring:
+  application:
+    name: example-crm-service
+  datasource:
+    url: jdbc:h2:mem:crmdb;MODE=MySQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${AUTH_JWK_SET_URI:http://localhost:9000/oauth2/jwks}
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
+      config:
+        enabled: false
+        import-check:
+          enabled: false
+    openfeign:
+      client:
+        config:
+          example-order-service:
+            url: ${ORDER_SERVICE_URL:http://localhost:8081}
+            connect-timeout: 1500
+            read-timeout: 3000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+chaos:
+  # 积分发放申请单号：PG + 日期 + 4 位流水，按租户、按天重置。开发期使用内存计数器；
+  # 生产改为 store: redis（已引入 chaos-redis-starter）或 jdbc，否则启动被生产安全检查拒绝。
+  number:
+    rules:
+      points-grant:
+        prefix: PG
+        sequence-length: 4
+        tenant-scoped: true
+      # 坐席助手创建的售后工单编号：AS + 日期 + 4 位流水
+      after-sale-ticket:
+        prefix: AS
+        sequence-length: 4
+        tenant-scoped: true
+  # 坐席助手：默认连接本机 Ollama（docker compose --profile ai up -d 会启动并拉取模型）。
+  # 换成通义千问等云端模型只需改 providers.local 的 base-url / api-key 与 models.agent.model。
+  ai:
+    default-model: agent
+    providers:
+      local:
+        base-url: ${AI_BASE_URL:http://localhost:11434/v1}
+        api-key: ${AI_API_KEY:}
+        read-timeout: 300s
+    models:
+      agent:
+        provider: local
+        model: ${AI_MODEL:qwen2.5:3b}
+    assistants:
+      crm-agent:
+        system-prompt: >-
+          你是 CRM 系统的坐席助手，帮助客服坐席查询客户档案、积分余额，并在坐席明确要求时创建售后工单。
+          只根据工具返回的数据回答，不要编造客户信息；查不到或没有权限时直接说明。用简体中文简洁回答。
+        tools: [customerProfile, pointsBalance, createAfterSaleTicket]
+        max-tool-rounds: 5
+  resilience:
+    enabled: true
+    failure-rate-threshold-pct: 50
+    sliding-window-size: 20
+    minimum-number-of-calls: 10
+    max-concurrent-calls: 64
+  web:
+    dict:
+      enums:
+        crm_customer_status: com.chaos.examples.crm.customer.model.enums.CustomerStatus
+  security:
+    permit-all:
+      - /actuator/health/**
+      - /actuator/prometheus
+  mq:
+    # CRM 只消费订单事件、不发布消息，不需要 Outbox 表与派发器
+    outbox:
+      enabled: false
+
+example:
+  # 调用订单服务的方式（售后工单 OrderRemoteClient 的实现选择）：
+  #   feign（默认）  - OpenFeign 契约 OrderApiClient，地址见 spring.cloud.openfeign.client.config.example-order-service
+  #   http-exchange  - order-api 发布的 @HttpExchange 契约 OrderHttpApi + ServiceRestClients，地址见 base-url
+  order-client:
+    type: feign
+    base-url: ${ORDER_SERVICE_URL:http://localhost:8081}
+  # 订单已创建事件（example.order.created）消费：开启后注册 Kafka 监听器，按订单金额给买家发放积分。
+  # 默认关闭，示例无需 Broker 即可启动；连接 Kafka 时使用 kafka profile。
+  order-events:
+    consumer:
+      enabled: false
+  # 大额积分（> 5000）会签总监的用户 ID，由服务端确定，申请人本人会被排除。
+  # 与 example-auth-server 演示账号 director（10004）一致；真实业务替换 PointsApproverService 对接组织架构。
+  points-approval:
+    directors:
+      - "10004"
+
+---
+# 连接 Kafka 消费订单事件：订单服务需同时以 Kafka 发布器替换示例 LoggingMessagePublisher。
+spring:
+  config:
+    activate:
+      on-profile: kafka
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.value.default.type: com.chaos.examples.order.api.event.OrderCreatedIntegrationEvent
+        spring.json.use.type.headers: false
+        spring.json.trusted.packages: com.chaos.examples.order.api.event
+
+example:
+  order-events:
+    consumer:
+      enabled: true

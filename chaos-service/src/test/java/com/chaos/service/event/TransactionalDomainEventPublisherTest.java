@@ -68,7 +68,61 @@ class TransactionalDomainEventPublisherTest {
         assertThatThrownBy(() -> publisher.publish(new SampleEvent())).isInstanceOf(IllegalStateException.class);
     }
 
+    /**
+     * AFTER_COMMIT 监听器内开启 REQUIRES_NEW 新事务时，新事务里发布的事件必须等新事务提交后才发布（回滚则不发布）；
+     * 新事务提交触发的嵌套 AFTER_COMMIT 结束后应恢复外层标记，外层监听器后续发布仍立即生效。
+     */
+    @Test
+    void shouldDeferEventsPublishedInsideNewTransactionStartedByAfterCommitListener() {
+        List<Object> published = new ArrayList<>();
+        TransactionalDomainEventPublisher[] holder = new TransactionalDomainEventPublisher[1];
+        TransactionalDomainEventPublisher publisher = new TransactionalDomainEventPublisher(event -> {
+            published.add(((SampleEvent) event).name);
+            if (!"outer".equals(((SampleEvent) event).name)) {
+                return;
+            }
+            // 模拟 REQUIRES_NEW：挂起外层同步，开启新同步
+            List<TransactionSynchronization> suspended = TransactionSynchronizationManager.getSynchronizations();
+            TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.initSynchronization();
+            holder[0].publish(new SampleEvent("rolled-back"));
+            assertThat(published).as("新事务未提交前不得发布").containsExactly("outer");
+            // 新事务回滚：丢弃其同步回调
+            TransactionSynchronizationManager.clearSynchronization();
+
+            // 再开一个 REQUIRES_NEW 并提交
+            TransactionSynchronizationManager.initSynchronization();
+            holder[0].publish(new SampleEvent("committed"));
+            assertThat(published).containsExactly("outer");
+            List<TransactionSynchronization> inner = TransactionSynchronizationManager.getSynchronizations();
+            inner.forEach(TransactionSynchronization::afterCommit);
+            TransactionSynchronizationManager.clearSynchronization();
+
+            // 恢复外层同步
+            TransactionSynchronizationManager.initSynchronization();
+            suspended.forEach(TransactionSynchronizationManager::registerSynchronization);
+            holder[0].publish(new SampleEvent("after-resume"));
+        });
+        holder[0] = publisher;
+        TransactionSynchronizationManager.initSynchronization();
+
+        publisher.publish(new SampleEvent("outer"));
+        TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+
+        assertThat(published).containsExactly("outer", "committed", "after-resume");
+    }
+
     private static final class SampleEvent implements DomainEvent {
+
+        private final String name;
+
+        SampleEvent() {
+            this("sample");
+        }
+
+        SampleEvent(String name) {
+            this.name = name;
+        }
 
         @Override
         public String eventId() {

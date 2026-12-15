@@ -22,5 +22,15 @@ class ChaosMqPropertiesTest {
         assertThat(properties.getOutbox()).isNotNull();
         assertThat(properties.getOutbox().getTableName()).isEqualTo("chaos_mq_outbox");
         assertThat(properties.getOutbox().getClaimTimeout()).isEqualTo(Duration.ofMinutes(5));
+        assertThat(properties.getOutbox().getClaimStrategy()).isEqualTo(ChaosMqProperties.ClaimStrategy.AUTO);
+        assertThat(properties.getOutbox().isStrictOrdering()).isTrue();
+
+        properties.getOutbox().setOpsEndpoint(null);
+        assertThat(properties.getOutbox().getOpsEndpoint()).isNotNull();
+        assertThat(properties.getOutbox().getOpsEndpoint().isEnabled()).isFalse();
+
+        properties.getConsumer().setKafkaErrorHandler(null);
+        assertThat(properties.getConsumer().getKafkaErrorHandler()).isNotNull();
+        assertThat(properties.getConsumer().isKafkaAutoWrap()).isTrue();
     }
 }

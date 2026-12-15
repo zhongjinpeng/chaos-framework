@@ -165,6 +165,26 @@ class ChaosWebOpenApiConfigurationTest {
         });
     }
 
+    @Test
+    void shouldRegisterGlobalResultAndPropertyCustomizersByDefaultWithoutDoubleWrappingGroupedOpenApi() {
+        contextRunner
+                .withPropertyValues("chaos.web.open-api.group=orders")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(com.chaos.web.openapi.ResultOperationCustomizer.class);
+                    assertThat(context).hasSingleBean(org.springdoc.core.customizers.PropertyCustomizer.class);
+                    org.springdoc.core.models.GroupedOpenApi grouped =
+                            context.getBean(org.springdoc.core.models.GroupedOpenApi.class);
+                    assertThat(grouped.getOperationCustomizers()).isEmpty();
+                });
+
+        contextRunner
+                .withPropertyValues("chaos.web.response-wrap-enabled=false")
+                .run(context -> {
+                    assertThat(context).doesNotHaveBean(com.chaos.web.openapi.ResultOperationCustomizer.class);
+                    assertThat(context).hasBean("chaosIdempotencyOperationCustomizer");
+                });
+    }
+
     private static void assertPasswordFlow(OpenAPI openApi, String schemeName, String tokenUrl) {
         SecurityScheme scheme = openApi.getComponents().getSecuritySchemes().get(schemeName);
         assertThat(scheme.getType()).isEqualTo(SecurityScheme.Type.OAUTH2);

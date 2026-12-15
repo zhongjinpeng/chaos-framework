@@ -18,6 +18,9 @@ import java.util.Objects;
  * <p>实例方法统一从构造时注入的 {@link Clock} 读取当前时间，便于业务代码统一时区并进行确定性测试。静态方法默认支持
  * {@code yyyy-MM-dd}、{@code yyyy-MM-dd HH:mm:ss}、{@code yyyyMMdd} 和
  * {@code yyyyMMddHHmmss}，默认解析采用严格模式，不自动修正越界日期。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class DateTimeUtils {
 

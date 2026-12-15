@@ -7,6 +7,9 @@ import java.util.function.Function;
 
 /**
  * 面向权限编码的授权服务，兼容现有 @Permission 使用方式。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class PermissionAuthorizationService {
 

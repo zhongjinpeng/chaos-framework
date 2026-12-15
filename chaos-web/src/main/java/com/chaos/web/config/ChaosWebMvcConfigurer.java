@@ -9,6 +9,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  * Web MVC 扩展配置。
  *
  * <p>负责注册框架提供的幂等、限流等 HandlerInterceptor。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosWebMvcConfigurer implements WebMvcConfigurer {
 
@@ -36,7 +39,10 @@ public class ChaosWebMvcConfigurer implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         if (properties.getRateLimit().isEnabled()) {
-            registry.addInterceptor(rateLimitInterceptor);
+            var registration = registry.addInterceptor(rateLimitInterceptor);
+            if (!properties.getRateLimit().getExcludePaths().isEmpty()) {
+                registration.excludePathPatterns(properties.getRateLimit().getExcludePaths());
+            }
         }
         registry.addInterceptor(idempotentInterceptor);
     }

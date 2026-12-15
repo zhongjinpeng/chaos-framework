@@ -10,6 +10,9 @@ import java.util.UUID;
 
 /**
  * 默认图形验证码服务，Redis 等存储仅保存答案摘要。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class DefaultCaptchaService implements CaptchaService {
 

@@ -11,7 +11,7 @@
     </parent>
     <artifactId>chaos-tenant-starter</artifactId>
     <name>chaos-tenant-starter</name>
-    <description>Dependency aggregation starter for tenant governance.</description>
+    <description>Dependency aggregation starter for multi-tenant context, status validation, and policy access governance.</description>
     <dependencies>
         <dependency>
             <groupId>com.chaos</groupId>

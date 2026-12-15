@@ -9,6 +9,9 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
  *
  * <p>应用注册该类型的 Bean 后，可以扩展社交登录、二维码登录、硬件 token 登录等模式。
  * 处理器负责校验请求参数并返回 {@link LoginUser}；token 创建仍由授权模块统一完成。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ChaosGrantAuthenticationHandler {
 

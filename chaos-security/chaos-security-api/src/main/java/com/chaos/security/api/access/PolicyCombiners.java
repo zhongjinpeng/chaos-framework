@@ -8,6 +8,9 @@ import java.util.List;
  * <p>三种算法都在"全部策略弃权"时返回 ABSTAIN，是否把弃权当作拒绝由调用方决定：
  * {@link DefaultAuthorizationManager} 作为顶层决策转成默认拒绝，
  * {@link CompositeAuthorizationPolicy} 作为一条策略继续弃权。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class PolicyCombiners {
 

@@ -1,5 +1,6 @@
 package com.chaos.authorization.core;
 
+import com.chaos.authorization.ratelimit.RateQuota;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -15,15 +16,13 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * 授权服务器配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.authorization")
 public class ChaosAuthorizationProperties {
-
-    /**
-     * 是否启用授权服务器自动装配。
-     */
-    private boolean enabled = true;
 
     /**
      * OAuth2 issuer 地址。
@@ -47,6 +46,15 @@ public class ChaosAuthorizationProperties {
      * 是否复用 refresh token。
      */
     private boolean reuseRefreshTokens = false;
+
+    /**
+     * 授权服务器默认安全链（非 OAuth2 协议端点）额外放行的匿名访问路径列表。
+     *
+     * <p>默认已包含 {@code /login}、{@code /error}、{@code /actuator/health/**} 以及按开关启用的验证码、退出登录、短信发码路径；
+     * 业务若需在内网暴露 {@code /actuator/prometheus}、{@code /actuator/info} 或自定义公开接口，可通过本配置项显式追加。</p>
+     */
+    @NotNull(message = "chaos.authorization.permit-all-paths must not be null")
+    private List<String> permitAllPaths = new ArrayList<>();
 
     /**
      * token 存储与格式配置。
@@ -98,13 +106,6 @@ public class ChaosAuthorizationProperties {
     private Consent consent = new Consent();
 
     /**
-     * 生产安全检查配置。
-     */
-    @Valid
-    @NotNull(message = "chaos.authorization.production-safety must not be null")
-    private ProductionSafety productionSafety = new ProductionSafety();
-
-    /**
      * 退出登录端点配置。
      */
     @Valid
@@ -125,13 +126,33 @@ public class ChaosAuthorizationProperties {
     @NotNull(message = "chaos.authorization.login-lock must not be null")
     private LoginLock loginLock = new LoginLock();
 
-    public boolean isEnabled() {
-        return enabled;
-    }
+    /**
+     * 短信验证码存储与可选发码端点配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.sms must not be null")
+    private Sms sms = new Sms();
 
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
-    }
+    /**
+     * 邮箱验证码存储、可选发码端点与 SMTP 邮件内容配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.email must not be null")
+    private Email email = new Email();
+
+    /**
+     * 授权会话管理 Actuator 端点配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.session-endpoint must not be null")
+    private SessionEndpoint sessionEndpoint = new SessionEndpoint();
+
+    /**
+     * 认证端点配额（短信发码、password / sms_code 登录、图形验证码创建），按客户端 IP、手机号与全局维度限流。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.rate-limit must not be null")
+    private RateLimit rateLimit = new RateLimit();
 
     public String getIssuer() {
         return issuer;
@@ -163,6 +184,14 @@ public class ChaosAuthorizationProperties {
 
     public void setReuseRefreshTokens(boolean reuseRefreshTokens) {
         this.reuseRefreshTokens = reuseRefreshTokens;
+    }
+
+    public List<String> getPermitAllPaths() {
+        return List.copyOf(permitAllPaths);
+    }
+
+    public void setPermitAllPaths(List<String> permitAllPaths) {
+        this.permitAllPaths = permitAllPaths == null ? new ArrayList<>() : new ArrayList<>(permitAllPaths);
     }
 
     public Token getToken() {
@@ -221,14 +250,6 @@ public class ChaosAuthorizationProperties {
         this.consent = consent == null ? new Consent() : consent;
     }
 
-    public ProductionSafety getProductionSafety() {
-        return productionSafety;
-    }
-
-    public void setProductionSafety(ProductionSafety productionSafety) {
-        this.productionSafety = productionSafety == null ? new ProductionSafety() : productionSafety;
-    }
-
     public Logout getLogout() {
         return logout;
     }
@@ -253,11 +274,50 @@ public class ChaosAuthorizationProperties {
         this.loginLock = loginLock == null ? new LoginLock() : loginLock;
     }
 
+    public Sms getSms() {
+        return sms;
+    }
+
+    public void setSms(Sms sms) {
+        this.sms = sms == null ? new Sms() : sms;
+    }
+
+    public Email getEmail() {
+        return email;
+    }
+
+    public void setEmail(Email email) {
+        this.email = email == null ? new Email() : email;
+    }
+
+    public SessionEndpoint getSessionEndpoint() {
+        return sessionEndpoint;
+    }
+
+    public void setSessionEndpoint(SessionEndpoint sessionEndpoint) {
+        this.sessionEndpoint = sessionEndpoint == null ? new SessionEndpoint() : sessionEndpoint;
+    }
+
+    public RateLimit getRateLimit() {
+        return rateLimit;
+    }
+
+    public void setRateLimit(RateLimit rateLimit) {
+        this.rateLimit = rateLimit == null ? new RateLimit() : rateLimit;
+    }
+
+    /**
+     * 判断是否启用基于 Redis 的集群共享 JWK 存储（{@code chaos.authorization.jwk.store-type=redis}）。
+     */
+    public boolean usesRedisJwkStore() {
+        return jwk.getStoreType() == JwkStoreType.REDIS;
+    }
+
     /**
      * 用户名密码登录失败锁定配置。
      *
      * <p>password grant 默认开启且验证码默认关闭，没有失败锁定时 token 端点可以被无限次尝试密码。
-     * 锁定维度为"租户 + 用户名"，客户端 IP 维度的限流应由网关 {@code chaos.gateway.rate-limit} 负责。</p>
+     * 锁定维度为"租户 + 用户名"，客户端 IP 维度的配额见 {@code chaos.authorization.rate-limit}。</p>
      */
     public static class LoginLock {
 
@@ -440,14 +500,30 @@ public class ChaosAuthorizationProperties {
     public static class Grant {
 
         /**
-         * 是否启用默认用户名密码登录。
+         * 是否注册用户名密码登录处理器（{@code grant_type=password}）。客户端在 registrations.*.grant-types
+         * 中声明 password 后才能使用。
          */
         private boolean defaultPasswordEnabled = true;
 
         /**
-         * 是否启用默认手机号验证码登录。
+         * 是否注册手机号验证码登录处理器（{@code grant_type=sms_code}）。客户端在 registrations.*.grant-types
+         * 中声明 sms_code 后才能使用。
          */
         private boolean defaultSmsEnabled = true;
+
+        /**
+         * 是否注册邮箱验证码登录处理器（{@code grant_type=email_code}）。与 password 一样默认注册，客户端在
+         * registrations.*.grant-types 中声明 email_code 后才能使用；声明了时 ChaosAuthorizationUserService 必须实现 loadByEmail。
+         */
+        private boolean defaultEmailEnabled = true;
+
+        public boolean isDefaultEmailEnabled() {
+            return defaultEmailEnabled;
+        }
+
+        public void setDefaultEmailEnabled(boolean defaultEmailEnabled) {
+            this.defaultEmailEnabled = defaultEmailEnabled;
+        }
 
         public boolean isDefaultPasswordEnabled() {
             return defaultPasswordEnabled;
@@ -548,6 +624,18 @@ public class ChaosAuthorizationProperties {
          */
         private boolean auditReplayEnabled = true;
 
+        /**
+         * 已轮换 refresh token 重放墓碑在 Redis 中的 key 前缀。
+         */
+        @NotBlank(message = "chaos.authorization.refresh-token.redis-key-prefix must not be blank")
+        private String redisKeyPrefix = "chaos:authorization:refresh-tombstone";
+
+        /**
+         * 本地内存重放墓碑最多保留的条目数。
+         */
+        @Min(value = 1, message = "chaos.authorization.refresh-token.max-local-tombstones must be positive")
+        private int maxLocalTombstones = 10_000;
+
         public boolean isSecurityEnabled() {
             return securityEnabled;
         }
@@ -562,6 +650,24 @@ public class ChaosAuthorizationProperties {
 
         public void setAuditReplayEnabled(boolean auditReplayEnabled) {
             this.auditReplayEnabled = auditReplayEnabled;
+        }
+
+        public String getRedisKeyPrefix() {
+            return redisKeyPrefix;
+        }
+
+        public void setRedisKeyPrefix(String redisKeyPrefix) {
+            this.redisKeyPrefix = (redisKeyPrefix == null || redisKeyPrefix.isBlank())
+                    ? "chaos:authorization:refresh-tombstone"
+                    : redisKeyPrefix;
+        }
+
+        public int getMaxLocalTombstones() {
+            return maxLocalTombstones;
+        }
+
+        public void setMaxLocalTombstones(int maxLocalTombstones) {
+            this.maxLocalTombstones = maxLocalTombstones;
         }
     }
 
@@ -705,6 +811,115 @@ public class ChaosAuthorizationProperties {
         @NotNull(message = "chaos.authorization.jwk.previous-public-keys must not be null")
         private List<PreviousKey> previousPublicKeys = new ArrayList<>();
 
+        /**
+         * JWK 存储方式：LOCAL 使用本地 PEM 或启动生成密钥；REDIS 通过 Redis 共享与动态轮换 JWK 集合。
+         */
+        @NotNull(message = "chaos.authorization.jwk.store-type must not be null")
+        private JwkStoreType storeType = JwkStoreType.LOCAL;
+
+        /**
+         * Redis JWK 存储 key（当 store-type=redis 时生效）。
+         */
+        @NotBlank(message = "chaos.authorization.jwk.redis-key must not be blank")
+        private String redisKey = "chaos:authorization:jwk:set";
+
+        /**
+         * Redis JWK 本地短期缓存刷新周期。
+         */
+        @NotNull(message = "chaos.authorization.jwk.cache-ttl must not be null")
+        private Duration cacheTtl = Duration.ofMinutes(1);
+
+        /**
+         * Redis JWK 在线轮换时新签名密钥的启用延迟；为空时取 {@code cache-ttl} 加 30 秒。
+         *
+         * <p>轮换分两步：新密钥立即写入 Redis 并通过 {@code /oauth2/jwks} 发布（只用于验签），延迟到期后才用于签发。
+         * 延迟必须覆盖其他实例的本地 JWK 缓存（{@code cache-ttl}）与资源服务对未知 kid 的 JWKS 拉取节流（30 秒），
+         * 否则新 token 在资源服务拿到新公钥之前会被判为签名无效。新密钥启用后，旧签名私钥在下一次加载时退化为公钥。</p>
+         *
+         * <p>轮换期间集合中有两把私钥，2.0.0 及更早版本的实例会签发失败：所有实例升级完成后再轮换。</p>
+         */
+        private Duration rotationActivationDelay;
+
+        /**
+         * Redis JWK 存储的 AES-256-GCM 加密密钥（store-type=redis 时生效）。
+         *
+         * <p>取值为 Base64 编码的 32 字节随机密钥（推荐，{@code openssl rand -base64 32}），或至少 32 个字符的口令；
+         * 建议通过环境变量注入，例如 {@code CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY}。所有授权服务器实例必须相同。
+         * 配置后新建的 JWKSet 以密文写入 Redis；Redis 中已有的明文 JWKSet 默认保持明文读写（含密钥轮换），
+         * 需要开启 {@code chaos.authorization.jwk.redis-encryption-migrate} 才迁移为密文。为空时保持明文存储
+         * （兼容旧版本），启动诊断会给出告警。</p>
+         */
+        private String redisEncryptionKey;
+
+        /**
+         * 是否把 Redis 中已有的明文 JWKSet 迁移为密文（需同时配置 {@code redis-encryption-key}），默认关闭。
+         *
+         * <p>滚动升级分两步：先让所有实例升级并配置相同的 {@code redis-encryption-key}（此时明文保持明文，
+         * 旧实例仍可读取）；全部实例完成后再开启本开关并重启，下一次加载或密钥轮换时以 CAS 原子迁移为密文。
+         * 迁移后未配置密钥的实例将无法读取 JWKSet。</p>
+         */
+        private boolean redisEncryptionMigrate;
+
+        public JwkStoreType getStoreType() {
+            return storeType;
+        }
+
+        public void setStoreType(JwkStoreType storeType) {
+            this.storeType = storeType == null ? JwkStoreType.LOCAL : storeType;
+        }
+
+        public String getRedisKey() {
+            return redisKey;
+        }
+
+        public void setRedisKey(String redisKey) {
+            this.redisKey = (redisKey == null || redisKey.isBlank()) ? "chaos:authorization:jwk:set" : redisKey;
+        }
+
+        public Duration getCacheTtl() {
+            return cacheTtl;
+        }
+
+        public void setCacheTtl(Duration cacheTtl) {
+            this.cacheTtl = cacheTtl == null ? Duration.ofMinutes(1) : cacheTtl;
+        }
+
+        public Duration getRotationActivationDelay() {
+            return rotationActivationDelay;
+        }
+
+        public void setRotationActivationDelay(Duration rotationActivationDelay) {
+            this.rotationActivationDelay = rotationActivationDelay;
+        }
+
+        /**
+         * 实际生效的轮换启用延迟：未配置时为 {@code cache-ttl + 30s}。
+         *
+         * @return 启用延迟，不为 {@code null}
+         */
+        public Duration effectiveRotationActivationDelay() {
+            if (rotationActivationDelay != null && !rotationActivationDelay.isNegative()) {
+                return rotationActivationDelay;
+            }
+            return cacheTtl.plusSeconds(30);
+        }
+
+        public String getRedisEncryptionKey() {
+            return redisEncryptionKey;
+        }
+
+        public void setRedisEncryptionKey(String redisEncryptionKey) {
+            this.redisEncryptionKey = redisEncryptionKey;
+        }
+
+        public boolean isRedisEncryptionMigrate() {
+            return redisEncryptionMigrate;
+        }
+
+        public void setRedisEncryptionMigrate(boolean redisEncryptionMigrate) {
+            this.redisEncryptionMigrate = redisEncryptionMigrate;
+        }
+
         public List<PreviousKey> getPreviousPublicKeys() {
             return previousPublicKeys;
         }
@@ -807,7 +1022,7 @@ public class ChaosAuthorizationProperties {
         private String redisKeyPrefix = "chaos:authorization:client";
 
         /**
-         * 多客户端注册配置；非空时替代旧版的单客户端 id/secret/scopes 配置。
+         * 多客户端注册配置；非空时替代单客户端 id/secret/scopes 配置。
          */
         @Valid
         @NotNull(message = "chaos.authorization.client.registrations must not be null")
@@ -895,6 +1110,18 @@ public class ChaosAuthorizationProperties {
          */
         private String[] scopes = {"read", "write"};
 
+        /**
+         * 该客户端调用邮箱发码接口时的配置，未配置的项使用 chaos.authorization.email.*。
+         */
+        @Valid
+        private ClientEmailCode email = new ClientEmailCode();
+
+        /**
+         * 该客户端调用短信发码接口时的配置，未配置的项使用 chaos.authorization.sms.*。
+         */
+        @Valid
+        private ClientSmsCode sms = new ClientSmsCode();
+
         public String getClientId() {
             return clientId;
         }
@@ -936,187 +1163,99 @@ public class ChaosAuthorizationProperties {
         public void setScopes(String[] scopes) {
             this.scopes = scopes == null ? new String[0] : scopes.clone();
         }
+
+        public ClientEmailCode getEmail() {
+            return email;
+        }
+
+        public void setEmail(ClientEmailCode email) {
+            this.email = email == null ? new ClientEmailCode() : email;
+        }
+
+        public ClientSmsCode getSms() {
+            return sms;
+        }
+
+        public void setSms(ClientSmsCode sms) {
+            this.sms = sms == null ? new ClientSmsCode() : sms;
+        }
     }
 
     /**
-     * 生产安全检查配置。
+     * 单个客户端的邮箱验证码配置（4.3.0+），写入客户端的 ClientSettings，随客户端一起持久化。
      */
-    public static class ProductionSafety {
+    public static class ClientEmailCode {
 
         /**
-         * 是否按生产模式执行安全检查；为空时根据 profiles 自动判断。
+         * 该客户端发码前是否要求图形验证码；未配置时使用 chaos.authorization.email.require-captcha。
+         * 客户端后端已做人机校验时可关闭。
          */
-        private Boolean productionMode;
+        private Boolean requireCaptcha;
 
         /**
-         * 是否启用生产安全检查。
+         * 该客户端验证码邮件的发件人；未配置时使用 chaos.authorization.email.from，再没有则用 spring.mail.username。
          */
-        private boolean enabled = true;
+        private String from;
 
         /**
-         * 发现违规项时是否阻止启动。
-         *
-         * <p>默认 {@code true}：默认 client secret、临时 JWK、localhost issuer、Noop 撤销服务等问题上线后
-         * 分别意味着公开凭据、重启全员掉线、注销不生效，必须在启动阶段暴露而不是淹没在 WARN 日志里。
-         * 迁移期可以用各项 {@code allow-*} 开关逐项放宽，或临时设置为 {@code false} 只告警。</p>
+         * 该客户端验证码邮件的主题模板；未配置时使用 chaos.authorization.email.subject。
          */
-        private boolean failFast = true;
-
-        public boolean isFailFast() {
-            return failFast;
-        }
-
-        public void setFailFast(boolean failFast) {
-            this.failFast = failFast;
-        }
+        private String subject;
 
         /**
-         * 识别为生产环境的 Spring profile 名称，默认 {@code prod,production,prd}。
-         *
-         * <p>必须与全局 {@code chaos.production-safety.profiles} 的默认值（{@code ProductionProfiles.DEFAULTS}）保持一致：
-         * 这里保留字面量是为了让 configuration processor 能生成默认值元数据，一致性由单元测试保证。</p>
+         * 该客户端验证码邮件的正文模板（占位符同全局配置）；未配置时使用 chaos.authorization.email.text-template。
          */
-        private String[] profiles = {"prod", "production", "prd"};
+        private String textTemplate;
+
+        public Boolean getRequireCaptcha() {
+            return requireCaptcha;
+        }
+
+        public void setRequireCaptcha(Boolean requireCaptcha) {
+            this.requireCaptcha = requireCaptcha;
+        }
+
+        public String getFrom() {
+            return from;
+        }
+
+        public void setFrom(String from) {
+            this.from = from;
+        }
+
+        public String getSubject() {
+            return subject;
+        }
+
+        public void setSubject(String subject) {
+            this.subject = subject;
+        }
+
+        public String getTextTemplate() {
+            return textTemplate;
+        }
+
+        public void setTextTemplate(String textTemplate) {
+            this.textTemplate = textTemplate;
+        }
+    }
+
+    /**
+     * 单个客户端的短信验证码配置（4.3.0+），写入客户端的 ClientSettings，随客户端一起持久化。
+     */
+    public static class ClientSmsCode {
 
         /**
-         * 是否允许生产环境使用内存客户端仓储。
+         * 该客户端发码前是否要求图形验证码；未配置时使用 chaos.authorization.sms.require-captcha。
          */
-        private boolean allowMemoryClientStore = false;
+        private Boolean requireCaptcha;
 
-        /**
-         * 是否允许生产环境使用内存授权和授权同意仓储。
-         */
-        private boolean allowMemoryAuthorizationStore = false;
-
-        /**
-         * 是否允许生产环境在启用互踢时使用本地内存会话索引。
-         */
-        private boolean allowMemorySessionRegistry = false;
-
-        /**
-         * 是否允许生产环境使用启动期临时生成的 JWK。
-         */
-        private boolean allowGeneratedJwk = false;
-
-        /**
-         * 是否允许生产环境使用 `{noop}` 客户端密钥。
-         */
-        private boolean allowNoopClientSecret = false;
-
-        /**
-         * 是否允许生产环境使用 localhost issuer。
-         */
-        private boolean allowLocalhostIssuer = false;
-
-        /**
-         * 是否允许生产环境使用空 JWT 撤销服务。
-         */
-        private boolean allowNoopJwtRevocationService = false;
-
-        /**
-         * 是否允许生产环境在启用互踢时使用空互踢服务。
-         */
-        private boolean allowNoopKickoutService = false;
-
-        /**
-         * 是否允许生产环境使用空审计发布器或不提供审计发布器。
-         */
-        private boolean allowNoopAuditPublisher = false;
-
-        public boolean isEnabled() {
-            return enabled;
+        public Boolean getRequireCaptcha() {
+            return requireCaptcha;
         }
 
-        public void setEnabled(boolean enabled) {
-            this.enabled = enabled;
-        }
-
-        public String[] getProfiles() {
-            return profiles.clone();
-        }
-
-        public void setProfiles(String[] profiles) {
-            this.profiles = profiles == null ? new String[0] : profiles.clone();
-        }
-
-        public Boolean getProductionMode() {
-            return productionMode;
-        }
-
-        public void setProductionMode(Boolean productionMode) {
-            this.productionMode = productionMode;
-        }
-
-        public boolean isAllowMemoryClientStore() {
-            return allowMemoryClientStore;
-        }
-
-        public void setAllowMemoryClientStore(boolean allowMemoryClientStore) {
-            this.allowMemoryClientStore = allowMemoryClientStore;
-        }
-
-        public boolean isAllowMemoryAuthorizationStore() {
-            return allowMemoryAuthorizationStore;
-        }
-
-        public void setAllowMemoryAuthorizationStore(boolean allowMemoryAuthorizationStore) {
-            this.allowMemoryAuthorizationStore = allowMemoryAuthorizationStore;
-        }
-
-        public boolean isAllowMemorySessionRegistry() {
-            return allowMemorySessionRegistry;
-        }
-
-        public void setAllowMemorySessionRegistry(boolean allowMemorySessionRegistry) {
-            this.allowMemorySessionRegistry = allowMemorySessionRegistry;
-        }
-
-        public boolean isAllowGeneratedJwk() {
-            return allowGeneratedJwk;
-        }
-
-        public void setAllowGeneratedJwk(boolean allowGeneratedJwk) {
-            this.allowGeneratedJwk = allowGeneratedJwk;
-        }
-
-        public boolean isAllowNoopClientSecret() {
-            return allowNoopClientSecret;
-        }
-
-        public void setAllowNoopClientSecret(boolean allowNoopClientSecret) {
-            this.allowNoopClientSecret = allowNoopClientSecret;
-        }
-
-        public boolean isAllowLocalhostIssuer() {
-            return allowLocalhostIssuer;
-        }
-
-        public void setAllowLocalhostIssuer(boolean allowLocalhostIssuer) {
-            this.allowLocalhostIssuer = allowLocalhostIssuer;
-        }
-
-        public boolean isAllowNoopJwtRevocationService() {
-            return allowNoopJwtRevocationService;
-        }
-
-        public void setAllowNoopJwtRevocationService(boolean allowNoopJwtRevocationService) {
-            this.allowNoopJwtRevocationService = allowNoopJwtRevocationService;
-        }
-
-        public boolean isAllowNoopKickoutService() {
-            return allowNoopKickoutService;
-        }
-
-        public void setAllowNoopKickoutService(boolean allowNoopKickoutService) {
-            this.allowNoopKickoutService = allowNoopKickoutService;
-        }
-
-        public boolean isAllowNoopAuditPublisher() {
-            return allowNoopAuditPublisher;
-        }
-
-        public void setAllowNoopAuditPublisher(boolean allowNoopAuditPublisher) {
-            this.allowNoopAuditPublisher = allowNoopAuditPublisher;
+        public void setRequireCaptcha(Boolean requireCaptcha) {
+            this.requireCaptcha = requireCaptcha;
         }
     }
 
@@ -1188,6 +1327,345 @@ public class ChaosAuthorizationProperties {
     }
 
     /**
+     * 邮箱验证码存储、可选发码端点与 SMTP 邮件内容配置。
+     *
+     * @since 4.3.0
+     */
+    public static class Email {
+
+        /**
+         * 邮箱验证码发送接口路径。
+         */
+        @NotBlank(message = "chaos.authorization.email.send-path must not be blank")
+        private String sendPath = "/api/v1/auth/email/send";
+
+        /**
+         * 随机生成的数字验证码位数（最少 4 位）。
+         */
+        @Min(value = 4, message = "chaos.authorization.email.code-length must be at least 4")
+        private int codeLength = 6;
+
+        /**
+         * 邮箱验证码有效期。
+         */
+        @NotNull(message = "chaos.authorization.email.ttl must not be null")
+        private Duration ttl = Duration.ofMinutes(5);
+
+        /**
+         * 同一邮箱的最小重发间隔。
+         */
+        @NotNull(message = "chaos.authorization.email.send-cooldown must not be null")
+        private Duration sendCooldown = Duration.ofSeconds(60);
+
+        /**
+         * 发送邮件前是否要求通过图形验证码；默认开启，防止发码接口被用来批量发信。开启时必须同时开启 chaos.authorization.captcha.enabled。
+         */
+        private boolean requireCaptcha = true;
+
+        /**
+         * Redis 邮箱验证码存储 key 前缀。
+         */
+        @NotBlank(message = "chaos.authorization.email.redis-key-prefix must not be blank")
+        private String redisKeyPrefix = "chaos:authorization:email-code";
+
+        /**
+         * 本地内存邮箱验证码存储最大条目数。
+         */
+        @Min(value = 1, message = "chaos.authorization.email.max-local-entries must be positive")
+        private int maxLocalEntries = 10_000;
+
+        /**
+         * 发件人地址（所有客户端的默认值）；为空时使用 spring.mail.username，即 SMTP 登录账号。
+         */
+        private String from;
+
+        /**
+         * 内置 SMTP 投递的邮件主题模板，支持占位符 {code}、{minutes}、{tenant}。
+         */
+        @NotBlank(message = "chaos.authorization.email.subject must not be blank")
+        private String subject = "登录验证码";
+
+        /**
+         * 内置 SMTP 投递的纯文本正文模板，支持占位符 {code}、{minutes}、{tenant}。
+         */
+        @NotBlank(message = "chaos.authorization.email.text-template must not be blank")
+        private String textTemplate = "您的登录验证码是 {code}，{minutes} 分钟内有效。如非本人操作，请忽略本邮件。";
+
+        public String getSendPath() {
+            return sendPath;
+        }
+
+        public void setSendPath(String sendPath) {
+            this.sendPath = sendPath;
+        }
+
+        public int getCodeLength() {
+            return codeLength;
+        }
+
+        public void setCodeLength(int codeLength) {
+            this.codeLength = codeLength;
+        }
+
+        public Duration getTtl() {
+            return ttl;
+        }
+
+        public void setTtl(Duration ttl) {
+            this.ttl = ttl;
+        }
+
+        public Duration getSendCooldown() {
+            return sendCooldown;
+        }
+
+        public void setSendCooldown(Duration sendCooldown) {
+            this.sendCooldown = sendCooldown;
+        }
+
+        public boolean isRequireCaptcha() {
+            return requireCaptcha;
+        }
+
+        public void setRequireCaptcha(boolean requireCaptcha) {
+            this.requireCaptcha = requireCaptcha;
+        }
+
+        public String getRedisKeyPrefix() {
+            return redisKeyPrefix;
+        }
+
+        public void setRedisKeyPrefix(String redisKeyPrefix) {
+            this.redisKeyPrefix = redisKeyPrefix;
+        }
+
+        public int getMaxLocalEntries() {
+            return maxLocalEntries;
+        }
+
+        public void setMaxLocalEntries(int maxLocalEntries) {
+            this.maxLocalEntries = maxLocalEntries;
+        }
+
+        public String getFrom() {
+            return from;
+        }
+
+        public void setFrom(String from) {
+            this.from = from;
+        }
+
+        public String getSubject() {
+            return subject;
+        }
+
+        public void setSubject(String subject) {
+            this.subject = subject;
+        }
+
+        public String getTextTemplate() {
+            return textTemplate;
+        }
+
+        public void setTextTemplate(String textTemplate) {
+            this.textTemplate = textTemplate;
+        }
+    }
+
+    /**
+     * 短信验证码存储与可选发码端点配置。
+     */
+    public static class Sms {
+
+        /**
+         * 4.3.0 起没有作用：短信验证码服务与 password 一样始终注册，客户端在 grant-types 中声明 sms_code 即可使用。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 短信发码接口是否接受不带客户端凭据的匿名请求（默认 {@code true}，兼容 4.3.0 之前的调用方式）。
+         * 建议关闭：关闭后调用方必须像令牌端点一样用 client_secret_basic / client_secret_post 认证，
+         * 且客户端声明了 sms_code，发码按该客户端的配置执行。
+         */
+        private boolean allowAnonymousSend = true;
+
+        /**
+         * 是否暴露内置短信验证码发送 HTTP 接口（默认关闭）。
+         */
+        private boolean sendEndpointEnabled = false;
+
+        /**
+         * 短信验证码发送接口路径。
+         */
+        @NotBlank(message = "chaos.authorization.sms.send-path must not be blank")
+        private String sendPath = "/api/v1/auth/sms/send";
+
+        /**
+         * 随机生成的数字验证码位数（最少 4 位）。
+         */
+        @Min(value = 4, message = "chaos.authorization.sms.code-length must be at least 4")
+        private int codeLength = 6;
+
+        /**
+         * 短信验证码有效期。
+         */
+        @NotNull(message = "chaos.authorization.sms.ttl must not be null")
+        private Duration ttl = Duration.ofMinutes(5);
+
+        /**
+         * 同一租户 + 手机号的最小重发间隔冷却时长。
+         */
+        @NotNull(message = "chaos.authorization.sms.send-cooldown must not be null")
+        private Duration sendCooldown = Duration.ofSeconds(60);
+
+        /**
+         * 发送短信前是否强制要求通过图形验证码挑战。
+         */
+        private boolean requireCaptcha = false;
+
+        /**
+         * Redis 短信验证码存储 key 前缀。
+         */
+        @NotBlank(message = "chaos.authorization.sms.redis-key-prefix must not be blank")
+        private String redisKeyPrefix = "chaos:authorization:sms-code";
+
+        /**
+         * 本地内存短信验证码存储最大条目数。
+         */
+        @Min(value = 1, message = "chaos.authorization.sms.max-local-entries must be positive")
+        private int maxLocalEntries = 10_000;
+
+        /**
+         * 已废弃，没有作用。
+         *
+         * @return 配置值
+         * @deprecated 4.3.0 起短信验证码服务始终注册，由客户端 grant-types 决定能否使用
+         */
+        @Deprecated(since = "4.3.0")
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        /**
+         * 已废弃，没有作用。
+         *
+         * @param enabled 配置值
+         * @deprecated 4.3.0 起短信验证码服务始终注册，由客户端 grant-types 决定能否使用
+         */
+        @Deprecated(since = "4.3.0")
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public boolean isAllowAnonymousSend() {
+            return allowAnonymousSend;
+        }
+
+        public void setAllowAnonymousSend(boolean allowAnonymousSend) {
+            this.allowAnonymousSend = allowAnonymousSend;
+        }
+
+        public boolean isSendEndpointEnabled() {
+            return sendEndpointEnabled;
+        }
+
+        public void setSendEndpointEnabled(boolean sendEndpointEnabled) {
+            this.sendEndpointEnabled = sendEndpointEnabled;
+        }
+
+        public String getSendPath() {
+            return sendPath;
+        }
+
+        public void setSendPath(String sendPath) {
+            this.sendPath = (sendPath == null || sendPath.isBlank()) ? "/api/v1/auth/sms/send" : sendPath;
+        }
+
+        public int getCodeLength() {
+            return codeLength;
+        }
+
+        public void setCodeLength(int codeLength) {
+            this.codeLength = codeLength;
+        }
+
+        public Duration getTtl() {
+            return ttl;
+        }
+
+        public void setTtl(Duration ttl) {
+            this.ttl = ttl == null ? Duration.ofMinutes(5) : ttl;
+        }
+
+        public Duration getSendCooldown() {
+            return sendCooldown;
+        }
+
+        public void setSendCooldown(Duration sendCooldown) {
+            this.sendCooldown = sendCooldown == null ? Duration.ofSeconds(60) : sendCooldown;
+        }
+
+        public boolean isRequireCaptcha() {
+            return requireCaptcha;
+        }
+
+        public void setRequireCaptcha(boolean requireCaptcha) {
+            this.requireCaptcha = requireCaptcha;
+        }
+
+        public String getRedisKeyPrefix() {
+            return redisKeyPrefix;
+        }
+
+        public void setRedisKeyPrefix(String redisKeyPrefix) {
+            this.redisKeyPrefix = (redisKeyPrefix == null || redisKeyPrefix.isBlank())
+                    ? "chaos:authorization:sms-code"
+                    : redisKeyPrefix;
+        }
+
+        public int getMaxLocalEntries() {
+            return maxLocalEntries;
+        }
+
+        public void setMaxLocalEntries(int maxLocalEntries) {
+            this.maxLocalEntries = maxLocalEntries;
+        }
+    }
+
+    /**
+     * 授权会话管理 Actuator 端点配置。
+     */
+    public static class SessionEndpoint {
+
+        /**
+         * 是否暴露 {@code chaosAuthSessions} Actuator 会话查询与强制下线端点，默认关闭。
+         */
+        private boolean enabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+    }
+
+    /**
+     * JWK 密钥存储模式。
+     */
+    public enum JwkStoreType {
+        /**
+         * 本地 PEM 文件或启动生成密钥。
+         */
+        LOCAL,
+        /**
+         * 基于 Redis 的多实例共享 JWK 集合。
+         */
+        REDIS
+    }
+
+    /**
      * 授权会话索引类型。
      */
     public enum SessionRegistryType {
@@ -1203,5 +1681,307 @@ public class ChaosAuthorizationProperties {
          * Redis 索引，适合生产多实例。
          */
         REDIS
+    }
+
+    /**
+     * 认证端点配额配置。
+     *
+     * <p>客户端 IP 按 {@code chaos.web.forwarding.trusted-proxies} 解析；部署在负载均衡后却没有配置可信代理时，所有请求的 IP 都是代理地址，按 IP 的配额会退化为全站共享配额。
+     * 每个维度写成一行 {@code <次数>/<窗口>}（例如 {@code 10/1m}），{@code 0} 表示关闭该维度。</p>
+     */
+    public static class RateLimit {
+
+        /**
+         * 是否启用认证端点配额。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 限流后端故障（例如 Redis 不可用）时是否放行；默认放行并记录告警，避免限流组件故障导致全员无法登录。
+         */
+        private boolean failOpen = true;
+
+        /**
+         * 未注册 RateLimiter Bean 且存在 StringRedisTemplate 时，Redis 计数 key 的前缀。
+         */
+        @NotBlank(message = "chaos.authorization.rate-limit.redis-key-prefix must not be blank")
+        private String redisKeyPrefix = "chaos:authorization:rate-limit";
+
+        /**
+         * 退化为本地内存限流时最多保留的计数 key 数。
+         */
+        @Min(value = 1, message = "chaos.authorization.rate-limit.max-local-keys must be positive")
+        private int maxLocalKeys = 100_000;
+
+        /**
+         * 短信验证码发送配额（只作用于内置发码端点）。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.sms-send must not be null")
+        private SmsSendRateLimit smsSend = new SmsSendRateLimit();
+
+        /**
+         * 邮箱验证码发送配额（只作用于内置发码端点）。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.email-send must not be null")
+        private EmailSendRateLimit emailSend = new EmailSendRateLimit();
+
+        /**
+         * 登录（token 端点自定义 grant_type）配额。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.login must not be null")
+        private LoginRateLimit login = new LoginRateLimit();
+
+        /**
+         * 图形验证码创建配额。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.rate-limit.captcha must not be null")
+        private CaptchaRateLimit captcha = new CaptchaRateLimit();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public boolean isFailOpen() {
+            return failOpen;
+        }
+
+        public void setFailOpen(boolean failOpen) {
+            this.failOpen = failOpen;
+        }
+
+        public String getRedisKeyPrefix() {
+            return redisKeyPrefix;
+        }
+
+        public void setRedisKeyPrefix(String redisKeyPrefix) {
+            this.redisKeyPrefix = redisKeyPrefix;
+        }
+
+        public int getMaxLocalKeys() {
+            return maxLocalKeys;
+        }
+
+        public void setMaxLocalKeys(int maxLocalKeys) {
+            this.maxLocalKeys = maxLocalKeys;
+        }
+
+        public SmsSendRateLimit getSmsSend() {
+            return smsSend;
+        }
+
+        public void setSmsSend(SmsSendRateLimit smsSend) {
+            this.smsSend = smsSend == null ? new SmsSendRateLimit() : smsSend;
+        }
+
+        public EmailSendRateLimit getEmailSend() {
+            return emailSend;
+        }
+
+        public void setEmailSend(EmailSendRateLimit emailSend) {
+            this.emailSend = emailSend == null ? new EmailSendRateLimit() : emailSend;
+        }
+
+        public LoginRateLimit getLogin() {
+            return login;
+        }
+
+        public void setLogin(LoginRateLimit login) {
+            this.login = login == null ? new LoginRateLimit() : login;
+        }
+
+        public CaptchaRateLimit getCaptcha() {
+            return captcha;
+        }
+
+        public void setCaptcha(CaptchaRateLimit captcha) {
+            this.captcha = captcha == null ? new CaptchaRateLimit() : captcha;
+        }
+    }
+
+    /**
+     * 短信验证码发送配额。
+     */
+    public static class SmsSendRateLimit {
+
+        /**
+         * 单个客户端 IP 的发送配额，格式 {@code <次数>/<窗口>}，默认 {@code 10/1m}；{@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.sms-send.per-ip must not be null")
+        private RateQuota perIp = new RateQuota(10, Duration.ofMinutes(1));
+
+        /**
+         * 单个手机号的发送配额，默认 {@code 10/1h}（另有 {@code chaos.authorization.sms.send-cooldown} 重发冷却）；{@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.sms-send.per-mobile must not be null")
+        private RateQuota perMobile = new RateQuota(10, Duration.ofHours(1));
+
+        /**
+         * 全站发送配额，默认 {@code 1000/1m}，防止短信费用被刷爆；按业务量调整或设为 {@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.sms-send.global must not be null")
+        private RateQuota global = new RateQuota(1000, Duration.ofMinutes(1));
+
+        public RateQuota getPerIp() {
+            return perIp;
+        }
+
+        public void setPerIp(RateQuota perIp) {
+            this.perIp = perIp == null ? RateQuota.UNLIMITED : perIp;
+        }
+
+        public RateQuota getPerMobile() {
+            return perMobile;
+        }
+
+        public void setPerMobile(RateQuota perMobile) {
+            this.perMobile = perMobile == null ? RateQuota.UNLIMITED : perMobile;
+        }
+
+        public RateQuota getGlobal() {
+            return global;
+        }
+
+        public void setGlobal(RateQuota global) {
+            this.global = global == null ? RateQuota.UNLIMITED : global;
+        }
+    }
+
+    /**
+     * 邮箱验证码发送配额。
+     *
+     * @since 4.3.0
+     */
+    public static class EmailSendRateLimit {
+
+        /**
+         * 单个客户端 IP 的发送配额，格式 {@code <次数>/<窗口>}，默认 {@code 10/1m}；{@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.email-send.per-ip must not be null")
+        private RateQuota perIp = new RateQuota(10, Duration.ofMinutes(1));
+
+        /**
+         * 单个邮箱的发送配额，默认 {@code 10/1h}（另有 {@code chaos.authorization.email.send-cooldown} 重发冷却）；{@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.email-send.per-email must not be null")
+        private RateQuota perEmail = new RateQuota(10, Duration.ofHours(1));
+
+        /**
+         * 全站发送配额，默认 {@code 1000/1m}，防止发信账号被刷到限额或进入垃圾邮件名单；{@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.email-send.global must not be null")
+        private RateQuota global = new RateQuota(1000, Duration.ofMinutes(1));
+
+        public RateQuota getPerIp() {
+            return perIp;
+        }
+
+        public void setPerIp(RateQuota perIp) {
+            this.perIp = perIp == null ? RateQuota.UNLIMITED : perIp;
+        }
+
+        public RateQuota getPerEmail() {
+            return perEmail;
+        }
+
+        public void setPerEmail(RateQuota perEmail) {
+            this.perEmail = perEmail == null ? RateQuota.UNLIMITED : perEmail;
+        }
+
+        public RateQuota getGlobal() {
+            return global;
+        }
+
+        public void setGlobal(RateQuota global) {
+            this.global = global == null ? RateQuota.UNLIMITED : global;
+        }
+    }
+
+    /**
+     * 登录配额。
+     */
+    public static class LoginRateLimit {
+
+        /**
+         * 受配额约束的 grant_type，默认 password 与 sms_code。
+         */
+        private List<String> grantTypes = new ArrayList<>(List.of("password", "sms_code", "email_code"));
+
+        /**
+         * 单个客户端 IP 的登录请求配额，格式 {@code <次数>/<窗口>}，默认 {@code 60/1m}；{@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.login.per-ip must not be null")
+        private RateQuota perIp = new RateQuota(60, Duration.ofMinutes(1));
+
+        /**
+         * 全站登录请求配额（如 {@code 5000/1m}），默认 {@code 0} 关闭：全局登录配额本身可被攻击者耗尽而拒绝所有正常用户，按容量规划谨慎开启。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.login.global must not be null")
+        private RateQuota global = new RateQuota(0, Duration.ofMinutes(1));
+
+        public List<String> getGrantTypes() {
+            return grantTypes;
+        }
+
+        public void setGrantTypes(List<String> grantTypes) {
+            this.grantTypes = grantTypes == null ? new ArrayList<>() : new ArrayList<>(grantTypes);
+        }
+
+        public RateQuota getPerIp() {
+            return perIp;
+        }
+
+        public void setPerIp(RateQuota perIp) {
+            this.perIp = perIp == null ? RateQuota.UNLIMITED : perIp;
+        }
+
+        public RateQuota getGlobal() {
+            return global;
+        }
+
+        public void setGlobal(RateQuota global) {
+            this.global = global == null ? RateQuota.UNLIMITED : global;
+        }
+    }
+
+    /**
+     * 图形验证码创建配额。
+     */
+    public static class CaptchaRateLimit {
+
+        /**
+         * 单个客户端 IP 的创建配额，格式 {@code <次数>/<窗口>}，默认 {@code 30/1m}；{@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.captcha.per-ip must not be null")
+        private RateQuota perIp = new RateQuota(30, Duration.ofMinutes(1));
+
+        /**
+         * 全站创建配额（如 {@code 2000/1m}），默认 {@code 0} 关闭。
+         */
+        @NotNull(message = "chaos.authorization.rate-limit.captcha.global must not be null")
+        private RateQuota global = new RateQuota(0, Duration.ofMinutes(1));
+
+        public RateQuota getPerIp() {
+            return perIp;
+        }
+
+        public void setPerIp(RateQuota perIp) {
+            this.perIp = perIp == null ? RateQuota.UNLIMITED : perIp;
+        }
+
+        public RateQuota getGlobal() {
+            return global;
+        }
+
+        public void setGlobal(RateQuota global) {
+            this.global = global == null ? RateQuota.UNLIMITED : global;
+        }
     }
 }

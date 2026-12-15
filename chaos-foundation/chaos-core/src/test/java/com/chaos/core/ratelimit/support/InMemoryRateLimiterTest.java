@@ -104,4 +104,21 @@ class InMemoryRateLimiterTest {
 
         assertTrue(limiter.tryAcquire(new RateLimitContext("ip:real-user", 5)));
     }
+
+    /**
+     * 长窗口配额（如每分钟 2 次）：1 秒窗口滑过后仍按窗口计数拒绝，且与同 key 的 1 秒窗口计数互不干扰。
+     */
+    @Test
+    void customWindowShouldCountAcrossWholeWindow() throws InterruptedException {
+        InMemoryRateLimiter limiter = new InMemoryRateLimiter();
+        RateLimitContext perMinute = RateLimitContext.perWindow("sms:ip", 2, java.time.Duration.ofMinutes(1));
+
+        assertTrue(limiter.tryAcquire(perMinute));
+        assertTrue(limiter.tryAcquire(perMinute));
+        Thread.sleep(1_100);
+        assertFalse(limiter.tryAcquire(perMinute), "per-minute quota must not reset after one second");
+        assertTrue(limiter.tryAcquire(new RateLimitContext("sms:ip", 1)), "default window is counted separately");
+        assertEquals(2, perMinute.permits());
+        assertEquals(RateLimitContext.DEFAULT_WINDOW, new RateLimitContext("k", 1, null).window());
+    }
 }

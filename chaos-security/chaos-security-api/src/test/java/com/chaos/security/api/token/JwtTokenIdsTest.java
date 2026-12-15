@@ -33,6 +33,17 @@ class JwtTokenIdsTest {
     }
 
     /**
+     * 从 claim 集合（opaque token 内省属性）解析时同样 jti 优先、摘要兜底。
+     */
+    @Test
+    void resolveFromClaimsShouldPreferJtiAttribute() {
+        assertThat(JwtTokenIds.resolveFromClaims(java.util.Map.of("jti", "j-1"), "ref")).isEqualTo("j-1");
+        assertThat(JwtTokenIds.resolveFromClaims(java.util.Map.of("sub", "u"), "ref"))
+                .isEqualTo(JwtTokenIds.fromTokenValue("ref"));
+        assertThat(JwtTokenIds.resolveFromClaims(null, "ref")).isEqualTo(JwtTokenIds.fromTokenValue("ref"));
+    }
+
+    /**
      * 空 token value 不能生成撤销标识。
      */
     @Test

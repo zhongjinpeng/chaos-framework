@@ -51,7 +51,7 @@ class OptionalDependencyIsolationTest {
     /**
      * chaos 功能库场景的下限。低于这个数说明类路径解析出了问题，而不是模块真的变少了。
      */
-    private static final int MIN_CHAOS_LIBRARY_SCENARIOS = 20;
+    private static final int MIN_CHAOS_LIBRARY_SCENARIOS = 18;
 
     private static final String CHAOS_IMPORTS =
             "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports";
@@ -65,31 +65,32 @@ class OptionalDependencyIsolationTest {
      */
     private static final List<String> BOOT_AUTO_CONFIGURATIONS = List.of(
             "org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration",
-            "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration",
-            "org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration",
+            "org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration",
+            "org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration",
             "org.springframework.boot.autoconfigure.aop.AopAutoConfiguration",
             "org.springframework.boot.autoconfigure.task.TaskExecutionAutoConfiguration",
             "org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration",
-            "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
-            "org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration",
-            "org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration",
-            "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration",
-            "org.springframework.boot.autoconfigure.http.HttpMessageConvertersAutoConfiguration",
-            "org.springframework.boot.autoconfigure.http.codec.CodecsAutoConfiguration",
-            "org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration",
-            "org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration",
-            "org.springframework.boot.autoconfigure.web.reactive.WebFluxAutoConfiguration",
-            "org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration",
-            "org.springframework.boot.autoconfigure.security.reactive.ReactiveSecurityAutoConfiguration",
-            "org.springframework.boot.autoconfigure.security.oauth2.resource.servlet.OAuth2ResourceServerAutoConfiguration",
-            "org.springframework.boot.autoconfigure.security.oauth2.resource.reactive.ReactiveOAuth2ResourceServerAutoConfiguration",
-            "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration",
-            "org.springframework.boot.actuate.autoconfigure.metrics.MetricsAutoConfiguration",
-            "org.springframework.boot.actuate.autoconfigure.observation.ObservationAutoConfiguration"
+            "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
+            "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration",
+            "org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration",
+            "org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration",
+            "org.springframework.boot.http.converter.autoconfigure.HttpMessageConvertersAutoConfiguration",
+            "org.springframework.boot.http.codec.autoconfigure.CodecsAutoConfiguration",
+            "org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration",
+            "org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration",
+            "org.springframework.boot.webflux.autoconfigure.WebFluxAutoConfiguration",
+            "org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration",
+            "org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration",
+            "org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration",
+            "org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerAutoConfiguration",
+            "org.springframework.boot.security.oauth2.server.resource.autoconfigure.reactive.ReactiveOAuth2ResourceServerAutoConfiguration",
+            "org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration",
+            "org.springframework.boot.micrometer.metrics.autoconfigure.MetricsAutoConfiguration",
+            "org.springframework.boot.micrometer.observation.autoconfigure.ObservationAutoConfiguration"
     );
 
     private static final String[] PROPERTIES = {
-            "chaos.gateway.jwt.jwk-set-uri=http://localhost:9000/oauth2/jwks",
+            "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:9000/oauth2/jwks",
             // Servlet 资源服务器需要 JwtDecoder；Boot 在配置 jwk-set-uri 后创建（不会在启动时访问该地址）。
             "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:9000/oauth2/jwks",
             "spring.datasource.url=jdbc:h2:mem:chaos-isolation;DB_CLOSE_DELAY=-1",
@@ -100,7 +101,7 @@ class OptionalDependencyIsolationTest {
             "chaos.mq.outbox.cleanup.enabled=false",
             // 测试类路径同时包含 chaos-web 与 chaos-gateway，servlet 场景下运行栈检查会按设计阻断启动；
             // 本测试关注类加载隔离，运行栈检查由 ChaosDiagnosticsAutoConfigurationTest 覆盖。
-            "chaos.diagnostics.web-stack-check.enabled=false",
+            "chaos.diagnostics.enabled=false",
     };
 
     /**
@@ -121,11 +122,21 @@ class OptionalDependencyIsolationTest {
         THIRD_PARTY_GROUPS.put("openfeign", "feign-.*|spring-cloud-openfeign.*|spring-cloud-starter-openfeign");
         THIRD_PARTY_GROUPS.put("minio", "minio.*");
         THIRD_PARTY_GROUPS.put("aliyun-oss", "aliyun-sdk-oss");
+        THIRD_PARTY_GROUPS.put("anthropic", "anthropic-java.*");
         THIRD_PARTY_GROUPS.put("spring-retry", "spring-retry");
         THIRD_PARTY_GROUPS.put("actuator", "spring-boot-actuator.*");
         THIRD_PARTY_GROUPS.put("micrometer-tracing", "micrometer-tracing.*");
         THIRD_PARTY_GROUPS.put("webmvc", "spring-webmvc|tomcat-embed-.*|springdoc-openapi-starter-webmvc.*");
         THIRD_PARTY_GROUPS.put("webflux", "spring-webflux|reactor-netty.*|spring-cloud-gateway.*|spring-cloud-starter-gateway.*");
+        THIRD_PARTY_GROUPS.put("caffeine", "caffeine.*");
+        THIRD_PARTY_GROUPS.put("mail", "spring-context-support|jakarta.mail.*|angus-mail");
+        THIRD_PARTY_GROUPS.put("jackson-yaml", "jackson-dataformat-yaml");
+        THIRD_PARTY_GROUPS.put("spring-cloud-loadbalancer", "spring-cloud-loadbalancer|spring-cloud-starter-loadbalancer");
+        // Spring Boot 4 拆出的模块：只用 spring-security 资源服务器库、不带 Boot 资源服务器模块的应用（响应式服务、授权服务器）
+        THIRD_PARTY_GROUPS.put("boot-oauth2-resource-server",
+                "spring-boot-security-oauth2-resource-server|spring-boot-starter-security-oauth2-resource-server");
+        // 定时任务、MQ 消费者等非 Web 应用没有 spring-boot-web-server
+        THIRD_PARTY_GROUPS.put("boot-web-server", "spring-boot-web-server");
     }
 
     private static final List<ClasspathEntry> CLASSPATH = readClasspath();
@@ -154,9 +165,9 @@ class OptionalDependencyIsolationTest {
         CLASSPATH.stream().filter(ClasspathEntry::isChaosLibrary).forEach(entry -> excluded.add(entry.artifactId()));
         THIRD_PARTY_GROUPS.values().forEach(regex -> excluded.addAll(matching(regex)));
         if ("servlet".equals(webType)) {
-            excluded.removeAll(matching("spring-webmvc|tomcat-embed-.*"));
+            excluded.removeAll(matching("spring-webmvc|tomcat-embed-.*|spring-boot-web-server"));
         } else if ("reactive".equals(webType)) {
-            excluded.removeAll(matching("spring-webflux|reactor-netty.*"));
+            excluded.removeAll(matching("spring-webflux|reactor-netty.*|spring-boot-web-server"));
         }
         assertStarts(excluded, webType);
     }
@@ -194,7 +205,8 @@ class OptionalDependencyIsolationTest {
         assertThat(CLASSPATH).as("test classpath entries").isNotEmpty();
         assertThat(thirdPartyScenarios().count())
                 .as("third-party scenarios")
-                .isEqualTo(THIRD_PARTY_GROUPS.size() * 2L);
+                // boot-web-server 只有非 Web 一个场景，其余分组各两个
+                .isEqualTo(THIRD_PARTY_GROUPS.size() * 2L - 1);
         assertThat(CLASSPATH.stream().filter(ClasspathEntry::isChaosLibrary).map(ClasspathEntry::artifactId).distinct())
                 .as("chaos feature libraries resolved from the test classpath")
                 .hasSizeGreaterThanOrEqualTo(MIN_CHAOS_LIBRARY_SCENARIOS);
@@ -209,6 +221,7 @@ class OptionalDependencyIsolationTest {
                 .flatMap(group -> switch (group) {
                     case "webmvc" -> Stream.of(Arguments.of(group, "none"), Arguments.of(group, "reactive"));
                     case "webflux", "spring-cloud-gateway" -> Stream.of(Arguments.of(group, "none"), Arguments.of(group, "servlet"));
+                    case "boot-web-server" -> Stream.of(Arguments.of(group, "none"));
                     default -> Stream.of(Arguments.of(group, "servlet"), Arguments.of(group, "reactive"));
                 });
     }
@@ -245,7 +258,7 @@ class OptionalDependencyIsolationTest {
         }).collect(Collectors.joining(File.pathSeparator));
         List<String> command = new ArrayList<>(List.of(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-Xmx512m", "-XX:MaxMetaspaceSize=256m", "-cp", classpath,
+                "-XX:TieredStopAtLevel=1", "-Xmx512m", "-XX:MaxMetaspaceSize=256m", "-cp", classpath,
                 ClasspathIsolationProbe.class.getName(), webType));
         command.addAll(List.of(PROPERTIES));
         Path output = probeResources.resolve("probe.log");

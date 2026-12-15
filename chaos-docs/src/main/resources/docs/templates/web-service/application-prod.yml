@@ -5,12 +5,26 @@
 # 与 templates/auth-server/application-prod.yml 配套：授权服务器签发引用 token（token.type=redis），
 #   本服务通过 introspection 校验，注销、踢人实时生效。如果改用 JWT，把 token.type 改为 jwt 并配置
 #   spring.security.oauth2.resourceserver.jwt.issuer-uri（授权服务器侧需使用 JDBC 授权存储）。
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 9090
+
 spring:
   data:
     redis:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+  security:
+    oauth2:
+      resourceserver:
+        opaquetoken:
+          introspection-uri: ${CHAOS_AUTH_ISSUER_URI}/oauth2/introspect
+          client-id: ${CHAOS_INTROSPECTION_CLIENT_ID}
+          client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
 
 chaos:
   web:
@@ -22,15 +36,16 @@ chaos:
   security:
     permit-all:
       - /actuator/health/**
+      # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
+      - /actuator/prometheus
     token:
       type: opaque
-    opaque-token:
-      introspection-uri: ${CHAOS_AUTH_ISSUER_URI}/oauth2/introspect
-      client-id: ${CHAOS_INTROSPECTION_CLIENT_ID}
-      client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
   redis:
     # 多个服务共用一个 Redis 时，用应用名隔离幂等、锁、限流 key。
     key-prefix: ${spring.application.name}
+  tenant:
+    # 单租户业务默认关闭多租户状态拦截；多租户 SaaS 项目改为 true 并提供真实 TenantStatusProvider Bean。
+    enabled: false
   production-safety:
     # 默认就是 true。列在这里是为了提醒：不要为了“先上线”把它改成 false。
     fail-fast: true

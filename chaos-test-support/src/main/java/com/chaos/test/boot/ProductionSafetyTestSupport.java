@@ -14,6 +14,9 @@ import org.springframework.boot.test.context.runner.AbstractApplicationContextRu
  * ProductionSafetyTestSupport.productionModeWarnOnly(contextRunner)
  *         .run(context -> assertThat(context).hasNotFailed());
  * }</pre>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ProductionSafetyTestSupport {
 

@@ -9,6 +9,9 @@ import org.springframework.security.oauth2.server.authorization.OAuth2Authorizat
 
 /**
  * 基于 Redis 的 OAuth2 授权同意记录存储服务。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisOAuth2AuthorizationConsentService implements OAuth2AuthorizationConsentService {
 

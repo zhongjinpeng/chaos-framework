@@ -9,6 +9,9 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 /**
  * 以 {@link LoginUser} 为 principal 的认证对象。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class LoginUserAuthenticationToken extends AbstractAuthenticationToken {
 

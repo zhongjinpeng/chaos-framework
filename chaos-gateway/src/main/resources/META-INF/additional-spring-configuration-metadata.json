@@ -1,0 +1,136 @@
+{
+  "hints": [
+    {
+      "name": "chaos.gateway.rate-limit.key-types",
+      "values": [
+        {
+          "value": "route",
+          "description": "按 Gateway routeId 限流。"
+        },
+        {
+          "value": "path",
+          "description": "按请求路径限流。"
+        },
+        {
+          "value": "ip",
+          "description": "按客户端 IP 限流（部署在代理之后时必须配置 chaos.web.forwarding.trusted-proxies）。"
+        },
+        {
+          "value": "user",
+          "description": "按用户 ID 限流。"
+        },
+        {
+          "value": "tenant",
+          "description": "按租户 ID 限流。"
+        }
+      ]
+    },
+    {
+      "name": "chaos.gateway.internal-headers",
+      "values": [
+        {
+          "value": "X-User-Id",
+          "description": "用户 ID（默认剥离）。"
+        },
+        {
+          "value": "X-Tenant-Id",
+          "description": "租户 ID（默认剥离）。"
+        },
+        {
+          "value": "X-Gray-Tag",
+          "description": "灰度路由标签（默认剥离，由网关规则或显式开启外部信任后统一写入）。"
+        }
+      ]
+    },
+    {
+      "name": "chaos.gateway.access.policy-source",
+      "values": [
+        {
+          "value": "config",
+          "description": "仅使用本地配置文件中的 chaos.gateway.access.policies（默认）。"
+        },
+        {
+          "value": "redis",
+          "description": "额外从 Redis 拉取动态 ABAC 策略（需引入 chaos-redis-starter）。"
+        }
+      ]
+    },
+    {
+      "name": "chaos.gateway.access.combining-algorithm",
+      "values": [
+        {
+          "value": "deny-overrides",
+          "description": "拒绝优先：任一配置策略 DENY 即拒绝（默认）。"
+        },
+        {
+          "value": "allow-overrides",
+          "description": "允许优先：任一配置策略 ALLOW 即放行。"
+        },
+        {
+          "value": "first-applicable",
+          "description": "首个适用策略生效。"
+        }
+      ]
+    },
+    {
+      "name": "chaos.gateway.access.rules[].methods",
+      "values": [
+        {
+          "value": "GET",
+          "description": "只对 GET 生效。"
+        },
+        {
+          "value": "POST",
+          "description": "只对 POST 生效。"
+        },
+        {
+          "value": "PUT",
+          "description": "只对 PUT 生效。"
+        },
+        {
+          "value": "DELETE",
+          "description": "只对 DELETE 生效。"
+        }
+      ],
+      "providers": [
+        {
+          "name": "any"
+        }
+      ]
+    },
+    {
+      "name": "chaos.gateway.access.policies[].conditions[].left",
+      "values": [
+        {
+          "value": "subject.userId",
+          "description": "token 中的用户 ID。"
+        },
+        {
+          "value": "subject.tenantId",
+          "description": "token 中的租户 ID。"
+        },
+        {
+          "value": "subject.roles",
+          "description": "token 中的角色集合，配合 IN / CONTAINS 使用。"
+        },
+        {
+          "value": "environment.clientIp",
+          "description": "按可信代理解析后的客户端 IP。"
+        },
+        {
+          "value": "environment.http.method",
+          "description": "HTTP 方法。"
+        },
+        {
+          "value": "environment.http.path",
+          "description": "请求路径。"
+        }
+      ],
+      "providers": [
+        {
+          "name": "any"
+        }
+      ]
+    }
+  ]
+}

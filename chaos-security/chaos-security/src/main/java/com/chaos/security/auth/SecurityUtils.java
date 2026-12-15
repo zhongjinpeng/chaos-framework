@@ -12,6 +12,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
  *
  * <p>本类负责解析认证上下文和执行权限判断。业务代码读取用户字段时应使用
  * {@link LoginUserUtils}，避免把认证上下文细节扩散到业务层。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class SecurityUtils {
 

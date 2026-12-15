@@ -6,6 +6,9 @@ import java.util.Optional;
 
 /**
  * 默认 RBAC 权限校验实现。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class DefaultPermissionCheckService implements PermissionCheckService {
 

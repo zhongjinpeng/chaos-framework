@@ -9,7 +9,7 @@ architecture and coding conventions. Read it first. It covers:
   coverage, release governance, structure governance, configuration-reference regeneration, archetype verification.
 - **Versions and dependency management** — `${revision}` in `.mvn/maven.config`, `chaos-dependencies` as the
   single version source, the `optional` rule in `chaos-autoconfigure`, the configuration-processor requirement.
-- **Architecture** — the module map (`chaos-foundation/`, `chaos-observability/`, `chaos-audit/`, `chaos-security/`,
+- **Architecture** — the module map (`chaos-foundation/`, `chaos-trace/`, `chaos-audit/`, `chaos-security/`,
   `chaos-gateway/`, `chaos-data/`, `chaos-mq/`, `chaos-storage/`, …), the ten dependency-direction rules enforced by
   `DependencyDirectionArchitectureTest` / `LayerBoundaryArchitectureTest`, the auto-configuration and starter pattern,
   configuration usability rules, archetypes and example services.
@@ -37,9 +37,10 @@ Reuse the published fixtures in `chaos-test-support` (`@WithChaosContext`, `Test
 `InMemoryRedisTemplates`, `ChaosContainers`, `ProductionSafetyTestSupport`) with a `test`-scope dependency instead of
 copying helpers between modules.
 
-When adding an architecture constraint, assert on structure rather than on source text. `LayerBoundaryArchitectureTest`
-still contains many `Files.readString(...).contains(...)` assertions; they pass on a matching comment and prove nothing.
-Prefer parsing the POM / imports, or writing a real behavioural test in the owning module.
+When adding an architecture constraint, assert on structure rather than on source text: parse the POM / imports, use
+`ProjectModel.codeWithoutComments(...)` when source text is unavoidable (a match inside a comment proves nothing), or write a
+behavioural test in the owning module. The remaining `Files.readString(...).contains(...)` checks in `LayerBoundaryArchitectureTest`
+only assert that required documents mention required topics.
 
 ## Commit & Pull Request Guidelines
 

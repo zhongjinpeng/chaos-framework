@@ -127,6 +127,21 @@ class MessageSourceErrorMessageResolverTest {
     }
 
     /**
+     * {@code new BizException(ErrorCode)} 会将 {@code errorCode.message()} 写入异常 message；
+     * 此时应委托按 {@code errorCode.messageKey()} 做国际化查找，而不是当作字面量原样返回。
+     */
+    @Test
+    void shouldLocalizeWhenExceptionMessageEqualsErrorCodeDefaultMessage() {
+        var biz = new com.chaos.core.exception.BizException(CommonErrorCode.TOO_MANY_REQUESTS);
+
+        LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
+        assertThat(resolver().resolve(biz.errorCode(), biz.getMessage())).isEqualTo("请求过于频繁，请稍后重试");
+
+        LocaleContextHolder.setLocale(Locale.US);
+        assertThat(resolver().resolve(biz.errorCode(), biz.getMessage())).isEqualTo("too many requests");
+    }
+
+    /**
      * 关闭国际化后直接返回兜底文案，不做任何查找。
      */
     @Test

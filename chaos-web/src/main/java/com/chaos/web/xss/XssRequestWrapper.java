@@ -1,5 +1,6 @@
 package com.chaos.web.xss;
 
+import com.chaos.core.xss.XssSanitizer;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import java.util.Collections;
@@ -7,7 +8,6 @@ import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 对参数和请求头做基础 HTML 转义的请求包装器。
@@ -18,15 +18,13 @@ import java.util.Set;
  *
  * <p>局限：不处理 JSON/XML 请求体；输入端转义会改变入库数据（例如 {@code O'Brien}），
  * 因此默认关闭。推荐在输出端（模板引擎、前端框架）按上下文编码。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class XssRequestWrapper extends HttpServletRequestWrapper {
 
-    /**
-     * 这些请求头承载协议语义或认证凭据，转义会破坏其含义，保持原值。
-     */
-    private static final Set<String> RAW_HEADERS = Set.of(
-            "authorization", "cookie", "content-type", "accept", "traceparent", "tracestate", "baggage"
-    );
+    private Map<String, String[]> cachedParameterMap;
 
     /**
      * 创建 XSS 请求包装器。
@@ -52,14 +50,17 @@ public class XssRequestWrapper extends HttpServletRequestWrapper {
     }
 
     /**
-     * 返回已转义的参数 Map，供 Spring 数据绑定使用。
+     * 返回已转义的参数 Map，供 Spring 数据绑定使用（惰性缓存避免单请求重复拷贝转义）。
      */
     @Override
     public Map<String, String[]> getParameterMap() {
-        Map<String, String[]> original = super.getParameterMap();
-        Map<String, String[]> cleaned = new LinkedHashMap<>(original.size());
-        original.forEach((key, values) -> cleaned.put(key, cleanAll(values)));
-        return Collections.unmodifiableMap(cleaned);
+        if (cachedParameterMap == null) {
+            Map<String, String[]> original = super.getParameterMap();
+            Map<String, String[]> cleaned = new LinkedHashMap<>(original.size());
+            original.forEach((key, values) -> cleaned.put(key, cleanAll(values)));
+            cachedParameterMap = Collections.unmodifiableMap(cleaned);
+        }
+        return cachedParameterMap;
     }
 
     /**
@@ -85,7 +86,7 @@ public class XssRequestWrapper extends HttpServletRequestWrapper {
     }
 
     private static boolean isRawHeader(String name) {
-        return name != null && RAW_HEADERS.contains(name.toLowerCase());
+        return XssSanitizer.isRawHeader(name);
     }
 
     private static String[] cleanAll(String[] values) {
@@ -100,17 +101,9 @@ public class XssRequestWrapper extends HttpServletRequestWrapper {
     }
 
     /**
-     * 对常见 HTML 危险字符做实体转义。
+     * 对常见 HTML 危险字符做实体转义，规则与 WebFlux 栈共用 {@link XssSanitizer}。
      */
     private static String clean(String value) {
-        if (value == null || value.isBlank()) {
-            return value;
-        }
-        return value
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\"", "&quot;")
-                .replace("'", "&#x27;");
+        return XssSanitizer.escape(value);
     }
 }

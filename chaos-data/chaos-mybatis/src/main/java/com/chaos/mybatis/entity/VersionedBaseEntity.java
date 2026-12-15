@@ -8,6 +8,9 @@ import com.baomidou.mybatisplus.annotation.Version;
  * <p>没有把 {@code @Version} 直接加到 {@link BaseEntity}：已有表没有 {@code version} 列，升级后所有 SQL 都会失败。
  * 需要乐观锁的实体改为继承本类，并在表中增加 {@code version bigint not null default 0}。
  * 更新时 MyBatis Plus 会追加 {@code where version = ?}，并发更新失败返回影响行数 0。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public abstract class VersionedBaseEntity extends BaseEntity {
 

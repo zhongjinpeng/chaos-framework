@@ -2,6 +2,7 @@ package com.chaos.web.idempotent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -12,9 +13,6 @@ class DefaultIdempotentKeyGeneratorTest {
 
     private final DefaultIdempotentKeyGenerator generator = new DefaultIdempotentKeyGenerator();
 
-    /**
-     * 同一个请求 key 在不同用户、不同租户之间必须隔离。
-     */
     @Test
     void shouldIsolateRequestKeyByTenantAndUser() {
         String userA = generator.generate(context("", "k-1", "tenant-a", "user-a"));
@@ -26,9 +24,6 @@ class DefaultIdempotentKeyGeneratorTest {
         assertEquals("idem:POST:/orders:t=tenant-a:u=user-a:k-1", userA);
     }
 
-    /**
-     * 注解固定 key 同样按用户隔离，不能成为全局锁。
-     */
     @Test
     void fixedKeyShouldAlsoBeScoped() {
         assertNotEquals(
@@ -37,17 +32,26 @@ class DefaultIdempotentKeyGeneratorTest {
         );
     }
 
-    /**
-     * 缺少 key 时不再使用 traceId 兜底，返回空字符串交由适配层处理。
-     */
+    @Test
+    void shouldAppendPayloadDigestWhenEnabledAndOmitWhenDisabled() {
+        DefaultIdempotentKeyGenerator withDigest = new DefaultIdempotentKeyGenerator(true);
+        DefaultIdempotentKeyGenerator withoutDigest = new DefaultIdempotentKeyGenerator(false);
+
+        IdempotentKeyContext p1 = new IdempotentKeyContext("", "k-1", "POST", "/orders", "tr", "t", "u", "amount=100");
+        IdempotentKeyContext p2 = new IdempotentKeyContext("", "k-1", "POST", "/orders", "tr", "t", "u", "amount=200");
+
+        String k1 = withDigest.generate(p1);
+        String k2 = withDigest.generate(p2);
+        assertTrue(k1.startsWith("idem:POST:/orders:t=t:u=u:k-1:d="));
+        assertNotEquals(k1, k2);
+        assertEquals("idem:POST:/orders:t=t:u=u:k-1", withoutDigest.generate(p1));
+    }
+
     @Test
     void shouldReturnBlankWhenNoKeyProvided() {
         assertEquals("", generator.generate(context("", "", "t", "u")));
     }
 
-    /**
-     * 外部传入的超长或包含控制字符的 key 视为缺失。
-     */
     @Test
     void shouldRejectIllegalRequestKey() {
         assertEquals("", generator.generate(context("", "a".repeat(129), "t", "u")));

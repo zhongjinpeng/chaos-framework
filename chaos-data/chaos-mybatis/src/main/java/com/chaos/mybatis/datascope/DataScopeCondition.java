@@ -7,25 +7,31 @@ import java.util.Objects;
 /**
  * 数据权限条件。
  *
- * <p>一个条件可以包含多个字段规则，规则之间默认使用 AND 连接。保留 `column + values`
- * 构造器是为了兼容旧版本单字段 IN 场景。</p>
+ * <p>一个条件可以包含多个字段规则，规则之间默认使用 AND 连接。
+ * 显式全量授权通过 {@link #all()} 表达，以区分于无权限时的空条件拒绝兜底。</p>
  *
  * @param rules 数据权限字段规则
+ * @author Michael
+ * @since 1.0.0
  */
 public record DataScopeCondition(List<Rule> rules) {
 
-    /**
-     * 兼容旧版本单字段 IN 条件。
-     */
-    public DataScopeCondition(String column, List<String> values) {
-        this(List.of(Rule.in(column, values)));
-    }
+    private static final DataScopeCondition ALL_CONDITION = new DataScopeCondition(List.of(Rule.all()));
 
     /**
      * 规范化数据权限规则集合。
      */
     public DataScopeCondition {
         rules = rules == null ? List.of() : List.copyOf(rules);
+    }
+
+    /**
+     * 创建显式全量放行的数据权限条件（不追加额外行级过滤，但仍受多租户插件约束）。
+     *
+     * @return 全量数据权限条件
+     */
+    public static DataScopeCondition all() {
+        return ALL_CONDITION;
     }
 
     /**
@@ -44,6 +50,9 @@ public record DataScopeCondition(List<Rule> rules) {
 
     /**
      * 创建单字段 LIKE 条件。
+     *
+     * <p>仅值开头/结尾的 {@code %} 是通配符（如 {@code "3301%"}），其余字符（包括中间的 {@code %} 和所有 {@code _}）
+     * 都按字面匹配，生成 SQL 时会附带 {@code ESCAPE '!'}。</p>
      */
     public static DataScopeCondition like(String column, String value) {
         return new DataScopeCondition(List.of(Rule.like(column, value)));
@@ -61,6 +70,15 @@ public record DataScopeCondition(List<Rule> rules) {
      */
     public boolean isEmpty() {
         return rules.isEmpty() || rules.stream().allMatch(Rule::isEmpty);
+    }
+
+    /**
+     * 是否为显式全量数据放行（{@link Operator#ALL}）。
+     *
+     * @return 显式全量授权时返回 {@code true}
+     */
+    public boolean isUnrestricted() {
+        return !rules.isEmpty() && rules.stream().anyMatch(rule -> rule.operator() == Operator.ALL);
     }
 
     /**
@@ -86,6 +104,13 @@ public record DataScopeCondition(List<Rule> rules) {
             tableAlias = Objects.requireNonNullElse(tableAlias, "").trim();
             operator = Objects.requireNonNullElse(operator, Operator.IN);
             values = values == null ? List.of() : normalizeValues(values);
+        }
+
+        /**
+         * 创建显式全量放行规则。
+         */
+        public static Rule all() {
+            return new Rule("", "", Operator.ALL, List.of());
         }
 
         /**
@@ -148,6 +173,9 @@ public record DataScopeCondition(List<Rule> rules) {
          * 是否为空规则。
          */
         public boolean isEmpty() {
+            if (operator == Operator.ALL) {
+                return false;
+            }
             int requiredSize = operator == Operator.BETWEEN ? 2 : 1;
             return column.isBlank() || values.size() < requiredSize;
         }
@@ -172,6 +200,10 @@ public record DataScopeCondition(List<Rule> rules) {
      */
     public enum Operator {
         /**
+         * 显式全量数据放行（不追加行过滤条件）。
+         */
+        ALL,
+        /**
          * 等值匹配。
          */
         EQ,
@@ -180,7 +212,7 @@ public record DataScopeCondition(List<Rule> rules) {
          */
         IN,
         /**
-         * LIKE 模糊匹配。
+         * LIKE 模糊匹配：仅值开头/结尾的 {@code %} 为通配符，其余字符按字面匹配。
          */
         LIKE,
         /**

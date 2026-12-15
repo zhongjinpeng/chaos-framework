@@ -1,6 +1,7 @@
 package com.chaos.security.api.access;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Map;
@@ -39,17 +40,48 @@ class AttributeConditionOperatorsTest {
     }
 
     /**
-     * 闭区间判断与两个边界值的先后顺序无关。
+     * 闭区间判断：第一个值是下界、第二个值是上界。
      */
     @Test
-    void betweenShouldBeInclusiveAndOrderIndependent() {
+    void betweenShouldBeInclusive() {
         AuthorizationRequest request = request(Map.of("hour", "12:30"));
         AttributeReference hour = AttributeReference.resource("hour");
 
         assertThat(AttributeCondition.between(hour, "09:00", "18:00").matches(request)).isTrue();
-        assertThat(AttributeCondition.between(hour, "18:00", "09:00").matches(request)).isTrue();
         assertThat(AttributeCondition.between(hour, "12:30", "18:00").matches(request)).isTrue();
         assertThat(AttributeCondition.between(hour, "13:00", "18:00").matches(request)).isFalse();
+    }
+
+    /**
+     * 当天时刻下界大于上界表示跨越午夜，不能被翻转成白天区间。
+     */
+    @Test
+    void betweenShouldWrapAroundMidnightForTimeOfDay() {
+        AttributeReference time = AttributeReference.resource("time");
+        AttributeCondition overnight = AttributeCondition.between(time, "22:00", "06:00");
+
+        assertThat(overnight.matches(request(Map.of("time", "23:30:00")))).isTrue();
+        assertThat(overnight.matches(request(Map.of("time", "02:00:00")))).isTrue();
+        assertThat(overnight.matches(request(Map.of("time", "22:00")))).isTrue();
+        assertThat(overnight.matches(request(Map.of("time", "06:00")))).isTrue();
+        assertThat(overnight.matches(request(Map.of("time", "12:30:00")))).isFalse();
+        assertThat(overnight.matches(request(Map.of("time", "06:00:01")))).isFalse();
+    }
+
+    /**
+     * 非时刻类型下界大于上界属于配置错误，构造期直接拒绝。
+     */
+    @Test
+    void betweenShouldRejectReversedNonTimeBounds() {
+        AttributeReference amount = AttributeReference.resource("amount");
+
+        assertThatThrownBy(() -> AttributeCondition.between(amount, "500", "100"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("下界不能大于上界");
+        assertThatThrownBy(
+                        () -> AttributeCondition.between(amount, "2026-12-31", "2026-01-01"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(AttributeCondition.between(amount, "100", "500").matches(request(Map.of("amount", 300)))).isTrue();
     }
 
     /**

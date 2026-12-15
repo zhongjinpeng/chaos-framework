@@ -4,6 +4,9 @@ import org.springframework.http.HttpStatus;
 
 /**
  * 业务错误码到 HTTP 状态码的映射策略。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface ErrorCodeHttpStatusMapper {

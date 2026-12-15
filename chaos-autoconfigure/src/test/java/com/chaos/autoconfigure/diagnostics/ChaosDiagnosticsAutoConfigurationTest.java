@@ -10,11 +10,15 @@ import com.chaos.autoconfigure.gateway.ChaosGatewayAutoConfiguration;
 import com.chaos.autoconfigure.job.ChaosJobAutoConfiguration;
 import com.chaos.autoconfigure.process.ChaosProcessAutoConfiguration;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.gateway.config.ChaosGatewayProperties;
+import com.chaos.web.filter.TraceFilter;
+import com.chaos.web.reactive.filter.ReactiveTraceWebFilter;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
@@ -52,7 +56,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
             assertThat(feature(report, "process").enabled()).isTrue();
             assertThat(feature(report, "process").settings())
                     .containsEntry("engine", "MEMORY")
-                    .containsEntry("implementation", "InMemoryProcessEngine");
+                    .containsEntry("store", "InMemoryProcessStore");
             assertThat(feature(report, "gateway").category()).isEqualTo(DisabledCategory.WEB_APPLICATION_TYPE);
             assertThat(feature(report, "mybatis").category()).isEqualTo(DisabledCategory.NOT_IMPORTED);
         });
@@ -83,7 +87,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
      */
     @Test
     void startupReportCanBeDisabledOrLowered(CapturedOutput output) {
-        contextRunner.withPropertyValues("chaos.diagnostics.startup-report.enabled=false")
+        contextRunner.withPropertyValues("chaos.diagnostics.enabled=false")
                 .run(context -> assertThat(context).doesNotHaveBean(ChaosStartupReportLogger.class));
         contextRunner.withPropertyValues("chaos.diagnostics.startup-report.level=debug")
                 .run(context -> assertThat(context).hasSingleBean(ChaosStartupReportLogger.class));
@@ -151,7 +155,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
     void startupReportShouldNotLeakSecrets(CapturedOutput output) {
         contextRunner.withUserConfiguration(SecretSettingRuleConfiguration.class)
                 .withPropertyValues(
-                        "chaos.gateway.opaque-token.client-secret=super-secret-value",
+                        "spring.security.oauth2.resourceserver.opaquetoken.client-secret=super-secret-value",
                         "spring.datasource.password=db-password-value")
                 .run(context -> assertThat(context).hasNotFailed());
 
@@ -171,7 +175,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
     }
 
     /**
-     * Servlet 应用中出现 chaos-gateway 时阻断启动，并说明应该移除哪个 starter。
+     * Servlet 应用中出现 chaos-gateway 或 chaos-web-reactive 时阻断启动，并说明应该移除哪个 starter。
      */
     @Test
     void servletApplicationWithGatewayLibraryShouldFailFast() {
@@ -183,17 +187,32 @@ class ChaosDiagnosticsAutoConfigurationTest {
                 .isInstanceOf(ChaosDiagnosticException.class)
                 .hasMessageStartingWith("问题：当前是 Servlet 应用，但类路径中存在只能运行在 WebFlux 上的 chaos-gateway")
                 .hasMessageContaining("chaos-gateway-starter"));
-        servletRunner.withPropertyValues("chaos.diagnostics.web-stack-check.enabled=false")
+        servletRunner.withClassLoader(new FilteredClassLoader(ChaosGatewayProperties.class))
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageStartingWith("问题：当前是 Servlet 应用，但类路径中存在只能运行在 WebFlux 上的 chaos-web-reactive"));
+        servletRunner.withClassLoader(new FilteredClassLoader(ChaosGatewayProperties.class, ReactiveTraceWebFilter.class))
+                .run(context -> assertThat(context).hasNotFailed());
+        servletRunner.withPropertyValues("chaos.diagnostics.enabled=false")
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
     /**
-     * 响应式与非 Web 应用不做运行栈阻断。
+     * 响应式应用混入 chaos-web 时阻断启动；纯净响应式与非 Web 应用正常启动。
      */
     @Test
-    void reactiveAndNonWebApplicationsShouldStart() {
-        new ReactiveWebApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(ChaosDiagnosticsAutoConfiguration.class))
+    void reactiveAndNonWebApplicationsShouldCheckWebStackProperly() {
+        ReactiveWebApplicationContextRunner reactiveRunner = new ReactiveWebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ChaosDiagnosticsAutoConfiguration.class));
+
+        reactiveRunner.run(context -> assertThat(context).hasFailed()
+                .getFailure()
+                .isInstanceOf(ChaosDiagnosticException.class)
+                .hasMessageStartingWith("问题：当前是响应式（WebFlux）应用，但类路径中存在只能运行在 Servlet 上的 chaos-web"));
+        reactiveRunner.withClassLoader(new FilteredClassLoader(TraceFilter.class))
+                .run(context -> assertThat(context).hasNotFailed().hasSingleBean(ChaosFeatureReporter.class));
+        reactiveRunner.withPropertyValues("chaos.diagnostics.enabled=false")
                 .run(context -> assertThat(context).hasNotFailed().hasSingleBean(ChaosFeatureReporter.class));
         contextRunner.run(context -> assertThat(context).hasNotFailed());
     }
@@ -280,7 +299,7 @@ class ChaosDiagnosticsAutoConfigurationTest {
         ChaosDiagnosticRule secretEchoRule() {
             return context -> List.of(new Finding(Severity.INFO, "custom",
                     "client-secret=" + ChaosSettingMasker.mask("client-secret",
-                            context.property("chaos.gateway.opaque-token.client-secret")),
+                            context.property("spring.security.oauth2.resourceserver.opaquetoken.client-secret")),
                     "password=" + ChaosSettingMasker.mask("spring.datasource.password",
                             context.property("spring.datasource.password"))));
         }

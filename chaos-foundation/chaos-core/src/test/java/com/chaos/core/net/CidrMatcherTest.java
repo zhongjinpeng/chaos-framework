@@ -57,9 +57,16 @@ class CidrMatcherTest {
 
         assertFalse(matcher.matches("localhost"));
         assertFalse(matcher.matches("999.1.1.1"));
+        assertFalse(matcher.matches("1.2.3.4:80"));
+        assertFalse(matcher.matches("cafe:babe"));
+        assertFalse(matcher.matches("::::"));
+        assertFalse(matcher.matches("1:2::3::4"));
         assertFalse(matcher.matches(""));
         assertFalse(matcher.matches(null));
         assertTrue(matcher.matches("8.8.8.8"));
+        assertTrue(CidrMatcher.isIpLiteral("::1"));
+        assertTrue(CidrMatcher.isIpLiteral("[2001:db8::1%eth0]"));
+        assertTrue(CidrMatcher.isIpLiteral("::ffff:127.0.0.1"));
     }
 
     /**

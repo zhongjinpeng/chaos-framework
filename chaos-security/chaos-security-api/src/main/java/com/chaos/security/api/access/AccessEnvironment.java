@@ -8,6 +8,9 @@ package com.chaos.security.api.access;
  * 策略不报错，只是永远不命中。属性名因此集中在这里，两边共用。</p>
  *
  * <p>业务自定义的环境属性不需要登记，直接用 {@code AuthorizationContextContributor} 写入即可。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class AccessEnvironment {
 

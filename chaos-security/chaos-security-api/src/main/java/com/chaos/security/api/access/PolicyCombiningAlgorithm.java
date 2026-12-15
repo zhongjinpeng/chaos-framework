@@ -6,6 +6,9 @@ import java.util.List;
  * 多策略决策合并算法。
  *
  * <p>每个常量自带合并实现，调用方只调用 {@link #combine}，不需要判断具体是哪种算法。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum PolicyCombiningAlgorithm {
     /**

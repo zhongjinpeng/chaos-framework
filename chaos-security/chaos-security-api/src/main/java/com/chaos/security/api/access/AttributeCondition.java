@@ -4,12 +4,17 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
- * ABAC 属性条件。
+ * ABAC 属性匹配条件。
+ *
+ * <p>描述单条属性断言（属性与固定值比较，或左属性与右属性动态比较），并支持在 {@code DENY} 策略下识别因属性缺失
+ * 导致的“否定条件不可判定”状态（XACML MustBePresent 语义），避免资源属性漏传时跨租户拒绝策略静默失效。</p>
  *
  * @param left 左侧属性引用
- * @param operator 操作符
- * @param right 右侧属性引用
- * @param values 固定值集合
+ * @param operator 比较操作符
+ * @param right 右侧属性引用（属性间比较时非空）
+ * @param values 固定比较值集合
+ * @author Michael
+ * @since 1.0.0
  */
 public record AttributeCondition(
         AttributeReference left,
@@ -24,6 +29,10 @@ public record AttributeCondition(
     public AttributeCondition {
         operator = operator == null ? AttributeOperator.EQ : operator;
         values = AccessCollections.copyStrings(values);
+        if (operator == AttributeOperator.BETWEEN && AttributeMatchers.reversedBetweenBounds(values)) {
+            throw new IllegalArgumentException("BETWEEN 下界不能大于上界：" + values
+                    + "（只有当天时刻 HH:mm[:ss] 允许下界大于上界，表示跨越午夜）");
+        }
     }
 
     /**
@@ -111,7 +120,11 @@ public record AttributeCondition(
     }
 
     /**
-     * 属性落在闭区间内。
+     * 属性落在闭区间 [from, to] 内。
+     *
+     * <p>{@code from}、{@code to} 都是当天时刻且 {@code from} 晚于 {@code to} 时表示跨越午夜的区间，
+     * 例如 {@code between(environment.time, "22:00", "06:00")}；其他类型 {@code from} 大于 {@code to} 时抛出
+     * {@link IllegalArgumentException}。</p>
      */
     public static AttributeCondition between(AttributeReference left, String from, String to) {
         Set<String> bounds = new LinkedHashSet<>();
@@ -143,6 +156,28 @@ public record AttributeCondition(
                 resolve(right, request),
                 right != null,
                 values));
+    }
+
+    /**
+     * 否定型条件（{@code NOT_EQ}、{@code NOT_IN}）是否因为属性缺失而无法判定。
+     *
+     * <p>否定型条件在属性缺失时返回"不匹配"，这对 ALLOW 策略是安全的，但会让
+     * "{@code resource.tenantId NOT_EQ subject.tenantId} 时拒绝"这类 DENY 策略在属性漏传时静默失效。
+     * {@link AbacAuthorizationPolicy} 对 DENY 策略把无法判定视为命中（XACML MustBePresent 语义），
+     * 即无法证明"相等/属于"时按拒绝处理。</p>
+     *
+     * @param request 授权请求
+     * @return 否定型条件的左侧属性缺失，或属性对属性比较时右侧属性缺失，返回 {@code true}
+     * @since 1.0.0
+     */
+    public boolean isIndeterminateNegation(AuthorizationRequest request) {
+        if (operator != AttributeOperator.NOT_EQ && operator != AttributeOperator.NOT_IN) {
+            return false;
+        }
+        if (resolve(left, request) == null) {
+            return true;
+        }
+        return right != null && resolve(right, request) == null;
     }
 
     private static Object resolve(AttributeReference reference, AuthorizationRequest request) {

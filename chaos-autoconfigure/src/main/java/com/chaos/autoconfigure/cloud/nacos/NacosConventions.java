@@ -2,6 +2,9 @@ package com.chaos.autoconfigure.cloud.nacos;
 
 /**
  * Nacos 命名约定。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class NacosConventions {
 

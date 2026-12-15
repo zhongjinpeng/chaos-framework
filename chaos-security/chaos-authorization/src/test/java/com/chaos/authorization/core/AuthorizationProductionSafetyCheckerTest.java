@@ -53,7 +53,8 @@ class AuthorizationProductionSafetyCheckerTest {
                 .isInstanceOf(ChaosDiagnosticException.class)
                 .hasMessageStartingWith("问题：授权服务器生产安全检查未通过")
                 .hasMessageContaining("怎么修：")
-                .hasMessageContaining("chaos.authorization.production-safety.fail-fast=false");
+                .hasMessageContaining("chaos.production-safety.fail-fast=false")
+                .hasMessageContaining("chaos.production-safety.allowed-unsafe-defaults");
     }
 
     /**
@@ -66,8 +67,7 @@ class AuthorizationProductionSafetyCheckerTest {
         environment.setActiveProfiles("prd");
         AuthorizationProductionSafetyChecker checker = new AuthorizationProductionSafetyChecker(properties, environment);
 
-        assertThat(properties.getProductionSafety().getProfiles())
-                .containsExactlyElementsOf(ProductionProfiles.DEFAULTS);
+        assertThat(ProductionProfiles.DEFAULTS).contains("prd");
         assertThatThrownBy(() -> checker.run(new DefaultApplicationArguments()))
                 .isInstanceOf(IllegalStateException.class);
     }
@@ -78,9 +78,9 @@ class AuthorizationProductionSafetyCheckerTest {
     @Test
     void shouldOnlyWarnWhenFailFastDisabled() {
         ChaosAuthorizationProperties properties = new ChaosAuthorizationProperties();
-        properties.getProductionSafety().setProductionMode(true);
-        properties.getProductionSafety().setFailFast(false);
-        MockEnvironment environment = new MockEnvironment();
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty("chaos.production-safety.production-mode", "true")
+                .withProperty("chaos.production-safety.fail-fast", "false");
         AuthorizationProductionSafetyChecker checker = new AuthorizationProductionSafetyChecker(properties, environment);
 
         assertThatCode(() -> checker.run(new DefaultApplicationArguments())).doesNotThrowAnyException();
@@ -92,8 +92,9 @@ class AuthorizationProductionSafetyCheckerTest {
     @Test
     void shouldFailWhenProductionModeIsExplicitlyEnabled() {
         ChaosAuthorizationProperties properties = new ChaosAuthorizationProperties();
-        properties.getProductionSafety().setProductionMode(true);
-        MockEnvironment environment = new MockEnvironment().withProperty("spring.profiles.active", "dev");
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty("spring.profiles.active", "dev")
+                .withProperty("chaos.production-safety.production-mode", "true");
         AuthorizationProductionSafetyChecker checker = new AuthorizationProductionSafetyChecker(properties, environment);
 
         assertThatThrownBy(() -> checker.run(new DefaultApplicationArguments())).isInstanceOf(IllegalStateException.class);
@@ -105,9 +106,10 @@ class AuthorizationProductionSafetyCheckerTest {
     @Test
     void shouldFailWhenProductionUsesUnsafeBeanImplementations() {
         ChaosAuthorizationProperties properties = productionSafeProperties();
-        properties.getProductionSafety().setProductionMode(true);
         properties.getKickout().setEnabled(true);
-        MockEnvironment environment = new MockEnvironment().withProperty("spring.profiles.active", "dev");
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty("spring.profiles.active", "dev")
+                .withProperty("chaos.production-safety.production-mode", "true");
         AuthorizationProductionSafetyChecker checker = new AuthorizationProductionSafetyChecker(
                 properties,
                 environment,
@@ -132,15 +134,11 @@ class AuthorizationProductionSafetyCheckerTest {
     @Test
     void shouldAllowUnsafeBeanImplementationsWhenExplicitlyAllowed() {
         ChaosAuthorizationProperties properties = productionSafeProperties();
-        properties.getProductionSafety().setProductionMode(true);
-        properties.getProductionSafety().setAllowMemoryClientStore(true);
-        properties.getProductionSafety().setAllowMemoryAuthorizationStore(true);
-        properties.getProductionSafety().setAllowMemorySessionRegistry(true);
-        properties.getProductionSafety().setAllowNoopKickoutService(true);
-        properties.getProductionSafety().setAllowNoopJwtRevocationService(true);
-        properties.getProductionSafety().setAllowNoopAuditPublisher(true);
         properties.getKickout().setEnabled(true);
-        MockEnvironment environment = new MockEnvironment().withProperty("spring.profiles.active", "dev");
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty("spring.profiles.active", "dev")
+                .withProperty("chaos.production-safety.production-mode", "true")
+                .withProperty("chaos.production-safety.allowed-unsafe-defaults", "memory-client-store,memory-authorization-store,memory-session-registry,noop-kickout-service,noop-jwt-revocation-service,noop-audit-publisher");
         AuthorizationProductionSafetyChecker checker = new AuthorizationProductionSafetyChecker(
                 properties,
                 environment,
@@ -162,9 +160,10 @@ class AuthorizationProductionSafetyCheckerTest {
     @Test
     void shouldNotFailFastWhenProductionUsesMemoryClientStore() {
         ChaosAuthorizationProperties properties = productionSafeProperties();
-        properties.getProductionSafety().setProductionMode(true);
         properties.getClient().setStoreType(ChaosAuthorizationProperties.ClientStoreType.MEMORY);
-        MockEnvironment environment = new MockEnvironment().withProperty("spring.profiles.active", "dev");
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty("spring.profiles.active", "dev")
+                .withProperty("chaos.production-safety.production-mode", "true");
         AuthorizationProductionSafetyChecker checker = new AuthorizationProductionSafetyChecker(properties, environment);
 
         assertThatCode(() -> checker.run(new DefaultApplicationArguments())).doesNotThrowAnyException();
@@ -176,8 +175,9 @@ class AuthorizationProductionSafetyCheckerTest {
     @Test
     void shouldSkipWhenProductionModeIsExplicitlyDisabled() {
         ChaosAuthorizationProperties properties = new ChaosAuthorizationProperties();
-        properties.getProductionSafety().setProductionMode(false);
-        MockEnvironment environment = new MockEnvironment().withProperty("spring.profiles.active", "prod");
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty("spring.profiles.active", "prod")
+                .withProperty("chaos.production-safety.production-mode", "false");
         AuthorizationProductionSafetyChecker checker = new AuthorizationProductionSafetyChecker(properties, environment);
 
         assertThatCode(() -> checker.run(new DefaultApplicationArguments())).doesNotThrowAnyException();
@@ -235,7 +235,6 @@ class AuthorizationProductionSafetyCheckerTest {
         properties.setGrant(null);
         properties.setJwk(null);
         properties.setClient(null);
-        properties.setProductionSafety(null);
 
         assertThat(properties.getToken()).isNotNull();
         assertThat(properties.getRefreshToken()).isNotNull();
@@ -243,7 +242,6 @@ class AuthorizationProductionSafetyCheckerTest {
         assertThat(properties.getGrant()).isNotNull();
         assertThat(properties.getJwk()).isNotNull();
         assertThat(properties.getClient()).isNotNull();
-        assertThat(properties.getProductionSafety()).isNotNull();
     }
 
     /**

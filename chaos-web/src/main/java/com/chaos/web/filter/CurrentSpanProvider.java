@@ -9,6 +9,9 @@ import java.util.Optional;
  * Observation 过滤器创建，并以 {@code traceId}/{@code spanId} 写入 MDC。框架如果再独立生成一套 ID，
  * 两者会互相覆盖。{@link TraceFilter} 通过该接口优先采用外部 span 的 ID，保证日志、响应头和
  * {@code Result.traceId} 与 APM 平台一致。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface CurrentSpanProvider {

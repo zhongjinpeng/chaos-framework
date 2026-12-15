@@ -20,6 +20,6 @@ mvn spring-boot:run        # 默认 8080，日志中会打印 Chaos 启动报告
 ## 上线前
 
 1. 追加 `chaos-redis-starter`：多实例必须使用 Redis 集群限流与 token 黑名单，内存限流在 `prod` profile 下会阻断启动。
-2. 配置 `chaos.gateway.trusted-proxies` 为 SLB / Ingress 地址段，否则黑名单和按 IP 限流看到的都是代理 IP。
+2. 配置 `chaos.web.forwarding.trusted-proxies` 为 SLB / Ingress 地址段，否则黑名单和按 IP 限流看到的都是代理 IP。
 3. 按 `application-prod.yml` 注入环境变量，以 `prod` profile 启动。
 4. 对照 Chaos 文档中的“网关生产检查清单”逐项确认。

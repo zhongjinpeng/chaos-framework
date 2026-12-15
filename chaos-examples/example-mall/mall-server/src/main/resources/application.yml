@@ -1,0 +1,62 @@
+server:
+  port: 8082
+  shutdown: graceful
+
+spring:
+  application:
+    name: example-mall-service
+  datasource:
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:chaos_mall;MODE=MySQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${AUTH_JWK_SET_URI:http://localhost:9000/oauth2/jwks}
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
+      config:
+        enabled: false
+        import-check:
+          enabled: false
+    openfeign:
+      client:
+        config:
+          example-order-service:
+            url: ${ORDER_SERVICE_URL:http://localhost:8081}
+            connect-timeout: 1500
+            read-timeout: 3000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+chaos:
+  resilience:
+    enabled: true
+    failure-rate-threshold-pct: 50
+    sliding-window-size: 20
+    minimum-number-of-calls: 10
+    max-concurrent-calls: 64
+  security:
+    permit-all:
+      - /actuator/health/**
+      - /actuator/prometheus
+
+# 调用订单服务的方式（结算业务包 OrderPlacement 的实现选择）：
+#   feign（默认）        - OpenFeign 契约 OrderApiClient，地址见 spring.cloud.openfeign.client.config.example-order-service
+#   http-exchange        - order-api 发布的 @HttpExchange 契约 OrderHttpApi + ServiceRestClients，地址见 base-url
+example:
+  order-client:
+    type: feign
+    base-url: ${ORDER_SERVICE_URL:http://localhost:8081}

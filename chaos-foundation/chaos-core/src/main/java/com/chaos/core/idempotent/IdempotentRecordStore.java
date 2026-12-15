@@ -11,6 +11,9 @@ import java.util.Optional;
  * 拆成两个接口是为了让只需要拒绝重复的调用方（例如 MQ 消费幂等）不必承担存储响应体的成本。</p>
  *
  * <p>实现必须保证 key 在 {@code ttl} 之后自动过期，否则响应快照会无限增长。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface IdempotentRecordStore {
 

@@ -22,24 +22,12 @@
             <artifactId>chaos-mq</artifactId>
         </dependency>
         <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
+            <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
         </dependency>
         <dependency>
-            <groupId>jakarta.validation</groupId>
-            <artifactId>jakarta.validation-api</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.chaos</groupId>
-            <artifactId>chaos-mq-kafka</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.chaos</groupId>
-            <artifactId>chaos-mq-jdbc</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.chaos</groupId>
-            <artifactId>chaos-mq-rocketmq</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
     </dependencies>
 </project>

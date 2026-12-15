@@ -8,6 +8,8 @@ import java.util.Objects;
  * @param allowed 是否允许访问
  * @param tenant 租户运行态描述
  * @param reason 拒绝原因
+ * @author Michael
+ * @since 1.0.0
  */
 public record TenantAccessDecision(
         boolean allowed,

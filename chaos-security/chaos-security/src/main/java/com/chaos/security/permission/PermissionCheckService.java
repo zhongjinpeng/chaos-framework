@@ -5,6 +5,9 @@ import java.util.Optional;
 
 /**
  * 方法权限校验服务。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface PermissionCheckService {
 

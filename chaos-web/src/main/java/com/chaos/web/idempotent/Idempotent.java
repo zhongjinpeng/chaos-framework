@@ -7,6 +7,9 @@ import java.lang.annotation.Target;
 
 /**
  * 请求或方法幂等注解。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)

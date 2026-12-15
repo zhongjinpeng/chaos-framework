@@ -14,6 +14,9 @@ import org.springframework.data.redis.core.ValueOperations;
  *
  * <p>只模拟了 {@code opsForValue().set/get} 与 {@code delete}，其余操作返回 {@code null}。
  * 需要 Lua 脚本、过期时间、Hash/Set 等真实语义时，请使用 {@code ChaosContainers.redis()} 启动真实 Redis。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class InMemoryRedisTemplates {
 

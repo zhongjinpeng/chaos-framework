@@ -16,6 +16,8 @@ import java.util.Objects;
  * @param code 稳定错误码，区分格式错误与业务错误
  * @param message 面向用户的错误原因
  * @param rawCells 该行原始单元格文本，按列索引；没有原始数据时为空映射
+ * @author Michael
+ * @since 1.0.0
  */
 public record ImportRowError(
         String sheetName,

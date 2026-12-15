@@ -2,7 +2,9 @@
 
 ## 职责
 
-基础常量、请求上下文、统一上下文传播、统一异常和错误码、幂等与分布式锁契约、IP/CIDR 匹配工具。
+> 相关能力：[字典与枚举翻译](../capabilities/dictionary.md)（`core.dict`）· [功能开关与灰度](../capabilities/feature-flags.md)（`core.feature`）· [服务端推送](../capabilities/server-push.md)（`core.push` 转发与票据 SPI）· [业务单号](../capabilities/business-number.md)（`core.number`）· [错误文案国际化](../capabilities/i18n.md)（`com/chaos/core/i18n/messages/` 内置中英文双语资源包）· [治理指标](../capabilities/metrics.md)（`ChaosMeterNames` 29 项指标名契约）
+
+基础常量、请求上下文、统一上下文传播、统一结果与分页契约、统一异常和错误码、幂等与分布式锁/限流/熔断舱壁内核、IP/CIDR 可信代理解析工具。
 
 ## 依赖方式
 
@@ -21,7 +23,7 @@
 
 ## 请求上下文与标识符校验
 
-`RequestContextSnapshot` 在构造时对 `tenantId`、`userId` 执行白名单校验（`ContextIdentifiers`）：
+`RequestContextSnapshot` 在构造时对 `tenantId`、`userId`、`grayTag` 执行白名单校验（`ContextIdentifiers`）：
 
 - 允许字符：字母、数字以及 `_ - . : @`，长度 1~128；
 - 非法值（引号、空白、换行、中文、超长等）统一规范化为空字符串，并记录一条不含原文的 WARN 日志。
@@ -46,16 +48,11 @@ ContextPropagation.clearAll();
 
 ## 幂等契约
 
-- `IdempotentKeyContext` 新增 `tenantId`、`userId` 维度；5 参数构造器已废弃。
-- `DefaultIdempotentKeyGenerator` 生成 `idem:{method}:{path}:t={tenant}:u={user}:{key}`，缺少 key 时返回空字符串，不再用 traceId 兜底。
-- `IdempotentRepository#remove` 默认空实现仅为兼容；支持失败重试的实现（如 Redis）必须覆盖。
+- `IdempotentKeyContext` 包含 `tenantId`、`userId` 维度；`DefaultIdempotentKeyGenerator` 生成 `idem:{method}:{path}:t={tenant}:u={user}:{key}`（可选追加请求查询参数与请求体 SHA-256 摘要），缺少 key 时返回空字符串，不再用 traceId 兜底。
+- **持有者令牌安全释放（`acquire` / `release`）**：`IdempotentRepository` 提供 `acquire(key, ttl)`（成功占锁返回 `Optional<String> ownerToken`）与 `release(key, ownerToken)`（带默认回退实现）；`InMemoryIdempotentRepository` 与 `RedissonIdempotentRepository` 按持有者令牌执行原子“比较后删除”，彻底避免 HTTP 请求或 MQ 消费失败释放占位时误删其他并发请求已重新获取的占位。
 - `InMemoryIdempotentRepository` 容量满时淘汰最早写入的 key，过期清理摊销执行，不再每次全量扫描。
-- `IdempotentRecordStore` / `IdempotentRecord` 保存首次响应快照，供重复请求回放（见
-  [幂等能力文档](../capabilities/idempotency.md)）。与 `IdempotentRepository` 分工：
-  仓储回答"key 是否被占用"，快照存储回答"第一次的结果是什么"，拆开是为了让只需拒绝重复的调用方
-  （如 MQ 消费幂等）不必承担存储响应体的成本。
-- `IdempotentRecordCodec` 定义唯一的快照线格式（带版本号的单行文本，无序列化框架依赖），
-  所有 `IdempotentRecordStore` 实现共用；解不出来时返回 `null`，调用方按"没有快照"处理。
+- `IdempotentRecordStore` / `IdempotentRecord` 保存首次响应快照（含状态码、多值响应头与响应体），供重复请求回放（见 [幂等能力文档](../capabilities/idempotency.md)）。与 `IdempotentRepository` 分工：仓储回答“key 是否被占用”，快照存储回答“第一次的结果是什么”，拆开是为了让只需拒绝重复的调用方（如 MQ 消费幂等）不必承担存储响应体的成本。
+- `IdempotentRecordCodec` 定义唯一的快照线格式（带版本号的单行文本，无序列化框架依赖），所有 `IdempotentRecordStore` 实现共用；解不出来时返回 `null`，调用方按“没有快照”处理。
 
 ## 网络工具
 
@@ -68,11 +65,47 @@ trusted.matches("10.1.2.3"); // true
 
 ## 错误码
 
-新增 `METHOD_NOT_ALLOWED("405")`、`UNSUPPORTED_MEDIA_TYPE("415")`。
+成功码保留字符串 `"0"`；所有内置失败码使用 `COMMON_*`，与 HTTP 状态独立。业务码（例如 `IAM_USER_NOT_FOUND`）由应用定义，不能把响应体 code 当成 HTTP 状态解析。
+
+| 响应体 code | HTTP |
+| --- | --- |
+| COMMON_BAD_REQUEST | 400 |
+| COMMON_UNAUTHORIZED | 401 |
+| COMMON_FORBIDDEN | 403 |
+| COMMON_NOT_FOUND | 404 |
+| COMMON_METHOD_NOT_ALLOWED | 405 |
+| COMMON_CONFLICT | 409 |
+| COMMON_IDEMPOTENT_REJECTED | 409 |
+| COMMON_UNSUPPORTED_MEDIA_TYPE | 415 |
+| COMMON_TOO_MANY_REQUESTS | 429 |
+| COMMON_INTERNAL_ERROR | 500 |
+| COMMON_SERVICE_UNAVAILABLE | 503 |
+
+`CONFLICT` 表示数据冲突，`IDEMPOTENT_REJECTED` 表示重复请求，不能共用响应码。Servlet、Gateway、租户及 JWT 撤销过滤器遵循同一枚举；国际化消息 key 保持不变。
+
+这是对旧数字失败码的响应契约变更：客户端先支持 `COMMON_*` 再升级服务，或协调同时升级。成功码、业务码、HTTP 状态及 OAuth2 的 `error` 协议字段保持原语义。不同环境须使用同一版本的框架构件，正式发布不得覆盖既有发布版本。
 
 ```java
 throw new BizException(CommonErrorCode.BAD_REQUEST, "invalid input");
 ```
+
+## 分页契约
+
+`PageQuery` / `PageResult`（`com.chaos.core.result`）与 `ApiResult` 同属通用结果契约，DDD 与传统分层服务、`*-api` 契约模块共用。
+
+```java
+PageResult<OrderDTO> page = new PageResult<>(records, total, query.pageNo(), query.pageSize());
+long offset = query.offset();
+```
+
+`PageQuery` 会规范化分页参数：
+
+| 参数 | 规则 |
+| --- | --- |
+| `pageNo` | 小于 1 取 1，大于 `MAX_PAGE_NO`（10000）截断 |
+| `pageSize` | 小于等于 0 取 20，大于 `MAX_PAGE_SIZE`（500）截断 |
+
+限制页码是为了防止 `pageNo=100000000` 这类深分页让数据库扫描并丢弃海量行。需要遍历全量数据时使用按主键 seek 的游标分页。
 
 ## 注意事项
 

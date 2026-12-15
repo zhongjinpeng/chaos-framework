@@ -17,6 +17,9 @@ import java.util.Set;
  *
  * <p>配置形如 {@code admin: [manager]}、{@code manager: [user]}，表示 admin 继承 manager，manager 继承 user。
  * 构造时一次性算好传递闭包，决策期只做一次查表。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class MapRoleHierarchy implements RoleHierarchy {
 

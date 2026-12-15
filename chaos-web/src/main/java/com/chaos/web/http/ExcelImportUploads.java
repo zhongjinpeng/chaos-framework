@@ -13,6 +13,9 @@ import java.util.Objects;
  * 把 Servlet 上传流交给导入适配器完成限额暂存和摘要计算。
  *
  * <p>Controller 只依赖本类和应用层 {@link ImportSource}，不直接接触 Excel 框架的暂存类型与选项。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ExcelImportUploads {
 

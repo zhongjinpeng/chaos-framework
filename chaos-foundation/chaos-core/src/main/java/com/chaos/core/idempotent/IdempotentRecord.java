@@ -14,6 +14,9 @@ import java.util.Objects;
  *
  * <p>只保留状态码、内容类型、少量响应头和响应体：这是复现一次 JSON API 响应所需的最小集合。
  * 响应头默认只保留 {@code Location}（创建类接口的资源地址），其余头由回放方重新生成。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class IdempotentRecord {
 

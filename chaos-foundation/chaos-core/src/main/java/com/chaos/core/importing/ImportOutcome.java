@@ -12,6 +12,8 @@ import com.chaos.core.file.AttachmentFile;
  * @param successRows 实际写入的数据行数
  * @param failedRows 校验或写入失败的数据行数
  * @param errorFile 错误文件；全部成功时为 {@code null}
+ * @author Michael
+ * @since 1.0.0
  */
 public record ImportOutcome(
         long totalRows, long successRows, long failedRows, AttachmentFile errorFile)

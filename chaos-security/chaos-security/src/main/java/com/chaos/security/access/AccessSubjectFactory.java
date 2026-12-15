@@ -15,6 +15,9 @@ import java.util.function.Function;
  * <p>在这里统一接入 {@link PermissionResolver}（服务端补全权限）与 {@link SubjectAttributeResolver}
  * （ABAC 主体属性），使 {@code @Permission}、{@code @RequireAccess} 和 {@code SecurityUtils.hasPermission}
  * 看到同一个主体。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AccessSubjectFactory implements Function<LoginUser, AccessSubject> {
 

@@ -9,6 +9,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
  *
  * <p>身份必须由已经校验过服务令牌的过滤器写入 {@code Authentication#getDetails()}，
  * 不能直接读取未校验的 HTTP 头。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ServiceCaller {
 

@@ -6,6 +6,9 @@ package com.chaos.security.api.access;
  * <p>每个常量自带匹配实现（{@link AttributeMatcher}）和对比较值的要求（{@link ComparandSpec}）：
  * 匹配逻辑不再是 {@code AttributeCondition} 里的一个大 switch，配置校验规则也不再是
  * {@code AccessPolicyFactory} 里的几张硬编码表——新增操作符只需在这里加一个常量。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum AttributeOperator {
     /**
@@ -49,7 +52,10 @@ public enum AttributeOperator {
      */
     LTE(AttributeMatchers::lessThanOrEqual, ComparandSpec.singleOrReference()),
     /**
-     * 属性落在两个比较值之间（闭区间，与两个值的先后顺序无关）。
+     * 属性落在两个比较值之间（闭区间，第一个值为下界、第二个值为上界）。
+     *
+     * <p>两个值都是当天时刻且下界大于上界时表示跨越午夜，例如 {@code ["22:00", "06:00"]}；
+     * 其他类型下界大于上界会在策略构造期被拒绝。</p>
      */
     BETWEEN(AttributeMatchers::between, ComparandSpec.pair()),
     /**

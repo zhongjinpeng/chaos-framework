@@ -7,6 +7,9 @@ import java.util.HexFormat;
 
 /**
  * SHA-256 摘要工具；调用方决定参与计算的原始内容。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class Sha256 {
 

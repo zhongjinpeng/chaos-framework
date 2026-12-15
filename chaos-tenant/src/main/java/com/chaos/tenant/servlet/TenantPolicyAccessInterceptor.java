@@ -1,22 +1,31 @@
 package com.chaos.tenant.servlet;
 
 import com.chaos.core.context.RequestContext;
+import com.chaos.core.metrics.ChaosMeterNames;
+import com.chaos.core.metrics.ChaosMetrics;
+import com.chaos.core.metrics.NoopChaosMetrics;
+import com.chaos.tenant.TenantContext;
 import com.chaos.tenant.access.RequireTenantAccess;
 import com.chaos.tenant.access.TenantAccessAuthorizer;
 import com.chaos.tenant.access.TenantAccessDeniedHandler;
+import com.chaos.tenant.access.TenantAccessRequirement;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
- * Enforces application-defined tenant access policies before invoking Spring MVC controllers.
+ * Enforces application-defined tenant access policies and plan feature quotas before invoking Spring MVC controllers.
  *
- * <p>The interceptor only checks the caller against the declared policy. Row visibility,
+ * <p>The interceptor only checks the caller against the declared policy or feature quota. Row visibility,
  * cross-tenant reads and write ownership remain application and persistence responsibilities.
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class TenantPolicyAccessInterceptor implements HandlerInterceptor {
 
@@ -28,6 +37,8 @@ public final class TenantPolicyAccessInterceptor implements HandlerInterceptor {
     private final TenantAccessDeniedHandler deniedHandler;
 
     private final boolean enforce;
+
+    private final ChaosMetrics metrics;
 
     /**
      * Creates a tenant policy interceptor.
@@ -41,9 +52,26 @@ public final class TenantPolicyAccessInterceptor implements HandlerInterceptor {
             TenantAccessAuthorizer authorizer,
             TenantAccessDeniedHandler deniedHandler,
             boolean enforce) {
+        this(authorizer, deniedHandler, enforce, null);
+    }
+
+    /**
+     * Creates a tenant policy interceptor with metrics reporting.
+     *
+     * @param authorizer application policy decision service
+     * @param deniedHandler application-specific denial exception factory
+     * @param enforce whether rejected policies throw
+     * @param metrics governance metrics port, nullable
+     */
+    public TenantPolicyAccessInterceptor(
+            TenantAccessAuthorizer authorizer,
+            TenantAccessDeniedHandler deniedHandler,
+            boolean enforce,
+            ChaosMetrics metrics) {
         this.authorizer = Objects.requireNonNull(authorizer, "authorizer must not be null");
         this.deniedHandler = Objects.requireNonNull(deniedHandler, "deniedHandler must not be null");
         this.enforce = enforce;
+        this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
     }
 
     /**
@@ -61,43 +89,42 @@ public final class TenantPolicyAccessInterceptor implements HandlerInterceptor {
                 || HttpMethod.OPTIONS.matches(request.getMethod())) {
             return true;
         }
-        String policy = resolvePolicy(handlerMethod);
-        if (policy == null) {
+        Optional<TenantAccessRequirement> requirement = resolveRequirement(handlerMethod);
+        if (requirement.isEmpty()) {
             return true;
         }
-
         String tenantId = RequestContext.tenantId();
-        if (authorizer.isAllowed(policy, tenantId)) {
-            return true;
-        }
+        return requirement.get()
+                .evaluate(authorizer, tenantId, TenantContext.current().orElse(null))
+                .map(denial -> reject(request, denial.policyKey(), denial.reason(), tenantId))
+                .orElse(true);
+    }
 
+    private boolean reject(HttpServletRequest request, String policyKey, String reason, String tenantId) {
+        metrics.increment(ChaosMeterNames.TENANT_DENIED,
+                ChaosMeterNames.TAG_SOURCE, "policy",
+                ChaosMeterNames.TAG_REASON, reason);
         LOG.log(System.Logger.Level.WARNING,
                 "Tenant access policy rejected: method={0}, path={1}, policy={2}, tenantId={3}, userId={4}",
-                request.getMethod(), request.getRequestURI(), policy, tenantId, RequestContext.userId());
+                request.getMethod(), request.getRequestURI(), policyKey, tenantId, RequestContext.userId());
         if (enforce) {
             throw Objects.requireNonNull(
-                    deniedHandler.accessDenied(policy, tenantId),
+                    deniedHandler.accessDenied(policyKey, tenantId),
                     "deniedHandler must return an exception");
         }
         return true;
     }
 
-    private static String resolvePolicy(HandlerMethod handlerMethod) {
-        RequireTenantAccess methodAccess = AnnotatedElementUtils.findMergedAnnotation(
+    /**
+     * 解析控制器方法上的声明，方法级覆盖类级。
+     */
+    private static Optional<TenantAccessRequirement> resolveRequirement(HandlerMethod handlerMethod) {
+        RequireTenantAccess access = AnnotatedElementUtils.findMergedAnnotation(
                 handlerMethod.getMethod(), RequireTenantAccess.class);
-        if (methodAccess != null) {
-            return requiredPolicy(methodAccess);
+        if (access == null) {
+            access = AnnotatedElementUtils.findMergedAnnotation(
+                    handlerMethod.getBeanType(), RequireTenantAccess.class);
         }
-        RequireTenantAccess typeAccess = AnnotatedElementUtils.findMergedAnnotation(
-                handlerMethod.getBeanType(), RequireTenantAccess.class);
-        return typeAccess == null ? null : requiredPolicy(typeAccess);
-    }
-
-    private static String requiredPolicy(RequireTenantAccess access) {
-        String policy = access.value();
-        if (policy == null || policy.isBlank()) {
-            throw new IllegalStateException("@RequireTenantAccess policy must not be blank");
-        }
-        return policy;
+        return Optional.ofNullable(access).map(TenantAccessRequirement::of);
     }
 }

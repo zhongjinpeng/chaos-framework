@@ -33,11 +33,12 @@ chaos:
       type: jwt
     client:
       store-type: memory
-      id: chaos-client
-      secret: "{noop}chaos-secret"
-      scopes:
-        - read
-        - write
+      registrations:
+        chaos-client:
+          secret: "{noop}chaos-secret"
+          scopes:
+            - read
+            - write
     jwk:
       public-key-location: classpath:keys/auth-public.pem
       private-key-location: classpath:keys/auth-private.pem
@@ -46,7 +47,7 @@ chaos:
       previous-public-keys:
         - key-id: auth-key-0
           public-key-location: classpath:keys/auth-public-old.pem
-    # 用户名密码登录失败锁定（租户 + 用户名维度）
+    # 用户名密码登录失败锁定（"租户 + 用户名"与"用户名"两个维度同时计数）
     login-lock:
       enabled: true
       max-failures: 5
@@ -59,9 +60,10 @@ chaos:
       session-registry-type: auto
       redis-key-prefix: chaos:authorization:kickout
       max-local-sessions: 10000
-    grant:
+    grant:                            # 处理器默认都注册，客户端 registrations.*.grant-types 声明后才能使用；false 可整体关闭
       default-password-enabled: true
       default-sms-enabled: true
+      default-email-enabled: true
     captcha:
       enabled: false
       path: /api/v1/auth/captcha
@@ -70,69 +72,57 @@ chaos:
       width: 128
       height: 44
       redis-key-prefix: chaos:authorization:captcha
-    production-safety:
-      enabled: true
-      # 发现违规项时阻止启动；迁移期可临时设为 false 只告警
-      fail-fast: true
-      profiles:
-        - prod
-        - production
-      allow-memory-client-store: false
-      allow-memory-authorization-store: false
-      allow-memory-session-registry: false
-      allow-generated-jwk: false
-      allow-noop-client-secret: false
-      allow-localhost-issuer: false
-      allow-noop-jwt-revocation-service: false
-      allow-noop-kickout-service: false
-      allow-noop-audit-publisher: false
+  production-safety:
+    enabled: true
+    # 发现违规项时阻止启动；迁移期可临时设为 false 只告警
+    fail-fast: true
+    profiles:
+      - prod
+      - production
 ```
 
 `token.type=jwt` 使用自包含 JWT；`token.type=redis` 使用引用 token，授权信息存储在 Redis。
 启用互踢后，JWT 模式会在签发新 token 前撤销旧 access token，并通过 `JwtRevocationService` 写入黑名单。
-资源服务器需要开启 `chaos.security.jwt.revocation-check-enabled=true` 才能立即拒绝旧 JWT。
+资源服务器需要开启 `chaos.security.token.jwt.revocation-check-enabled=true` 才能立即拒绝旧 JWT。
 
-Refresh token 安全增强默认开启：
+Refresh token 安全增强默认开启（跨实例防重放墓碑 + 家族吊销联动黑名单 + 实时重载用户最新权限）：
 
-```text
-security-enabled：启用 refresh token 安全增强。
-audit-replay-enabled：refresh token 找不到且官方校验返回 invalid_grant 时，记录重放嫌疑审计。
-```
+- **实时重载用户权限**：使用 `refresh_token` 换取新令牌时，授权服务器会调用 `ChaosAuthorizationUserService#loadByUserId(tenantId, userId)` 加载该用户的最新状态、角色与权限集合（账号已被禁用/锁定时直接拒绝刷新；角色权限变更在本次刷新后立即反映到新签发的 JWT / Opaque 令牌中）。**业务必须覆盖该方法**：默认实现返回空，会沿用登录时的角色权限快照，被禁用的账号也能继续刷新；未覆盖时启动会打印告警。
+- **跨实例 Redis 防重放墓碑**：当 `reuse-refresh-tokens=false` 轮换时，已消费的旧 refresh token 摘要写入 Redis 墓碑（`chaos.authorization.refresh-token.redis-key-prefix=chaos:authorization:refresh-tombstone`；单机无 Redis 时回退有界内存墓碑 `max-local-tombstones=10000`）。任意实例收到已被轮换过的旧 refresh token 重放请求时，立即吊销整个令牌家族、同步将关联 access token 写入 `JwtRevocationService` 黑名单并记录 `auth.refresh.replay` 审计事件。
+- **并发刷新只放行一个**：`reuse-refresh-tokens=false` 时，同一 refresh token 的并发刷新请求通过 `RefreshTokenTombstoneStore.tryClaim` 抢占（Redis key `<redis-key-prefix>:claim:<hash>`），只有一个成功，其余返回 `invalid_grant` 并记审计 `AUTH_REFRESH_REPLAY`（`refreshTokenStatus=concurrent_use`）；刷新失败时 `releaseClaim` 释放占用。自定义 `RefreshTokenTombstoneStore` 未覆盖这两个默认方法时不做并发互斥。
+- **旧 access token 失效**：刷新成功后，被替换的旧 access token 写入撤销黑名单，资源服务开启 `chaos.security.token.jwt.revocation-check-enabled=true` 时立即拒绝旧 token。
 
-当 `reuse-refresh-tokens=false` 时，Spring Authorization Server 会轮换 refresh token。Redis token 模式会在保存新授权前清理同一授权 ID 下旧 access/refresh token 索引，避免旧 refresh token 继续反查到授权对象。
-
-JDBC 客户端和授权存储：
+JDBC 客户端、授权与授权同意存储（内置多方言建表脚本与客户端幂等种子化）：
 
 ```yaml
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/chaos_auth
-    username: root
-    password: root
+    url: jdbc:mysql://mysql.internal:3306/chaos_auth
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
 
 chaos:
   authorization:
     client:
       store-type: jdbc
+      # 非空时启动期按 clientId 幂等种子化写入 JDBC 客户端表（已存在则不覆盖）
+      registrations:
+        web-client:
+          secret: "${WEB_CLIENT_BCRYPT_SECRET}"
+          scopes: [read, write]
+    consent:
+      store-type: auto
     token:
       type: jwt
+    jwk:
+      store-type: redis
 ```
 
-启用 `client.store-type=jdbc` 后自动使用 Spring Authorization Server 官方 JDBC 实现：
+启用 `client.store-type=jdbc` 后自动装配 `JdbcRegisteredClientRepository`、`JdbcOAuth2AuthorizationService` 与 `JdbcOAuth2AuthorizationConsentService`。框架已随包提供开箱即用的多方言合并建表脚本（替代仅适配 H2 标准语法的官方原始脚本）：
 
-```text
-JdbcRegisteredClientRepository
-JdbcOAuth2AuthorizationService
-JdbcOAuth2AuthorizationConsentService
-```
-
-数据库表结构使用官方 schema：
-
-```text
-org/springframework/security/oauth2/server/authorization/client/oauth2-registered-client-schema.sql
-org/springframework/security/oauth2/server/authorization/oauth2-authorization-schema.sql
-org/springframework/security/oauth2/server/authorization/oauth2-authorization-consent-schema.sql
-```
+- MySQL：`classpath:db/chaos-authorization-schema-mysql.sql`
+- PostgreSQL：`classpath:db/chaos-authorization-schema-postgresql.sql`
+- H2：`classpath:db/chaos-authorization-schema-h2.sql`
 
 ## 示例
 
@@ -149,6 +139,12 @@ ChaosAuthorizationUserService authorizationUserService() {
         public LoginUser loadByMobile(String mobile) {
             return loadUserByMobile(mobile);
         }
+
+        @Override
+        public Optional<LoginUser> loadByUserId(String tenantId, String userId) {
+            // 账号禁用、锁定或不存在时抛出 AuthenticationException 拒绝刷新
+            return Optional.of(loadActiveUser(tenantId, userId));
+        }
     };
 }
 
@@ -157,6 +153,129 @@ SmsCodeVerifier smsCodeVerifier() {
     return (mobile, code) -> verifySmsCode(mobile, code);
 }
 ```
+
+## 多租户短信验证码与 `SmsSender` SPI
+
+除自行实现 `SmsCodeVerifier` 外，框架内置了按“租户 + 手机号”隔离的短信验证码生成、冷却防刷、Redis 存储与核销闭环。
+与 password 一样，`sms_code` 处理器与验证码服务始终注册，客户端在 grant-types 中声明 `sms_code` 即可使用（`sms.enabled` 自 4.3.0 废弃）：
+
+```yaml
+chaos:
+  authorization:
+    sms:
+      code-length: 6
+      ttl: 5m
+      send-cooldown: 60s
+      require-captcha: true          # 发码前强制校验图形验证码，防短信炸弹
+      send-endpoint-enabled: true    # 暴露 POST /api/v1/auth/sms/send
+      send-path: /api/v1/auth/sms/send
+      redis-key-prefix: chaos:authorization:sms-code
+```
+
+生产模式下短信验证码启用时必须使用 Redis 存储（`RedisSmsCodeStore`，引入 `chaos-redis-starter` 后自动选用）：本地内存存储
+`InMemorySmsCodeStore` 在多实例间不共享验证码与重发冷却，启动会被拒绝（放行名称 `in-memory-sms-code-store`）。
+
+业务侧只需实现短信网关发送 SPI `SmsSender`：
+
+```java
+@Bean
+SmsSender smsSender(CloudSmsClient cloudSmsClient) {
+    return (tenantId, mobile, code, ttl) -> cloudSmsClient.sendVerificationCode(mobile, code, ttl);
+}
+```
+
+## 邮箱验证码登录（`grant_type=email_code`，4.3.0+）
+
+与 password 一样：`email_code` 处理器默认注册，客户端在 grant-types 中声明 `email_code` 才能使用，没有声明的项目不受影响。
+与短信验证码共用同一套规则（`com.chaos.authorization.code`）：重发冷却、按 IP / 邮箱 / 全局的发码配额、只存 SHA-256 摘要、
+一次性消费、Redis 存储下同一验证码核验失败 5 次即作废、登录失败锁定。邮箱去首尾空格并转小写后参与存储、冷却和锁定。
+
+```yaml
+spring:
+  mail:                               # 引入 spring-boot-starter-mail 后自动使用 MailEmailSender
+    host: smtp.example.com
+    port: 465
+    username: noreply@example.com
+    password: ${SMTP_PASSWORD}        # 用环境变量注入，不写明文
+    properties:
+      mail.smtp.ssl.enable: true
+
+chaos:
+  authorization:
+    captcha:
+      enabled: true                   # email.require-captcha 默认 true，有客户端声明 email_code 而未开启图形验证码时启动失败
+    email:                            # 以下都是默认值，可整段省略；发件人默认取 spring.mail.username
+      code-length: 6
+      ttl: 5m
+      send-cooldown: 60s
+      subject: 登录验证码
+      text-template: 您的登录验证码是 {code}，{minutes} 分钟内有效。如非本人操作，请忽略本邮件。
+    client:
+      registrations:
+        web:
+          grant-types: [password, email_code, refresh_token]   # 声明 email_code 即可使用邮箱验证码登录
+```
+
+### 发码接口的客户端认证与按客户端配置（4.3.0+）
+
+邮箱发码接口要求认证客户端，方式与令牌端点相同（HTTP Basic 或表单参数 `client_id` / `client_secret`），且客户端声明了 `email_code`；
+短信发码接口带了客户端凭据时同样校验，不带凭据的匿名请求由 `chaos.authorization.sms.allow-anonymous-send`（默认 `true`）决定。
+典型调用链是"浏览器 → 业务系统后端 → 授权服务器"：后端持有客户端密钥，并用 `user_ip` 参数传入终端用户 IP，按 IP 的配额才按用户计算。
+
+| 响应 | 含义 |
+| --- | --- |
+| 401 `invalid_client` | 没有凭据（邮箱 / 关闭匿名的短信）、客户端不存在、认证方式未允许或密钥错误 |
+| 403 `unauthorized_client` | 客户端没有声明 `email_code` / `sms_code` |
+
+每个客户端可以覆盖发码配置，未配置的项使用全局值：
+
+```yaml
+chaos:
+  authorization:
+    client:
+      registrations:
+        tianyan:
+          secret: ${TIANYAN_CLIENT_SECRET_HASH}
+          grant-types: [password, email_code, refresh_token]
+          email:
+            require-captcha: false          # 天眼后端自己做了人机校验
+            from: noreply@tianyan.example.com
+            subject: 【天眼】登录验证码
+            text-template: 【天眼】您的验证码是 {code}，{minutes} 分钟内有效。
+          sms:
+            require-captcha: true
+```
+
+这些值写入客户端的 `ClientSettings`（键名见 `ClientCodeSettings`），随客户端保存到 Redis / JDBC 客户端仓储，运行期动态注册的客户端也可以设置。
+`EmailSender.send(EmailCodeMessage)` 和 `SmsSender.send(SmsCodeMessage)` 都能拿到发码客户端 ID，自定义实现可以按客户端选择模板或短信签名。
+
+业务在 `ChaosAuthorizationUserService` 中实现按邮箱加载用户（配置的客户端声明了 `email_code` 而没有覆盖时启动失败）：
+
+```java
+@Override
+public LoginUser loadByEmail(String tenant, String email) {
+    // email 已转小写；用户不存在或停用时抛出 AuthenticationException 子类（如 UsernameNotFoundException、DisabledException）
+    return userRepository.findLoginUserByEmail(tenant, email)
+            .orElseThrow(() -> new UsernameNotFoundException("user not found"));
+}
+```
+
+调用方式：
+
+```bash
+# 1. 获取图形验证码（GET /api/v1/auth/captcha），再发送邮箱验证码
+curl -X POST http://localhost:9000/api/v1/auth/email/send \
+  -d 'email=alice@example.com&tenant_id=1&captcha_id=<id>&captcha_code=<答案>'
+# {"sent":true,"expiresIn":300}；失败：400 invalid_email / invalid_captcha，429 rate_limited
+
+# 2. 用验证码换取令牌
+curl -u web:<secret> -X POST http://localhost:9000/oauth2/token \
+  -d 'grant_type=email_code&email=alice@example.com&code=123456&tenant_id=1&scope=read'
+```
+
+- 发码不查询邮箱是否注册，未注册的邮箱同样返回 `sent=true`，接口不泄露账号是否存在；未注册邮箱登录时由 `loadByEmail` 拒绝。
+- 需要 HTML 邮件或第三方邮件服务时注册自己的 `EmailSender`；完全自定义核验时注册 `EmailCodeVerifier`。
+- 生产模式下邮箱验证码在用（有客户端声明 `email_code`）时，本地内存存储 `InMemoryEmailCodeStore` 会被拒绝启动，引入 `chaos-redis-starter` 后自动使用 `RedisEmailCodeStore`（key 前缀 `chaos.authorization.email.redis-key-prefix`）。
 
 ## 图形验证码
 
@@ -249,8 +368,9 @@ spring:
 
 chaos:
   security:
-    jwt:
-      revocation-check-enabled: true
+    token:
+      jwt:
+        revocation-check-enabled: true
 ```
 
 互踢范围：
@@ -287,6 +407,8 @@ client.secret 使用 {noop} 明文密钥
 实际未装配 AuditEventPublisher 或装配 NoopAuditEventPublisher
 启用 kickout 后仍使用 InMemoryAuthorizationSessionRegistry 或 NoopAuthorizationKickoutService
 未配置固定 public/private JWK，依赖启动期临时生成密钥
+启用短信验证码后仍使用 InMemorySmsCodeStore（放行名称 in-memory-sms-code-store）
+启用邮箱验证码后仍使用 InMemoryEmailCodeStore（放行名称 in-memory-email-code-store）
 ```
 
 以下两项只输出告警，不阻止启动（重启丢失动态注册客户端，但不影响已配置客户端签发 token）：
@@ -318,11 +440,10 @@ chaos:
 
 ```yaml
 chaos:
-  authorization:
-    production-safety:
-      profiles:
-        - prd
-        - online
+  production-safety:
+    profiles:
+      - prd
+      - online
 ```
 
 违规项默认阻止启动。不建议长期放宽 `allow-*` 开关，也不建议长期设置 `fail-fast=false`。
@@ -340,19 +461,94 @@ chaos:
 4. 发布 `auth.token.revoke` 审计事件。
 
 JWT 自包含 token 在资源服务器本地验签，只删除授权记录不会让 token 失效，因此资源服务器必须开启
-`chaos.security.jwt.revocation-check-enabled=true` 并与授权服务器共享同一份 Redis 黑名单。
+`chaos.security.token.jwt.revocation-check-enabled=true` 并与授权服务器共享同一份 Redis 黑名单。
 
 ## 登录失败锁定
 
-默认用户名密码 grant 按"租户 + 用户名（忽略大小写）"统计连续认证失败次数：
+默认用户名密码 grant 同时按"租户 + 用户名"（key `t:<tenant>:<user>`）与"用户名"（key `a:<user>`）两个维度统计连续认证失败次数，用户名忽略大小写，任一维度达到阈值即锁定；租户来自客户端参数，只按租户计数时攻击者每次换一个租户值就能绕过锁定。3.0.0 起两类 key 使用不同前缀（此前 `tenant_id=*` 时两类 key 重合，一次失败计两次），**升级后现有失败计数与锁定状态重置**：
 
 - 达到 `login-lock.max-failures` 后，在 `lock-duration` 内直接返回 `invalid_grant`（`too many failed login attempts`），不再调用业务身份服务；
 - 登录成功清零计数；
 - 存在 `StringRedisTemplate` 时使用 `RedisLoginFailureLimiter`（Lua 原子自增 + 过期），集群共享计数；否则使用单实例内存实现；
 - 注册自定义 `LoginFailureLimiter` Bean 可接入风控平台；设置 `login-lock.enabled=false` 可关闭；
-- 按客户端 IP 的暴力破解防护应由网关 `chaos.gateway.rate-limit` 负责（登录接口虽然在鉴权白名单中，但仍参与限流）。
+- 按客户端 IP 的暴力破解防护见下一节"认证端点配额"；网关 `chaos.gateway.rate-limit` 仍可在更外层叠加限流。
 
-## JWK 密钥轮换
+## 认证端点配额
+
+授权服务器对公开认证端点内置按客户端 IP、手机号与全局维度的配额（`chaos.authorization.rate-limit.*`，默认启用）：
+
+| 端点 | 维度与默认值 | 超限响应 |
+| --- | --- | --- |
+| 短信发码 `POST /api/v1/auth/sms/send` | 每 IP 10 次/分钟、每手机号 10 次/小时、全局 1000 条/分钟 | `429`，`{"sent":false,"error":"rate_limited"}`，`Retry-After: 60` |
+| 邮箱发码 `POST /api/v1/auth/email/send` | 每 IP 10 次/分钟、每邮箱 10 次/小时、全局 1000 封/分钟 | 同短信发码 |
+| token 端点 `grant_type=password` / `sms_code` / `email_code` | 每 IP 60 次/分钟；全局默认关闭 | `429`，OAuth2 错误体 `{"error":"rate_limited",...}`，`Retry-After` 为 IP 窗口秒数 |
+| 图形验证码 `GET /api/v1/auth/captcha` | 每 IP 30 次/分钟；全局默认关闭 | `429`，无响应体 |
+
+```yaml
+chaos:
+  authorization:
+    rate-limit:
+      enabled: true
+      fail-open: true                   # 限流后端（Redis）故障时放行并告警
+      sms-send:
+        per-ip: 10/1m
+        per-mobile: 10/1h
+        global: 1000/1m
+      email-send:
+        per-ip: 10/1m
+        per-email: 10/1h
+        global: 1000/1m
+      login:
+        grant-types: [password, sms_code, email_code]
+        per-ip: 60/1m
+        global: 0
+      captcha:
+        per-ip: 30/1m
+  web:
+    forwarding:
+      trusted-proxies: [10.0.0.0/8]       # 部署在负载均衡/网关后必须配置，否则所有请求的 IP 都是代理地址
+```
+
+- 客户端 IP 与登录审计使用同一套可信代理解析（`chaos.web.forwarding.trusted-proxies`，与业务服务、网关共用同一个键），不信任客户端自报的 `X-Forwarded-For`；**部署在代理后却未配置可信代理时，按 IP 的配额会退化为全站共享配额**。
+- 手机号与全局配额在图形验证码和重发冷却通过之后才占用，未通过人机校验的请求无法耗尽他人号码或全站配额；全局登录配额本身可被攻击者耗尽，默认关闭。
+- 计数后端：容器中已有非内存 `RateLimiter` Bean（如 `chaos-redis-starter` 的 Redisson 集群限流）时直接复用；否则存在 `StringRedisTemplate` 时使用 `RedisAuthorizationRateLimiter`（Lua 滑动窗口，key 前缀 `rate-limit.redis-key-prefix`）；都没有时退化为单实例内存计数，生产模式下授权服务器生产安全检查会告警。
+- 任一维度 `limit <= 0` 即关闭该维度，`rate-limit.enabled=false` 整体关闭；注册自定义 `AuthorizationRateLimiter` Bean 可完全接管。
+
+## JWK 密钥轮换（本地 PEM 双公钥过渡与 `RedisJwkSource` 集群热轮换）
+
+授权中心支持两种生产级 JWK 签名密钥管理与零停机轮换模式：
+
+### 方式一：`RedisJwkSource` 多实例共享热轮换（CLI 生产模板默认）
+
+配置 `chaos.authorization.jwk.store-type: redis` 后，集群所有节点共享 Redis 键 `chaos:authorization:jwk:set` 中的 JWKSet（本地按 `cache-ttl: 1m` 短期缓存）：
+
+```yaml
+chaos:
+  authorization:
+    token:
+      type: jwt
+    jwk:
+      store-type: redis
+      redis-key: chaos:authorization:jwk:set
+      cache-ttl: 1m
+```
+
+- 首次启动若 Redis 中尚无密钥，由首个抢占初始化锁的节点自动生成持久化 RSA 密钥对写入 Redis，其余节点直接复用，彻底避免多副本密钥不一致或滚动重启全员掉线；
+- 在线轮换（`RedisJwkSource#rotate`）分两阶段：新签名密钥立即写入 Redis JWKSet 并通过 `/oauth2/jwks` 发布，**只用于验签**；
+  经过 `chaos.authorization.jwk.rotation-activation-delay`（默认 `cache-ttl + 30s`）后才用于签发，到期前仍用原密钥签名。
+  启用时间保存在 JWKSet 中，各实例按本地时钟判定，不依赖缓存刷新。新密钥启用后，旧密钥的私钥被移除、降级为仅验签的公钥，
+  保留到旧 token 全部过期。延迟必须覆盖其他实例的本地 JWK 缓存（`cache-ttl`）与资源服务对未知 `kid` 的 JWKS 拉取节流（30 秒），
+  调得过小会让新 token 在资源服务拿到新公钥前被判为签名无效。执行轮换前，所有授权服务器实例必须已升级到 3.0.0：
+  旧版本实例只按"带私钥"挑选签名密钥，遇到两把带私钥的密钥会签发失败。
+- **生产环境务必配置加密密钥** `chaos.authorization.jwk.redis-encryption-key`（`openssl rand -base64 32`，所有节点相同，建议通过环境变量
+  `CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY` 注入）：JWKSet 含签名私钥，配置后以 AES-256-GCM 密文（`chaos-jwk-enc:v1:` 前缀）写入 Redis，
+  未配置时保持明文存储（兼容旧版本），启动诊断给出 WARN；能读取 Redis 的人即可伪造任意 token。
+- **已有明文 JWKSet 默认不迁移**：配置密钥后新实例能读明文和密文，但写回时保持 Redis 里原有的格式（密钥轮换也一样），
+  只有从零新建的 JWKSet 直接加密。因为旧实例读不了密文，自动迁移会让滚动升级期间的旧实例签发 token 失败。迁移分两步：
+  1. 所有实例升级，并配置相同的 `chaos.authorization.jwk.redis-encryption-key`；此时 Redis 中仍是明文。
+  2. 全部实例完成升级后，设置 `chaos.authorization.jwk.redis-encryption-migrate=true` 并滚动重启；下一次加载或轮换时以 CAS 改写为密文。
+
+### 方式二：本地 PEM 文件 + `previous-public-keys` 滚动轮换
 
 1. 生成新密钥，把当前 `public-key-location` 移到 `previous-public-keys`，并保留原 `key-id`；
 2. `public-key-location`/`private-key-location`/`key-id` 指向新密钥并发布；
@@ -360,6 +556,33 @@ JWT 自包含 token 在资源服务器本地验签，只删除授权记录不会
 4. 至少等待一个 `access-token-ttl`（使用 refresh token 轮换时等待 refresh token 全部轮换完）后删除旧公钥。
 
 签发时只会选择带私钥的当前密钥，旧公钥不会参与签名。
+
+## 活跃会话查询与强制下线运维端点（`chaosAuthSessions`）
+
+登录审计与会话索引中的 `ip` 由服务端推导，客户端表单参数 `ip` / `user_agent` 不会生效：直连对端命中
+`chaos.web.forwarding.trusted-proxies`（未配置时沿用 `chaos.web.forwarding.trusted-proxies`）时才从 `X-Forwarded-For` / `X-Real-IP`
+解析客户端 IP，否则取直连地址。部署在网关、Ingress 之后时请配置代理网段，例如 `trusted-proxies: [10.0.0.0/8]`。
+互踢在新 token 签发并保存成功之后执行，签发失败不会影响用户原有会话。
+
+授权会话索引包含 `tenantId`、`principalName`、`registeredClientId`、`deviceId`、`ip`、`userAgent`、`grantType` 与 `accessTokenId` 摘要。除编程式注入 `AuthorizationSessionOperations` 执行按单条授权、用户或整租户踢人外，还可在内部管理端口按需启用 Actuator 端点：
+
+```yaml
+management:
+  server:
+    port: 9090
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,chaosAuthSessions
+
+chaos:
+  authorization:
+    session-endpoint:
+      enabled: true   # 默认 false
+```
+
+- `GET http://127.0.0.1:9090/actuator/chaosAuthSessions?tenantId=tenant-a&userId=10001&limit=50`：查询脱敏活跃会话摘要（单次上限 500 条，不暴露任何 token 原文）；
+- `DELETE http://127.0.0.1:9090/actuator/chaosAuthSessions?tenantId=tenant-a&userId=10001`（或传 `authorizationId` / 仅传 `tenantId`）：批量撤销授权记录并同步写入 Redis JWT 黑名单。
 
 设备级互踢请求示例：
 
@@ -410,6 +633,7 @@ auth.refresh.success
 - 不跨层调用 infra 实现，domain/application 只依赖接口。
 - `client.store-type=jdbc` 可接入官方 JDBC 客户端和授权存储；覆盖 `RegisteredClientRepository` 可接入自研客户端中心。
 - 覆盖 `SmsCodeVerifier` 可接入短信平台、图形验证码或风控校验。
+- 注册 `EmailSender` 可替换默认 SMTP 投递（HTML 模板、第三方邮件服务）；覆盖 `EmailCodeVerifier` 可完全接管邮箱验证码核验。
 - 覆盖 `AuthorizationSessionRegistry` 可接入自研会话中心。
 - 覆盖 `JwtRevocationService` 可接入外部黑名单、网关会话中心或 introspection。
 

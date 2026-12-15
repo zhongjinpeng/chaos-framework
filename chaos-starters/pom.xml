@@ -15,33 +15,30 @@
     <description>Dependency-only starter modules.</description>
     <!--
         starter 分两层：
-        - 场景 starter（chaos-web-service-starter、chaos-gateway-starter、chaos-auth-server-starter）：按“要搭什么服务”选择，一个就够；
-        - 能力 starter（其余）：按“还需要什么能力”追加，例如 mybatis、redis、mq、job、process、storage、cloud。
+        - 场景 starter（chaos-web-service-starter、chaos-gateway-starter、chaos-authorization-starter）：按“要搭什么服务”选择，一个就够；
+        - 能力 starter（其余）：按“还需要什么能力”追加，例如 mybatis、redis、mq、process、storage、cloud。
     -->
     <modules>
         <!-- 场景 starter -->
         <module>chaos-web-service-starter</module>
-        <module>chaos-auth-server-starter</module>
-        <!-- 能力 starter（chaos-gateway-starter 同时作为网关场景 starter） -->
-        <module>chaos-audit-starter</module>
-        <module>chaos-audit-jdbc-starter</module>
+        <module>chaos-gateway-starter</module>
+        <module>chaos-authorization-starter</module>
+        <!-- 能力 starter -->
         <module>chaos-web-starter</module>
         <module>chaos-application-starter</module>
         <module>chaos-cloud-starter</module>
         <module>chaos-cloud-nacos-starter</module>
         <module>chaos-cloud-reactive-starter</module>
-        <module>chaos-gateway-starter</module>
-        <module>chaos-gateway-nacos-starter</module>
-        <module>chaos-job-starter</module>
         <module>chaos-process-starter</module>
-        <module>chaos-process-jdbc-starter</module>
-        <module>chaos-process-redis-starter</module>
-        <module>chaos-tenant-starter</module>
-        <module>chaos-authorization-starter</module>
         <module>chaos-security-starter</module>
         <module>chaos-redis-starter</module>
         <module>chaos-mybatis-starter</module>
         <module>chaos-mq-starter</module>
         <module>chaos-storage-starter</module>
+        <module>chaos-ai-starter</module>
+        <module>chaos-tenant-starter</module>
+        <module>chaos-audit-starter</module>
+        <module>chaos-excel-starter</module>
+        <module>chaos-observability-starter</module>
     </modules>
 </project>

@@ -1,0 +1,28 @@
+# Chaos 平台公共非敏感配置（各微服务共享基础设施连接地址与可观测性约定）
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chaos-common-config
+  namespace: chaos-system
+  labels:
+    app.kubernetes.io/part-of: chaos-framework
+data:
+  SPRING_PROFILES_ACTIVE: "prod"
+  TZ: "Asia/Shanghai"
+  NACOS_SERVER_ADDR: "chaos-nacos.chaos-infra.svc.cluster.local:8848"
+  NACOS_NAMESPACE: "chaos-prod"
+  REDIS_HOST: "chaos-redis.chaos-infra.svc.cluster.local"
+  REDIS_PORT: "6379"
+  MYSQL_HOST: "chaos-mysql.chaos-infra.svc.cluster.local"
+  MYSQL_PORT: "3306"
+  KAFKA_BOOTSTRAP_SERVERS: "chaos-kafka.chaos-infra.svc.cluster.local:9092"
+  AUTH_ISSUER_URI: "https://auth.chaos.internal"
+  AUTH_JWK_SET_URI: "http://example-auth-server.chaos-system.svc.cluster.local:9000/oauth2/jwks"
+  # 示例服务的租户目录（example.tenants.*）：网关与订单/商城/CRM 只放行这里列出的 ACTIVE 租户，
+  # 冻结租户返回 FROZEN，其余视为未知租户（fail-closed 时拒绝）。真实业务应接入租户中心。
+  EXAMPLE_TENANTS_ACTIVE: "tenant-a,tenant-b"
+  EXAMPLE_TENANTS_FROZEN: "tenant-frozen"
+  # CRM 坐席助手的模型地址（OpenAI 兼容接口）。示例指向集群内私有化部署的 Ollama / vLLM；
+  # 使用云端模型时改为厂商地址，并在 secret.yaml 中提供 AI_API_KEY（生产模式拒绝把 Key 以明文 http 发往公网）。
+  AI_BASE_URL: "http://ollama.chaos-infra.svc.cluster.local:11434/v1"
+  AI_MODEL: "qwen2.5:7b"

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.security.api.auth.LoginUser;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -174,6 +175,42 @@ class AccessPolicyFactoryTest {
                 PATH + "[0]"))
                 .isInstanceOf(ChaosDiagnosticException.class)
                 .hasMessageContaining("BETWEEN 条件需要 2 个比较值");
+    }
+
+    /**
+     * 非时刻类型的 BETWEEN 下界大于上界应在启动期暴露。
+     */
+    @Test
+    void shouldRejectReversedBetweenBounds() {
+        assertThatThrownBy(() -> AccessPolicyFactory.create(
+                PolicyDefinition.allow(
+                        "bad",
+                        Set.of("order:read"),
+                        List.of(ConditionDefinition.of(
+                                "resource.amount",
+                                AttributeOperator.BETWEEN,
+                                new LinkedHashSet<>(List.of("500", "100"))))),
+                PATH + "[0]"))
+                .isInstanceOf(ChaosDiagnosticException.class)
+                .hasMessageContaining("BETWEEN 下界大于上界");
+    }
+
+    /**
+     * 跨午夜的时刻区间是合法配置。
+     */
+    @Test
+    void shouldAcceptOvernightTimeWindow() {
+        AuthorizationPolicy policy = AccessPolicyFactory.create(
+                PolicyDefinition.deny(
+                        "night",
+                        Set.of("order:read"),
+                        List.of(ConditionDefinition.of(
+                                "environment.time",
+                                AttributeOperator.BETWEEN,
+                                new LinkedHashSet<>(List.of("22:00", "06:00"))))),
+                PATH + "[0]");
+
+        assertThat(policy).isNotNull();
     }
 
     /**

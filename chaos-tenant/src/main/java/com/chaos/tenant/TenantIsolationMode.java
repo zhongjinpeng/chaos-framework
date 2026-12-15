@@ -2,6 +2,9 @@ package com.chaos.tenant;
 
 /**
  * SaaS 租户数据隔离模式。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public enum TenantIsolationMode {
 

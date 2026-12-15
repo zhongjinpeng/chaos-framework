@@ -7,6 +7,9 @@ import java.util.function.Predicate;
  * 按平台租户与普通租户模型解释接口租户访问策略。
  *
  * <p>策略名与语义由调用方通过 {@code policies} 提供，框架不绑定具体产品的策略命名。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ConfigurableTenantAccessAuthorizer implements TenantAccessAuthorizer {
 

@@ -1,4 +1,41 @@
 {
+  "properties": [
+    {
+      "name": "chaos.authorization.rate-limit.sms-send.per-ip",
+      "type": "com.chaos.authorization.ratelimit.RateQuota",
+      "defaultValue": "10/1m"
+    },
+    {
+      "name": "chaos.authorization.rate-limit.sms-send.per-mobile",
+      "type": "com.chaos.authorization.ratelimit.RateQuota",
+      "defaultValue": "10/1h"
+    },
+    {
+      "name": "chaos.authorization.rate-limit.sms-send.global",
+      "type": "com.chaos.authorization.ratelimit.RateQuota",
+      "defaultValue": "1000/1m"
+    },
+    {
+      "name": "chaos.authorization.rate-limit.login.per-ip",
+      "type": "com.chaos.authorization.ratelimit.RateQuota",
+      "defaultValue": "60/1m"
+    },
+    {
+      "name": "chaos.authorization.rate-limit.login.global",
+      "type": "com.chaos.authorization.ratelimit.RateQuota",
+      "defaultValue": "0"
+    },
+    {
+      "name": "chaos.authorization.rate-limit.captcha.per-ip",
+      "type": "com.chaos.authorization.ratelimit.RateQuota",
+      "defaultValue": "30/1m"
+    },
+    {
+      "name": "chaos.authorization.rate-limit.captcha.global",
+      "type": "com.chaos.authorization.ratelimit.RateQuota",
+      "defaultValue": "0"
+    }
+  ],
   "hints": [
     {
       "name": "chaos.authorization.token.type",
@@ -82,23 +119,6 @@
         {
           "value": "redis",
           "description": "Redis 索引，适合生产多实例。"
-        }
-      ]
-    },
-    {
-      "name": "chaos.authorization.production-safety.profiles",
-      "values": [
-        {
-          "value": "prod",
-          "description": "生产环境 profile。"
-        },
-        {
-          "value": "production",
-          "description": "生产环境 profile。"
-        },
-        {
-          "value": "prd",
-          "description": "生产环境 profile（常见缩写）。"
         }
       ]
     }

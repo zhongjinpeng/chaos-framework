@@ -15,6 +15,9 @@ import java.util.Set;
  *
  * <p>拼装结果固定为：配置/动态策略在前、RBAC 在后，顶层用拒绝优先合并——
  * 配置里的 DENY 策略因此总能否决 RBAC 的放行，{@code combiningAlgorithm} 只作用于配置策略之间。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class AuthorizationManagerBuilder {
 
@@ -31,6 +34,11 @@ public class AuthorizationManagerBuilder {
     private final List<AuthorizationPolicy> policies = new ArrayList<>();
 
     private AuthorizationPolicySource policySource;
+
+    /**
+     * 是否添加过调用方自建的策略（可能访问外部存储，不能视为纯内存决策）。
+     */
+    private boolean customPolicies;
 
     /**
      * 创建构造器。
@@ -105,7 +113,10 @@ public class AuthorizationManagerBuilder {
      */
     public AuthorizationManagerBuilder policies(Collection<AuthorizationPolicy> policies) {
         if (policies != null) {
-            policies.stream().filter(policy -> policy != null).forEach(this.policies::add);
+            policies.stream().filter(policy -> policy != null).forEach(policy -> {
+                this.policies.add(policy);
+                customPolicies = true;
+            });
         }
         return this;
     }
@@ -120,6 +131,9 @@ public class AuthorizationManagerBuilder {
 
     /**
      * 构造授权决策服务。
+     *
+     * <p>未设置 {@link #policySource(AuthorizationPolicySource)} 且未调用 {@link #policies(Collection)} 时，返回的实例 {@link AuthorizationManager#nonBlocking()}
+     * 为 {@code true}。</p>
      */
     public AuthorizationManager build() {
         List<AuthorizationPolicy> chain = new ArrayList<>();
@@ -128,6 +142,8 @@ public class AuthorizationManagerBuilder {
             chain.add(new CompositeAuthorizationPolicy(policyGroupId + "-dynamic", policySource, combiningAlgorithm));
         }
         chain.add(new RbacAuthorizationPolicy("rbac", adminRoles, roleHierarchy, wildcardPermissionEnabled));
-        return new DefaultAuthorizationManager(chain, PolicyCombiningAlgorithm.DENY_OVERRIDES);
+        // 只有配置策略与 RBAC 时决策是纯内存计算，响应式调用方可以不切线程。
+        boolean nonBlocking = policySource == null && !customPolicies;
+        return new DefaultAuthorizationManager(chain, PolicyCombiningAlgorithm.DENY_OVERRIDES, nonBlocking);
     }
 }

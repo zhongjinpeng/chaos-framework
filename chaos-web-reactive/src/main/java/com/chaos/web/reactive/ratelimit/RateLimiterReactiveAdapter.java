@@ -1,0 +1,63 @@
+package com.chaos.web.reactive.ratelimit;
+
+import com.chaos.core.ratelimit.RateLimitContext;
+import com.chaos.core.ratelimit.RateLimiter;
+import java.util.Objects;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
+
+/**
+ * 将框架标准 {@link RateLimiter}（如 {@code chaos-redis-starter} 提供的 Redisson 集群限流器）适配为
+ * {@link ReactiveRateLimiter} 的弹性调度桥接器。
+ *
+ * <p>默认在 {@link Schedulers#boundedElastic()} 上执行底层阻塞调用，避免阻塞 Netty 事件循环线程，
+ * 使 WebFlux 服务仅引入 {@code chaos-redis-starter} 即可在生产模式下获得分布式集群限流能力。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
+public class RateLimiterReactiveAdapter implements ReactiveRateLimiter {
+
+    private final RateLimiter delegate;
+
+    private final Scheduler scheduler;
+
+    /**
+     * 创建默认运行在 {@link Schedulers#boundedElastic()} 调度器上的响应式限流桥接器。
+     *
+     * @param delegate 标准阻塞式限流器
+     */
+    public RateLimiterReactiveAdapter(RateLimiter delegate) {
+        this(delegate, Schedulers.boundedElastic());
+    }
+
+    /**
+     * 创建指定调度器的响应式限流桥接器。
+     *
+     * @param delegate 标准阻塞式限流器
+     * @param scheduler 执行限流调用的调度器
+     */
+    public RateLimiterReactiveAdapter(RateLimiter delegate, Scheduler scheduler) {
+        this.delegate = Objects.requireNonNull(delegate, "delegate must not be null");
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler must not be null");
+    }
+
+    @Override
+    public Mono<Boolean> tryAcquire(String key, int permitsPerSecond) {
+        if (permitsPerSecond < 1) {
+            return Mono.just(false);
+        }
+        return Mono.fromCallable(() -> delegate.tryAcquire(new RateLimitContext(key, permitsPerSecond)))
+                .subscribeOn(scheduler);
+    }
+
+    /**
+     * 返回被适配的底层限流器实例。
+     *
+     * @return 底层限流器
+     */
+    public RateLimiter delegate() {
+        return delegate;
+    }
+}

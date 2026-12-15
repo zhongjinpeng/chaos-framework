@@ -2,6 +2,9 @@ package com.chaos.authorization.session;
 
 /**
  * 授权对象内部属性名。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class AuthorizationSessionAttributes {
 

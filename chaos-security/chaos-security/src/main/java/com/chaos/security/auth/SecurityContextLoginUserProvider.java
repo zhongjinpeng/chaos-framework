@@ -9,6 +9,9 @@ import java.util.Optional;
  *
  * <p>把 {@link SecurityUtils#currentUser()} 适配为 {@link LoginUserProvider} SPI，
  * 供只依赖 chaos-security-api 的模块（如 chaos-mybatis 审计字段填充）读取当前用户。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class SecurityContextLoginUserProvider implements LoginUserProvider {
 

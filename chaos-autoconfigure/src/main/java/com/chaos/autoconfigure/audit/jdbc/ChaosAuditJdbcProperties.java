@@ -2,7 +2,11 @@ package com.chaos.autoconfigure.audit.jdbc;
 
 import com.chaos.audit.DefaultAuditAttributeSanitizer;
 import com.chaos.audit.jdbc.JdbcAuditEventPublisher;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -10,6 +14,9 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * JDBC 审计持久化配置属性。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.audit.jdbc")
@@ -44,9 +51,9 @@ public class ChaosAuditJdbcProperties {
     private boolean failFast = false;
 
     /**
-     * 是否在 REQUIRES_NEW 独立事务中写入审计。
+     * 是否使用 REQUIRES_NEW 保存拒绝、失败或无业务事务的审计；已有事务中的 SUCCESS 始终加入业务事务。
      *
-     * <p>默认 {@code true}：避免业务回滚时审计丢失，以及 PostgreSQL 上审计 SQL 失败导致外层事务进入 aborted 状态。</p>
+     * <p>默认 {@code true}：拒绝和失败审计不随业务回滚丢失；SUCCESS 与业务共同提交或回滚。关键成功审计须同时关闭 async 并开启 fail-fast。</p>
      */
     private boolean independentTransaction = true;
 
@@ -62,6 +69,54 @@ public class ChaosAuditJdbcProperties {
      * <p>{@code code}、{@code pin} 等短关键字按精确匹配内置处理，不要加入该列表，否则会误伤 {@code orderCode} 等字段。</p>
      */
     private List<String> sensitiveKeywords = new ArrayList<>(DefaultAuditAttributeSanitizer.DEFAULT_SENSITIVE_KEYWORDS);
+
+    /**
+     * 审计事件保留期，超过的记录由定时任务分批删除；为空表示不清理。合规要求长期保留时先归档再设置。
+     */
+    private Duration retention;
+
+    /**
+     * 过期清理间隔。
+     */
+    @NotNull(message = "chaos.audit.jdbc.cleanup-interval must not be null")
+    private Duration cleanupInterval = Duration.ofHours(1);
+
+    /**
+     * 过期清理每批删除条数。
+     */
+    @Min(value = 1, message = "chaos.audit.jdbc.cleanup-batch-size must be positive")
+    private int cleanupBatchSize = 1000;
+
+    /**
+     * 审计事件运维查询 Actuator 端点配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.audit.jdbc.query-endpoint must not be null")
+    private QueryEndpoint queryEndpoint = new QueryEndpoint();
+
+    public Duration getRetention() {
+        return retention;
+    }
+
+    public void setRetention(Duration retention) {
+        this.retention = retention;
+    }
+
+    public Duration getCleanupInterval() {
+        return cleanupInterval;
+    }
+
+    public void setCleanupInterval(Duration cleanupInterval) {
+        this.cleanupInterval = cleanupInterval;
+    }
+
+    public int getCleanupBatchSize() {
+        return cleanupBatchSize;
+    }
+
+    public void setCleanupBatchSize(int cleanupBatchSize) {
+        this.cleanupBatchSize = cleanupBatchSize;
+    }
 
     public boolean isEnabled() {
         return enabled;
@@ -109,5 +164,32 @@ public class ChaosAuditJdbcProperties {
 
     public void setSensitiveKeywords(List<String> sensitiveKeywords) {
         this.sensitiveKeywords = sensitiveKeywords == null ? new ArrayList<>() : sensitiveKeywords;
+    }
+
+    public QueryEndpoint getQueryEndpoint() {
+        return queryEndpoint;
+    }
+
+    public void setQueryEndpoint(QueryEndpoint queryEndpoint) {
+        this.queryEndpoint = queryEndpoint == null ? new QueryEndpoint() : queryEndpoint;
+    }
+
+    /**
+     * 审计事件运维查询 Actuator 端点配置。
+     */
+    public static class QueryEndpoint {
+
+        /**
+         * 是否启用 {@code chaosAuditEvents} Actuator 查询端点（默认关闭）。
+         */
+        private boolean enabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
     }
 }

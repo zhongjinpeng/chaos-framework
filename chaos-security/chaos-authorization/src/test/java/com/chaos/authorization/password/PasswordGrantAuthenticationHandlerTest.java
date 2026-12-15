@@ -194,6 +194,78 @@ class PasswordGrantAuthenticationHandlerTest {
         assertThat(userService.calls).isEqualTo(2);
     }
 
+    /**
+     * 回归：锁定 key 曾只按"客户端传入的租户 + 用户名"计数，每次换一个租户值就能绕开锁定。
+     */
+    @Test
+    void shouldLockAccountEvenWhenAttackerRotatesTenantParameter() {
+        FailingUserService userService = new FailingUserService();
+        PasswordGrantAuthenticationHandler handler = new PasswordGrantAuthenticationHandler(
+                userService, null, new InMemoryLoginFailureLimiter(2, java.time.Duration.ofMinutes(15), 100));
+
+        for (int i = 0; i < 2; i++) {
+            Map<String, Object> attempt = passwordParameters();
+            attempt.put("tenant_id", "random-tenant-" + i);
+            assertThatThrownBy(() -> handler.authenticate(attempt)).isInstanceOf(OAuth2AuthenticationException.class);
+        }
+        Map<String, Object> next = passwordParameters();
+        next.put("tenant_id", "random-tenant-99");
+
+        assertThatThrownBy(() -> handler.authenticate(next))
+                .isInstanceOfSatisfying(OAuth2AuthenticationException.class,
+                        ex -> assertThat(ex.getError().getDescription()).contains("too many failed login attempts"));
+        assertThat(userService.calls).isEqualTo(2);
+    }
+
+    /**
+     * 回归：锁定检查与失败计数曾是两步，并发请求全部通过 isLocked 后才开始计数，
+     * 一次突发即可获得远超阈值的猜测次数。
+     */
+    @Test
+    void shouldNotExceedFailureThresholdUnderConcurrentGuesses() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        ChaosAuthorizationUserService slowFailing = new ChaosAuthorizationUserService() {
+            @Override
+            public LoginUser authenticateByUsername(String username, String password) {
+                calls.incrementAndGet();
+                try {
+                    release.await(500, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new BadCredentialsException("invalid credentials");
+            }
+
+            @Override
+            public LoginUser loadByMobile(String mobile) {
+                return null;
+            }
+        };
+        PasswordGrantAuthenticationHandler handler = new PasswordGrantAuthenticationHandler(
+                slowFailing, null, new InMemoryLoginFailureLimiter(3, java.time.Duration.ofMinutes(15), 100));
+        int threads = 10;
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(threads)) {
+            java.util.List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> {
+                    start.await();
+                    assertThatThrownBy(() -> handler.authenticate(passwordParameters()))
+                            .isInstanceOf(OAuth2AuthenticationException.class);
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (java.util.concurrent.Future<?> future : futures) {
+                future.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            release.countDown();
+        }
+
+        assertThat(calls.get()).isEqualTo(3);
+    }
+
     private static class FailingUserService implements ChaosAuthorizationUserService {
 
         private int calls;
@@ -201,7 +273,7 @@ class PasswordGrantAuthenticationHandlerTest {
         @Override
         public LoginUser authenticateByUsername(String username, String password) {
             calls++;
-            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_GRANT);
+            throw new BadCredentialsException("invalid credentials");
         }
 
         @Override
@@ -280,5 +352,37 @@ class PasswordGrantAuthenticationHandlerTest {
         public LoginUser loadByMobile(String mobile) {
             return null;
         }
+    }
+
+    @Test
+    void infrastructureFailuresNeverCountAsInvalidPasswords() {
+        var limiter = org.mockito.Mockito.mock(com.chaos.authorization.password.LoginFailureLimiter.class);
+        var users = org.mockito.Mockito.mock(ChaosAuthorizationUserService.class);
+        org.mockito.Mockito.when(limiter.tryAcquireAttempt(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        var handler = new PasswordGrantAuthenticationHandler(users, null, limiter);
+        var serverError = new OAuth2AuthenticationException(new org.springframework.security.oauth2.core.OAuth2Error("server_error"));
+        org.mockito.Mockito.when(users.authenticateByUsername("", "alice", "correct"))
+                .thenThrow(serverError)
+                .thenThrow(new org.springframework.security.authentication.InternalAuthenticationServiceException("db failed"));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThatThrownBy(() -> handler.authenticate(Map.of("username", "alice", "password", "correct")))
+                    .isInstanceOfSatisfying(OAuth2AuthenticationException.class,
+                            ex -> assertThat(ex.getError().getErrorCode()).isEqualTo("server_error"));
+        }
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.never()).recordFailure(org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.times(2)).releaseAttempt("t::alice");
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.times(2)).releaseAttempt("a:alice");
+    }
+
+
+    /**
+     * 租户维度与账号维度的锁定 key 使用不同前缀：tenant_id=* 时也不能落到同一个计数器上。
+     */
+    @Test
+    void shouldKeepTenantAndAccountLockKeysDistinct() {
+        assertThat(PasswordGrantAuthenticationHandler.lockKey("*", "Alice"))
+                .isNotEqualTo(PasswordGrantAuthenticationHandler.accountLockKey("alice"));
+        assertThat(PasswordGrantAuthenticationHandler.lockKey("t1", "Alice")).isEqualTo("t:t1:alice");
+        assertThat(PasswordGrantAuthenticationHandler.accountLockKey(" Alice ")).isEqualTo("a:alice");
     }
 }

@@ -9,17 +9,23 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Bounded ZIP inspection shared by file detection and spreadsheet import.
- * Entry content is streamed and discarded; names are returned only after the entire scan.
+ * 有界 ZIP 归档安全扫描工具（供文件类型嗅探与电子表格导入共享使用）。
+ *
+ * <p>流式读取并丢弃条目字节以统计真实解压体积，防止 ZIP 炸弹（高压缩比或超多条目）耗尽内存或磁盘；
+ * 当条目未在本地头写入压缩体积（{@code compressedSize <= 0}）时，自动回退使用物理归档文件大小计算压缩比。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ZipArchives {
     private ZipArchives() {}
 
     /**
-     * Per-archive resource limits; no JVM-global ZIP settings are modified.
-     * @param maxUncompressedBytes maximum aggregate expanded bytes
-     * @param maxEntries maximum entries, including directories and duplicate names
-     * @param maxCompressionRatio maximum aggregate expanded/compressed ratio
+     * 单个 ZIP 归档的资源上限配置（不修改任何 JVM 全局 ZIP 静态配置）。
+     *
+     * @param maxUncompressedBytes 允许的最大累计解压字节数
+     * @param maxEntries 允许的最大条目总数（含目录）
+     * @param maxCompressionRatio 允许的最大解压/压缩体积比
      */
     public record Limits(long maxUncompressedBytes, int maxEntries, int maxCompressionRatio) {
         public Limits {
@@ -30,12 +36,12 @@ public final class ZipArchives {
     }
 
     /**
-     * Scans an in-memory archive through a temporary file, removed on success and failure.
-     * Random access preserves ZIP64/data-descriptor compatibility and validates the central directory.
-     * @param content compressed bytes already subject to the caller's upload limit
-     * @param limits expansion and entry limits
-     * @return immutable set of entry names
-     * @throws IOException when ZIP data is corrupt or exceeds limits
+     * 通过受控临时文件扫描内存中的 ZIP 字节数组，无论成功或失败均确保删除临时文件。
+     *
+     * @param content 已受上层上传大小限制约束的压缩字节数组
+     * @param limits 解压体积、条目数与压缩比限制
+     * @return 不可变的条目名称集合
+     * @throws IOException 当 ZIP 损坏或超出安全阈值时抛出
      */
     public static Set<String> inspect(byte[] content, Limits limits) throws IOException {
         Path staged = Files.createTempFile("chaos-archive-", ".zip");
@@ -87,7 +93,8 @@ public final class ZipArchives {
                 }
                 compressed += Math.max(0, entry.getCompressedSize());
             }
-            if (compressed > 0 && (double) expanded / compressed > limits.maxCompressionRatio()) {
+            long effectiveCompressed = compressed > 0 ? compressed : Math.max(1L, Files.size(path));
+            if ((double) expanded / effectiveCompressed > limits.maxCompressionRatio()) {
                 throw new IOException("ZIP compression ratio exceeds limit");
             }
             return Set.copyOf(names);

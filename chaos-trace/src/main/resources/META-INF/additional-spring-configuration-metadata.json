@@ -1,0 +1,22 @@
+{
+  "properties": [
+    {
+      "name": "chaos.logging.max-history",
+      "type": "java.lang.Integer",
+      "defaultValue": 30,
+      "description": "滚动日志文件保留的最大历史天数（或历史归档窗口数），供 chaos-trace 内置 Logback/Log4j2 模板读取。"
+    },
+    {
+      "name": "chaos.logging.max-file-size",
+      "type": "org.springframework.util.unit.DataSize",
+      "defaultValue": "100MB",
+      "description": "单个滚动日志文件的最大体积上限，超过后切分新分片，供 chaos-trace 内置 Logback/Log4j2 模板读取。"
+    },
+    {
+      "name": "chaos.logging.total-size-cap",
+      "type": "org.springframework.util.unit.DataSize",
+      "defaultValue": "10GB",
+      "description": "每类滚动日志归档占用的磁盘总容量上限，超出后优先清理最旧归档，供 chaos-trace 内置 Logback 模板读取。"
+    }
+  ]
+}

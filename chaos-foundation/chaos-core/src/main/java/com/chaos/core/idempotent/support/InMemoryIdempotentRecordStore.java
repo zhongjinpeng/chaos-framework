@@ -18,6 +18,9 @@ import java.util.Optional;
  * <p>容量策略与 {@link InMemoryIdempotentRepository} 保持一致：先摊销清理过期条目，仍然不足时淘汰最早写入的条目，
  * 而不是拒绝写入。响应快照比幂等 key 占用大得多，因此额外限制单条响应体大小由调用方负责，
  * 这里只按条数控制上限。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class InMemoryIdempotentRecordStore implements IdempotentRecordStore {
 

@@ -4,6 +4,9 @@ import java.time.Instant;
 
 /**
  * 领域事件基础契约。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface DomainEvent {
 

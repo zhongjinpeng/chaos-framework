@@ -2,9 +2,7 @@
 
 ## 职责
 
-MQ 能力域聚合目录。契约模块位于 `chaos-mq/chaos-mq`，对外 artifactId 为 `chaos-mq`；JDBC outbox、Kafka、RocketMQ 适配器位于同一能力域目录下。
-
-核心契约不依赖任何 Spring、JDBC 或 MQ SDK，提供：
+源码目录为 `chaos-mq`，对外 artifactId 为 `chaos-mq`；核心契约（`com.chaos.mq`）不依赖任何 Spring、JDBC 或 MQ SDK，同时内置可选的 JDBC outbox（`com.chaos.mq.jdbc`）、Kafka（`com.chaos.mq.kafka`）与 RocketMQ（`com.chaos.mq.rocketmq`）适配器（驱动依赖均为 `<optional>true</optional>`）。
 
 | 类型 | 说明 |
 | --- | --- |
@@ -20,6 +18,8 @@ MQ 能力域聚合目录。契约模块位于 `chaos-mq/chaos-mq`，对外 artif
 | `IdempotentMessageConsumer` | 两段式（PROCESSING/DONE）幂等消费包装 |
 | `ContextRestoringMessageConsumer` | 消费期间还原 trace、租户、用户上下文 |
 | `MessageRetryLaterException` | 并发重复投递时要求 MQ 稍后重投 |
+| `ReliableMessageConsumerFactory` | 按 `chaos.mq.consumer.*` 把业务消费逻辑包装为“上下文还原 + 幂等”的消费者 |
+| `KafkaMessageConsumerAdapter` / `RocketMqMessageConsumerAdapter` | 把 `ConsumerRecord` / `MessageExt` 还原为 `MessageEnvelope` 后交给消费者 |
 
 ## 依赖方式
 
@@ -39,33 +39,67 @@ MQ 能力域聚合目录。契约模块位于 `chaos-mq/chaos-mq`，对外 artif
                                                │
 OutboxDispatchScheduler（每个实例一个线程）       ▼
    └► ReliableMessageDispatcher.dispatchDueMessages()
-        1. claimDueMessages：条件 UPDATE 抢占为 SENDING（含 claim 超时回收，回收计入 retry_times）
+        1. claimDueMessages：SKIP LOCKED 短事务或条件 UPDATE 抢占为 SENDING（含 claim 超时回收，回收计入 retry_times；
+           有 ordering_key 列时同键同时最多一条在途）
         2. MessagePublisher.publish：同步等待 broker 确认，失败抛异常
         3. completeClaim：仅当 status=SENDING 且 claim_owner=本实例 时回写 SENT / RETRYING / DEAD_LETTER
    └► purgeSentMessages：按保留期分批删除 SENT
 ```
 
-业务代码：
+业务代码按架构风格有三种标准写法，**DDD 服务推荐写法 A，传统分层服务推荐写法 B**：
+
+**写法 A（DDD 推荐）：领域事件 + 转换器（支持 1 对多扇出） + `OutboxIntegrationEventRelay`**。应用服务不拼装消息、不感知主题；对外集成事件放在服务的 `*-api` 模块，作为消费方依赖的契约。同一个 `DomainEvent` 可以注册**多个** `IntegrationEventConverter` Bean，`OutboxIntegrationEventRelay` 会在同一本地事务内将它们扇出投递到多个目标 Topic。
 
 ```java
-@Service
-public class OrderApplicationService {
+// order-server：领域事件 → 对外集成事件的转换器（基础设施层）
+@Component
+public class OrderCreatedIntegrationEventConverter
+        implements IntegrationEventConverter<OrderCreatedEvent, OrderCreatedIntegrationEvent> {
 
-    private final OutboxPublisher outboxPublisher;
-    private final TransactionExecutor transactionExecutor;
+    @Override public Class<OrderCreatedEvent> domainEventType() { return OrderCreatedEvent.class; }
 
-    public void createOrder(CreateOrderCommand command) {
-        transactionExecutor.execute(() -> {
-            Order order = orderRepository.save(Order.create(...));
-            // 与业务数据同一个本地事务，要么一起提交，要么一起回滚
-            outboxPublisher.publish(new MessageEnvelope<>(
-                    event.eventId(), "order.created", "created", payload, Map.of(), event.occurredAt()));
-        });
+    @Override public String destination() { return OrderCreatedIntegrationEvent.TOPIC; }
+
+    @Override public OrderCreatedIntegrationEvent convert(OrderCreatedEvent e) {
+        return new OrderCreatedIntegrationEvent(
+                e.eventId(), e.aggregateId(), e.tenantId(), e.buyerId(), e.amount(), e.occurredAt());
     }
+}
+
+// 应用服务：与业务数据同一个本地事务写入 outbox
+transactionExecutor.execute(() -> {
+    Order saved = orderRepository.save(Order.create(...));
+    eventRelay.relay(saved);   // 进程内订阅者在提交后收到领域事件；全部匹配的集成事件在事务内扇出写入 outbox
+    return OrderResult.from(saved);
+});
+```
+
+`chaos-mq-starter` 与 `chaos-application-starter` 同时存在时，`IntegrationEventOutboxPort` 自动适配到 `OutboxPublisher`（Outbox 持久化同时记录 `PAYLOAD_TYPE` 并在派发时强类型还原载荷，保证消息体结构稳定）。注册了 `IntegrationEventConverter` 却没有 Outbox 端口时，`OutboxIntegrationEventRelay` 启动即抛出 `ChaosDiagnosticException`，不会静默丢弃事件。
+
+**写法 B（传统分层 `LAYERED` 推荐）：直接注入 `IntegrationEventPublisher`**（`com.chaos.service.event.IntegrationEventPublisher`），无需构造 `AggregateRoot` 或内部 `DomainEvent`，在 `@Transactional` 本地事务内直接将 `IntegrationEvent` 写入 Outbox：
+
+```java
+@Transactional(rollbackFor = Exception.class)
+public CustomerVO createCustomer(CreateCustomerDTO dto) {
+    customerMapper.insert(entity);
+    integrationEventPublisher.publish(
+            CustomerRegisteredIntegrationEvent.TOPIC,
+            new CustomerRegisteredIntegrationEvent(UUID.randomUUID().toString(), entity.getId(), tenantId));
+    return converter.toVO(entity);
 }
 ```
 
-完整示例见 `chaos-examples/example-order-service` 的 `OrderApplicationService`。
+**写法 C：底层直接使用 `OutboxPublisher`**，适用于需要自定义底层 `MessageEnvelope` 消息头或 tag 的特殊基础设施场景：
+
+```java
+transactionExecutor.execute(() -> {
+    orderMapper.insert(entity);
+    outboxPublisher.publish(new MessageEnvelope<>(
+            messageId, "order.created", "created", payload, Map.of(), Instant.now()));
+});
+```
+
+完整示例见 `chaos-examples/example-order/order-server` 的 `OrderApplicationService` 与 `OrderOutboxWiringTest`。
 
 ## 自动装配
 
@@ -73,6 +107,7 @@ public class OrderApplicationService {
 | --- | --- | --- |
 | `ChaosMqAutoConfiguration` | classpath 有 Kafka / RocketMQ 且存在对应 Template Bean | `MessagePublisher`（`KafkaMessagePublisher` / `RocketMqMessagePublisher`） |
 | `ChaosMqAutoConfiguration` | 存在 `JdbcOperations`，`chaos.mq.outbox.enabled=true` | `OutboxMessageRepository`（JDBC） |
+| `ChaosMqAutoConfiguration` | 始终 | `ReliableMessageConsumerFactory` |
 | `ChaosMqOutboxAutoConfiguration` | 存在 `OutboxMessageRepository` | `OutboxPublisher`、`DeadLetterMessageHandler`（日志）、`RetryBackoffStrategy` |
 | `ChaosMqOutboxAutoConfiguration` | 同时存在仓储与 `MessagePublisher`，`chaos.mq.outbox.dispatcher.enabled=true` | `ReliableMessageDispatcher`、`OutboxDispatchLifecycle`（随容器启停的调度器） |
 | `ChaosMqOutboxAutoConfiguration` | 存在 `OutboxMessageRepository`，`chaos.mq.outbox.health.enabled=true` | `OutboxHealth`、`OutboxHealthIndicator`（有 Actuator 时）、待派发 gauge（有 Micrometer 时） |
@@ -80,8 +115,7 @@ public class OrderApplicationService {
 拆成两个自动装配类，是为了让 outbox 的 `@ConditionalOnBean` 能稳定看到基础设施 Bean。
 可选中间件相关的 Bean 放在带 `@ConditionalOnClass` 的嵌套配置里，classpath 缺少 Kafka 或 RocketMQ 时不会因方法签名反射失败。
 
-`chaos-mq-starter` 聚合 `chaos-autoconfigure`（mq）、`chaos-mq-jdbc`、`chaos-mq-kafka` 与 `chaos-mq-rocketmq`；
-Kafka / RocketMQ 的 SDK 由业务按需引入。
+`chaos-mq-starter` 聚合 `chaos-autoconfigure`（mq）与 `chaos-mq`。应用存在 `spring-boot-starter-jdbc` 时会自动启用 JDBC outbox 落库与定时派发；Kafka / RocketMQ SDK 由业务按需引入（`spring-kafka` 或 `rocketmq-spring-boot-starter`）。
 
 ## 配置
 
@@ -94,10 +128,12 @@ chaos:
       enabled: true              # 是否注册 JDBC outbox 仓储与写入端
       table-name: chaos_mq_outbox
       claim-timeout: 5m          # SENDING 超过该时间允许其他实例回收，应明显大于 send-timeout
+      claim-strategy: auto       # auto | skip-locked | conditional-update，见下文“多实例抢占”
+      strict-ordering: true      # 表中有 ordering_key 列时按 chaos-ordering-key 严格顺序派发
       dispatcher:
         enabled: true            # 同时存在 outbox 仓储和真实 MessagePublisher 时自动运行
         initial-delay: 10s
-        interval: 1s             # 两轮派发间隔；满批时会立即继续下一轮
+        interval: 1s             # 两轮派发间隔；上一轮抢到消息时会立即继续下一轮
         batch-size: 100
         max-retry-times: 10      # 超过后进入死信
         retry-backoff: 30s
@@ -106,56 +142,133 @@ chaos:
         retention: 7d            # SENT 消息保留时长
         interval: 1h
         batch-size: 500
+    consumer:
+      group: ""                  # 参与幂等键；为空时取 spring.application.name
+      idempotent-enabled: true   # 开启时必须有 IdempotentRepository（chaos-redis-starter 提供）
+      idempotent-ttl: 1d         # DONE 标记保留时长（幂等窗口），应大于 MQ 最长重投间隔
+      processing-ttl: 5m         # PROCESSING 标记 TTL，应大于单条消息最长处理耗时
+      kafka-auto-wrap: true      # 自动为 Spring Kafka 监听容器织入上下文还原与消费幂等拦截器
+      kafka-error-handler:
+        enabled: false           # 按需开启消费重试与死信转发错误处理器
+        max-retries: 3
+        backoff-interval: 2s
+        dead-letter-enabled: true
+        dead-letter-suffix: .DLT
 ```
 
 ## 消费端
 
+监听器把原生消息交给适配器，适配器还原 `MessageEnvelope` 后交给 `ReliableMessageConsumerFactory` 包装的消费者。
+消息头约定与发布端一致：消息 ID 取 `message-id`（缺失时 Kafka 取 `kafka:<topic>-<partition>@<offset>`、RocketMQ 取 broker 消息 ID；Kafka 不用 record key，因为同一业务键的多条消息共用一个 key），标签取 `message-tag` / RocketMQ tag。
+
+Kafka：
+
 ```java
-MessageConsumer<OrderCreated> business = message -> orderService.handle(message.payload());
+@Component
+public class OrderPaidConsumer {
 
-MessageConsumer<OrderCreated> consumer = new ContextRestoringMessageConsumer<>(
-        new IdempotentMessageConsumer<>(business, idempotentRepository,
-                Duration.ofDays(1),        // DONE 标记保留时长（幂等窗口）
-                Duration.ofMinutes(5),     // PROCESSING 标记 TTL，应大于单条最大处理耗时
-                "order-service"),          // 消费组，多个服务共用 Redis 时必须区分
-        "order-service");
+    private final KafkaMessageConsumerAdapter<OrderPaidEvent> adapter;
 
-// 在 Kafka/RocketMQ listener 中把原生消息转换为 MessageEnvelope 后调用
-consumer.consume(envelope);
+    public OrderPaidConsumer(ReliableMessageConsumerFactory reliableMessageConsumerFactory, PointsService pointsService) {
+        this.adapter = new KafkaMessageConsumerAdapter<>(reliableMessageConsumerFactory.wrap(
+                envelope -> pointsService.grant(envelope.payload())));
+    }
+
+    @KafkaListener(topics = "order-paid", groupId = "${spring.application.name}")
+    public void onMessage(ConsumerRecord<String, OrderPaidEvent> record) {
+        adapter.onMessage(record);
+    }
+}
 ```
 
-- `IdempotentMessageConsumer`：先写短 TTL 的 PROCESSING 标记；业务成功后才写 DONE。进程崩溃时 PROCESSING 很快过期，重投可以重新处理；并发重复投递抛 `MessageRetryLaterException`，listener 应让 MQ 稍后重投，而不是 ack。
-- `ContextRestoringMessageConsumer`：从 `X-Trace-Id`、`traceparent`、`X-Tenant-Id`、`X-User-Id` 等消息头还原上下文，消费结束恢复原上下文。MyBatis 租户插件在 `missing-tenant-behavior=deny` 下依赖该上下文。
+RocketMQ（消息体是字节数组，`RocketMQTemplate` 默认写成 JSON）：
+
+```java
+@Component
+@RocketMQMessageListener(topic = "order-paid", consumerGroup = "points-service")
+public class OrderPaidConsumer implements RocketMQListener<MessageExt> {
+
+    private final RocketMqMessageConsumerAdapter<OrderPaidEvent> adapter;
+
+    public OrderPaidConsumer(ReliableMessageConsumerFactory reliableMessageConsumerFactory,
+            PointsService pointsService, ObjectMapper objectMapper) {
+        this.adapter = new RocketMqMessageConsumerAdapter<>(
+                reliableMessageConsumerFactory.wrap(envelope -> pointsService.grant(envelope.payload())),
+                bytes -> readJson(objectMapper, bytes));
+    }
+
+    @Override
+    public void onMessage(MessageExt message) {
+        adapter.onMessage(message);
+    }
+
+    private static OrderPaidEvent readJson(ObjectMapper objectMapper, byte[] bytes) {
+        try {
+            return objectMapper.readValue(bytes, OrderPaidEvent.class);
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+    }
+}
+```
+
+- **Spring Kafka 自动可靠拦截器（`chaos.mq.consumer.kafka-auto-wrap=true`）**：默认自动为 Spring `@KafkaListener` 容器工厂挂载记录拦截器，透明还原 W3C Trace / 租户 / 用户 / `X-Gray-Tag` 上下文并执行 `IdempotentRepository#acquire` + `release(key, ownerToken)` 消费幂等；配合 `chaos.mq.consumer.kafka-error-handler.enabled=true` 可进一步启用固定退避重试及重试耗尽后自动投递 `<topic>.DLT` 死信队列。若需手工细粒度包装单条 `ConsumerRecord`，也可继续使用下方显式 `KafkaMessageConsumerAdapter` 写法。
+- **Kafka 死信重放**：设置 `chaos.mq.consumer.kafka-error-handler.replay-endpoint-enabled=true` 后，在内部管理端口提供 `GET /actuator/chaosMqKafkaDlt/{死信主题}`（待重放条数）与 `POST`（`limit` 默认 100、上限 1000，重发到原主题）。
+  - 消息 ID 与业务头不变，进度保存在 `<消费组>-dlt-replay` 的位移中，发送失败时停在该消息，下次继续；不要在多个实例上同时重放同一主题。
+  - 重发的消息带原失败消费组，使用框架 Kafka 拦截器的其他消费组会跳过；未使用该拦截器的消费方会再次收到，需自行保证幂等。
+- **RocketMQ 自动织入（`chaos.mq.consumer.rocketmq-auto-wrap=true`）**：默认包装所有 `@RocketMQMessageListener` 容器，任意消息体类型都自动还原上下文并做消费幂等；手工使用 `RocketMqMessageConsumerAdapter` 的代码无需修改。
+- **幂等键的消费组**：自动织入使用监听器自身的消费组（Kafka `groupId`、RocketMQ `consumerGroup`），同一应用内不同消费组订阅同一 topic 互不影响；手工包装使用 `chaos.mq.consumer.group`。
+- **消息仍被其他消费者占用**（如实例崩溃后分区重新分配，占位最长保留 `processing-ttl`）：Kafka 错误处理器每 5 秒重试一次，直到占位完成或到期，不计入重试次数，也不进死信；期间该分区的后续消息会等待。未开启 `kafka-error-handler` 时框架也会注册只增加这一行为的默认处理器。以下情况需自行处理 `MessageRetryLaterException`：自定义了 `CommonErrorHandler`、使用 Kafka 事务、自建的监听容器工厂没有经过 Spring Boot 的 `ConcurrentKafkaListenerContainerFactoryConfigurer`。
+- 消费失败必须抛出异常，由 Kafka 容器错误处理器 / RocketMQ 重投；吞掉异常会提交 offset，消息丢失。
+- `IdempotentMessageConsumer`：通过 `acquire` 先写短 TTL 的 PROCESSING 持有者令牌标记，失败时通过 `release(key, ownerToken)` 安全释放，业务成功后写 DONE。进程崩溃时 PROCESSING 很快过期，重投可以重新处理；并发重复投递抛 `MessageRetryLaterException`，让 MQ 稍后重投，而不是 ack。幂等 key 为 `mq:[{group}:]{topic}:{messageId}:processing|done`。
+- `ContextRestoringMessageConsumer`：从 `X-Trace-Id`、`traceparent`、`X-Tenant-Id`、`X-User-Id`、`X-Gray-Tag` 等消息头还原上下文，消费结束恢复原上下文。MyBatis 租户插件在 `missing-tenant-behavior=deny` 下依赖该上下文。
+- **信任边界**：`X-Tenant-Id` / `X-User-Id` 会驱动 MyBatis 租户改写与数据权限，任何能向 topic 投递消息的一方都可以伪造。Kafka 自动拦截器与 `ReliableMessageConsumerFactory`（含 RocketMQ 自动织入）按以下配置决定是否还原，trace 与灰度标签始终还原：
+
+```yaml
+chaos:
+  mq:
+    consumer:
+      trust-context-headers: true      # 默认 true（兼容旧行为）；false 时一律不还原租户 / 用户
+      trusted-topics:                  # 为空表示全部 topic 受信；以 * 结尾按前缀匹配
+        - order.*
+        - payment-events
+```
+
+  外部系统可直接投递的 topic 不要列入 `trusted-topics`，由业务从可信数据（如按业务单号查库）中自行设置租户。
+- 开启幂等但没有 `IdempotentRepository` 时，`wrap` 抛出 `ChaosDiagnosticException`（通常在启动阶段）；只发送不消费的服务不受影响。
+- `scripts/chaos create project <name> --template mq-consumer` 生成的工程包含一个可运行的 Kafka 消费者示例。
 
 ## 扩展点
 
 - 注册 `MessagePublisher` Bean 替换默认 Kafka/RocketMQ 发布器；实现必须在发送失败时抛出异常。
 - 注册 `OutboxMessageRepository` 使用其他存储；支持多实例时必须覆盖 `claimDueMessages(now, limit, claimTimeoutAt)` 和 `completeClaim`。
-- 注册 `DeadLetterMessageHandler` 对接告警、死信表或人工补偿；注册 `RetryBackoffStrategy` 实现指数退避。
+- 注册 `DeadLetterMessageHandler` 对接告警、死信表或人工补偿；设置 `chaos.mq.outbox.dispatcher.retry-strategy=exponential` 启用指数退避（`retry-backoff` 为首次间隔，`retry-max-backoff` 为上限，`retry-multiplier` 为倍数），或注册 `RetryBackoffStrategy` 自定义。
 - 注册 `ReliableMessageDispatcher` 或关闭 `dispatcher.enabled` 后自行调度。
 
 ## 注意事项
 
-- 引入 starter 且同时存在 JDBC 与 MQ 时派发器默认运行，需要先创建 outbox 表（见 [chaos-mq-jdbc](chaos-mq-jdbc.md)）；
+- 引入 starter 且同时存在 JDBC 与 MQ 时派发器默认运行，需要先创建 outbox 表（见下方 [JDBC Outbox 持久化适配](#jdbc-outbox-持久化适配)）；
   表不存在时派发线程只记录 WARN，不会退出。
-- domain / application 层只依赖 `chaos-mq` 的接口，不依赖 Kafka 或 RocketMQ SDK。
+- domain / application 层只依赖 `com.chaos.mq` 契约接口，不依赖 JDBC、Kafka 或 RocketMQ SDK。
 
 - 语义是 at-least-once：发布成功但回写失败时，claim 超时后会重发，消费端必须幂等。
 - `ReliableMessagePublisher` 只实现 `OutboxPublisher`，不再实现 `MessagePublisher`。旧代码把它注入为 `MessagePublisher` 的地方需要改为注入 `OutboxPublisher`。
 - `ReliableMessage.lastError` 会截断到 1024 字符，与表字段一致。
-- 消息头默认视为可信（来自内部服务），不要把外部系统可直接投递的 topic 接到 `ContextRestoringMessageConsumer`。
-- 升级后幂等 key 格式从 `mq:{topic}:{id}` 变为 `mq:[{group}:]{topic}:{id}:processing|done`，升级窗口内已消费的消息如被重投会再处理一次。
+- 消息头默认视为可信（来自内部服务）；存在外部系统可直接投递的 topic 时，用 `chaos.mq.consumer.trusted-topics` 收窄受信 topic，或设置 `trust-context-headers=false`（见 [消费端](#消费端) 的信任边界）。
+- 顺序：设置顺序键（`MessageEnvelope#withOrderingKey` / 消息头 `chaos-ordering-key`）后，同一顺序键的消息进入同一 Kafka 分区（record key）或 RocketMQ 队列（`syncSendOrderly` hashKey）。outbox 表存在可选列 `ordering_key`（新版建表脚本已包含）且 `chaos.mq.outbox.strict-ordering=true`（默认）时，outbox 按同键严格顺序派发，见 [同键严格顺序](#同键严格顺序)；没有该列时 outbox 不保证严格顺序：某条消息发送失败进入 `RETRYING` 时，同键的后续消息不会等待它，多实例派发也可能交错，需要严格顺序时消费端应按业务版本号丢弃过期消息。
+- 载荷类型：`PAYLOAD_TYPE` 头总是取自真实载荷类型，调用方传入的同名头会被覆盖。派发实例上载荷类不可加载（滚动发布新旧版本混跑）时，载荷以 `RawJsonPayload` 原样透传：RocketMQ 发布器按字符串发送，Kafka 发布器按 value 序列化器选择写出方式（见 [Kafka 与 RocketMQ 适配](#kafka-与-rocketmq-适配)）；载荷类可加载但 JSON 不兼容时按发送失败退避重试，见 [JDBC Outbox 持久化适配](#jdbc-outbox-持久化适配)。
 
-## 积压可观测
+## 积压可观测与 `chaosMqOutboxOps` 死信运维端点
 
-派发器卡住（claim 持有者崩溃、下游 broker 长时间不可用、重试全部耗尽）时消息会不断堆积，
-此前只在日志里留痕，`/actuator/health` 依然是 UP，滚动发布和扩缩容都会照常放行。
+派发器卡住（claim 持有者崩溃、下游 broker 长时间不可用、重试全部耗尽）时消息会不断堆积，框架通过健康检查、双 Gauge 指标与可选运维端点提供完整闭环：
 
-- `OutboxMessageRepository.countByStatus(status)` 统计各状态条数；未实现的旧仓储走默认实现返回 `-1`，
-  表示"不支持统计"而不是"积压为 0"。
-- `OutboxHealth` / `OutboxHealthIndicator`（`reliable.actuate` 适配器包）暴露为
-  `/actuator/health` 的 `chaosMqOutbox`；仓储不支持统计时状态为 `UNKNOWN`。
-- 指标 `chaos.mq.outbox.pending`（gauge）与 `chaos.mq.outbox.dispatched{outcome=sent|retry|dead}`。
+- `OutboxMessageRepository.countByStatus(status)` 统计各状态条数（积压统计包含 `PENDING` + `RETRYING` + `SENDING`）；未实现的旧仓储返回 `-1`，表示“不支持统计”而不是“积压为 0”。
+- `OutboxHealth` / `OutboxHealthIndicator`（`reliable.actuate` 适配器包）暴露为 `/actuator/health` 的 `chaosMqOutbox`；积压或死信超过阈值时转为 `DOWN`。
+- **治理指标**：`chaos.mq.outbox.pending`（待派发存量 Gauge）、**`chaos.mq.outbox.dead.letter`**（死信存量 Gauge，`ChaosMeterNames.MQ_OUTBOX_DEAD_LETTER`）与 `chaos.mq.outbox.dispatched{outcome=sent|retry|dead}`（Counter）。
+- **死信查询、重放与清理端点（`/actuator/chaosMqOutboxOps`）**：默认关闭，显式配置 `chaos.mq.outbox.ops-endpoint.enabled=true` 后在独立内部管理端口（`management.server.port: 9090`）暴露：
+  - `GET /actuator/chaosMqOutboxOps?status=DEAD_LETTER&offset=0&limit=50`：查询各状态计数与死信列表；
+  - `POST /actuator/chaosMqOutboxOps`（传 `messageId` 单条重放，或传 `limit` 批量重放）：将死信重置为 `PENDING`（`retryTimes=0`）重新派发，解除健康检查死信告警；
+  - `DELETE /actuator/chaosMqOutboxOps?olderThan=P7D&limit=500`：归档清理超过保留期的历史死信记录。
 
 ```yaml
 chaos:
@@ -165,6 +278,63 @@ chaos:
         enabled: true
         pending-threshold: 10000
         dead-letter-threshold: 100
+      ops-endpoint:
+        enabled: false           # 按需在内部管理端口 9090 开启 /actuator/chaosMqOutboxOps
 ```
 
 详见 [治理指标与健康检查](../capabilities/metrics.md)。
+
+## JDBC Outbox 持久化适配
+
+`com.chaos.mq.jdbc.JdbcOutboxMessageRepository` 在容器存在 `JdbcOperations` 时自动装配，模块内置四份方言脚本（classpath 路径）：
+
+| 脚本 | 适用数据库 |
+| --- | --- |
+| `db/chaos-mq-outbox-schema-mysql.sql` | MySQL 8.0+ / MariaDB 10.5+ |
+| `db/chaos-mq-outbox-schema-postgresql.sql` | PostgreSQL 12+ |
+| `db/chaos-mq-outbox-schema-h2.sql` | H2（本地/测试） |
+| `db/chaos-mq-outbox-schema.sql` | 与 H2 版相同，保留给旧引用 |
+
+- 多实例抢占（`chaos.mq.outbox.claim-strategy`）：
+  - `auto`（默认）：容器中存在管理 JdbcTemplate 数据源的事务管理器（`DataSourceTransactionManager` / `JdbcTransactionManager` / JPA、Hibernate 事务管理器，比较前会展开 `TransactionAwareDataSourceProxy` 等代理），且数据库为 PostgreSQL 9.5+（启动后首次抢占时按 `DatabaseMetaData` 探测）时使用 `skip-locked`，否则使用 `conditional-update`。不会退回“唯一的事务管理器”：只有 `KafkaTransactionManager` 等不管理该数据源的事务管理器时，`SELECT ... FOR UPDATE` 会在自动提交下执行、行锁立即失效，此时使用 `conditional-update` 并在启动时输出一次 WARN；
+  - **MySQL / MariaDB 不会被 `auto` 选中**：抢占查询同时匹配 `PENDING`/`RETRYING` 与超时的 `SENDING`，并按 `next_retry_at, created_at` 排序，无法按索引顺序读取；InnoDB 会在 filesort 之前锁住所有匹配行（`REPEATABLE READ` 下还有 next-key / 间隙锁）直到短事务提交，积压时会阻塞其他实例的抢占、`completeClaim` 回写以及业务向 outbox 的插入。在 MySQL 上显式配置 `skip-locked` 前，请确认积压规模与隔离级别（`READ COMMITTED` 可去掉间隙锁，但匹配行仍会被锁住）；
+  - `skip-locked`：在一个 `REQUIRES_NEW` 短事务内 `SELECT ... FOR UPDATE SKIP LOCKED` 锁定 `limit` 条候选并更新为 `SENDING`，其他实例跳过已锁定的行，多实例不再争抢同一批候选；没有管理 outbox 数据源的事务管理器时启动失败；
+  - `conditional-update`：查询 `limit` 的 3 倍作为候选窗口，逐条使用条件 UPDATE 抢占，被其他实例抢走的行直接跳过、继续尝试窗口中后面的行，直到抢满 `limit` 条。所有数据库（含 H2）可用，实例很多时可调小 `batch-size` 降低重复尝试。
+  - 两种方式都写入 `claimed_at`/`claim_owner`，且 SKIP LOCKED 模式下仍保留条件 UPDATE，事务管理器与数据源不匹配导致行锁未生效时也不会重复抢占。调度器只要上一轮抢到了消息就继续下一轮（单次调度最多 10 轮）。`completeClaim` 仅当 `status=SENDING` 且 `claim_owner=本实例` 时回写终态；`deleteSentMessagesBefore` 先按索引查出一批 `message_id` 再逐条删除。
+- 注意：`outbox` 表必须与业务写库处于同一本地事务，且 `claim-timeout` 应明显大于 `chaos.mq.publisher.send-timeout`。
+- 载荷无法还原：抢占时载荷类不可加载的消息以 `RawJsonPayload` 原样透传；载荷类可加载但 JSON 不兼容（滚动发布期间新旧版本字段不一致、JSON 损坏）的消息不会直接进死信，而是按一次发送失败处理——不发送、`retry_times + 1`、按退避推迟 `next_retry_at`（因此不会一直占据候选窗口阻塞其他消息），能读取它的实例会在重试时发送；超过 `max-retry-times` 后经 `DeadLetterMessageHandler` 进入死信，`last_error` 含 `deserialize failed`，表中原始载荷保持不变，修复后可重放。
+
+### 同键严格顺序
+
+outbox 表存在可选列 `ordering_key`（以及主键 `id`）时自动启用，`chaos.mq.outbox.strict-ordering=false` 可关闭：
+
+- 保存消息时把消息头 `chaos-ordering-key` 写入 `ordering_key`（空白视为无键，超过 255 字符截断——截断只会让更多消息串行，不会破坏顺序）；
+- 抢占时，只要同一 `ordering_key` 下存在 `id` 更小、状态为 `PENDING` / `RETRYING` / `SENDING` 的消息，后面的消息就不会被抢占：同键同时最多一条在途，前一条重试退避期间后面的消息也会等待；
+- 顺序以 `id`（插入顺序，即自增值分配顺序）为准，**不是事务提交顺序**：并发事务分别写入同键消息时，先拿到 `id` 的事务若后提交，抢占时还看不到它，`id` 更大但已提交的消息会先被派发；同一事务内写入的消息按写入顺序。需要按业务先后严格有序时，应保证同键消息由同一事务或串行事务写入；
+- 前一条进入 `DEAD_LETTER` 后**不再阻塞**同键后续消息（否则一条毒消息会永久卡住该键并持续堆积）；之后重放这条死信，它会晚于后续消息投递，需要时由消费端按业务版本号处理；
+- 吞吐：同键消息逐条串行，每轮派发每个键最多发送一条（上一轮抢到消息时调度器会立即进入下一轮）；无键消息不受影响；
+- 没有 `ordering_key` 列时（旧表）行为与旧版本完全一致，`OutboxSchemaVerifier` 也不会因缺少该列报错。
+
+已有表升级（可选）：
+
+```sql
+-- MySQL
+alter table chaos_mq_outbox add column ordering_key varchar(255) null,
+    add key idx_chaos_mq_outbox_ordering (ordering_key, status, id);
+-- PostgreSQL / H2
+alter table chaos_mq_outbox add column ordering_key varchar(255);
+create index if not exists idx_chaos_mq_outbox_ordering on chaos_mq_outbox (ordering_key, status, id);
+```
+
+加列前写入的消息 `ordering_key` 为空，不参与严格顺序。仓储在首次保存或抢占时探测列是否存在并缓存结果，加列后需重启实例才会生效。
+
+滚动升级顺序：
+
+1. **先**执行上面的加列 / 加索引 DDL，再发布新版本；
+2. 发布时替换**所有**实例：旧版本实例不会写入 `ordering_key`，也不会在抢占时检查同键前序消息，新旧实例混跑期间同键消息仍可能乱序；
+3. 列在实例启动后首次访问时探测一次并缓存，运行中才加列的实例需要重启才会启用严格顺序。
+
+## Kafka 与 RocketMQ 适配
+
+- **Kafka（`com.chaos.mq.kafka.KafkaMessagePublisher`）**：引入 `spring-kafka` 并配置 `spring.kafka.*` 后自动注册。同步等待 `KafkaTemplate#send` future 完成，失败抛 `MessagePublishException` 触发 outbox 重试，自动补齐 W3C Trace 与 `message-id` / `message-tag` 请求头。record key 为顺序键 `chaos-ordering-key`，未设置时为 messageId。**行为变化**：设置了顺序键的消息，record key 不再是 messageId——使用 compacted topic 的主题会按顺序键压缩（同键只保留最新一条），以 record key 作为消息 ID / 幂等键的消费者应改读 `message-id` 头。`RawJsonPayload` 载荷按 value 序列化器写出：`StringSerializer`（Spring Boot 默认）发送 JSON 文本，`ByteArraySerializer` 发送 UTF-8 字节，关闭类型头（`spring.json.add.type.headers=false`）的 `JsonSerializer` 原样写出 JSON；开启类型头的 `JsonSerializer` 会把 `__TypeId__` 写成 `com.chaos.mq.RawJsonPayload` 导致消费端无法反序列化，因此该次发送按失败重试，交给能加载载荷类的实例发送。消费端见 [消费端](#消费端)。
+- **RocketMQ（`com.chaos.mq.rocketmq.RocketMqMessagePublisher`）**：引入 `rocketmq-spring-boot-starter` 并配置 `rocketmq.*` 后自动注册。同步调用 `syncSend`（设置了顺序键时为 `syncSendOrderly`，以顺序键为 hashKey），仅 `SendStatus.SEND_OK` 视为成功。消费端见 [消费端](#消费端)。

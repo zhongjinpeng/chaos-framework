@@ -1,5 +1,6 @@
 package com.chaos.test.context;
 
+import com.chaos.core.context.ContextPropagation;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.context.RequestContextSnapshot;
 import java.util.Optional;
@@ -19,6 +20,9 @@ import java.util.Optional;
  *
  * <p>classpath 中存在 chaos-tenant 时，会同步设置 {@code TenantContext}（状态为 ACTIVE）；否则只设置 RequestContext。
  * 租户/用户 ID 仍会经过 {@code RequestContextSnapshot} 的白名单校验，非法值会被置空，与生产行为一致。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosTestContext {
 
@@ -116,9 +120,11 @@ public final class ChaosTestContext {
     }
 
     /**
-     * 立即清理当前线程上的全部 chaos 测试上下文。
+     * 立即清理当前线程上的全部 chaos 上下文：RequestContext、TenantContext，
+     * 以及通过 {@link ContextPropagation} 注册的其他线程上下文（数据权限、数据源路由等），与框架在请求或消息结束时的清理一致。
      */
     public static void clearAll() {
+        ContextPropagation.clearAll();
         RequestContext.clear();
         TenantContextBridge.clear();
     }

@@ -8,6 +8,9 @@ import java.util.concurrent.Callable;
  * service 代码使用的分布式锁抽象。
  *
  * <p>该接口仅暴露锁语义。Redis、数据库或其他具体实现应位于基础设施模块。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface DistributedLock {
 

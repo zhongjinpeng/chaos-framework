@@ -23,7 +23,8 @@ import java.util.UUID;
  * <p>主键改成由 {@code clientId} 确定性推导之后，同一份配置在任何实例、任何一次启动上都得到
  * 同一个值，令牌自然跨重启存活。
  *
- * @author michael
+ * @author Michael
+ * @since 1.0.0
  */
 public final class RegisteredClientIds {
 

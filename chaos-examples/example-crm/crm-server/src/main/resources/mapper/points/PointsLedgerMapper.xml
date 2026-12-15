@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 积分台账自定义 SQL。租户条件由 MyBatis 多租户插件自动追加，此处不手写 tenant_id。 -->
+<mapper namespace="com.chaos.examples.crm.points.mapper.PointsLedgerMapper">
+
+    <!-- 汇总客户当前可用积分：只统计未逻辑删除的流水，无流水时返回 0 -->
+    <select id="sumPointsByCustomerId" resultType="int">
+        SELECT COALESCE(SUM(delta_points), 0)
+        FROM crm_points_ledger
+        WHERE customer_id = #{customerId}
+          AND deleted = 0
+    </select>
+</mapper>

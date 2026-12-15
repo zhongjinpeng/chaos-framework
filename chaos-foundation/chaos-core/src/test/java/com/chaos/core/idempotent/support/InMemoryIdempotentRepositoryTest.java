@@ -73,4 +73,43 @@ class InMemoryIdempotentRepositoryTest {
         assertTrue(repo.saveIfAbsent("order-1", Duration.ofSeconds(10)));
         assertTrue(repo.saveIfAbsent("order-2", Duration.ofSeconds(10)));
     }
+
+    /**
+     * 回归：占位过期后被请求 B 重新获取，请求 A 失败释放时不能删除 B 的占位。
+     */
+    @Test
+    void releaseShouldNotDeleteAnotherOwnersPlaceholder() throws InterruptedException {
+        InMemoryIdempotentRepository repository = new InMemoryIdempotentRepository();
+        String ownerA = repository.acquire("order-1", java.time.Duration.ofMillis(20)).orElseThrow();
+        Thread.sleep(40);
+        String ownerB = repository.acquire("order-1", java.time.Duration.ofMinutes(1)).orElseThrow();
+
+        repository.release("order-1", ownerA);
+
+        org.junit.jupiter.api.Assertions.assertTrue(repository.acquire("order-1", java.time.Duration.ofMinutes(1)).isEmpty(),
+                "B 的占位必须仍然有效");
+        repository.release("order-1", ownerB);
+        org.junit.jupiter.api.Assertions.assertTrue(repository.acquire("order-1", java.time.Duration.ofMinutes(1)).isPresent());
+    }
+
+    /**
+     * 带指纹占位：占用者指纹相同返回重复，不同返回载荷不一致；无指纹的占用者按重复处理；令牌可正常释放。
+     */
+    @Test
+    void acquireWithFingerprintComparesAtomically() {
+        InMemoryIdempotentRepository repo = new InMemoryIdempotentRepository();
+        com.chaos.core.idempotent.IdempotentAcquisition first = repo.acquire("k", Duration.ofMinutes(1), "fp-a");
+        assertTrue(first.isAcquired());
+        assertEquals(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.DUPLICATE,
+                repo.acquire("k", Duration.ofMinutes(1), "fp-a").outcome());
+        assertEquals(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.PAYLOAD_MISMATCH,
+                repo.acquire("k", Duration.ofMinutes(1), "fp-b").outcome());
+
+        repo.release("k", first.ownerToken());
+        assertTrue(repo.acquire("k", Duration.ofMinutes(1), "fp-b").isAcquired());
+
+        repo.acquire("plain", Duration.ofMinutes(1));
+        assertEquals(com.chaos.core.idempotent.IdempotentAcquisition.Outcome.DUPLICATE,
+                repo.acquire("plain", Duration.ofMinutes(1), "fp-a").outcome());
+    }
 }

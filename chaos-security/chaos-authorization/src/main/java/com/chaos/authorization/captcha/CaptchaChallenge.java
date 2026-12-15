@@ -6,6 +6,8 @@ package com.chaos.authorization.captcha;
  * @param captchaId 验证码一次性标识
  * @param imageData PNG data URI
  * @param expiresIn 有效期秒数
+ * @author Michael
+ * @since 1.0.0
  */
 public record CaptchaChallenge(String captchaId, String imageData, long expiresIn) {
 }

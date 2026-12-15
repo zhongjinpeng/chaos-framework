@@ -8,6 +8,9 @@ import com.chaos.security.api.auth.LoginUser;
 import java.util.Locale;
 import java.util.Map;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.AuthenticationServiceException;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
@@ -15,6 +18,9 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 
 /**
  * 默认用户名密码 grant_type 处理器。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticationHandler {
 
@@ -93,20 +99,22 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
         verifyCaptcha(parameters);
         String tenant = optionalTenant(parameters);
         String lockKey = lockKey(tenant, username);
-        // 锁定检查放在密码校验之前：锁定期内不再调用业务身份服务，攻击者无法继续通过响应差异试探密码。
-        if (loginFailureLimiter != null && loginFailureLimiter.isLocked(lockKey)) {
-            throw new OAuth2AuthenticationException(new OAuth2Error(
-                    OAuth2ErrorCodes.INVALID_GRANT,
-                    "too many failed login attempts, please try again later",
-                    null
-            ));
-        }
+        String accountLockKey = accountLockKey(username);
+        // 校验密码之前先原子占用尝试名额：锁定期内不再调用业务身份服务，并发请求也无法同时越过阈值。
+        acquireAttempt(lockKey, accountLockKey);
         LoginUser user;
         try {
             user = userService.authenticateByUsername(tenant, username, password);
         } catch (RuntimeException ex) {
-            if (loginFailureLimiter != null) {
-                loginFailureLimiter.recordFailure(lockKey);
+            if (loginFailureLimiter != null
+                    && !(ex instanceof BadCredentialsException || ex instanceof UsernameNotFoundException)) {
+                // 只有凭据错误计为失败，基础设施故障退还名额。
+                loginFailureLimiter.releaseAttempt(lockKey);
+                loginFailureLimiter.releaseAttempt(accountLockKey);
+            }
+            if (ex instanceof AuthenticationServiceException) {
+                throw new OAuth2AuthenticationException(new OAuth2Error(
+                        OAuth2ErrorCodes.SERVER_ERROR, "Authentication service temporarily unavailable", null), ex);
             }
             if (ex instanceof AuthenticationException
                     && !(ex instanceof OAuth2AuthenticationException)) {
@@ -120,15 +128,47 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
         }
         if (loginFailureLimiter != null) {
             loginFailureLimiter.reset(lockKey);
+            loginFailureLimiter.reset(accountLockKey);
         }
         return user;
     }
 
+    private void acquireAttempt(String lockKey, String accountLockKey) {
+        if (loginFailureLimiter == null) {
+            return;
+        }
+        if (loginFailureLimiter.tryAcquireAttempt(lockKey)) {
+            if (loginFailureLimiter.tryAcquireAttempt(accountLockKey)) {
+                return;
+            }
+            loginFailureLimiter.releaseAttempt(lockKey);
+        }
+        throw new OAuth2AuthenticationException(new OAuth2Error(
+                OAuth2ErrorCodes.INVALID_GRANT,
+                "too many failed login attempts, please try again later",
+                null
+        ));
+    }
+
     /**
      * 按"租户 + 用户名"生成锁定 key，用户名忽略大小写，避免通过大小写变体绕过计数。
+     *
+     * <p>两类 key 使用不同前缀：否则客户端传 {@code tenant_id=*} 时租户 key 与账号 key 相同，
+     * 一次失败被计两次，锁定阈值减半。</p>
      */
-    private String lockKey(String tenant, String username) {
-        return tenant + ":" + username.trim().toLowerCase(Locale.ROOT);
+    static String lockKey(String tenant, String username) {
+        return "t:" + tenant + ":" + username.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * 只按用户名生成的锁定 key。
+     *
+     * <p>租户取自客户端参数（{@code tenant_id}/{@code tenantCode} 等任意一个），攻击者每次换一个租户值就能得到全新的
+     * "租户 + 用户名"计数器，单租户部署或业务身份服务宽松处理租户时锁定完全失效。同时累计用户名维度的失败次数，
+     * 任一维度达到阈值都会锁定。</p>
+     */
+    static String accountLockKey(String username) {
+        return "a:" + username.trim().toLowerCase(Locale.ROOT);
     }
 
     private void verifyCaptcha(Map<String, Object> parameters) {
@@ -163,7 +203,7 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
 
     /**
      * 解析租户标识。优先读取 {@code tenant_id}/{@code tenantId};
-     * 为兼容旧客户端,回退读取 {@code tenant_code}/{@code tenantCode}。
+     * 未提交时读取 {@code tenant_code}/{@code tenantCode}。
      */
     private String optionalTenant(Map<String, Object> parameters) {
         String tenantId = optional(parameters, TENANT_ID);

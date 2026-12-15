@@ -1,12 +1,12 @@
 package com.chaos.service.json;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
@@ -15,6 +15,9 @@ import java.util.TreeMap;
  * 基于应用统一 {@link ObjectMapper} 的 JSON 编解码工具。
  *
  * <p>该类型由框架自动装配为单例 Bean，保留宿主应用注册的 Jackson 模块、命名策略和日期格式。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class JsonUtils {
 
@@ -39,7 +42,7 @@ public final class JsonUtils {
     public String toJson(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new JsonOperationException("JSON serialization failed", ex);
         }
     }
@@ -54,7 +57,7 @@ public final class JsonUtils {
     public byte[] toJsonBytes(Object value) {
         try {
             return objectMapper.writeValueAsBytes(value);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new JsonOperationException("JSON serialization failed", ex);
         }
     }
@@ -71,7 +74,7 @@ public final class JsonUtils {
     public <T> T fromJson(String json, Class<T> type) {
         try {
             return objectMapper.readValue(json, type);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new JsonOperationException("JSON deserialization failed", ex);
         }
     }
@@ -88,7 +91,7 @@ public final class JsonUtils {
     public <T> T fromJson(String json, TypeReference<T> type) {
         try {
             return objectMapper.readValue(json, type);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new JsonOperationException("JSON deserialization failed", ex);
         }
     }
@@ -103,7 +106,7 @@ public final class JsonUtils {
     public JsonNode readTree(String json) {
         try {
             return objectMapper.readTree(json);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new JsonOperationException("JSON parsing failed", ex);
         }
     }

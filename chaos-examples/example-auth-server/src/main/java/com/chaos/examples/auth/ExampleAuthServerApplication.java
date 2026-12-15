@@ -5,6 +5,9 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 /**
  * 授权服务器示例应用入口。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @SpringBootApplication
 public class ExampleAuthServerApplication {

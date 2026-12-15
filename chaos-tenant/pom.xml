@@ -12,6 +12,10 @@
     <artifactId>chaos-tenant</artifactId>
     <name>chaos-tenant</name>
     <description>Tenant lifecycle, status and isolation contracts.</description>
+    <properties>
+        <chaos.coverage.instruction.minimum>0.70</chaos.coverage.instruction.minimum>
+        <chaos.coverage.branch.minimum>0.55</chaos.coverage.branch.minimum>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>com.chaos</groupId>
@@ -27,6 +31,12 @@
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-webmvc</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- WebFlux 响应式租户访问过滤器使用；非响应式应用不会加载该类。 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webflux</artifactId>
             <optional>true</optional>
         </dependency>
         <dependency>

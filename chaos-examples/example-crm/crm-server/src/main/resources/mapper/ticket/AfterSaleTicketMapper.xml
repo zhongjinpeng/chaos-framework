@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 售后工单自定义 SQL。租户条件由 MyBatis 多租户插件自动追加，此处不手写 tenant_id。 -->
+<mapper namespace="com.chaos.examples.crm.ticket.mapper.AfterSaleTicketMapper">
+
+    <!-- 统计未逻辑删除的同号工单数，用于创建前查重 -->
+    <select id="countByTicketNo" resultType="int">
+        SELECT COUNT(1)
+        FROM crm_after_sale_ticket
+        WHERE ticket_no = #{ticketNo}
+          AND deleted = 0
+    </select>
+</mapper>

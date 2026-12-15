@@ -12,10 +12,14 @@
     <artifactId>chaos-redis</artifactId>
     <name>chaos-redis</name>
     <description>Redisson based locks, bloom filter, delay queue, cache and Lua script support.</description>
+    <properties>
+        <chaos.coverage.instruction.minimum>0.70</chaos.coverage.instruction.minimum>
+        <chaos.coverage.branch.minimum>0.55</chaos.coverage.branch.minimum>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>com.chaos</groupId>
-            <artifactId>chaos-domain</artifactId>
+            <artifactId>chaos-core</artifactId>
         </dependency>
         <dependency>
             <groupId>org.redisson</groupId>
@@ -25,6 +29,21 @@
         <dependency>
             <groupId>org.springframework.data</groupId>
             <artifactId>spring-data-redis</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
             <optional>true</optional>
         </dependency>
         <dependency>
@@ -38,9 +57,15 @@
         <profile>
             <id>chaos-integration-test</id>
             <dependencies>
+                <!-- RedisSequenceAndPushIT 使用 LettuceConnectionFactory；主代码只依赖 Redisson -->
+                <dependency>
+                    <groupId>io.lettuce</groupId>
+                    <artifactId>lettuce-core</artifactId>
+                    <scope>test</scope>
+                </dependency>
                 <dependency>
                     <groupId>org.testcontainers</groupId>
-                    <artifactId>junit-jupiter</artifactId>
+                    <artifactId>testcontainers-junit-jupiter</artifactId>
                     <scope>test</scope>
                 </dependency>
                 <dependency>

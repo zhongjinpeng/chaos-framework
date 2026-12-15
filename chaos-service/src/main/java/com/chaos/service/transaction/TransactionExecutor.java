@@ -6,6 +6,9 @@ import java.util.function.Supplier;
  * 事务执行器。
  *
  * <p>应用服务需要显式事务边界时依赖该抽象，避免直接依赖 Spring 事务模板。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface TransactionExecutor {
 

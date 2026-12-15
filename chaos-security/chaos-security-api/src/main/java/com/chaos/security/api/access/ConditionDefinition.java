@@ -12,6 +12,8 @@ import java.util.Set;
  * @param operator 操作符
  * @param right 右侧属性引用表达式，与 values 二选一
  * @param values 比较用的固定值集合
+ * @author Michael
+ * @since 1.0.0
  */
 public record ConditionDefinition(String left, AttributeOperator operator, String right, Set<String> values) {
 

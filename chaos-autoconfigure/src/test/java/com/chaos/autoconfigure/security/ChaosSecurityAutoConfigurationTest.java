@@ -3,6 +3,7 @@ package com.chaos.autoconfigure.security;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chaos.autoconfigure.audit.ChaosAuditAutoConfiguration;
+import com.chaos.autoconfigure.diagnostics.ChaosDiagnosticsAutoConfiguration;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.security.access.AccessExpressionEvaluator;
 import com.chaos.security.access.AccessSubjectFactory;
@@ -22,6 +23,11 @@ import com.chaos.security.api.access.RbacAuthorizationPolicy;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.security.api.auth.LoginUserProvider;
 import com.chaos.security.api.datascope.DataScopeAuthorizationService;
+import com.chaos.security.api.signature.ApiCredentialProvider;
+import com.chaos.security.api.signature.ApiSignatureVerifier;
+import com.chaos.security.api.signature.InMemoryNonceStore;
+import com.chaos.security.api.signature.NonceStore;
+import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.config.ChaosSecurityProperties;
 import com.chaos.security.permission.PermissionCheckService;
 import java.util.Map;
@@ -52,8 +58,9 @@ class ChaosSecurityAutoConfigurationTest {
             assertThat(context).hasSingleBean(ChaosSecurityProperties.class);
             ChaosSecurityProperties properties = context.getBean(ChaosSecurityProperties.class);
             assertThat(properties.isHttpBasicEnabled()).isFalse();
-            assertThat(properties.getPermitAll()).containsExactly("/actuator/health");
-            assertThat(properties.getToken().getType()).isEqualTo(ChaosSecurityProperties.TokenType.JWT);
+            assertThat(properties.getPermitAll()).containsExactly("/actuator/health/**");
+            assertThat(context.getBean(ChaosResourceServerProperties.class).getType())
+                    .isEqualTo(ChaosResourceServerProperties.TokenType.JWT);
             assertThat(context).doesNotHaveBean(SecurityFilterChain.class);
             assertThat(context).hasSingleBean(RbacAuthorizationPolicy.class);
             assertThat(context).hasSingleBean(AuthorizationManager.class);
@@ -122,13 +129,13 @@ class ChaosSecurityAutoConfigurationTest {
      */
     @Test
     void shouldExplainMissingOpaqueCredentials() {
-        contextRunner.withPropertyValues("chaos.security.opaque-token.introspection-uri=http://auth:9000/oauth2/introspect")
+        contextRunner.withPropertyValues("spring.security.oauth2.resourceserver.opaquetoken.introspection-uri=http://auth:9000/oauth2/introspect")
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure()
                         .rootCause()
                         .isInstanceOf(ChaosDiagnosticException.class)
                         .hasMessageStartingWith("问题：资源服务 opaque token introspection 缺少客户端凭据")
-                        .hasMessageContaining("chaos.security.opaque-token.client-secret"));
+                        .hasMessageContaining("spring.security.oauth2.resourceserver.opaquetoken.client-secret"));
     }
 
     /**
@@ -141,7 +148,9 @@ class ChaosSecurityAutoConfigurationTest {
             assertThat(context).hasSingleBean(PermissionResolver.class);
             assertThat(context).hasSingleBean(AccessSubjectFactory.class);
             assertThat(context).hasSingleBean(AccessExpressionEvaluator.class);
-            assertThat(context).hasSingleBean(RequireAccessAspect.class);
+            assertThat(context).hasBean("chaosRequireAccessAdvisor");
+            assertThat(context).hasBean("chaosPermissionAdvisor");
+            assertThat(context).hasBean("chaosDataScopeAdvisor");
             assertThat(context).hasSingleBean(TimeContextContributor.class);
             assertThat(context).hasSingleBean(RequestContextContributor.class);
             assertThat(context).doesNotHaveBean(ServletRequestContextContributor.class);
@@ -284,4 +293,147 @@ class ChaosSecurityAutoConfigurationTest {
     private AccessSubject subject(Set<String> roles, Set<String> permissions) {
         return new AccessSubject("1001", "alice", "tenant-a", roles, permissions, Map.of());
     }
-}
+
+    /**
+     * 开放 API 签名默认关闭；开启后按配置注册凭据、nonce 存储与校验器。
+     */
+    @Test
+    void apiSignatureShouldBeWiredWhenEnabled() {
+        contextRunner.run(context -> assertThat(context).doesNotHaveBean(ApiSignatureVerifier.class));
+        contextRunner.withPropertyValues(
+                        "chaos.security.api-signature.enabled=true",
+                        "chaos.security.api-signature.clients[0].app-key=partner-a",
+                        "chaos.security.api-signature.clients[0].secret=partner-secret",
+                        "chaos.security.api-signature.clients[0].tenant-id=tenant-a",
+                        "chaos.security.api-signature.clients[0].permissions=order:read")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(ApiSignatureVerifier.class);
+                    assertThat(context.getBean(NonceStore.class)).isInstanceOf(InMemoryNonceStore.class);
+                    assertThat(context.getBean(ApiCredentialProvider.class).find("partner-a"))
+                            .hasValueSatisfying(credential -> {
+                                assertThat(credential.tenantId()).isEqualTo("tenant-a");
+                                assertThat(credential.permissions()).containsExactly("order:read");
+                            });
+                });
+    }
+
+    /**
+     * 生产模式下开启签名却只有内存 nonce 存储时阻断启动：多实例部署无法阻止跨实例重放。
+     */
+    @Test
+    void shouldRejectInMemoryNonceStoreInProductionMode() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        ChaosAuditAutoConfiguration.class,
+                        ChaosSecurityAutoConfiguration.class,
+                        ChaosDiagnosticsAutoConfiguration.class))
+                .withBean(JwtRevocationService.class, () -> new JwtRevocationService() {
+                    @Override
+                    public boolean isRevoked(String tokenId) {
+                        return false;
+                    }
+
+                    @Override
+                    public void revoke(String tokenId, java.time.Duration ttl) {
+                    }
+                })
+                .withPropertyValues(
+                         "chaos.production-safety.production-mode=true",
+                         "chaos.security.api-signature.enabled=true")
+                 .run(context -> assertThat(context).hasFailed()
+                         .getFailure().hasStackTraceContaining("InMemoryNonceStore"));
+     }
+
+     @Test
+     void shouldBindServiceDelegationPropertiesAndMountFilterInServletSecurityChain() {
+         new org.springframework.boot.test.context.runner.WebApplicationContextRunner()
+                 .withConfiguration(AutoConfigurations.of(
+                         org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration.class,
+                         ChaosAuditAutoConfiguration.class,
+                         ChaosSecurityAutoConfiguration.class))
+                 .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,
+                         () -> token -> org.springframework.security.oauth2.jwt.Jwt.withTokenValue(token)
+                                 .header("alg", "RS256")
+                                 .subject("gw")
+                                 .build())
+                 .withPropertyValues(
+                         "chaos.security.service-delegation.enabled=true",
+                         "chaos.security.service-delegation.require-operator=false",
+                         "chaos.security.service-delegation.callers.gateway-client.name=gateway",
+                         "chaos.security.service-delegation.callers.gateway-client.path-prefixes[0]=/internal/orders")
+                 .run(context -> {
+                     assertThat(context).hasSingleBean(SecurityFilterChain.class);
+                     SecurityFilterChain chain = context.getBean(SecurityFilterChain.class);
+                     assertThat(chain.getFilters())
+                             .anyMatch(filter -> filter instanceof com.chaos.security.service.ServiceDelegationFilter);
+                     ChaosSecurityProperties.ServiceDelegation delegation =
+                             context.getBean(ChaosSecurityProperties.class).getServiceDelegation();
+                     assertThat(delegation.isRequireOperator()).isFalse();
+                     assertThat(delegation.toCallerMap()).containsKey("gateway-client");
+                 });
+     }
+
+     @Test
+     void shouldRejectInvalidOpaqueTokenCacheMaxSizeViaBeanValidation() {
+         contextRunner
+                 .withConfiguration(AutoConfigurations.of(
+                         org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration.class))
+                 .withPropertyValues("chaos.security.token.opaque.cache-max-size=0")
+                 .run(context -> assertThat(context).hasFailed());
+     }
+ 
+     @Test
+     @SuppressWarnings("unchecked")
+     void shouldRequireExpClaimOnServletJwts() {
+         new org.springframework.boot.test.context.runner.WebApplicationContextRunner()
+                 .withConfiguration(AutoConfigurations.of(
+                         org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration.class,
+                         ChaosAuditAutoConfiguration.class,
+                         ChaosSecurityAutoConfiguration.class))
+                 .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,
+                         () -> token -> org.springframework.security.oauth2.jwt.Jwt.withTokenValue(token)
+                                 .header("alg", "RS256")
+                                 .subject("gw")
+                                 .build())
+                 .run(context -> {
+                     org.springframework.security.oauth2.core.OAuth2TokenValidator<org.springframework.security.oauth2.jwt.Jwt>
+                             validator = context.getBean("chaosJwtExpirationRequiredValidator",
+                                     org.springframework.security.oauth2.core.OAuth2TokenValidator.class);
+                     org.springframework.security.oauth2.jwt.Jwt.Builder base =
+                             org.springframework.security.oauth2.jwt.Jwt.withTokenValue("t").header("alg", "RS256")
+                                     .subject("1001");
+                     assertThat(validator.validate(base.build()).hasErrors()).isTrue();
+                     assertThat(validator.validate(base.expiresAt(java.time.Instant.now().plusSeconds(60)).build())
+                             .hasErrors()).isFalse();
+                 });
+     }
+
+     @Test
+     void shouldRegisterSignatureBodyCachingFilterBeforeFormContentFilter() {
+         new org.springframework.boot.test.context.runner.WebApplicationContextRunner()
+                 .withConfiguration(AutoConfigurations.of(
+                         org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration.class,
+                         org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration.class,
+                         ChaosAuditAutoConfiguration.class,
+                         ChaosSecurityAutoConfiguration.class))
+                 .withBean(org.springframework.security.oauth2.jwt.JwtDecoder.class,
+                         () -> token -> org.springframework.security.oauth2.jwt.Jwt.withTokenValue(token)
+                                 .header("alg", "RS256")
+                                 .subject("gw")
+                                 .build())
+                 .withPropertyValues("chaos.security.api-signature.enabled=true")
+                 .run(context -> {
+                     org.springframework.boot.web.servlet.FilterRegistrationBean<?> registration = context.getBean(
+                             "apiSignatureBodyCachingFilter", org.springframework.boot.web.servlet.FilterRegistrationBean.class);
+                     assertThat(registration.getOrder()).isLessThan(
+                             org.springframework.boot.servlet.filter.OrderedFormContentFilter.DEFAULT_ORDER);
+                     // XssFilter 排在 Integer.MIN_VALUE + 20，必须包在请求体缓存包装外层
+                     assertThat(registration.getOrder()).isLessThan(Integer.MIN_VALUE + 20);
+                 });
+     }
+ }

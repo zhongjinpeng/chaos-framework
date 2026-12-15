@@ -23,40 +23,32 @@
     <name>chaos-framework</name>
     <description>Enterprise Spring Boot and Spring Cloud framework based on DDD and Hexagonal Architecture.</description>
 
-    <distributionManagement>
-        <repository>
-            <id>gongcelian-releases</id>
-            <name>Gongcelian Nexus Releases</name>
-            <url>http://112.124.23.38:8081/repository/maven-releases/</url>
-        </repository>
-        <snapshotRepository>
-            <id>gongcelian-snapshots</id>
-            <name>Gongcelian Nexus Snapshots</name>
-            <url>http://112.124.23.38:8081/repository/maven-snapshots/</url>
-        </snapshotRepository>
-    </distributionManagement>
-
     <modules>
         <module>chaos-dependencies</module>
         <module>chaos-boot-parent</module>
         <module>chaos-foundation</module>
+        <module>chaos-trace</module>
         <module>chaos-process</module>
-        <module>chaos-observability</module>
         <module>chaos-audit</module>
         <module>chaos-tenant</module>
         <module>chaos-security</module>
         <module>chaos-web</module>
+        <module>chaos-web-reactive</module>
         <module>chaos-http-client</module>
         <module>chaos-data</module>
         <module>chaos-mq</module>
         <module>chaos-service</module>
         <module>chaos-gateway</module>
-        <module>chaos-job</module>
         <module>chaos-storage</module>
+        <module>chaos-ai</module>
+        <module>chaos-excel</module>
         <module>chaos-test-support</module>
         <module>chaos-architecture-tests</module>
         <module>chaos-autoconfigure</module>
         <module>chaos-starters</module>
+        <module>chaos-codegen</module>
+        <module>chaos-cli</module>
+        <module>chaos-benchmarks</module>
         <module>chaos-archetypes</module>
         <module>chaos-examples</module>
         <module>chaos-docs</module>
@@ -67,6 +59,8 @@
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <project.build.outputTimestamp>2026-12-07T00:00:00Z</project.build.outputTimestamp>
+        <maven.deploy.skip>false</maven.deploy.skip>
 
         <maven-enforcer-plugin.version>3.6.1</maven-enforcer-plugin.version>
         <maven-compiler-plugin.version>3.14.1</maven-compiler-plugin.version>
@@ -91,14 +85,16 @@
         <!--
             API 兼容检查：默认对比上一个已发布版本；基线不存在时跳过而不是失败。
             按语义化版本判定：PATCH 不允许任何 API 变化，MINOR 只允许兼容新增，MAJOR 允许不兼容变更。
-            1.0.0 是首个对外发布版本，没有可比基线，因此留空并跳过检查；
-            发布 1.0.1 及之后的版本时，把 compareVersion 设为上一个已发布版本并把 skip 改回 false。
+            1.0.0 是首个对外发布版本，没有可比基线；从 1.0.1 起启用检查，compareVersion 设为上一个已发布版本。
         -->
-        <chaos.api.check.skip>true</chaos.api.check.skip>
-        <chaos.release.compareVersion>1.0.0</chaos.release.compareVersion>
+        <chaos.api.check.skip>false</chaos.api.check.skip>
+        <chaos.release.compareVersion>4.2.0</chaos.release.compareVersion>
         <gpg.skip>true</gpg.skip>
-        <!-- 覆盖率门槛：先以报告为主，门槛可在 CI 中通过 -Dchaos.coverage.minimum 提高。 -->
+        <!-- 覆盖率门槛：全局默认保持报告模式，核心模块可在各自 pom.xml 中覆盖指令/分支门槛；CI 可用 -Dchaos.coverage.minimum 提高全局线门槛。 -->
         <chaos.coverage.minimum>0.00</chaos.coverage.minimum>
+        <chaos.coverage.instruction.minimum>${chaos.coverage.minimum}</chaos.coverage.instruction.minimum>
+        <chaos.coverage.branch.minimum>0.00</chaos.coverage.branch.minimum>
+        <chaos.javadoc.doclint>all,-missing</chaos.javadoc.doclint>
     </properties>
 
     <build>
@@ -241,11 +237,8 @@
                     <version>${maven-javadoc-plugin.version}</version>
                     <configuration>
                         <encoding>${project.build.sourceEncoding}</encoding>
-                        <!--
-                            现有中文注释中存在大量未转义的 HTML 片段，直接开启 doclint 会阻断发布。
-                            修复全部注释后可改为 all,-missing；在此之前保持 none，并通过 CI 的 javadoc 构建发现回归。
-                        -->
-                        <doclint>none</doclint>
+                        <!-- 开启 all,-missing 检查 HTML/语法/引用错误；局部排查时可用 -Dchaos.javadoc.doclint=none 覆盖。 -->
+                        <doclint>${chaos.javadoc.doclint}</doclint>
                         <quiet>true</quiet>
                     </configuration>
                 </plugin>
@@ -320,9 +313,15 @@
                             <breakBuildOnBinaryIncompatibleModifications>false</breakBuildOnBinaryIncompatibleModifications>
                             <breakBuildOnSourceIncompatibleModifications>false</breakBuildOnSourceIncompatibleModifications>
                             <includeSynthetic>false</includeSynthetic>
+                            <!-- 第三方类引用的可选注解（如 javax.annotation.Nullable）不在 classpath 时不应让检查崩溃。 -->
+                            <ignoreMissingClasses>true</ignoreMissingClasses>
                             <!-- 基线版本未发布（新模块或首次发布）时跳过，不阻断构建。 -->
                             <ignoreMissingOldVersion>true</ignoreMissingOldVersion>
                             <skipPomModules>true</skipPomModules>
+                            <!-- 首版 API（@Beta）允许在 MINOR 版本中调整，不参与兼容检查。 -->
+                            <excludes>
+                                <exclude>@com.chaos.core.annotation.Beta</exclude>
+                            </excludes>
                         </parameter>
                     </configuration>
                 </plugin>
@@ -455,6 +454,16 @@
                                                     <value>COVEREDRATIO</value>
                                                     <minimum>${chaos.coverage.minimum}</minimum>
                                                 </limit>
+                                                <limit>
+                                                    <counter>INSTRUCTION</counter>
+                                                    <value>COVEREDRATIO</value>
+                                                    <minimum>${chaos.coverage.instruction.minimum}</minimum>
+                                                </limit>
+                                                <limit>
+                                                    <counter>BRANCH</counter>
+                                                    <value>COVEREDRATIO</value>
+                                                    <minimum>${chaos.coverage.branch.minimum}</minimum>
+                                                </limit>
                                             </limits>
                                         </rule>
                                     </rules>
@@ -499,8 +508,8 @@
                                 <configuration>
                                     <rules>
                                         <evaluateBeanshell>
-                                            <!-- 1.0.0 是首发版本，没有基线，允许 skip；此后任何版本都必须真正执行检查。 -->
-                                            <condition>"1.0.0".equals("${revision}") || !Boolean.parseBoolean("${chaos.api.check.skip}")</condition>
+                                            <!-- 1.0.0 是首发版本，没有基线，允许 skip；非发布内部模块允许 skip；其余发布模块此后必须真正执行检查。 -->
+                                            <condition>Boolean.parseBoolean("${maven.deploy.skip}") || "1.0.0".equals("${revision}") || !Boolean.parseBoolean("${chaos.api.check.skip}")</condition>
                                             <message>发布 ${revision} 时 chaos.api.check.skip 仍为 true：API 兼容检查不会执行。
 请在 pom.xml 中把 chaos.api.check.skip 改为 false，并把 chaos.release.compareVersion 设为上一个已发布版本。
 只有排查 japicmp 插件自身问题时才用 -Dchaos.api.check.skip=true 临时跳过。</message>
@@ -511,6 +520,16 @@
                                             <message>chaos.release.compareVersion 与当前 revision 都是 ${revision}：
 japicmp 会拿该版本和自己对比，永远零差异通过，等于没有检查。
 请把 chaos.release.compareVersion 设为上一个已发布版本。</message>
+                                        </evaluateBeanshell>
+                                        <evaluateBeanshell>
+                                            <!--
+                                                japicmp 按版本号语义放行：基线与当前版本 MAJOR 不同就允许任何不兼容变更。
+                                                发 X.Y.Z（非 X.0.0）时忘了把基线从上一个大版本改过来，检查会零告警通过。
+                                            -->
+                                            <condition>Boolean.parseBoolean("${chaos.api.check.skip}") || "${revision}".matches("\\d+\\.0\\.0(-.*)?") || "${chaos.release.compareVersion}".split("\\.")[0].equals("${revision}".split("\\.")[0])</condition>
+                                            <message>chaos.release.compareVersion（${chaos.release.compareVersion}）与 revision（${revision}）的主版本号不同：
+japicmp 会按"大版本升级"放行所有不兼容变更，等于没有检查。
+请把 chaos.release.compareVersion 设为同一主版本的上一个已发布版本（例如发布 2.0.1 时设为 2.0.0）。</message>
                                         </evaluateBeanshell>
                                     </rules>
                                 </configuration>
@@ -623,6 +642,7 @@ japicmp 会拿该版本和自己对比，永远零差异通过，等于没有检
                         <configuration>
                             <publishingServerId>central</publishingServerId>
                             <autoPublish>false</autoPublish>
+                            <skipPublishing>${maven.deploy.skip}</skipPublishing>
                         </configuration>
                     </plugin>
                 </plugins>

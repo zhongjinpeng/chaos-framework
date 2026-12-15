@@ -1,0 +1,174 @@
+package com.chaos.ai.support;
+
+import com.chaos.ai.AiErrorCode;
+import com.chaos.ai.AiException;
+import com.chaos.ai.ChatRequest;
+import com.chaos.ai.ChatStreamHandle;
+import com.chaos.ai.testing.RecordingListener;
+import com.chaos.ai.testing.StubChatModel;
+import com.chaos.core.context.RequestContext;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class TokenQuotaTest {
+
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-12-10T02:00:00Z"));
+    private final InMemoryTokenUsageStore store = new InMemoryTokenUsageStore(clock);
+
+    @AfterEach
+    void clearContext() {
+        RequestContext.clear();
+    }
+
+    private TokenQuota quota(Long tenantLimit, Long userLimit) {
+        return new TokenQuota(store, tenantLimit, userLimit, "chaos:ai:quota:", clock, SHANGHAI);
+    }
+
+    @Test
+    void callsShouldBeRejectedOnceTenantQuotaIsUsedUp() {
+        RequestContext.setTenantId("t1");
+        StubChatModel stub = new StubChatModel("m").thenReply("a").thenReply("b").thenReply("c");
+        QuotaChatModel model = new QuotaChatModel(stub, quota(30L, null));
+
+        model.chat(ChatRequest.of("1"));
+        model.chat(ChatRequest.of("2"));
+
+        assertThat(store.get("chaos:ai:quota:tenant:t1:20261210")).isEqualTo(30);
+        assertThatThrownBy(() -> model.chat(ChatRequest.of("3")))
+                .isInstanceOfSatisfying(AiException.class, e -> {
+                    assertThat(e.aiErrorCode()).isEqualTo(AiErrorCode.AI_QUOTA_RATE_LIMITED);
+                    assertThat(e.retryable()).isFalse();
+                });
+        assertThat(stub.requests).hasSize(2);
+    }
+
+    @Test
+    void quotaShouldResetOnTheNextDayInConfiguredZone() {
+        RequestContext.setUserId("u1");
+        StubChatModel stub = new StubChatModel("m").thenReply("a").thenReply("b");
+        QuotaChatModel model = new QuotaChatModel(stub, quota(null, 15L));
+        model.chat(ChatRequest.of("1"));
+        assertThatThrownBy(() -> model.chat(ChatRequest.of("2"))).isInstanceOf(AiException.class);
+
+        // 上海时间 2026-12-11 00:30
+        clock.set(Instant.parse("2026-12-10T16:30:00Z"));
+
+        assertThatCode(() -> model.chat(ChatRequest.of("2"))).doesNotThrowAnyException();
+    }
+
+    @Test
+    void callsWithoutContextShouldNotBeLimited() {
+        StubChatModel stub = new StubChatModel("m").thenReply("a").thenReply("b");
+        QuotaChatModel model = new QuotaChatModel(stub, quota(1L, 1L));
+
+        model.chat(ChatRequest.of("1"));
+        assertThatCode(() -> model.chat(ChatRequest.of("2"))).doesNotThrowAnyException();
+    }
+
+    @Test
+    void streamUsageShouldBeRecordedWithContextCapturedAtCallTime() {
+        RequestContext.setTenantId("t1");
+        StubChatModel stub = new StubChatModel("m").thenReply("abc");
+        QuotaChatModel model = new QuotaChatModel(stub, quota(100L, null));
+
+        ChatStreamHandle handle = model.stream(ChatRequest.of("1"), new RecordingListener());
+        RequestContext.clear();
+        handle.completion().join();
+
+        assertThat(store.get("chaos:ai:quota:tenant:t1:20261210")).isEqualTo(15);
+    }
+
+    @Test
+    void storeFailuresShouldNotBlockCalls() {
+        RequestContext.setTenantId("t1");
+        TokenUsageStore broken = new TokenUsageStore() {
+            @Override
+            public long get(String key) {
+                throw new IllegalStateException("redis down");
+            }
+
+            @Override
+            public long add(String key, long tokens, Duration ttl) {
+                throw new IllegalStateException("redis down");
+            }
+        };
+        StubChatModel stub = new StubChatModel("m").thenReply("a");
+        QuotaChatModel model = new QuotaChatModel(stub,
+                new TokenQuota(broken, 1L, null, "k:", clock, SHANGHAI));
+
+        assertThat(model.chat(ChatRequest.of("1")).text()).isEqualTo("a");
+    }
+
+    @Test
+    void inMemoryStoreShouldExpireCounters() {
+        store.add("k", 5, Duration.ofMinutes(1));
+        assertThat(store.add("k", 5, Duration.ofMinutes(1))).isEqualTo(10);
+
+        clock.set(clock.instant().plus(Duration.ofMinutes(2)));
+
+        assertThat(store.get("k")).isZero();
+        assertThat(store.add("k", 1, Duration.ofMinutes(1))).isEqualTo(1);
+    }
+
+    @Test
+    void limitsMustBePositive() {
+        assertThatThrownBy(() -> quota(0L, null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static final class MutableClock extends Clock {
+
+        private final AtomicReference<Instant> now;
+
+        MutableClock(Instant now) {
+            this.now = new AtomicReference<>(now);
+        }
+
+        void set(Instant instant) {
+            now.set(instant);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            MutableClock parent = this;
+            return new Clock() {
+                @Override
+                public ZoneId getZone() {
+                    return zone;
+                }
+
+                @Override
+                public Clock withZone(ZoneId other) {
+                    return parent.withZone(other);
+                }
+
+                @Override
+                public Instant instant() {
+                    return parent.instant();
+                }
+            };
+        }
+
+        @Override
+        public Instant instant() {
+            return now.get();
+        }
+    }
+}

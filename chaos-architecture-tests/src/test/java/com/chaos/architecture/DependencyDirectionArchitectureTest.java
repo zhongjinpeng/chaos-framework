@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test;
  * <ol>
  *     <li>chaos-core 不依赖任何 chaos 模块，也不依赖 Spring Web / Servlet / Security；</li>
  *     <li>chaos-security-api 只依赖 chaos-core，不依赖 Spring Security；</li>
- *     <li>chaos-gateway、chaos-gateway-nacos、chaos-mybatis、chaos-redis 只能依赖 chaos-security-api，
+ *     <li>chaos-gateway、chaos-mybatis、chaos-redis 只能依赖 chaos-security-api，
  *     不得依赖 chaos-security / chaos-authorization / chaos-security-redis；</li>
  *     <li>chaos-redis 不含任何安全领域概念；</li>
  *     <li>chaos-autoconfigure 只放装配代码，不放 Filter / Interceptor / Repository / Service 等实现
@@ -45,19 +45,21 @@ class DependencyDirectionArchitectureTest {
             "chaos-security", "chaos-authorization", "chaos-security-redis");
 
     private static final List<String> SECURITY_API_ONLY_MODULES = List.of(
-            "chaos-gateway", "chaos-gateway-nacos", "chaos-mybatis", "chaos-redis");
+            "chaos-gateway", "chaos-mybatis", "chaos-redis");
 
     /**
-     * 场景 starter：使用方按“要搭什么服务”只选一个。网关 starter 历史上同时承担能力聚合，不在此列。
+     * 场景 starter：使用方按“要搭什么服务”只选一个。网关与授权 starter 同时承担能力聚合，不在此列。
      */
-    static final Set<String> SCENARIO_STARTERS = Set.of("chaos-web-service-starter", "chaos-auth-server-starter");
+    static final Set<String> SCENARIO_STARTERS = Set.of("chaos-web-service-starter");
 
     /**
-     * 场景 starter 允许直接声明的非 chaos 依赖：仅限服务运维必需的可观测性端点。
+     * 场景 starter 允许直接声明的依赖：服务运维必需的可观测性端点，以及无独立 starter 的横切模块。
      */
     private static final Set<String> SCENARIO_STARTER_ALLOWED_LIBRARIES = Set.of(
             "org.springframework.boot:spring-boot-starter-actuator",
-            "io.micrometer:micrometer-registry-prometheus");
+            "io.micrometer:micrometer-registry-prometheus",
+            "com.chaos:chaos-tenant",
+            "com.chaos:chaos-audit");
 
     private static final List<String> WEB_FRAMEWORK_IMPORTS = List.of(
             "org.springframework.web.", "org.springframework.http.", "org.springframework.security.", "jakarta.servlet.");
@@ -78,40 +80,37 @@ class DependencyDirectionArchitectureTest {
     private static final Map<String, String> BASE_PACKAGES = Map.ofEntries(
             Map.entry("chaos-core", "com.chaos.core"),
             Map.entry("chaos-process", "com.chaos.process"),
-            Map.entry("chaos-process-jdbc", "com.chaos.process.jdbc"),
-            Map.entry("chaos-process-redis", "com.chaos.process.redis"),
             Map.entry("chaos-domain", "com.chaos.domain"),
             Map.entry("chaos-trace", "com.chaos.trace"),
             Map.entry("chaos-audit", "com.chaos.audit"),
-            Map.entry("chaos-audit-jdbc", "com.chaos.audit.jdbc"),
             Map.entry("chaos-tenant", "com.chaos.tenant"),
             Map.entry("chaos-security-api", "com.chaos.security.api"),
             Map.entry("chaos-security", "com.chaos.security"),
             Map.entry("chaos-security-redis", "com.chaos.security.redis"),
             Map.entry("chaos-authorization", "com.chaos.authorization"),
             Map.entry("chaos-web", "com.chaos.web"),
+            Map.entry("chaos-web-reactive", "com.chaos.web.reactive"),
             Map.entry("chaos-http-client", "com.chaos.http.client"),
-            Map.entry("chaos-transaction", "com.chaos.transaction"),
             Map.entry("chaos-service", "com.chaos.service"),
             Map.entry("chaos-mybatis", "com.chaos.mybatis"),
             Map.entry("chaos-redis", "com.chaos.redis"),
             Map.entry("chaos-excel", "com.chaos.excel"),
             Map.entry("chaos-mq", "com.chaos.mq"),
-            Map.entry("chaos-mq-jdbc", "com.chaos.mq.jdbc"),
-            Map.entry("chaos-mq-kafka", "com.chaos.mq.kafka"),
-            Map.entry("chaos-mq-rocketmq", "com.chaos.mq.rocketmq"),
             Map.entry("chaos-gateway", "com.chaos.gateway"),
-            Map.entry("chaos-gateway-nacos", "com.chaos.gateway.nacos"),
-            Map.entry("chaos-job", "com.chaos.job"),
             Map.entry("chaos-storage", "com.chaos.storage"),
-            Map.entry("chaos-storage-document", "com.chaos.storage.document"),
-            Map.entry("chaos-storage-minio", "com.chaos.storage.minio"),
-            Map.entry("chaos-storage-oss", "com.chaos.storage.oss"),
+            Map.entry("chaos-ai", "com.chaos.ai"),
             Map.entry("chaos-autoconfigure", "com.chaos.autoconfigure"),
             Map.entry("chaos-test-support", "com.chaos.test"),
+            Map.entry("chaos-codegen", "com.chaos.codegen"),
+            Map.entry("chaos-cli", "com.chaos.cli"),
+            Map.entry("chaos-benchmarks", "com.chaos.benchmarks"),
             Map.entry("example-auth-server", "com.chaos.examples.auth"),
             Map.entry("example-gateway", "com.chaos.examples.gateway"),
-            Map.entry("example-order-service", "com.chaos.examples.order")
+            Map.entry("order-api", "com.chaos.examples.order.api"),
+            Map.entry("order-server", "com.chaos.examples.order"),
+            Map.entry("mall-server", "com.chaos.examples.mall"),
+            Map.entry("crm-api", "com.chaos.examples.crm.api"),
+            Map.entry("crm-server", "com.chaos.examples.crm")
     );
 
     private static ProjectModel project;
@@ -213,7 +212,7 @@ class DependencyDirectionArchitectureTest {
         Module autoconfigure = project.module("chaos-autoconfigure");
         List<String> violations = new ArrayList<>();
         for (Path source : ProjectModel.mainSources(autoconfigure)) {
-            String content = Files.readString(source, StandardCharsets.UTF_8);
+            String content = ProjectModel.codeWithoutComments(source);
             Matcher typeMatcher = IMPLEMENTATION_TYPE.matcher(content);
             if (typeMatcher.find()) {
                 violations.add(project.relative(source) + " 声明了实现类型 " + typeMatcher.group(1));
@@ -354,7 +353,7 @@ class DependencyDirectionArchitectureTest {
     private static boolean isWebOrSecurityFramework(Dependency dependency) {
         return dependency.artifactId().startsWith("spring-web")
                 || dependency.artifactId().startsWith("spring-security")
-                || dependency.artifactId().startsWith("spring-boot-starter-web")
+                || dependency.artifactId().startsWith("spring-boot-starter-webmvc")
                 || dependency.artifactId().startsWith("spring-boot-starter-security")
                 || dependency.groupId().equals("jakarta.servlet");
     }

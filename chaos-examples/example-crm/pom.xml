@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.chaos</groupId>
+        <artifactId>chaos-examples</artifactId>
+        <version>${revision}</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+    <artifactId>example-crm-parent</artifactId>
+    <packaging>pom</packaging>
+    <name>example-crm</name>
+    <description>CRM 客户与工单微服务（LAYERED 传统四层架构）：内含对外契约 crm-api 与服务端 crm-server（按 customer / points / ticket 顶层业务包协作 + 跨服务调用 order-api）。</description>
+
+    <modules>
+        <module>crm-api</module>
+        <module>crm-server</module>
+    </modules>
+</project>

@@ -1,6 +1,6 @@
 # 能力：可靠消息 outbox（chaos-mq-starter）—— 追加到业务服务配置中
 #
-# 前置：按数据库方言执行 chaos-mq-jdbc 中的 db/chaos-mq-outbox-schema-{mysql,postgresql,h2}.sql 建表。
+# 前置：按数据库方言执行 chaos-mq 中的 db/chaos-mq-outbox-schema-{mysql,postgresql,h2}.sql 建表。
 chaos:
   mq:
     publisher:
@@ -11,3 +11,8 @@ chaos:
         batch-size: 100
       cleanup:
         retention: 7d
+    consumer:
+      # 参与幂等键；为空时取 spring.application.name。多个服务消费同一 topic 时必须不同。
+      group: ""
+      # 幂等窗口，应大于 MQ 最长重投间隔；幂等存储由 chaos-redis-starter 提供。
+      idempotent-ttl: 1d

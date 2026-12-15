@@ -2,7 +2,9 @@ package com.chaos.web.i18n;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.chaos.ai.AiErrorCode;
 import com.chaos.core.exception.CommonErrorCode;
+import com.chaos.core.importing.ImportErrorCode;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -62,6 +64,30 @@ class ChaosMessageBundleTest {
         }
     }
 
+    private static final List<String> MODULE_ERROR_CODE_KEYS = List.of(
+            "chaos.error.FILE_TASK_NOT_FOUND",
+            "chaos.error.FILE_TASK_RATE_LIMITED",
+            "chaos.error.FILE_TASK_RESULT_CONFLICT",
+            "chaos.error.STATE_TRANSITION_CONFLICT",
+            "chaos.error.STATE_GUARD_REJECTED",
+            "chaos.error.PROCESS_DEFINITION_NOT_FOUND",
+            "chaos.error.PROCESS_DEFINITION_CONFLICT",
+            "chaos.error.PROCESS_INSTANCE_NOT_FOUND",
+            "chaos.error.PROCESS_TASK_NOT_FOUND",
+            "chaos.error.PROCESS_INSTANCE_CONFLICT",
+            "chaos.error.PROCESS_TASK_CONFLICT",
+            "chaos.error.PROCESS_VARIABLE_NOT_WRITABLE",
+            "chaos.error.PROCESS_TASK_FORBIDDEN",
+            "chaos.error.PROCESS_INSTANCE_FORBIDDEN",
+            "chaos.error.PROCESS_REQUEST_CONFLICT",
+            "chaos.error.PROCESS_EVENT_INVALID",
+            "chaos.error.PROCESS_BRANCH_UNMATCHED",
+            "chaos.error.PROCESS_ASSIGNEE_MISSING",
+            "chaos.error.API_SIGNATURE_MISSING_UNAUTHORIZED",
+            "chaos.error.API_SIGNATURE_EXPIRED_UNAUTHORIZED",
+            "chaos.error.API_SIGNATURE_REPLAYED_UNAUTHORIZED",
+            "chaos.error.API_SIGNATURE_INVALID_UNAUTHORIZED");
+
     /**
      * 每个内置错误码都要有文案，否则响应里会出现只有开发者看得懂的英文兜底串。
      */
@@ -70,6 +96,12 @@ class ChaosMessageBundleTest {
         Set<String> coreKeys = load(CORE_BUNDLE, "").stringPropertyNames();
 
         assertThat(Arrays.stream(CommonErrorCode.values()).map(CommonErrorCode::messageKey).collect(Collectors.toSet()))
+                .allMatch(coreKeys::contains);
+        assertThat(Arrays.stream(ImportErrorCode.values()).map(ImportErrorCode::messageKey).collect(Collectors.toSet()))
+                .allMatch(coreKeys::contains);
+        assertThat(MODULE_ERROR_CODE_KEYS).allMatch(coreKeys::contains);
+        // AI 错误码的文案同样放在 chaos-core，chaos-ai 是本模块的可选依赖，测试类路径上可直接引用
+        assertThat(Arrays.stream(AiErrorCode.values()).map(AiErrorCode::messageKey).collect(Collectors.toSet()))
                 .allMatch(coreKeys::contains);
     }
 
@@ -100,6 +132,9 @@ class ChaosMessageBundleTest {
                 ChaosMessageKeys.MISSING_IDEMPOTENCY_KEY,
                 ChaosMessageKeys.VALIDATION_FIELD));
         Arrays.stream(CommonErrorCode.values()).map(CommonErrorCode::messageKey).forEach(referenced::add);
+        Arrays.stream(ImportErrorCode.values()).map(ImportErrorCode::messageKey).forEach(referenced::add);
+        referenced.addAll(MODULE_ERROR_CODE_KEYS);
+        Arrays.stream(AiErrorCode.values()).map(AiErrorCode::messageKey).forEach(referenced::add);
 
         for (String bundle : BUNDLES) {
             assertThat(load(bundle, "").stringPropertyNames()).as(bundle).isSubsetOf(referenced);

@@ -18,8 +18,8 @@
 | 装配构造器 `AuthorizationManagerBuilder`（资源服务器与网关共用同一套拼装规则） | chaos-security-api |
 | Redis 动态策略 `RedisAuthorizationPolicySource` | chaos-security-redis |
 | 网关粗粒度鉴权 `AccessControlGatewayFilter` | chaos-gateway |
-| 注解 `@Permission`（只看权限编码）、`@RequireAccess` + `@AccessAttribute`（动作 + 资源 + 属性） | chaos-security |
-| 切面 `PermissionAspect`、`RequireAccessAspect`，表达式求值 `AccessExpressionEvaluator` | chaos-security |
+| 注解 `@Permission`（只看权限编码，`""` 空编码拒绝）、`@RequireAccess` + `@AccessAttribute`（动作 + 资源 + 属性） | chaos-security |
+| 顾问与切面 `SecurityAnnotationAdvisor`（按运行时目标 Bean 类匹配，覆盖继承方法）、`PermissionAspect`、`RequireAccessAspect`，表达式求值 `AccessExpressionEvaluator` | chaos-security |
 | 主体构造 `AccessSubjectFactory`、权限补全 `PermissionResolver`、主体属性 `SubjectAttributeResolver` | chaos-security |
 | 环境属性 `TimeContextContributor`、`RequestContextContributor`、`ServletRequestContextContributor` | chaos-security |
 
@@ -94,6 +94,9 @@ public void update(OrderDTO order) { ... }
 `resourceId` 与 `@AccessAttribute.value` 是 SpEL，可以引用方法参数（`#order`、`#p0`）、当前登录用户（`#user`）
 和目标 Bean（`#root.target`）；字面量要加引号（`"'fixed-id'"`）。表达式写错时抛出诊断异常，消息里带方法位置与可用变量。
 
+表达式在受限上下文中求值（`AccessExpressionEvaluator`），以下写法会直接失败：`T(...)` 类型引用、`new` 构造器、
+`@beanName` Bean 引用、`getClass()` 与 `.class` 属性。复杂判断写成应用层方法或放到策略配置中，不要写进注解表达式。
+
 ### 在配置里声明策略
 
 ```yaml
@@ -131,12 +134,12 @@ chaos:
 | `IN` / `NOT_IN` | 属于固定值集合；左侧是集合时表示交集非空 |
 | `EXISTS` / `NOT_EXISTS` | 属性是否存在，不需要比较值 |
 | `GT` / `GTE` / `LT` / `LTE` | 按数值或时间比较，只支持一个比较值 |
-| `BETWEEN` | 闭区间，`values` 必须是两个值，与先后顺序无关 |
+| `BETWEEN` | 闭区间，`values` 必须是两个值：`[下界, 上界]`。两个值都是当天时刻（`HH:mm[:ss]`）且下界大于上界时表示跨越午夜，例如 `["22:00", "06:00"]`；其他类型下界大于上界在启动期报错 |
 | `REGEX` | 完整匹配（不是 find），非法正则在启动期报错 |
 | `CONTAINS` | 集合包含全部指定值；字符串包含全部子串 |
 
 比较规则：依次尝试数值、时间戳、日期时间、日期、时间，都不适用时按字符串比较。
-只有一侧能解析为数值/时间时视为类型不兼容，条件不命中——避免出现 `"abc" > "100"` 这种反直觉的放行。
+只有一侧能解析为数值/时间时视为类型不兼容，条件不命中——避免出现 `"abc" > "100"` 这种反直觉的放行。对于 `DENY` 策略中的 `NOT_EQ` / `NOT_IN` 条件，若引用的属性缺失（`null`），统一按命中拒绝处理，防止通过省略属性绕过否定限制。
 
 ### 环境属性
 
@@ -166,7 +169,7 @@ chaos:
 ```
 
 被校验的情况：策略缺 ID、ID 重复、既无 actions 又无 conditions（会对所有请求生效）、
-操作符与比较值不匹配、`right` 与 `values` 同时配置、`BETWEEN` 边界值不是两个、正则非法、属性引用为空。
+操作符与比较值不匹配、`right` 与 `values` 同时配置、`BETWEEN` 边界值不是两个或（非时刻类型）下界大于上界、正则非法、属性引用为空。
 
 ## 可观测性
 
@@ -189,6 +192,7 @@ chaos:
       policy-source: redis                                # 默认 config
       policy-redis-key: chaos:security:access:policies     # 默认值
       policy-cache-ttl: 30s                                # 也是策略生效的最大延迟
+      policy-snapshot-path: /var/lib/order-service/access-policies.json  # 可选，默认不配置
 ```
 
 Redis 中存的是与 `policies` 结构一致的 JSON 数组，可以直接用 redis-cli 查看和修改：
@@ -202,8 +206,15 @@ redis-cli set chaos:security:access:policies '[
 
 - 枚举支持 `NOT_EQ`、`not-eq`、`notEq` 三种写法，与 YAML 保持一致；`enabled` 不写视为启用。
 - 配置里的策略与 Redis 里的策略同时生效，互不覆盖。
-- **拉取失败时继续使用上一份快照**并打告警日志：策略是拒绝规则的载体，让它因为一次网络抖动或一次写坏的
-  JSON 而清空，等于悄悄放行。只有启动后第一次拉取就失败（没有任何快照可用）才会抛异常。
+- **TTL 内复用本地快照，TTL 到期拉取失败时按 fail-closed 向上传播异常**并打告警日志：拒绝延长已过期快照寿命，防止因 Redis 故障遗漏新增的 `DENY` 策略。
+- **key 缺失不等于没有策略**：实例曾读到过策略后 key 被淘汰、误删或 `FLUSHDB`，会继续使用最后一次加载的策略并打 ERROR 日志
+  （`RedisAuthorizationPolicySource#isServingLastKnownGood()` / `missingKeyCount()` 可接入告警），不会静默清空 `DENY` 规则；
+  要清空策略必须显式写入 `[]`。从未读到过 key（新部署尚未发布策略）时按空策略处理；last-known-good 默认只保存在进程内存中。
+- **重启后的持久兜底（可选）**：配置 `chaos.security.access.policy-snapshot-path`（网关为 `chaos.gateway.access.policy-snapshot-path`）
+  后，每次从 Redis 成功加载且内容变化时，原始 JSON 以"临时文件 + 原子 rename"写入该文件；实例重启后若 key 缺失，
+  从快照恢复策略并打 ERROR 日志，而不是按空策略放行。快照写入失败只告警；快照文件损坏时按 fail-closed 拒绝请求。
+  路径应位于持久卷（容器内用 PVC/hostPath，否则重启即丢失）。
+- 网关侧同样支持配置 `chaos.gateway.access.policy-source: redis` 共享同一套 Redis 动态策略源。
 - 想换成数据库或配置中心：实现 `AuthorizationPolicySource` 并注册为 Bean，用 `AccessPolicyFactory`
   把记录转成策略即可，其余装配不用动。持有 `CachingAuthorizationPolicySource` Bean 可以调用 `refresh()` 立即失效缓存。
 
@@ -233,9 +244,9 @@ chaos:
               values: ["(?!10\\.).*"]
 ```
 
-- 规则按顺序匹配，第一条命中的生效；**没有命中任何规则的请求直接放行**——网关规则是额外加固，不是唯一防线，
-  漏配一条不该把整个站点挡死。
-- 白名单路径（`chaos.gateway.whitelist`）不做鉴权；路径穿越、歧义编码的请求不参与规则匹配。
+- 规则按顺序匹配，第一条命中的生效；正常规范化路径**没有命中任何规则时直接放行**——网关规则是粗粒度前置加固，不是唯一防线。
+- 白名单路径（`chaos.gateway.whitelist`）不做鉴权；**当存在访问规则且请求路径含穿越或歧义编码（`..`、`%2e`、`%2f`、`;`、反斜杠等）时，直接以 403 拒绝**（即使显式关闭了全局 `reject-ambiguous-path`，也绝不会因“未命中规则”而绕过放行）。
+- 网关 ABAC 决策自动脱离 Netty I/O 线程执行，避免动态 Redis 策略首次拉取或刷新阻塞事件循环。
 - 主体来自 token 解析结果（JWT claim 或 introspection 结果中的 `roles`、`permissions`），不读任何请求头。
 - 环境属性可用 `clientIp`、`http.method`、`http.path`、`uri`、`tenantId`。
 - 边界：网关看不到请求体，也不该为了鉴权去查业务数据。"只能改自己的订单"这类判断仍由下游服务的

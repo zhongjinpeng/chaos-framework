@@ -12,6 +12,10 @@
     <artifactId>chaos-authorization</artifactId>
     <name>chaos-authorization</name>
     <description>OAuth2 authorization server extension with pluggable grant type login.</description>
+    <properties>
+        <chaos.coverage.instruction.minimum>0.70</chaos.coverage.instruction.minimum>
+        <chaos.coverage.branch.minimum>0.55</chaos.coverage.branch.minimum>
+    </properties>
     <dependencies>
         <!-- 本模块承载 @ConfigurationProperties 类，需要在这里生成 spring-configuration-metadata.json 供 IDE 提示。 -->
         <dependency>
@@ -34,6 +38,15 @@
         <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-oauth2-authorization-server</artifactId>
+        </dependency>
+        <dependency>
+            <!--
+                Spring Framework 7 的 spring-core 直接依赖 commons-logging，但 Spring Security 7.2 的
+                spring-security-oauth2-authorization-server POM 在该路径上排除了它；本模块依赖路径最近，
+                不显式声明会让 commons-logging 从类路径上消失（运行时 NoClassDefFoundError: LogFactory）。
+            -->
+            <groupId>commons-logging</groupId>
+            <artifactId>commons-logging</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.security</groupId>
@@ -61,6 +74,16 @@
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-jdbc</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-context-support</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-actuator</artifactId>
             <optional>true</optional>
         </dependency>
         <dependency>

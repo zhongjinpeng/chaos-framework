@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.chaos.authorization.grant.ChaosAuthorizationGrantTypes;
 import com.chaos.authorization.session.AuthorizationLoginContext;
 import com.chaos.authorization.session.AuthorizationSessionAttributes;
+import com.chaos.security.api.auth.ChaosJwtClaims;
 import java.time.Instant;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -90,6 +91,61 @@ class InMemoryAuthorizationSessionRegistryTest {
 
         assertThat(registry.findByPrincipalClientAndDevice("1001", "client-1", "device-a")).isEmpty();
         assertThat(registry.findByPrincipalClientAndDevice("1001", "client-1", "device-b")).hasSize(1);
+    }
+
+    @Test
+    void shouldIsolateSessionsByTenantIdForSamePrincipal() {
+        InMemoryAuthorizationSessionRegistry registry = new InMemoryAuthorizationSessionRegistry();
+        OAuth2Authorization tenantASession = authorizationWithTenant("auth-a", "tenant-a", "1001", "dev-1");
+        OAuth2Authorization tenantBSession = authorizationWithTenant("auth-b", "tenant-b", "1001", "dev-1");
+
+        registry.save(tenantASession);
+        registry.save(tenantBSession);
+
+        assertThat(registry.findByTenant("tenant-a"))
+                .extracting(AuthorizationSession::authorizationId)
+                .containsExactly("auth-a");
+        assertThat(registry.findByTenantAndPrincipal("tenant-a", "1001"))
+                .extracting(AuthorizationSession::authorizationId)
+                .containsExactly("auth-a");
+        assertThat(registry.findByTenantPrincipalAndClient("tenant-b", "1001", "client-1"))
+                .extracting(AuthorizationSession::authorizationId)
+                .containsExactly("auth-b");
+        assertThat(registry.findByTenantPrincipalClientAndDevice("tenant-a", "1001", "client-1", "dev-1"))
+                .extracting(AuthorizationSession::authorizationId)
+                .containsExactly("auth-a");
+
+        registry.remove(tenantASession);
+        assertThat(registry.findByTenant("tenant-a")).isEmpty();
+        assertThat(registry.findByTenant("tenant-b")).hasSize(1);
+    }
+
+    private OAuth2Authorization authorizationWithTenant(
+            String authorizationId,
+            String tenantId,
+            String principalName,
+            String deviceId) {
+        RegisteredClient client = RegisteredClient.withId("client-1")
+                .clientId("client-1")
+                .clientSecret("{noop}secret")
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
+                .tokenSettings(TokenSettings.builder().build())
+                .build();
+        OAuth2AccessToken accessToken = new OAuth2AccessToken(
+                OAuth2AccessToken.TokenType.BEARER,
+                "access-" + authorizationId,
+                Instant.now(),
+                Instant.now().plusSeconds(3600)
+        );
+        return OAuth2Authorization.withRegisteredClient(client)
+                .id(authorizationId)
+                .principalName(principalName)
+                .authorizationGrantType(ChaosAuthorizationGrantTypes.PASSWORD)
+                .attribute(ChaosJwtClaims.TENANT_ID, tenantId)
+                .attribute(AuthorizationSessionAttributes.LOGIN_CONTEXT,
+                        new AuthorizationLoginContext("password", deviceId, "10.0.0.1", "JUnit"))
+                .accessToken(accessToken)
+                .build();
     }
 
     private OAuth2Authorization authorization(String authorizationId, String deviceId) {

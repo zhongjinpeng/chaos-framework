@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.chaos</groupId>
+        <artifactId>chaos-examples</artifactId>
+        <version>${revision}</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+    <artifactId>example-mall-parent</artifactId>
+    <packaging>pom</packaging>
+    <name>example-mall</name>
+    <description>商城微服务（DDD 架构）：演示在单个 mall-server 内按顶层业务包（inventory / promotion / checkout）实现门面与领域事件协作，并跨微服务调用外部 order-api。</description>
+
+    <modules>
+        <module>mall-server</module>
+    </modules>
+</project>

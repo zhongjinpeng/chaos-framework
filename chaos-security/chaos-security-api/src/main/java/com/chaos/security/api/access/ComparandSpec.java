@@ -7,6 +7,8 @@ package com.chaos.security.api.access;
  * @param referenceSupported 是否支持属性对属性比较
  * @param minValues 固定值最少个数
  * @param maxValues 固定值最多个数
+ * @author Michael
+ * @since 1.0.0
  */
 record ComparandSpec(boolean required, boolean referenceSupported, int minValues, int maxValues) {
 

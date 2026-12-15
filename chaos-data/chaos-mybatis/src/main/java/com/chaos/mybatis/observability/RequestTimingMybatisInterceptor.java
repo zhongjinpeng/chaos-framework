@@ -15,6 +15,9 @@ import org.apache.ibatis.session.RowBounds;
 
 /**
  * Aggregates MyBatis executor time into the active request timing context.
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Intercepts({
         @Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class}),

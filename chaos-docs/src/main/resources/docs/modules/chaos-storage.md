@@ -2,10 +2,7 @@
 
 ## 职责
 
-文件与对象存储能力域。契约模块位于 `chaos-storage/chaos-storage`，对外 artifactId 为 `chaos-storage`；MinIO、OSS 适配器（`chaos-storage-minio`、`chaos-storage-oss`）位于同一能力域目录下。
-
-> 对象存储端口模块（目录 `chaos-storage/chaos-storage`），
-> 能力域、starter（`chaos-storage-starter`）与配置前缀（`chaos.storage.*`）统一使用 storage 命名。
+文件与对象存储能力模块。源码目录为 `chaos-storage`，对外 artifactId 为 `chaos-storage`；核心端口（`com.chaos.storage`）、本地存储（`com.chaos.storage.local`）及可选 OSS / MinIO 适配器（`com.chaos.storage.oss`、`com.chaos.storage.minio`）统一位于本模块（三方 SDK 均为 `<optional>true</optional>`）。
 
 | 类型 | 说明 |
 | --- | --- |
@@ -21,17 +18,26 @@
 
 ## 配置
 
-`chaos-storage-starter` 聚合 `chaos-autoconfigure`（storage）、`chaos-storage-minio` 与 `chaos-storage-oss`。
-只需要端口抽象时依赖 `chaos-storage`；需要运行时自动装配 MinIO 或 OSS 时依赖 starter。
+`chaos-storage-starter` 聚合 `chaos-autoconfigure`（storage）与 `chaos-storage`（含 OSS 与 MinIO 适配器）。
+只需要端口抽象时依赖 `chaos-storage`；需要运行时自动装配时依赖 `chaos-storage-starter` 并引入对应云厂商 SDK（`aliyun-sdk-oss` 或 `minio`）且显式指定 `chaos.storage.provider`。
 
 ```yaml
 chaos:
   storage:
-    provider: minio        # 必须显式配置 oss|minio，否则不创建默认 ObjectStorageClient
+    provider: minio        # 可选值：none（默认，不注册）| local（仅本地开发，生产阻断）| minio | oss
     minio:
       endpoint: http://localhost:9000
       access-key: ${MINIO_ACCESS_KEY}
       secret-key: ${MINIO_SECRET_KEY}
+```
+
+本地开发模式（`provider: local`，自动装配带 `@UnsafeForProduction` 标记的 `LocalObjectStorageClient`，生产模式下默认阻断启动）：
+
+```yaml
+chaos:
+  storage:
+    provider: local
+    local-root-path: ./target/local-storage   # 为空时默认使用系统临时目录下的隔离目录
 ```
 
 OSS：
@@ -46,16 +52,18 @@ chaos:
       access-key-secret: ${OSS_ACCESS_KEY_SECRET}
 ```
 
-上传限制对 OSS 与 MinIO 同时生效：
+上传限制对 Local、OSS 与 MinIO 同时生效：
 
 ```yaml
 chaos:
   storage:
     max-object-size: 20MB          # 为空不限制；大小未知的流式上传读取超限即中断
-    allowed-content-types:         # contentType 白名单，支持通配；为空不限制
+    allowed-content-types:         # contentType 白名单，支持通配；为空不限制普通类型（HTML/SVG 等仍拒绝）
       - image/*
       - application/pdf
 ```
+
+> **可执行内容防存储型 XSS 保护**：即使 `allowed-content-types` 配置了 `image/*` 或 `text/*` 通配符，`StoragePolicy` 仍会**强制拦截** `image/svg+xml`、`text/html`、`application/xhtml+xml`、`text/javascript`、`application/javascript` 等可内嵌脚本的高危 MIME 类型（除非业务显式精确配置该完整 MIME 类型并自行隔离域名）。白名单为空时同样拒绝这些类型。MinIO / OSS 的预签名下载地址默认附带 `Content-Disposition: attachment`（`chaos.storage.presigned-attachment=true`），浏览器下载而不是在存储域名下渲染；需要内联预览时可关闭。
 
 ## 参数校验规则
 
@@ -86,14 +94,19 @@ URL url = objectStorageClient.presignedGetUrl("user-files", key, Duration.ofMinu
 - 自动注册的 `ObjectStorageClient` 是 `PolicyEnforcingObjectStorageClient` 包装后的实例；
   自定义 Bean 若需要上传限制，需自行包装。
 - 同一应用需要多存储路由时，由业务注册自己的组合 `ObjectStorageClient` 实现。
-- 新增存储产品时放到 `chaos-storage/{adapter}` 下，并补充对应的自动装配条件。
+- 新增存储产品时放到 `com.chaos.storage.<adapter>` 包下（三方 SDK 设为 `optional`），并补充对应的自动装配条件。
+
+### OSS 与 MinIO 适配器行为
+
+- **OSS（`OssObjectStorageClient`）**：`size < 0` 时不设置 `Content-Length`，使用 chunked 上传；预签名 URL 有效期 1 秒 ~ 7 天；建议生产使用 RAM 子账号或 STS 临时凭证。
+- **MinIO（`MinioObjectStorageClient`）**：`size < 0`（大小未知）时使用 10 MiB 分块上传；额外提供 `stat(bucket, objectKey)` 查询对象元数据；预签名 URL 有效期上限 7 天。
 
 ## 本地卷与可选文档检查
 
 `com.chaos.storage.local.LocalObjectStorage` 提供有约束的相对键、原子写入、流式大小和 SHA-256；调用方拥有输入流并负责授权。根目录内部拒绝符号链接，宿主必须禁止非可信进程并发修改卷。
 
-`LocalObjectStorageClient` 实现已有 `ObjectStorageClient` 的 put/get/delete，bucket 为独立子目录，大小返回实际写入值。显式构造使用，不新增默认 Bean；`presignedGetUrl` 抛出 `UnsupportedOperationException`，由应用提供鉴权下载。
+`LocalObjectStorageClient` 实现 `ObjectStorageClient` 的 `put`/`get`/`delete`，bucket 为独立子目录，大小返回实际写入值；设置 `chaos.storage.provider=local` 时由自动装配注册默认开发 Bean（带 `@UnsafeForProduction`，生产 profile 下阻断启动）。`presignedGetUrl` 抛出 `UnsupportedOperationException`，本地模式由应用接口提供鉴权流式下载。
 
-显式依赖 `chaos-storage-document` 可使用 `FileSignatures` 与 `OfficeDocuments`。前者仅识别 PDF/图片/OLE/OOXML 签名，不代表安全或完全可解析；后者严格检查 Office 主内容类型、宏和加密，抛出携带技术 Reason 的 `Rejected`，由业务映射错误。此模块依赖 POI，不包含在默认 storage starter 中。
+文档格式校验工具 `FileSignatures` 与 `OfficeDocuments` 现归入 `chaos-excel`（`com.chaos.excel.document`）。前者仅识别 PDF/图片/OLE/OOXML 签名，不代表安全或完全可解析；后者严格检查 Office 主内容类型、宏和加密，抛出携带技术 Reason 的 `Rejected`，由业务映射错误。该能力依赖 POI，不包含在默认 `chaos-storage-starter` 中。
 
 两个 Office 路径均由调用方传入 `ZipArchives.Limits`；JDK ZIP 检查使用中心目录，支持 ZIP64，内存输入会临时落盘并清理。业务允许的格式、上传大小、租户路径、文件确认及删除时机由调用方持有。

@@ -11,6 +11,8 @@ import java.util.Set;
  * @param rightValue 右侧属性值，仅在属性对属性比较时有值
  * @param referenceComparison 是否属性对属性比较
  * @param values 配置的固定比较值
+ * @author Michael
+ * @since 1.0.0
  */
 record AttributeMatchContext(
         Object leftValue,

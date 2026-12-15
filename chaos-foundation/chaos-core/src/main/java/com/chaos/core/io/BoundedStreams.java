@@ -7,6 +7,9 @@ import java.util.function.Supplier;
 
 /**
  * Reads a byte array with an explicit allocation limit and one-byte overflow probe.
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class BoundedStreams {
     private BoundedStreams() {}

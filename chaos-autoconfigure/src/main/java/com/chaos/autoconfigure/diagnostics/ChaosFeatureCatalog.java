@@ -10,7 +10,10 @@ import org.springframework.util.ClassUtils;
  * Chaos 功能目录：自动装配类与功能名、关键配置的对应关系。
  *
  * <p>功能名与 starter 名保持一致（{@code web} 对应 chaos-web-starter），使用方看到报告就知道该加哪个 starter。
- * 新增自动装配时需要在这里登记，{@code ChaosFeatureCatalogTest} 会校验 imports 清单中的每个自动装配都已登记。</p>
+ * 新增自动装配时需要在这里登记，{@code ChaosBuiltInDiagnosticRulesTest} 会校验 imports 清单中的每个自动装配都已登记。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosFeatureCatalog {
 
@@ -25,10 +28,19 @@ public final class ChaosFeatureCatalog {
                     "trusted-proxies", count(context, "chaos.web.forwarding.trusted-proxies"),
                     "trust-identity-headers", value(context, "chaos.web.forwarding.trust-identity-headers", "false"),
                     "xss-enabled", value(context, "chaos.web.xss-enabled", "false"))),
+            entry("web-reactive", "web.reactive.ChaosWebReactiveAutoConfiguration", context -> settings(
+                    "rate-limiter", beanTypes(context, "com.chaos.web.reactive.ratelimit.ReactiveRateLimiter"),
+                    "idempotent-repository", beanTypes(context, "com.chaos.web.reactive.idempotent.ReactiveIdempotentRepository"),
+                    "security.enabled", value(context, "chaos.security.enabled", "true"),
+                    "token.type", value(context, "chaos.security.token.type", "JWT"),
+                    "trusted-proxies", count(context, "chaos.web.forwarding.trusted-proxies"),
+                    "response-wrap", value(context, "chaos.web.response-wrap-enabled", "true"),
+                    "xss-enabled", value(context, "chaos.web.xss-enabled", "true"))),
             entry("excel", "excel.ChaosExcelAutoConfiguration", context -> Map.of()),
             entry("application", "service.ChaosServiceAutoConfiguration", context -> Map.of()),
             entry("tenant", "tenant.ChaosTenantAutoConfiguration", context -> settings(
-                    "servlet-filter", value(context, "chaos.tenant.servlet-filter.enabled", "false"))),
+                    "filter", value(context, "chaos.tenant.filter.enabled", "false"),
+                    "status-provider", beanTypes(context, "com.chaos.tenant.TenantStatusProvider"))),
             entry("time", "time.ChaosTimeAutoConfiguration", context -> settings(
                     "zone-id", value(context, "chaos.time.zone-id", "Asia/Shanghai"))),
             entry("audit", "audit.ChaosAuditAutoConfiguration", context -> settings(
@@ -37,9 +49,12 @@ public final class ChaosFeatureCatalog {
             entry("audit-jdbc", "audit.jdbc.ChaosAuditJdbcAutoConfiguration", context -> Map.of()),
             entry("security", "security.ChaosSecurityAutoConfiguration", context -> settings(
                     "token.type", value(context, "chaos.security.token.type", "JWT"),
+                    "issuer-uri", endpoint(context, "spring.security.oauth2.resourceserver.jwt.issuer-uri"),
                     "jwk-set-uri", endpoint(context, "spring.security.oauth2.resourceserver.jwt.jwk-set-uri"),
-                    "introspection-uri", endpoint(context, "chaos.security.opaque-token.introspection-uri"),
+                    "introspection-uri", endpoint(context, "spring.security.oauth2.resourceserver.opaquetoken.introspection-uri"),
                     "revocation-service", beanTypes(context, "com.chaos.security.api.token.JwtRevocationService"),
+                    "api-signature", value(context, "chaos.security.api-signature.enabled", "false"),
+                    "service-delegation", value(context, "chaos.security.service-delegation.enabled", "false"),
                     "access.admin-roles", count(context, "chaos.security.access.admin-roles"),
                     "access.policies", indexedCount(context, "chaos.security.access.policies", "id"),
                     "access.combining-algorithm",
@@ -55,25 +70,30 @@ public final class ChaosFeatureCatalog {
                     "token.type", value(context, "chaos.authorization.token.type", "JWT"),
                     "client.store-type", value(context, "chaos.authorization.client.store-type", "MEMORY"))),
             entry("gateway", "gateway.ChaosGatewayAutoConfiguration", context -> settings(
-                    "token.type", value(context, "chaos.security.token.type",
-                            value(context, "chaos.gateway.token.type", "JWT")),
-                    "jwk-set-uri", endpoint(context, "chaos.gateway.jwt.jwk-set-uri"),
-                    "issuer-uri", endpoint(context, "chaos.gateway.jwt.issuer-uri"),
-                    "audiences", count(context, "chaos.gateway.jwt.audiences"),
+                    "auth-enabled", value(context, "chaos.security.enabled", "true"),
+                    "token.type", value(context, "chaos.security.token.type", "JWT"),
+                    "jwk-set-uri", endpoint(context, "spring.security.oauth2.resourceserver.jwt.jwk-set-uri"),
+                    "issuer-uri", endpoint(context, "spring.security.oauth2.resourceserver.jwt.issuer-uri"),
+                    "audiences", count(context, "spring.security.oauth2.resourceserver.jwt.audiences"),
                     "rate-limiter", beanTypes(context, "com.chaos.core.ratelimit.RateLimiter"),
-                    "trusted-proxies", count(context, "chaos.gateway.trusted-proxies"),
+                    "trusted-proxies", count(context, "chaos.web.forwarding.trusted-proxies"),
                     "access.enabled", value(context, "chaos.gateway.access.enabled", "false"),
                     "access.rules", indexedCount(context, "chaos.gateway.access.rules", "action"),
                     "access.policies", indexedCount(context, "chaos.gateway.access.policies", "id"))),
             entry("gateway-nacos", "gateway.nacos.ChaosGatewayNacosAutoConfiguration", context -> Map.of()),
             entry("cloud", "cloud.ChaosCloudAutoConfiguration", context -> Map.of()),
+            entry("cloud-loadbalancer", "cloud.loadbalancer.ChaosLoadBalancerAutoConfiguration", context -> settings(
+                    "gray-enabled", value(context, "chaos.cloud.gray.enabled", "true"))),
             entry("cloud-nacos", "cloud.nacos.ChaosCloudNacosAutoConfiguration", context -> Map.of()),
             entry("mybatis", "mybatis.ChaosMybatisAutoConfiguration", context -> settings(
                     "tenant.enabled", value(context, "chaos.mybatis.tenant.enabled", "true"),
                     "tenant.column", value(context, "chaos.mybatis.tenant.column", "tenant_id"),
                     "pagination.max-limit", value(context, "chaos.mybatis.pagination.max-limit", "500"))),
             entry("redis", "redis.ChaosRedisAutoConfiguration", context -> settings(
-                    "key-prefix", value(context, "chaos.redis.key-prefix", "（未配置）"))),
+                    "key-prefix", value(context, "chaos.redis.key-prefix", "（未配置）"),
+                    "two-level-cache", value(context, "chaos.redis.two-level-cache.enabled", "false"))),
+            entry("redis-cache", "redis.ChaosRedisCacheAsideAutoConfiguration", context -> settings(
+                    "cache-manager", beanTypes(context, "org.springframework.cache.CacheManager"))),
             entry("mq", "mq.ChaosMqAutoConfiguration", context -> settings(
                     "publisher", beanTypes(context, "com.chaos.mq.MessagePublisher"))),
             entry("mq-outbox", "mq.ChaosMqOutboxAutoConfiguration", context -> settings(
@@ -83,13 +103,30 @@ public final class ChaosFeatureCatalog {
                     "health", value(context, "chaos.mq.outbox.health.enabled", "true"))),
             entry("metrics", "metrics.ChaosMetricsAutoConfiguration", context -> settings(
                     "reporter", beanTypes(context, "com.chaos.core.metrics.ChaosMetrics"))),
+            entry("trace", "trace.ChaosTraceAutoConfiguration", context -> settings(
+                    "task-decorator", beanTypes(context, "org.springframework.core.task.TaskDecorator"))),
             entry("job", "job.ChaosJobAutoConfiguration", context -> settings(
                     "scheduling-enabled", value(context, "chaos.job.scheduling-enabled", "true"))),
             entry("process", "process.ChaosProcessAutoConfiguration", context -> settings(
                     "engine", value(context, "chaos.process.engine", "MEMORY"),
-                    "implementation", beanTypes(context, "com.chaos.process.ProcessEngine"))),
+                    "store", beanTypes(context, "com.chaos.process.ProcessStore"))),
             entry("storage", "storage.ChaosStorageAutoConfiguration", context -> settings(
-                    "provider", value(context, "chaos.storage.provider", "NONE")))
+                    "provider", value(context, "chaos.storage.provider", "NONE"))),
+            entry("ai", "ai.ChaosAiAutoConfiguration", context -> settings(
+                    "default-model", value(context, "chaos.ai.default-model", "（未配置）"),
+                    "registry", beanTypes(context, "com.chaos.ai.ChatModels"),
+                    "quota-store", beanTypes(context, "com.chaos.ai.support.TokenUsageStore"),
+                    "listeners", beanTypes(context, "com.chaos.ai.support.AiCallListener"),
+                    "chat-memory", beanTypes(context, "com.chaos.ai.memory.ChatMemory"))),
+            entry("feature", "feature.ChaosFeatureAutoConfiguration", context -> settings(
+                    "implementation", beanTypes(context, "com.chaos.core.feature.FeatureFlags"))),
+            entry("number", "number.ChaosNumberAutoConfiguration", context -> settings(
+                    "store", value(context, "chaos.number.store", "MEMORY"))),
+            entry("notify", "service.ChaosNotificationAutoConfiguration", context -> settings(
+                    "channels", beanTypes(context, "com.chaos.service.notify.NotificationChannel"))),
+            entry("file-task", "service.ChaosFileTaskAutoConfiguration", context -> settings(
+                    "bucket", value(context, "chaos.service.file-task.bucket", "（未配置）"),
+                    "store", value(context, "chaos.service.file-task.store", "memory")))
     );
 
     private ChaosFeatureCatalog() {

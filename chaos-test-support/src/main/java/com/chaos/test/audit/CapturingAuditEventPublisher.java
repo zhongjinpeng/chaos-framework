@@ -11,6 +11,9 @@ import java.util.Optional;
  *
  * <p>限流拒绝、权限拒绝、登录失败这类行为的可观测性本身就是需求的一部分，测试里需要断言事件的
  * action、principalId、attributes。此前每个测试类都自己写一份一模一样的收集器，现在统一放在这里。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class CapturingAuditEventPublisher implements AuditEventPublisher {
 

@@ -9,6 +9,8 @@ package com.chaos.mybatis.support;
  * business exception translation remain the application's responsibility.
  *
  * @param <T> generated key type returned by the JDBC driver
+ * @author Michael
+ * @since 1.0.0
  */
 public final class GeneratedKey<T> {
     private T value;

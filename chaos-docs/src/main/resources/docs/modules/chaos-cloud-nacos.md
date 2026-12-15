@@ -1,7 +1,7 @@
 # chaos-cloud-nacos
 
 > 仓库中不存在 `chaos-nacos` 模块。Nacos 注册/配置约定位于 `chaos-autoconfigure`，
-> 通过 `chaos-cloud-nacos-starter` 引入（聚合 Nacos Discovery 与 Nacos Config）；Gateway 动态路由见 [chaos-gateway-nacos](chaos-gateway-nacos.md)。
+> 通过 `chaos-cloud-nacos-starter` 引入（聚合 Nacos Discovery 与 Nacos Config）；Gateway 动态路由（`com.chaos.gateway.nacos`）已内嵌于 [chaos-gateway](chaos-gateway.md)（`nacos-client` 为 optional），配合同一 starter 即可开启。
 
 ## 职责
 
@@ -30,7 +30,6 @@ Nacos discovery/config 依赖边界和约定。
 - 类路径存在 nacos-client（引入了 `chaos-cloud-nacos-starter`）；未引入时显示为“缺少依赖”。
 - `spring.cloud.nacos.discovery.enabled` 与 `spring.cloud.nacos.config.enabled` 没有被同时设为 `false`：
   本地开发常用这两个开关脱离 Nacos 运行（如 example-order-service 默认配置），此时命名约定没有意义，不注册。
-- `chaos.nacos.enabled` 未关闭（默认开启）。
 
 该自动装配以类路径条件保护，未引入 Nacos 的网关、授权服务器等应用不会被报告为已启用。
 
@@ -48,5 +47,6 @@ Nacos discovery/config 依赖边界和约定。
 
 ## 注意事项
 
+- 生产环境务必显式配置 `spring.cloud.nacos.discovery.namespace` / `spring.cloud.nacos.config.namespace` 及非 `DEFAULT_GROUP` 分组，否则启动诊断（`nacosIsolation`）会发出告警提醒不同环境串扰风险。
 - 保持模块职责单一，避免把无关能力塞入当前模块。
 - 新增公共 API 后同步更新本手册和 architecture.md。

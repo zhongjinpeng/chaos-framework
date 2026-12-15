@@ -9,6 +9,9 @@ import java.util.Objects;
  *
  * <p>只依赖 chaos-security-api 的 {@link LoginUserProvider} SPI，不再直接调用 chaos-security 的
  * {@code SecurityUtils}：持久层不应感知 Spring Security，具体用户来源由安全模块注册的实现决定。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class LoginUserAuditorProvider implements AuditorProvider {
 

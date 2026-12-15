@@ -2,17 +2,20 @@ package com.chaos.autoconfigure.audit.jdbc;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.chaos.audit.AuditAttributeSanitizer;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.LoggingAuditEventPublisher;
+import com.chaos.audit.actuate.AuditEventsEndpoint;
 import com.chaos.audit.jdbc.JdbcAuditEventPublisher;
+import com.chaos.audit.jdbc.JdbcAuditEventRepository;
 import com.chaos.autoconfigure.audit.ChaosAuditAutoConfiguration;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
-import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -105,6 +108,55 @@ class ChaosAuditJdbcAutoConfigurationTest {
                     assertThat(context).hasSingleBean(AuditEventPublisher.class);
                     assertThat(context.getBean(AuditEventPublisher.class)).isNotInstanceOf(JdbcAuditEventPublisher.class);
                 });
+    }
+
+    /**
+     * 非 Web 进程未提供 ObjectMapper Bean 时应回退创建默认实例，且按开关启用 AuditEventsEndpoint。
+     */
+    @Test
+    void shouldWorkWithoutObjectMapperBeanAndSupportQueryEndpointOptIn() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        ChaosAuditJdbcAutoConfiguration.class,
+                        ChaosAuditAutoConfiguration.class))
+                .withBean(JdbcOperations.class, () -> {
+                    DriverManagerDataSource ds = new DriverManagerDataSource(
+                            "jdbc:h2:mem:chaos_audit_no_mapper;DB_CLOSE_DELAY=-1", "sa", "");
+                    return new JdbcTemplate(ds);
+                })
+                .withPropertyValues(
+                        "chaos.audit.jdbc.enabled=true",
+                        "chaos.audit.jdbc.query-endpoint.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(JdbcAuditEventPublisher.class);
+                    assertThat(context).hasSingleBean(JdbcAuditEventRepository.class);
+                    assertThat(context).hasSingleBean(AuditEventsEndpoint.class);
+                });
+    }
+
+    /**
+     * 显式开启 chaos.audit.jdbc.enabled=true 却没有 JdbcOperations 时必须抛出 ChaosDiagnosticException 快速失败，
+     * 而不是静默退化为日志审计；cleanup-batch-size < 1 时校验拒绝。
+     */
+    @Test
+    void shouldFailFastWhenJdbcAuditEnabledWithoutJdbcOperationsOrInvalidCleanupBatchSize() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        ChaosAuditJdbcAutoConfiguration.class,
+                        ChaosAuditAutoConfiguration.class))
+                .withPropertyValues("chaos.audit.jdbc.enabled=true")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("chaos.audit.jdbc.enabled=true")
+                        .hasMessageContaining("JdbcOperations"));
+
+        contextRunner
+                .withConfiguration(AutoConfigurations.of(
+                        org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration.class))
+                .withPropertyValues("chaos.audit.jdbc.cleanup-batch-size=0")
+                .run(context -> assertThat(context).hasFailed());
     }
 
     @Configuration(proxyBeanMethods = false)

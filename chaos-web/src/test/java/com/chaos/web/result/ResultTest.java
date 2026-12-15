@@ -2,7 +2,7 @@ package com.chaos.web.result;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.chaos.domain.dto.PageResult;
+import com.chaos.core.result.PageResult;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 

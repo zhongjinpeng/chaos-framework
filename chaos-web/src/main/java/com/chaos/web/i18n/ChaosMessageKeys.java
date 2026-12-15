@@ -5,6 +5,9 @@ package com.chaos.web.i18n;
  *
  * <p>业务系统可以在自己的 {@code messages.properties} 中定义同名 key 覆盖框架文案，
  * 无需替换 {@code GlobalExceptionHandler}。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class ChaosMessageKeys {
 

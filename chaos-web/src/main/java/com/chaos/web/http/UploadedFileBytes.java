@@ -9,6 +9,9 @@ import org.springframework.web.multipart.MultipartFile;
  * 上传文件读取：把 {@link MultipartFile#getBytes()} 的 IO 失败统一转换为业务异常。
  *
  * <p>文件大小、空文件和业务格式校验仍由调用方或应用服务负责，本工具只处理读取动作。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class UploadedFileBytes {
 
@@ -27,7 +30,7 @@ public final class UploadedFileBytes {
     try {
       return file.getBytes();
     } catch (IOException ex) {
-      throw new BizException(errorCode, message);
+      throw new BizException(errorCode, message, ex);
     }
   }
 }

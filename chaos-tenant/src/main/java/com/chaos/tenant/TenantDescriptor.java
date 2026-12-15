@@ -1,5 +1,7 @@
 package com.chaos.tenant;
 
+import com.chaos.core.context.ContextIdentifiers;
+import java.time.Instant;
 import java.util.Objects;
 
 /**
@@ -9,6 +11,8 @@ import java.util.Objects;
  * @param status 租户状态
  * @param plan 套餐信息
  * @param isolationMode 数据隔离模式
+ * @author Michael
+ * @since 1.0.0
  */
 public record TenantDescriptor(
         String tenantId,
@@ -18,10 +22,13 @@ public record TenantDescriptor(
 ) {
 
     /**
-     * 规范化租户描述字段。
+     * 规范化并校验租户描述字段，拒绝控制字符与非法标识符以防跨层注入。
      */
     public TenantDescriptor {
         tenantId = Objects.requireNonNullElse(tenantId, "").trim();
+        if (!tenantId.isEmpty() && !ContextIdentifiers.isValidIdentifier(tenantId)) {
+            throw new IllegalArgumentException("Invalid tenantId format: " + tenantId);
+        }
         status = Objects.requireNonNullElse(status, TenantStatus.UNKNOWN);
         plan = plan == null ? TenantPlan.empty() : plan;
         isolationMode = Objects.requireNonNullElse(isolationMode, TenantIsolationMode.SHARED_SCHEMA);
@@ -42,9 +49,9 @@ public record TenantDescriptor(
     }
 
     /**
-     * 当前租户是否允许访问业务资源。
+     * 当前租户是否允许访问业务资源（状态有效且套餐未过期）。
      */
     public boolean accessible() {
-        return status.isAccessible();
+        return status.isAccessible() && !plan.isExpired(Instant.now());
     }
 }

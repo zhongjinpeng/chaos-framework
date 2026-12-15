@@ -8,6 +8,9 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 /**
  * Redis 图形验证码存储，使用 Lua 保证比较与删除原子执行。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class RedisCaptchaStore implements CaptchaStore {
 

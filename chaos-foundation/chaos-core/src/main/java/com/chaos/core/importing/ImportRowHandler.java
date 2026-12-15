@@ -7,6 +7,8 @@ package com.chaos.core.importing;
  * 错误并继续处理后续行，其他运行时异常视为整份文件不可解析。</p>
  *
  * @param <T> 应用层导入行类型
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface ImportRowHandler<T> {

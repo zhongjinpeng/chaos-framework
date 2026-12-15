@@ -3,26 +3,31 @@
 # 生产前置依赖：追加 chaos-redis-starter。
 #   多实例网关必须使用 Redis 集群限流和 token 黑名单；内存限流器在生产 profile 下会被生产安全检查阻断。
 # 与 templates/auth-server/application-prod.yml 配套使用引用 token（opaque）。
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 9090
+
 spring:
   data:
     redis:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+  security:
+    oauth2:
+      resourceserver:
+        opaquetoken:
+          introspection-uri: ${CHAOS_AUTH_ISSUER_URI}/oauth2/introspect
+          client-id: ${CHAOS_INTROSPECTION_CLIENT_ID}
+          client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
 
 chaos:
   gateway:
-    # 网关前面的 SLB / Ingress 地址段；不配置时黑名单与按 IP 限流看到的都是代理 IP。
-    trusted-proxies:
-      - 10.0.0.0/8
     whitelist:
       - /actuator/health/**
-    token:
-      type: opaque
-    opaque-token:
-      introspection-uri: ${CHAOS_AUTH_ISSUER_URI}/oauth2/introspect
-      client-id: ${CHAOS_INTROSPECTION_CLIENT_ID}
-      client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
     rate-limit:
       enabled: true
       default-permits-per-second: 200
@@ -32,6 +37,18 @@ chaos:
       # Redis 故障时：true 放行（优先可用性）/ false 拒绝（优先保护后端）。无论哪种，都要为 Redis 配置告警。
       fail-open: true
     tenant:
+      # 单租户项目默认关闭网关租户拦截；多租户 SaaS 项目改为 true 并提供真实 TenantStatusProvider Bean。
+      enabled: false
       fail-closed: true
+  tenant:
+    enabled: false
   redis:
     key-prefix: ${spring.application.name}
+  web:
+    forwarding:
+      # 网关前面的 SLB / Ingress 地址段；不配置时黑名单与按 IP 限流看到的都是代理 IP。
+      trusted-proxies:
+        - 10.0.0.0/8
+  security:
+    token:
+      type: opaque

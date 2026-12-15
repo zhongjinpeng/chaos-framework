@@ -2,6 +2,9 @@ package com.chaos.tenant.access;
 
 /**
  * Creates the application-specific exception raised for a rejected tenant access policy.
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface TenantAccessDeniedHandler {

@@ -5,6 +5,8 @@ import com.chaos.core.net.CidrMatcher;
 import com.chaos.core.net.ForwardedClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.Objects;
 
 /**
@@ -18,6 +20,9 @@ import java.util.Objects;
  *     可以使用 Spring Boot 的 {@code server.forward-headers-strategy=native}，由容器负责改写 remoteAddr。</li>
  *     <li>配置了可信代理：仅在 remoteAddr 命中白名单时解析转发头。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ClientIpResolver {
 
@@ -59,8 +64,17 @@ public class ClientIpResolver {
     public String resolve(HttpServletRequest request) {
         return delegate.resolve(
                 request.getRemoteAddr(),
-                request.getHeader(ChaosHeaders.X_FORWARDED_FOR),
+                forwardedFor(request),
                 request.getHeader(X_REAL_IP));
+    }
+
+    private static String forwardedFor(HttpServletRequest request) {
+        Enumeration<String> values = request.getHeaders(ChaosHeaders.X_FORWARDED_FOR);
+        if (values == null) {
+            return request.getHeader(ChaosHeaders.X_FORWARDED_FOR);
+        }
+        // 代理可能追加独立的一行 X-Forwarded-For，必须按顺序合并全部行，不能只取可被客户端伪造的第一行
+        return ForwardedClientIpResolver.joinHeaderValues(Collections.list(values));
     }
 
     /**

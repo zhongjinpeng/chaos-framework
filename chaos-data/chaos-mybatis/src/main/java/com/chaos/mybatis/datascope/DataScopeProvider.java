@@ -5,6 +5,9 @@ import java.util.Optional;
 
 /**
  * 数据权限条件提供者。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface DataScopeProvider {
 

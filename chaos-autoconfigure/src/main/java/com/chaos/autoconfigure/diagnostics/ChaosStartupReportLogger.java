@@ -13,6 +13,9 @@ import org.springframework.context.event.ContextRefreshedEvent;
  * <p>监听 {@link ContextRefreshedEvent} 而不是 {@code ApplicationReadyEvent}：前者在测试的 ApplicationContextRunner
  * 和非 SpringApplication 启动场景中同样会发布。子容器（Feign、actuator 独立端口等）刷新时事件会冒泡到父容器，
  * 因此只处理自身容器的事件，并保证只输出一次。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class ChaosStartupReportLogger implements ApplicationListener<ContextRefreshedEvent> {
 

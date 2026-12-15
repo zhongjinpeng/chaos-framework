@@ -1,6 +1,7 @@
 package com.chaos.web.i18n;
 
 import com.chaos.core.exception.ErrorCode;
+import java.util.Objects;
 
 /**
  * 错误消息解析契约。
@@ -11,6 +12,9 @@ import com.chaos.core.exception.ErrorCode;
  * 也让 {@code Accept-Language} 真正生效。</p>
  *
  * <p>业务系统可以注册自己的实现覆盖框架默认行为，例如把文案接到配置中心。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public interface ErrorMessageResolver {
 
@@ -50,7 +54,9 @@ public interface ErrorMessageResolver {
      * @return 解析后的文案
      */
     default String resolve(ErrorCode errorCode, String messageOrKey) {
-        if (messageOrKey == null || messageOrKey.isBlank()) {
+        if (messageOrKey == null
+                || messageOrKey.isBlank()
+                || (errorCode != null && Objects.equals(messageOrKey, errorCode.message()))) {
             return resolve(errorCode);
         }
         return resolve(messageOrKey, messageOrKey);

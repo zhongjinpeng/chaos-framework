@@ -19,6 +19,9 @@ import java.util.Objects;
  *   <li>{@code environment.hour} —— 小时（0-23）；</li>
  *   <li>{@code environment.dayOfWeek} —— 星期（MONDAY…SUNDAY）。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class TimeContextContributor implements AuthorizationContextContributor {
 

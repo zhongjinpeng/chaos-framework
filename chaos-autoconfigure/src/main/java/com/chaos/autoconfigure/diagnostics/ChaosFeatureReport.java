@@ -19,6 +19,8 @@ import java.util.Map;
  * @param features 各功能状态
  * @param findings 诊断提示
  * @param runtime 运行环境、访问地址与配置明细（已脱敏）
+ * @author Michael
+ * @since 1.0.0
  */
 public record ChaosFeatureReport(
         String application,
@@ -41,20 +43,6 @@ public record ChaosFeatureReport(
         features = List.copyOf(features);
         findings = List.copyOf(findings);
         runtime = runtime == null ? RuntimeDetails.empty() : runtime;
-    }
-
-    /**
-     * 创建不带运行详情的报告，兼容既有调用方。
-     */
-    public ChaosFeatureReport(
-            String application,
-            List<String> activeProfiles,
-            boolean productionMode,
-            boolean failFast,
-            Map<String, String> identifiers,
-            List<Feature> features,
-            List<Finding> findings) {
-        this(application, activeProfiles, productionMode, failFast, identifiers, features, findings, RuntimeDetails.empty());
     }
 
     /**

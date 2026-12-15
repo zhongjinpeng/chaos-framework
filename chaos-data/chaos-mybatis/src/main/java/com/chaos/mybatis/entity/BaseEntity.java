@@ -9,6 +9,9 @@ import java.time.LocalDateTime;
  * 持久化基础实体。
  *
  * <p>业务实体继承该类后，可获得审计字段和逻辑删除字段的统一映射。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public abstract class BaseEntity {
 

@@ -1,12 +1,14 @@
 package com.chaos.redis.key;
 
-import com.chaos.domain.cache.CacheKeyStrategy;
 import java.util.Objects;
 
 /**
  * 带 Redis key 前缀的缓存 key 策略。
  *
  * <p>包装任意 {@link CacheKeyStrategy}，在其结果前加上应用前缀，避免多个服务共用 Redis 时缓存互相覆盖。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public class PrefixedCacheKeyStrategy implements CacheKeyStrategy {
 

@@ -36,4 +36,12 @@ class ChaosSettingMaskerTest {
                 "service.uri", "https://user:pass@example.com:9443/api/config?token=query#fragment"))
                 .isEqualTo("https://example.com:9443/api/config");
     }
+
+    @Test
+    void shouldMaskEntriesOfSecretMapContainers() {
+        assertThat(ChaosSettingMasker.mask("chaos.mybatis.encryption.keys.k1", "AAAA")).isEqualTo(ChaosSettingMasker.MASK);
+        assertThat(ChaosSettingMasker.mask("chaos.mybatis.encryption.keys[k1]", "AAAA")).isEqualTo(ChaosSettingMasker.MASK);
+        assertThat(ChaosSettingMasker.mask("CHAOS_MYBATIS_ENCRYPTION_KEYS_K1", "AAAA")).isEqualTo(ChaosSettingMasker.MASK);
+        assertThat(ChaosSettingMasker.mask("chaos.web.idempotent.max-local-keys", "10000")).isEqualTo("10000");
+    }
 }

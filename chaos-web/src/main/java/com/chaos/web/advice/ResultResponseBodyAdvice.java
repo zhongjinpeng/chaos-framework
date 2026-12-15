@@ -1,5 +1,6 @@
 package com.chaos.web.advice;
 
+import com.chaos.core.result.ApiResult;
 import com.chaos.web.annotation.IgnoreResponseWrap;
 import com.chaos.web.result.Result;
 import java.util.List;
@@ -7,9 +8,11 @@ import org.springframework.core.MethodParameter;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageConverter;
-import org.springframework.http.converter.json.AbstractJackson2HttpMessageConverter;
+import org.springframework.http.converter.AbstractJacksonHttpMessageConverter;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
+import org.springframework.http.server.ServletServerHttpRequest;
+import org.springframework.util.AntPathMatcher;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -28,6 +31,9 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
  *     {@code ResponseEntity<Map>} 也包装为 {@code code=0, message=success}，
  *     过滤器阶段的 404/500 因此看起来像成功响应。</li>
  * </ul>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @RestControllerAdvice
 public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
@@ -41,19 +47,43 @@ public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
             "org.springdoc."
     );
 
-    private static final String ERROR_CONTROLLER_CLASS = "org.springframework.boot.web.servlet.error.ErrorController";
+    private static final String ERROR_CONTROLLER_CLASS = "org.springframework.boot.webmvc.error.ErrorController";
+
+    private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
+
+    private final List<String> excludePaths;
+
+    /**
+     * 创建不按路径排除的统一响应包装增强。
+     */
+    public ResultResponseBodyAdvice() {
+        this(List.of());
+    }
+
+    /**
+     * 创建统一响应包装增强。
+     *
+     * @param excludePaths 跳过包装的请求路径模式（Ant 风格，对应 {@code chaos.web.response-wrap-exclude-paths}）
+     */
+    public ResultResponseBodyAdvice(List<String> excludePaths) {
+        this.excludePaths = excludePaths == null ? List.of() : excludePaths.stream()
+                .filter(path -> path != null && !path.isBlank())
+                .map(String::trim)
+                .toList();
+    }
 
     /**
      * 判断当前响应是否需要统一包装。
      */
     @Override
     public boolean supports(MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
-        if (!AbstractJackson2HttpMessageConverter.class.isAssignableFrom(converterType)) {
+        if (!AbstractJacksonHttpMessageConverter.class.isAssignableFrom(converterType)) {
             return false;
         }
         Class<?> parameterType = returnType.getParameterType();
         Class<?> containingClass = returnType.getContainingClass();
-        return !Result.class.isAssignableFrom(parameterType)
+        return !ApiResult.class.isAssignableFrom(parameterType)
+                && !Result.class.isAssignableFrom(parameterType)
                 && !CharSequence.class.isAssignableFrom(parameterType)
                 && !Resource.class.isAssignableFrom(parameterType)
                 && !StreamingResponseBody.class.isAssignableFrom(parameterType)
@@ -64,7 +94,7 @@ public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
 
     /**
      * 将 Controller 返回值包装为 {@link Result#success(Object)}。
-     * 若 body 在运行时已是 {@link Result}(如 ExceptionHandler 经 {@code ResponseEntity<Result<?>>} 返回),
+     * 若 body 在运行时已是 {@link ApiResult} / {@link Result}(如 ExceptionHandler 经 {@code ResponseEntity<Result<?>>} 返回),
      * 直接返回避免双重包装。
      */
     @Override
@@ -75,10 +105,29 @@ public class ResultResponseBodyAdvice implements ResponseBodyAdvice<Object> {
             Class<? extends HttpMessageConverter<?>> selectedConverterType,
             ServerHttpRequest request,
             ServerHttpResponse response) {
-        if (body instanceof Result || body instanceof CharSequence || body instanceof byte[]) {
+        if (body instanceof ApiResult || body instanceof Result || body instanceof CharSequence || body instanceof byte[]) {
+            return body;
+        }
+        if (isExcludedPath(request)) {
             return body;
         }
         return Result.success(body);
+    }
+
+    private boolean isExcludedPath(ServerHttpRequest request) {
+        if (excludePaths.isEmpty() || request == null) {
+            return false;
+        }
+        String path = request.getURI().getPath();
+        if (request instanceof ServletServerHttpRequest servletRequest) {
+            String contextPath = servletRequest.getServletRequest().getContextPath();
+            String requestUri = servletRequest.getServletRequest().getRequestURI();
+            path = contextPath != null && !contextPath.isEmpty() && requestUri.startsWith(contextPath)
+                    ? requestUri.substring(contextPath.length())
+                    : requestUri;
+        }
+        String candidate = path == null ? "" : path;
+        return excludePaths.stream().anyMatch(pattern -> PATH_MATCHER.match(pattern, candidate));
     }
 
     private static boolean isExcludedFrameworkController(Class<?> containingClass) {

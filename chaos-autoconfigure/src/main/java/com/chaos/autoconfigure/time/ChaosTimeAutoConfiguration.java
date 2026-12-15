@@ -9,6 +9,9 @@ import org.springframework.context.annotation.Bean;
 
 /**
  * 应用业务时钟与日期时间工具自动装配。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @AutoConfiguration
 @EnableConfigurationProperties(ChaosTimeProperties.class)

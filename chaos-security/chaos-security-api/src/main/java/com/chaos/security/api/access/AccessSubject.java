@@ -14,6 +14,8 @@ import java.util.Set;
  * @param roles 角色集合
  * @param permissions 权限集合
  * @param attributes 主体属性
+ * @author Michael
+ * @since 1.0.0
  */
 public record AccessSubject(
         String userId,

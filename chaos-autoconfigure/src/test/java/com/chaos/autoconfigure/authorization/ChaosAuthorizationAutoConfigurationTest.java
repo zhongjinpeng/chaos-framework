@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.chaos.audit.AuditEventPublisher;
+import com.chaos.authorization.actuate.AuthorizationSessionsEndpoint;
 import com.chaos.authorization.captcha.CaptchaController;
 import com.chaos.authorization.captcha.CaptchaImageGenerator;
 import com.chaos.authorization.captcha.CaptchaService;
@@ -14,33 +16,61 @@ import com.chaos.authorization.core.AuthorizationProductionSafetyChecker;
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
 import com.chaos.authorization.core.RegisteredClientIds;
 import com.chaos.authorization.kickout.AuthorizationKickoutService;
+import com.chaos.authorization.kickout.AuthorizationSessionOperations;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.InMemoryAuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.NoopAuthorizationKickoutService;
+import com.chaos.authorization.sms.DefaultSmsCodeService;
+import com.chaos.authorization.sms.SmsCodeController;
+import com.chaos.authorization.sms.SmsSender;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
+import com.chaos.security.redis.authorization.RedisJwkSource;
+import com.chaos.security.redis.authorization.RedisOAuth2AuthorizationService;
 import com.chaos.security.redis.authorization.RedisRegisteredClientRepository;
 import com.chaos.test.redis.InMemoryRedisTemplates;
+import com.nimbusds.jose.jwk.source.JWKSource;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.jdbc.core.JdbcOperations;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationConsentService;
 import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.JdbcOAuth2AuthorizationConsentService;
+import org.springframework.security.oauth2.server.authorization.JdbcOAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationConsentService;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.client.InMemoryRegisteredClientRepository;
+import org.springframework.security.oauth2.server.authorization.client.JdbcRegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
+import org.springframework.security.oauth2.server.authorization.settings.OAuth2TokenFormat;
+import org.springframework.security.web.SecurityFilterChain;
 
 /**
  * 授权服务器自动装配测试。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 class ChaosAuthorizationAutoConfigurationTest {
 
@@ -48,14 +78,11 @@ class ChaosAuthorizationAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(ChaosAuthorizationAutoConfiguration.class))
             .withPropertyValues(
                     "chaos.authorization.client.registrations.management.secret={noop}management-secret")
-            .withBean("authorizationServerSecurityFilterChain", Object.class, Object::new);
+            .withBean("authorizationServerSecurityFilterChain", Object.class, Object::new)
+            .withBean("authorizationServerDefaultSecurityFilterChain", Object.class, Object::new);
 
     /**
      * 注册客户端主键必须跨重启稳定。
-     *
-     * <p>授权记录（Redis/JDBC）里存着签发时的 registeredClientId。主键若每次启动重新随机，
-     * 重启后 introspect 与 refresh_token 都会反查不到客户端，把没过期的令牌判成 inactive ——
-     * 表现是「重启一次授权服务器，所有人都得重新登录」。
      */
     @Test
     void shouldKeepRegisteredClientIdStableAcrossRestarts() {
@@ -67,7 +94,6 @@ class ChaosAuthorizationAutoConfigurationTest {
                             .findByClientId("iam").getId();
                     assertThat(firstId).isEqualTo(RegisteredClientIds.stableId("iam"));
 
-                    // 再跑一次上下文 = 重启一次进程。
                     contextRunner
                             .withPropertyValues(
                                     "chaos.authorization.client.registrations.iam.secret={noop}iam-secret")
@@ -127,14 +153,102 @@ class ChaosAuthorizationAutoConfigurationTest {
                     assertThat(repository.findByClientId("redis-client")).isNotNull();
                     assertThat(repository.findById(RegisteredClientIds.stableId("redis-client")))
                             .isNotNull();
+                    assertThat(context.getBean(OAuth2AuthorizationService.class))
+                            .isInstanceOf(RedisOAuth2AuthorizationService.class);
+                });
+    }
+
+    /**
+     * store-type=jdbc 时使用标准 SQL 初始化表结构，并幂等种子化 YAML 客户端（含 token.type=redis -> REFERENCE）。
+     */
+    @Test
+    void shouldSeedJdbcRegisteredClientsIdempotentlyWithReferenceTokenFormat() {
+        String dbName = "auth_jdbc_" + UUID.randomUUID().toString().replace("-", "");
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:" + dbName + ";DB_CLOSE_DELAY=-1;MODE=PostgreSQL", "sa", "");
+        new ResourceDatabasePopulator(new ClassPathResource("db/chaos-authorization-schema-h2.sql"))
+                .execute(dataSource);
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+
+        WebApplicationContextRunner jdbcRunner = contextRunner
+                .withPropertyValues(
+                        "chaos.authorization.client.store-type=jdbc",
+                        "chaos.authorization.token.type=redis",
+                        "chaos.authorization.client.registrations.jdbc-client.secret={noop}jdbc-secret")
+                .withBean(DataSource.class, () -> dataSource)
+                .withBean(JdbcOperations.class, () -> jdbcTemplate)
+                .withBean("redisTemplate", org.springframework.data.redis.core.RedisTemplate.class,
+                        InMemoryRedisTemplates::create);
+
+        jdbcRunner.run(first -> {
+            RegisteredClientRepository repo = first.getBean(RegisteredClientRepository.class);
+            assertThat(repo).isInstanceOf(JdbcRegisteredClientRepository.class);
+            RegisteredClient seeded = repo.findByClientId("jdbc-client");
+            assertThat(seeded).isNotNull();
+            assertThat(seeded.getTokenSettings().getAccessTokenFormat()).isEqualTo(OAuth2TokenFormat.REFERENCE);
+        });
+
+        // 第二次重启验证幂等写入不抛主键冲突
+        jdbcRunner
+                .withPropertyValues(
+                        "chaos.authorization.token.type=jwt",
+                        "chaos.authorization.authorization-store-type=jdbc")
+                .run(second -> {
+                    assertThat(second.getBean(OAuth2AuthorizationService.class))
+                            .isInstanceOf(JdbcOAuth2AuthorizationService.class);
+                    assertThat(second.getBean(OAuth2AuthorizationConsentService.class))
+                            .isInstanceOf(JdbcOAuth2AuthorizationConsentService.class);
+                });
+    }
+
+    /**
+     * 在真实 SecurityAutoConfiguration 下必须同时注册协议端点链与兜底安全链（无需业务手写 @EnableWebSecurity），
+     * 并按开关装配会话端点、短信发码控制器及 Redis 共享 JWK 源。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRegisterBothSecurityFilterChainsSessionEndpointSmsAndRedisJwk() {
+        Map<String, String> jwkBacking = new HashMap<>();
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(inv -> jwkBacking.get(inv.getArgument(0)));
+        when(valueOps.setIfAbsent(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(inv -> jwkBacking.putIfAbsent(inv.getArgument(0), inv.getArgument(1)) == null);
+
+        new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration.class,
+                        SecurityAutoConfiguration.class,
+                        ServletWebSecurityAutoConfiguration.class,
+                        ChaosAuthorizationAutoConfiguration.class))
+                .withBean(com.chaos.authorization.core.ChaosAuthorizationUserService.class,
+                        () -> mock(com.chaos.authorization.core.ChaosAuthorizationUserService.class))
+                .withBean(StringRedisTemplate.class, () -> redisTemplate)
+                .withBean(SmsSender.class, () -> (tenant, mobile, code, ttl) -> { })
+                .withPropertyValues(
+                        "chaos.authorization.client.registrations.management.secret={noop}management-secret",
+                        "chaos.authorization.session-endpoint.enabled=true",
+                        "chaos.authorization.sms.send-endpoint-enabled=true",
+                        "chaos.authorization.jwk.store-type=redis",
+                        "chaos.authorization.jwk.redis-encryption-migrate=true")
+                .run(context -> {
+                    assertThat(context.getBeansOfType(SecurityFilterChain.class))
+                            .containsKeys(
+                                    "authorizationServerSecurityFilterChain",
+                                    "authorizationServerDefaultSecurityFilterChain");
+                    assertThat(context).hasSingleBean(AuthorizationSessionOperations.class);
+                    assertThat(context).hasSingleBean(AuthorizationSessionsEndpoint.class);
+                    assertThat(context).hasSingleBean(DefaultSmsCodeService.class);
+                    assertThat(context).hasSingleBean(SmsCodeController.class);
+                    assertThat(context.getBean(JWKSource.class)).isInstanceOf(RedisJwkSource.class);
+                    assertThat(((RedisJwkSource) context.getBean(JWKSource.class)).isMigratePlaintext()).isTrue();
                 });
     }
 
     /**
      * 客户端配置中声明的自定义 grant 必须出现在该客户端的授权类型里。
-     *
-     * <p>否则 token 端点会以 unauthorized_client 拒掉。grant handler 只负责处理请求，
-     * 是否允许使用仍由客户端 registrations 配置决定。
      */
     @Test
     void shouldRegisterConfiguredCustomGrantTypes() {
@@ -159,11 +273,51 @@ class ChaosAuthorizationAutoConfigurationTest {
         new WebApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(ChaosAuthorizationAutoConfiguration.class))
                 .withBean("authorizationServerSecurityFilterChain", Object.class, Object::new)
+                .withBean("authorizationServerDefaultSecurityFilterChain", Object.class, Object::new)
                 .run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure())
-                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .hasRootCauseInstanceOf(ChaosDiagnosticException.class)
                             .hasMessageContaining("client.registrations");
+                });
+    }
+
+    /**
+     * 默认安全链匿名白名单不应暴露 /actuator/info 与 /actuator/prometheus，用户可通过 permit-all-paths 显式追加。
+     */
+    @Test
+    void shouldExcludeActuatorInfoAndPrometheusFromDefaultPermitPathsAndAllowCustomAdditions() {
+        ChaosAuthorizationProperties defaults = new ChaosAuthorizationProperties();
+        String[] defaultPaths = ChaosAuthorizationAutoConfiguration.resolveDefaultChainPermitPaths(defaults);
+
+        assertThat(defaultPaths)
+                .contains("/login", "/error", "/actuator/health/**")
+                .doesNotContain("/actuator/info", "/actuator/prometheus");
+
+        contextRunner
+                .withPropertyValues("chaos.authorization.permit-all-paths[0]=/actuator/prometheus",
+                        "chaos.authorization.permit-all-paths[1]=public/status")
+                .run(context -> {
+                    ChaosAuthorizationProperties bound = context.getBean(ChaosAuthorizationProperties.class);
+                    assertThat(ChaosAuthorizationAutoConfiguration.resolveDefaultChainPermitPaths(bound))
+                            .contains("/login", "/error", "/actuator/health/**",
+                                    "/actuator/prometheus", "/public/status")
+                            .doesNotContain("/actuator/info");
+                });
+    }
+
+    /**
+     * Redis 存储模式缺少 RedisTemplate 时必须抛出结构化 ChaosDiagnosticException。
+     */
+    @Test
+    void shouldThrowChaosDiagnosticExceptionWhenRedisStoreMissingRedisTemplate() {
+        contextRunner
+                .withPropertyValues("chaos.authorization.client.store-type=redis")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(ChaosDiagnosticException.class)
+                            .hasMessageContaining("Redis client store mode");
                 });
     }
 
@@ -179,22 +333,53 @@ class ChaosAuthorizationAutoConfigurationTest {
             assertThat(context).hasSingleBean(OAuth2AuthorizationConsentService.class);
             assertThat(context).hasSingleBean(AuthorizationSessionRegistry.class);
             assertThat(context).hasSingleBean(AuthorizationKickoutService.class);
+            assertThat(context).hasSingleBean(AuthorizationSessionOperations.class);
             assertThat(context).hasSingleBean(JwtRevocationService.class);
             assertThat(context).hasSingleBean(AuthorizationProductionSafetyChecker.class);
             assertThat(context).hasSingleBean(com.chaos.authorization.password.LoginFailureLimiter.class);
             assertThat(context.getBean(RegisteredClientRepository.class))
-                    .isInstanceOf(InMemoryRegisteredClientRepository.class);
+                .isInstanceOf(InMemoryRegisteredClientRepository.class);
             assertThat(context.getBean(OAuth2AuthorizationService.class))
-                    .isInstanceOf(InMemoryOAuth2AuthorizationService.class);
+                .isInstanceOf(InMemoryOAuth2AuthorizationService.class);
             assertThat(context.getBean(OAuth2AuthorizationConsentService.class))
-                    .isInstanceOf(InMemoryOAuth2AuthorizationConsentService.class);
+                .isInstanceOf(InMemoryOAuth2AuthorizationConsentService.class);
             assertThat(context.getBean(AuthorizationSessionRegistry.class))
-                    .isInstanceOf(InMemoryAuthorizationSessionRegistry.class);
+                .isInstanceOf(InMemoryAuthorizationSessionRegistry.class);
             assertThat(context.getBean(AuthorizationKickoutService.class))
-                    .isInstanceOf(NoopAuthorizationKickoutService.class);
+                .isInstanceOf(NoopAuthorizationKickoutService.class);
             assertThat(context.getBean(JwtRevocationService.class))
-                    .isInstanceOf(NoopJwtRevocationService.class);
+                .isInstanceOf(NoopJwtRevocationService.class);
         });
+    }
+
+    /**
+     * 认证端点配额：默认启用；无 Redis 时退化为内存限流，有 StringRedisTemplate 时使用 Redis 共享计数，
+     * 容器中已有分布式 RateLimiter 时直接复用，可整体关闭。
+     */
+    @Test
+    void shouldRegisterAuthorizationRateLimiterWithBestAvailableBackend() {
+        contextRunner.run(context -> assertThat(context.getBean(
+                        com.chaos.authorization.ratelimit.AuthorizationRateLimiter.class).rateLimiter())
+                .isInstanceOf(com.chaos.core.ratelimit.support.InMemoryRateLimiter.class));
+
+        contextRunner
+                .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+                .run(context -> assertThat(context.getBean(
+                                com.chaos.authorization.ratelimit.AuthorizationRateLimiter.class).rateLimiter())
+                        .isInstanceOf(com.chaos.security.redis.authorization.RedisAuthorizationRateLimiter.class));
+
+        com.chaos.core.ratelimit.RateLimiter distributed = ctx -> true;
+        contextRunner
+                .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+                .withBean(com.chaos.core.ratelimit.RateLimiter.class, () -> distributed)
+                .run(context -> assertThat(context.getBean(
+                                com.chaos.authorization.ratelimit.AuthorizationRateLimiter.class).rateLimiter())
+                        .isSameAs(distributed));
+
+        contextRunner
+                .withPropertyValues("chaos.authorization.rate-limit.enabled=false")
+                .run(context -> assertThat(context)
+                        .doesNotHaveBean(com.chaos.authorization.ratelimit.AuthorizationRateLimiter.class));
     }
 
     /**
@@ -218,7 +403,7 @@ class ChaosAuthorizationAutoConfigurationTest {
      */
     @Test
     void shouldFailOnUnsafeAuthorizationBeansInProductionMode() {
-        contextRunner.withPropertyValues("chaos.authorization.production-safety.production-mode=true")
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
                 .run(context -> {
                     AuthorizationProductionSafetyChecker checker =
                             context.getBean(AuthorizationProductionSafetyChecker.class);
@@ -234,13 +419,10 @@ class ChaosAuthorizationAutoConfigurationTest {
     @Test
     void shouldAllowUnsafeAuthorizationBeansWhenExplicitlyAllowed() {
         contextRunner.withPropertyValues(
-                        "chaos.authorization.production-safety.production-mode=true",
-                        "chaos.authorization.production-safety.allow-memory-authorization-store=true",
-                        "chaos.authorization.production-safety.allow-noop-jwt-revocation-service=true",
-                        "chaos.authorization.production-safety.allow-noop-audit-publisher=true",
-                        "chaos.authorization.production-safety.allow-localhost-issuer=true",
-                        "chaos.authorization.production-safety.allow-noop-client-secret=true",
-                        "chaos.authorization.production-safety.allow-generated-jwk=true"
+                        "chaos.production-safety.production-mode=true",
+                        "chaos.production-safety.allowed-unsafe-defaults=memory-authorization-store,"
+                                + "noop-jwt-revocation-service,noop-audit-publisher,localhost-issuer,"
+                                + "noop-client-secret,generated-jwk"
                 )
                 .run(context -> {
                     AuthorizationProductionSafetyChecker checker =
@@ -257,11 +439,10 @@ class ChaosAuthorizationAutoConfigurationTest {
     @Test
     void shouldFailOnMemorySessionRegistryWhenKickoutEnabledInProductionMode() {
         contextRunner.withPropertyValues(
-                        "chaos.authorization.production-safety.production-mode=true",
+                        "chaos.production-safety.production-mode=true",
                         "chaos.authorization.kickout.enabled=true",
-                        "chaos.authorization.production-safety.allow-memory-authorization-store=true",
-                        "chaos.authorization.production-safety.allow-noop-jwt-revocation-service=true",
-                        "chaos.authorization.production-safety.allow-noop-audit-publisher=true"
+                        "chaos.production-safety.allowed-unsafe-defaults=memory-authorization-store,"
+                                + "noop-jwt-revocation-service,noop-audit-publisher"
                 )
                 .run(context -> {
                     AuthorizationProductionSafetyChecker checker =
@@ -277,7 +458,7 @@ class ChaosAuthorizationAutoConfigurationTest {
      */
     @Test
     void shouldCreateSafetyCheckerWithActualBeanInstances() {
-        contextRunner.withPropertyValues("chaos.authorization.production-safety.production-mode=true")
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
                 .withUserConfiguration(ProductionModeConfiguration.class)
                 .run(context -> {
                     AuthorizationProductionSafetyChecker checker =
@@ -291,9 +472,6 @@ class ChaosAuthorizationAutoConfigurationTest {
     @Configuration(proxyBeanMethods = false)
     static class ProductionModeConfiguration {
 
-        /**
-         * 直接调用自动装配方法，验证 ObjectProvider 在 Bean 实例化阶段能解析到实际依赖。
-         */
         @Bean
         AuthorizationProductionSafetyChecker checker(
                 ChaosAuthorizationProperties properties,
@@ -309,7 +487,8 @@ class ChaosAuthorizationAutoConfigurationTest {
                     beanFactory.getBeanProvider(AuthorizationSessionRegistry.class),
                     beanFactory.getBeanProvider(AuthorizationKickoutService.class),
                     beanFactory.getBeanProvider(JwtRevocationService.class),
-                    beanFactory.getBeanProvider(AuditEventPublisher.class)
+                    beanFactory.getBeanProvider(AuditEventPublisher.class),
+                    beanFactory.getBeanProvider(com.chaos.authorization.ratelimit.AuthorizationRateLimiter.class)
             );
         }
     }

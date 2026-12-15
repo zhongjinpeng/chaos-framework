@@ -10,6 +10,8 @@ import java.util.Objects;
  * @param type 资源类型
  * @param id 资源 ID
  * @param attributes 资源属性
+ * @author Michael
+ * @since 1.0.0
  */
 public record AuthorizationResource(String type, String id, Map<String, Object> attributes) {
 

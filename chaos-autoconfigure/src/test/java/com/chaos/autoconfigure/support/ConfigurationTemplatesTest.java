@@ -2,8 +2,8 @@ package com.chaos.autoconfigure.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
@@ -228,9 +228,9 @@ class ConfigurationTemplatesTest {
             try (InputStream input = resources.nextElement().openStream()) {
                 JsonNode properties = mapper.readTree(input).path("properties");
                 for (JsonNode property : properties) {
-                    String name = property.path("name").asText();
+                    String name = property.path("name").asString();
                     if (name.startsWith("chaos.")) {
-                        types.put(name, property.path("type").asText(null));
+                        types.put(name, property.path("type").asString(null));
                     }
                 }
             }

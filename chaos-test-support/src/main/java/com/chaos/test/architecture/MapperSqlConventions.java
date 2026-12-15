@@ -16,6 +16,9 @@ import java.util.stream.Stream;
  * Mapper SQL 约定断言：SQL 只写在 XML，Mapper 接口按全限定名绑定同名 XML。
  *
  * <p>业务项目在测试中传入 {@code src/main/java} 与 {@code src/main/resources/mapper} 即可。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class MapperSqlConventions {
 

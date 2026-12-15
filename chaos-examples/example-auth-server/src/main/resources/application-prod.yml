@@ -1,0 +1,57 @@
+# example-auth-server 生产环境配置（绑定 deploy/k8s/configmap.yaml 与 secret.yaml 环境变量）
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 9090
+
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+chaos:
+  production-safety:
+    fail-fast: true
+  web:
+    forwarding:
+      # Ingress / 网关所在地址段；认证端点按客户端 IP 计配额，不配置时所有用户共用代理 IP 的配额。
+      trusted-proxies:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+  authorization:
+    # 仅供内部管理端口抓取指标：Spring Security 对管理端口同样生效；拆分端口后业务端口不提供该地址（404）
+    permit-all-paths:
+      - /actuator/prometheus
+    issuer: ${AUTH_ISSUER_URI}
+    token:
+      type: ${AUTH_TOKEN_TYPE:jwt}
+      redis-key-prefix: chaos:auth:token
+    jwk:
+      store-type: redis
+      redis-key: chaos:auth:jwk:set
+      # Redis 中的 JWK 私钥用 AES-256-GCM 加密（openssl rand -base64 32，所有实例相同，来自 chaos-platform-secrets）。
+      # 不配置时私钥明文存放，能读 Redis 的人即可伪造任意 token。已有明文 JWKSet 需配合 redis-encryption-migrate 迁移。
+      redis-encryption-key: ${CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY}
+    client:
+      store-type: redis
+      registrations:
+        chaos-client:
+          client-id: ${OAUTH2_CLIENT_ID:chaos-client}
+          secret: ${OAUTH2_CLIENT_SECRET_HASH}
+          scopes:
+            - read
+            - write
+    kickout:
+      enabled: true
+      scope: device
+      session-registry-type: redis
+      redis-key-prefix: chaos:auth:kickout
+    login-lock:
+      enabled: true
+      max-failures: 5
+      lock-duration: 15m

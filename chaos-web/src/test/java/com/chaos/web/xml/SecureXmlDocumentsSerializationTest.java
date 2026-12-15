@@ -21,4 +21,13 @@ class SecureXmlDocumentsSerializationTest {
         assertEquals("中文", read.getDocumentElement().getTextContent());
         assertTrue(new String(serialized, StandardCharsets.UTF_8).contains("UTF-8"));
     }
+
+    @Test
+    void malformedXmlThrowsBizExceptionUsingStandardErrorCodeMessage() {
+        var ex = assertThrows(
+                com.chaos.core.exception.BizException.class,
+                () -> SecureXmlDocuments.parse("<broken".getBytes(StandardCharsets.UTF_8), CommonErrorCode.BAD_REQUEST));
+        assertEquals(CommonErrorCode.BAD_REQUEST, ex.errorCode());
+        assertEquals(CommonErrorCode.BAD_REQUEST.message(), ex.getMessage());
+    }
 }

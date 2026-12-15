@@ -7,6 +7,8 @@ package com.chaos.core.importing;
  * 单元格内容后继续处理后续行；不得用返回值或日志代替失败信号。</p>
  *
  * @param <T> 应用层导入行类型
+ * @author Michael
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface ImportRowValidator<T> {

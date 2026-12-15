@@ -1,7 +1,7 @@
 package com.chaos.mybatis.support;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.chaos.domain.dto.PageResult;
+import com.chaos.core.result.PageResult;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
@@ -9,6 +9,9 @@ import java.util.function.Function;
 /**
  * Repository 和 QueryAdapter 共用的 MyBatis 分页结果适配，不执行查询或加载关联。
  * 保留数据库分页的实际页码、条数和总数，避免各持久化适配器重复复制元数据。
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class PageResults {
     private PageResults() {}

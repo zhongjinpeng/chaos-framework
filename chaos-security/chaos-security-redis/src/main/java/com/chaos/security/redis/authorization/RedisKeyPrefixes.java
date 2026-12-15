@@ -6,6 +6,9 @@ package com.chaos.security.redis.authorization;
  * <p>四个存储此前各写了一份前缀处理：两份用正则去掉末尾**所有**冒号，另外两份只去掉**一个**，
  * 于是同一份配置（例如误写成 {@code chaos:authorization::}）在不同存储里会落到不同的 key 上。
  * 统一到这里并采用"去掉末尾所有冒号"的宽松写法：使用方在配置里多写一个冒号不该导致数据分裂。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 final class RedisKeyPrefixes {
 

@@ -9,6 +9,9 @@ import com.chaos.core.metrics.ChaosMetrics;
  *
  * <p>日志发布器与 JDBC 发布器由两个自动装配分别注册，异步包装对两者都适用。
  * 把包装逻辑收在这里，避免两处各写一遍导致行为漂移——例如只给其中一个加了异步。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 public final class AuditPublishers {
 

@@ -11,11 +11,30 @@
     </parent>
     <artifactId>example-gateway</artifactId>
     <name>example-gateway</name>
+    <properties>
+        <chaos.coverage.instruction.minimum>0.70</chaos.coverage.instruction.minimum>
+        <chaos.coverage.branch.minimum>0.55</chaos.coverage.branch.minimum>
+    </properties>
     <dependencies>
         <!-- 场景 starter：API 网关（gateway + 鉴权 + 租户 + 限流 + 审计 + Actuator/Prometheus）。 -->
         <dependency>
             <groupId>com.chaos</groupId>
             <artifactId>chaos-gateway-starter</artifactId>
+        </dependency>
+        <!-- 生产环境集群限流与分布式 JWT 黑名单所需能力 starter（本地默认排除自动连接，prod/redis-token 激活）。 -->
+        <dependency>
+            <groupId>com.chaos</groupId>
+            <artifactId>chaos-redis-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux-test</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
     <build>

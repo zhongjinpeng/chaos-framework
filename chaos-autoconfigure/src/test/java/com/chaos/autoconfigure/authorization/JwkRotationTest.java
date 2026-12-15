@@ -67,6 +67,44 @@ class JwkRotationTest {
         assertThat(decoder.decode(previousToken).getSubject()).isEqualTo("1001");
     }
 
+    /**
+     * 两阶段轮换：JWK 源实现 {@code SigningKeySource} 时，已发布但未启用的新密钥不参与签发。
+     */
+    @Test
+    void shouldSignOnlyWithActivatedKeyDuringTwoPhaseRotation() throws Exception {
+        RSAKey active = rsa(generate(), "active");
+        RSAKey pending = rsa(generate(), "pending");
+        JWKSet published = new JWKSet(List.of(pending, active));
+        PendingRotationSource source = new PendingRotationSource(published, active);
+
+        String token = new NimbusJwtEncoder(ChaosAuthorizationAutoConfiguration.signingKeySource(source))
+                .encode(parameters(null)).getTokenValue();
+
+        assertThat(com.nimbusds.jwt.SignedJWT.parse(token).getHeader().getKeyID()).isEqualTo("active");
+    }
+
+    private static RSAKey rsa(KeyPair pair, String kid) {
+        return new RSAKey.Builder((RSAPublicKey) pair.getPublic())
+                .privateKey((RSAPrivateKey) pair.getPrivate())
+                .keyID(kid)
+                .build();
+    }
+
+    private record PendingRotationSource(JWKSet published, RSAKey active)
+            implements JWKSource<SecurityContext>, com.chaos.authorization.token.SigningKeySource {
+
+        @Override
+        public List<com.nimbusds.jose.jwk.JWK> get(com.nimbusds.jose.jwk.JWKSelector selector, SecurityContext context) {
+            return selector.select(published);
+        }
+
+        @Override
+        public List<com.nimbusds.jose.jwk.JWK> getSigningKeys(
+                com.nimbusds.jose.jwk.JWKSelector selector, SecurityContext context) {
+            return selector.select(new JWKSet(active));
+        }
+    }
+
     private JwtEncoderParameters parameters(String keyId) {
         JwsHeader.Builder header = JwsHeader.with(SignatureAlgorithm.RS256);
         if (keyId != null) {

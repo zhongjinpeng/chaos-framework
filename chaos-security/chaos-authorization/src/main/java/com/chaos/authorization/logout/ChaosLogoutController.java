@@ -7,6 +7,8 @@ import com.chaos.audit.AuditSupport;
 import com.chaos.audit.NoopAuditEventPublisher;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.AuthorizationTokenRevoker;
+import com.chaos.core.context.RequestContext;
+import com.chaos.security.api.auth.ChaosJwtClaims;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
@@ -26,6 +28,9 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>该端点幂等：无 token 或 token 不存在均返回 {@code {revoked: false}}。业务系统可通过
  * {@code chaos.authorization.logout} 调整路径或关闭后自行实现。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @RestController
 public class ChaosLogoutController {
@@ -88,6 +93,7 @@ public class ChaosLogoutController {
         }
         authorizationService.remove(authorization);
         auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_TOKEN_REVOKE, AuditOutcome.SUCCESS)
+                .tenantId(resolveTenantId(authorization))
                 .principalId(authorization.getPrincipalName())
                 .clientId(authorization.getRegisteredClientId())
                 .reason("logout")
@@ -96,10 +102,27 @@ public class ChaosLogoutController {
         return true;
     }
 
+    private static String resolveTenantId(OAuth2Authorization authorization) {
+        OAuth2Authorization.Token<?> accessToken = authorization.getAccessToken();
+        if (accessToken != null && accessToken.getClaims() != null) {
+            Object claim = accessToken.getClaims().get(ChaosJwtClaims.TENANT_ID);
+            if (claim != null && StringUtils.hasText(claim.toString())) {
+                return claim.toString();
+            }
+        }
+        String currentTenant = RequestContext.tenantId();
+        return StringUtils.hasText(currentTenant) ? currentTenant : null;
+    }
+
     private String extractBearer(String authorization) {
-        if (authorization == null || !authorization.startsWith(BEARER_PREFIX)) {
+        if (authorization == null) {
             return null;
         }
-        return authorization.substring(BEARER_PREFIX.length()).trim();
+        String trimmed = authorization.trim();
+        if (!trimmed.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
+            return null;
+        }
+        String token = trimmed.substring(BEARER_PREFIX.length()).trim();
+        return token.isEmpty() ? null : token;
     }
 }

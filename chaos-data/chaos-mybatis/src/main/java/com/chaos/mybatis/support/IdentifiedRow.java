@@ -7,5 +7,7 @@ package com.chaos.mybatis.support;
  * @param id 发送 SQL 前已经分配的 64 位主键
  * @param value 原始行值
  * @param <T> 原始行类型
+ * @author Michael
+ * @since 1.0.0
  */
 public record IdentifiedRow<T>(long id, T value) {}

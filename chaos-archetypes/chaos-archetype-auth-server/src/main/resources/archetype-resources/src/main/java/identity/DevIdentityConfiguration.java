@@ -2,6 +2,7 @@ package ${package}.identity;
 
 import com.chaos.authorization.core.ChaosAuthorizationUserService;
 import com.chaos.security.api.auth.LoginUser;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,6 +15,9 @@ import org.springframework.security.authentication.BadCredentialsException;
  *
  * <p>正式接入时请删除本类，改为实现 {@link ChaosAuthorizationUserService} 对接用户中心（密码校验、账号状态、租户、权限）。
  * 本类在生产 profile 下不加载；未提供实现时框架默认拒绝所有登录，不会出现万能口令。</p>
+ *
+ * @author Michael
+ * @since 1.0.0
  */
 @Configuration(proxyBeanMethods = false)
 @Profile("!prod & !production & !prd")
@@ -40,6 +44,17 @@ public class DevIdentityConfiguration {
             @Override
             public LoginUser loadByMobile(String mobile) {
                 throw new BadCredentialsException("开发环境未开启短信登录");
+            }
+
+            /**
+             * 刷新令牌时重新读取用户，使角色权限变更生效；用户已不存在或被禁用时抛出认证异常拒绝刷新。
+             */
+            @Override
+            public Optional<LoginUser> loadByUserId(String tenantId, String userId) {
+                if (admin.userId().equals(userId) && admin.tenantId().equals(tenantId)) {
+                    return Optional.of(admin);
+                }
+                throw new BadCredentialsException("用户不存在或已停用");
             }
         };
     }

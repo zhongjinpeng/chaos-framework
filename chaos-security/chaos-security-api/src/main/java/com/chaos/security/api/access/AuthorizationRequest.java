@@ -11,6 +11,8 @@ import java.util.Objects;
  * @param action 动作编码
  * @param resource 资源信息
  * @param environment 环境属性
+ * @author Michael
+ * @since 1.0.0
  */
 public record AuthorizationRequest(
         AccessSubject subject,
