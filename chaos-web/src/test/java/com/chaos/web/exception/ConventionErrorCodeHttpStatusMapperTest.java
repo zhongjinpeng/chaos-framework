@@ -53,4 +53,26 @@ class ConventionErrorCodeHttpStatusMapperTest {
         assertNull(mapper.resolve(null));
         assertNull(new ConventionErrorCodeHttpStatusMapper(null).resolve("SVC_NOT_FOUND"));
     }
+
+    @Test
+    void shouldApplyExactAndSuffixOverridesWithLongestSuffixPriority() {
+        ConventionErrorCodeHttpStatusMapper custom = new ConventionErrorCodeHttpStatusMapper(
+                java.util.Set.of("COMMON_", "RPT_"),
+                java.util.Map.of("RPT_STAGE_FORBIDDEN", HttpStatus.CONFLICT),
+                java.util.Map.of(
+                        "_LIMIT_EXCEEDED", HttpStatus.valueOf(413),
+                        "_UNAVAILABLE", HttpStatus.BAD_REQUEST,
+                        "_CONFLICT", HttpStatus.BAD_REQUEST,
+                        "_VERSION_CONFLICT", HttpStatus.CONFLICT),
+                HttpStatus.BAD_REQUEST);
+
+        assertEquals(HttpStatus.CONFLICT, custom.resolve("RPT_STAGE_FORBIDDEN"));
+        assertEquals(HttpStatus.FORBIDDEN, custom.resolve("COMMON_TENANT_ACCESS_FORBIDDEN"));
+        assertEquals(HttpStatus.valueOf(413), custom.resolve("RPT_FILE_LIMIT_EXCEEDED"));
+        assertEquals(HttpStatus.BAD_REQUEST, custom.resolve("RPT_SOURCE_UNAVAILABLE"));
+        assertEquals(HttpStatus.BAD_REQUEST, custom.resolve("RPT_OTHER_CONFLICT"));
+        assertEquals(HttpStatus.CONFLICT, custom.resolve("RPT_RECORD_VERSION_CONFLICT"));
+        assertEquals(HttpStatus.NOT_FOUND, custom.resolve("RPT_ITEM_NOT_FOUND"));
+        assertNull(custom.resolve("FOREIGN_NOT_FOUND"));
+    }
 }

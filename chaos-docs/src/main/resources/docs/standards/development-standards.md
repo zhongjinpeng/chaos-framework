@@ -120,7 +120,7 @@
 8. **必须** 写接口（新增、修改、状态变更）标注 `@Idempotent`，调用方携带 `Idempotency-Key` 请求头。
 9. **必须** 非公开接口标注 `@RequireAccess(action = "{资源}:{动作}", resourceType = "{资源}")`，例如 `order:create`。
 10. **必须** 手机号、身份证、邮箱、银行卡等字段在出参上标注 `@Sensitive`。
-11. **应当** 对外接口标注 OpenAPI 注解（`@Tag`、`@Operation`、`@Schema`），对易被刷的接口标注 `@RateLimit`。
+11. **可以** 按团队需要为对外接口标注 OpenAPI 注解（`@Tag`、`@Operation`、`@Schema`）补充中文说明，也可以直接依赖 Springdoc 从 Java 类型与 Jakarta Validation 注解自动推导契约；对易被刷的接口**应当**标注 `@RateLimit`。
 12. **必须** 租户、用户身份从登录上下文（`LoginUserProvider`）获取，不从请求参数或请求头读取。
 
 ## 6. 错误码与异常
@@ -164,7 +164,8 @@
 ## 8. 同服务模块协作与事件
 
 1. **必须** 同步协作只调用兄弟业务包的公开接口；异步协作发布进程内领域事件，由兄弟包监听。
-2. **必须** 通过 `DomainEventPublisher` 发布领域事件：存在事务时在提交后派发，监听器看到的一定是已提交数据。
+2. **必须** 通过 `DomainEventPublisher` 发布领域事件：默认 `publish(...)` 在存在事务时于提交后派发，监听器看到的一定是已提交数据；
+   对于状态历史、审计记录等要求与主聚合写入**同事务原子一致**的进程内监听器，使用 `publishInTransaction(...)`（或直接在用例事务内显式调用 `*Store`/`*Log` 端口）。
 3. **必须** 需要写库的事件监听器声明 `@Transactional(propagation = Propagation.REQUIRES_NEW)`。
 4. **必须** 订阅“可被补偿的动作”事件并累计状态的模块，同时订阅其补偿事件（例如预占与释放库存）。
 5. **必须** 跨服务事件使用集成事件：定义在 `*-api`，通过 `IntegrationEventConverter` + `OutboxIntegrationEventRelay`
@@ -173,7 +174,7 @@
 
 ## 9. 事务与一致性
 
-1. **必须** 事务边界在应用层或服务层；DDD 应用服务使用 `TransactionExecutor`，分层服务可以使用 `@Transactional(rollbackFor = Exception.class)`。
+1. **必须** 事务边界在应用层或服务层；短事务可统一使用 `@Transactional(rollbackFor = Exception.class)`，需要编程式切分长事务、将远程调用或文件 IO 剥离出数据库事务时使用 `TransactionExecutor`。
 2. **必须** 需要并发防覆盖的表使用 `@Version` 乐观锁，更新冲突返回 `_CONFLICT` 类错误码。
 3. **应当** 跨服务写操作首选 Outbox 最终一致；需要反向补偿的短流程使用 `SagaCoordinator` + `SagaDefinition`。
    涉及资金、库存等强补偿保证的场景**必须**开启 `chaos.process.saga.store=jdbc`（执行 `db/chaos-process-schema-{mysql,postgresql,h2}.sql` 中的 `chaos_saga_instance` 建表脚本），由持久化状态表与后台恢复任务保证进程崩溃后的自动接管补偿，并视业务等级配套离线对账。
@@ -211,7 +212,7 @@
 2. **必须** 每个服务有架构测试：DDD 使用 `DddArchitectureAssertions.assertLayeredArchitecture(...)`
    （模块化单体追加 `assertModularBoundaries(...)`），分层使用 `LayeredArchitectureAssertions.assertFourTierStructure(...)`
    与 `assertSiblingModuleBoundaries(...)`。
-3. **应当** 新服务同时启用按需规则（门面协作、外部契约防腐、远程实现按属性选择），见 [架构规范第 11 节](service-architecture-standards.md#11-架构测试接入)。
+3. **应当** 新服务同时启用按需规则（门面协作、外部契约防腐、远程实现按属性选择、严格包收口、端口实现与写模型边界、应用服务包私有边界），见 [架构规范第 11 节](service-architecture-standards.md#11-架构测试接入)。
 4. **必须** 聚合根的状态流转、不变量与补偿逻辑有单元测试。
 5. **应当** 复用 `chaos-test-support` 的 `@WithChaosContext`、`TestLoginUsers`、`ChaosMockMvcSecurity`，不在项目内复制测试工具类。
 6. **应当** 修复缺陷时先写能复现缺陷的测试。

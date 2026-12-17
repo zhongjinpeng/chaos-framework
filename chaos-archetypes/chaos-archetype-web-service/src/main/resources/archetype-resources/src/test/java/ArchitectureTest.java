@@ -11,6 +11,12 @@ class ArchitectureTest {
 
     @Test
     void shouldFollowDddLayeredArchitecture() {
-        DddArchitectureAssertions.assertLayeredArchitecture(Path.of("src/main/java"), "${package}");
+        Path mainJava = Path.of("src/main/java");
+        DddArchitectureAssertions.assertLayeredArchitecture(mainJava, "${package}");
+        DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(mainJava, "${package}");
+        DddArchitectureAssertions.assertWritePortsDoNotAcceptApplicationResults(mainJava, "${package}");
+        DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(mainJava, "${package}");
+        DddArchitectureAssertions.assertApplicationServiceHelpersArePackagePrivate(mainJava, "${package}");
+        DddArchitectureAssertions.assertResultsDoNotExposeDomainModels(mainJava, "${package}");
     }
 }

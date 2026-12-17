@@ -372,6 +372,8 @@ class ChaosSecurityAutoConfigurationTest {
                              context.getBean(ChaosSecurityProperties.class).getServiceDelegation();
                      assertThat(delegation.isRequireOperator()).isFalse();
                      assertThat(delegation.toCallerMap()).containsKey("gateway-client");
+                     assertThat(delegation.getRequiredScope()).isEqualTo("internal.delegate");
+                     assertThat(delegation.getPaths()).containsExactly("/internal/**");
                  });
      }
 

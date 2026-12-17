@@ -179,13 +179,26 @@ public class ChaosSecurityAutoConfiguration {
         ChaosMetrics metrics = resolveMetrics();
         AuditEventPublisher auditPublisher = resolveAuditEventPublisher();
         AuthenticationEntryPoint resourceServerEntryPoint = new ChaosBearerTokenAuthenticationEntryPoint(metrics);
+        ChaosSecurityProperties.ServiceDelegation delegation = properties.getServiceDelegation();
         http.csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers(properties.getPermitAll()).permitAll()
-                        .anyRequest().authenticated()
-                )
+                .authorizeHttpRequests(authorize -> {
+                    authorize.requestMatchers(properties.getPermitAll()).permitAll();
+                    if (delegation.isEnabled()) {
+                        String requiredAuthority = "SCOPE_" + delegation.getRequiredScope();
+                        List<String> delegationPaths = delegation.getPaths();
+                        if (delegationPaths.isEmpty()) {
+                            authorize.anyRequest().hasAuthority(requiredAuthority);
+                        } else {
+                            authorize.requestMatchers(delegationPaths.toArray(String[]::new))
+                                    .hasAuthority(requiredAuthority);
+                            authorize.anyRequest().authenticated();
+                        }
+                    } else {
+                        authorize.anyRequest().authenticated();
+                    }
+                })
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(resourceServerEntryPoint))
                 .oauth2ResourceServer(resourceServer -> {
                     resourceServer.authenticationEntryPoint(resourceServerEntryPoint);
@@ -203,7 +216,6 @@ public class ChaosSecurityAutoConfiguration {
                 })
                 .addFilterAfter(jwtRevocationFilter, BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(securityContextRequestFilter, JwtRevocationFilter.class);
-        ChaosSecurityProperties.ServiceDelegation delegation = properties.getServiceDelegation();
         if (delegation.isEnabled()) {
             // 不注册为顶层 Servlet Filter Bean，只在安全链内按顺序挂载。
             ServiceDelegationFilter delegationFilter = new ServiceDelegationFilter(

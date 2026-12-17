@@ -3,12 +3,25 @@ package com.chaos.test.architecture;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
+import java.lang.reflect.WildcardType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -22,8 +35,16 @@ import java.util.stream.Stream;
  *
  * <p>{@link #assertLayeredArchitecture(Path, String)} 与 {@link #assertModularBoundaries(Path, String, List)}
  * 为默认门禁；{@link #assertCrossModuleAccessOnlyViaFacade(Path, String, List)}、
- * {@link #assertExternalApiConfinedToAdapters(Path, String, List)} 与
- * {@link #assertRemoteAdaptersSelectedByProperty(Path, String)} 为更严格的按需（opt-in）规则。</p>
+ * {@link #assertExternalApiConfinedToAdapters(Path, String, List)}、
+ * {@link #assertRemoteAdaptersSelectedByProperty(Path, String)}、
+ * {@link #assertStrictPackageConventions(Path, String)}、
+ * {@link #assertApplicationServicesDoNotReturnDomainModels(Path, String)}、
+ * {@link #assertApplicationServicesHaveSingleConstructor(Path, String)}、
+ * {@link #assertCollaboratorFieldsMatchTypeName(Path, String)}、
+ * {@link #assertApplicationPortsImplementedOnlyInInfrastructure(Path, String)}、
+ * {@link #assertWritePortsDoNotAcceptApplicationResults(Path, String)}、
+ * {@link #assertApplicationContractsDoNotDependOnServices(Path, String)} 与
+ * {@link #assertApplicationServiceHelpersArePackagePrivate(Path, String)} 为更严格的按需（opt-in）规则。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -47,6 +68,68 @@ public final class DddArchitectureAssertions {
 
     private static final List<String> PORT_FORBIDDEN_SUFFIXES = List.of(
             "QueryRepository", "Repository", "Port", "Impl");
+
+    /**
+     * 协作者字段命名对齐校验的默认类型后缀集合。
+     *
+     * @since 4.3.0
+     */
+    public static final Set<String> DEFAULT_COLLABORATOR_SUFFIXES = Set.of(
+            "Queries",
+            "Repository",
+            "Facade",
+            "Store",
+            "Catalog",
+            "Lookup",
+            "Allocator",
+            "Log",
+            "Ledger",
+            "Counter",
+            "Refresher",
+            "Engine",
+            "Renderer",
+            "Evaluator",
+            "Inspector",
+            "Storage",
+            "Validator",
+            "Fetcher",
+            "Converter",
+            "Copier",
+            "Deleter",
+            "Importer",
+            "Provisioning",
+            "Guard",
+            "Occupation",
+            "Rows",
+            "Client",
+            "Gateway",
+            "Service",
+            "Assembler",
+            "Mapper",
+            "Port",
+            "Adapter",
+            "HttpApi",
+            "Context",
+            "Interceptor",
+            "SideEffects",
+            "Utils",
+            "ProxyFactory",
+            "Clients",
+            "Discoverer",
+            "Exchange");
+
+    private static final List<String> DATA_PACKAGE_SEGMENTS = List.of(
+            "/domain/model/",
+            "/domain/event/",
+            "/domain/exception/",
+            "/application/command/",
+            "/application/query/",
+            "/application/result/",
+            "/interfaces/request/",
+            "/interfaces/response/",
+            "/infrastructure/persistence/po/",
+            "/facade/dto/",
+            "/port/dto/");
 
     private static final Pattern IMPORT_STATEMENT = Pattern.compile("\\bimport\\s+(?:static\\s+)?([A-Za-z0-9_.*]+)\\s*;");
 
@@ -169,7 +252,9 @@ public final class DddArchitectureAssertions {
      *     <li>{@code facade} 根包下的类型以 {@code Facade} 结尾，{@code facade/command}、{@code facade/dto}、
      *     {@code facade/event} 分别以 {@code Command}、{@code DTO}、{@code Event} 结尾；</li>
      *     <li>门面实现 {@code *FacadeImpl} 是进程内调用的入站适配器，与 Controller 同属接口层，放在本业务包的
-     *     {@code interfaces/facade}：只做门面类型与应用层命令、结果之间的转换，业务和事务由应用服务负责。</li>
+     *     {@code interfaces/facade}：只做门面类型与应用层命令、结果之间的转换，业务和事务由应用服务负责；</li>
+     *     <li>本业务包的 {@code domain} 与 {@code infrastructure} 不得依赖自身 {@code facade}；
+     *     {@code application} 不得依赖自身 {@code facade} 接口、命令或 DTO（仅允许发布自身 {@code facade.event} 事件）。</li>
      * </ul>
      *
      * @param javaSourceRoot Maven 主源码目录
@@ -200,6 +285,23 @@ public final class DddArchitectureAssertions {
                     String normalized = file.toString().replace('\\', '/');
                     if (typeName(file).endsWith("FacadeImpl") && !normalized.contains("/interfaces/facade/")) {
                         violations.add(file + " 门面实现 *FacadeImpl 应放在 interfaces/facade");
+                    }
+                    String ownFacadePrefix = modulePackage + ".facade.";
+                    boolean inDomainOrInfra = normalized.contains("/" + module + "/domain/")
+                            || normalized.contains("/" + module + "/infrastructure/");
+                    boolean inApplication = normalized.contains("/" + module + "/application/");
+                    if (inDomainOrInfra || inApplication) {
+                        for (String imported : imports(read(file, violations))) {
+                            if (!imported.startsWith(ownFacadePrefix)) {
+                                continue;
+                            }
+                            if (inApplication && imported.startsWith(ownFacadePrefix + "event.")) {
+                                continue;
+                            }
+                            violations.add(file
+                                    + " 内部层不得反向依赖本模块 facade（application 仅允许发布自身 facade.event）: "
+                                    + imported);
+                        }
                     }
                 }
                 Path facade = moduleDir.resolve("facade");
@@ -262,6 +364,594 @@ public final class DddArchitectureAssertions {
         forbidAnnotation(client, PRIMARY_ANNOTATION,
                 "远程适配器禁止 @Primary，按配置属性 + @ConditionalOnProperty 选择实现", violations);
         assertTrue(violations.isEmpty(), () -> "远程适配器选择约束不满足:\n" + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：{@code *ApplicationService} 的所有 {@code public} 方法不得直接返回 {@code domain.model.*}
+     * 领域聚合、实体或值对象（包含泛型参数、数组与通配符边界），统一返回 {@code *Result}、基本类型或 {@code void}。
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程或限界上下文根包
+     * @since 4.3.0
+     */
+    public static void assertApplicationServicesDoNotReturnDomainModels(Path javaSourceRoot, String basePackage) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            violations.add("源码根目录不存在: " + root);
+        } else {
+            ClassLoader loader = resolveClassLoader();
+            for (Path file : javaFiles(root, violations)) {
+                if (!file.getFileName().toString().endsWith("ApplicationService.java")) {
+                    continue;
+                }
+                Class<?> serviceClass = loadClass(javaSourceRoot, file, loader, violations);
+                if (serviceClass == null) {
+                    continue;
+                }
+                for (Method method : serviceClass.getDeclaredMethods()) {
+                    if (!Modifier.isPublic(method.getModifiers()) || method.isSynthetic() || method.isBridge()) {
+                        continue;
+                    }
+                    if (containsDomainModelType(method.getGenericReturnType())) {
+                        violations.add(serviceClass.getSimpleName()
+                                + "#" + method.getName()
+                                + " -> " + method.getGenericReturnType().getTypeName());
+                    }
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                () -> "*ApplicationService 的 public 方法不得直接返回 domain.model.* 领域模型:\n"
+                        + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：{@code *ApplicationService} 必须保持唯一主构造器，禁止堆叠仅用于测试的兼容重载构造器。
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程或限界上下文根包
+     * @since 4.3.0
+     */
+    public static void assertApplicationServicesHaveSingleConstructor(Path javaSourceRoot, String basePackage) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            violations.add("源码根目录不存在: " + root);
+        } else {
+            ClassLoader loader = resolveClassLoader();
+            for (Path file : javaFiles(root, violations)) {
+                if (!file.getFileName().toString().endsWith("ApplicationService.java")) {
+                    continue;
+                }
+                Class<?> serviceClass = loadClass(javaSourceRoot, file, loader, violations);
+                if (serviceClass == null) {
+                    continue;
+                }
+                long constructors = Arrays.stream(serviceClass.getDeclaredConstructors())
+                        .filter(constructor -> !constructor.isSynthetic())
+                        .count();
+                if (constructors != 1) {
+                    violations.add(serviceClass.getSimpleName() + " constructors=" + constructors);
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                () -> "*ApplicationService 须保持唯一主构造器:\n" + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：非数据承载类中的协作者实例字段命名须与字段类型的小驼峰全称保持一致（同类型存在多个字段时豁免），
+     * 使用 {@link #DEFAULT_COLLABORATOR_SUFFIXES} 识别协作者类型。
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程或限界上下文根包
+     * @since 4.3.0
+     */
+    public static void assertCollaboratorFieldsMatchTypeName(Path javaSourceRoot, String basePackage) {
+        assertCollaboratorFieldsMatchTypeName(javaSourceRoot, basePackage, DEFAULT_COLLABORATOR_SUFFIXES);
+    }
+
+    /**
+     * 按需规则：非数据承载类中的协作者实例字段命名须与字段类型的小驼峰全称保持一致（同类型存在多个字段时豁免）。
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程或限界上下文根包
+     * @param collaboratorSuffixes 识别协作者类型的简单类名后缀集合
+     * @since 4.3.0
+     */
+    public static void assertCollaboratorFieldsMatchTypeName(
+            Path javaSourceRoot, String basePackage, Set<String> collaboratorSuffixes) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        Set<String> suffixes = collaboratorSuffixes == null ? Set.of() : Set.copyOf(collaboratorSuffixes);
+        if (!Files.isDirectory(root)) {
+            violations.add("源码根目录不存在: " + root);
+        } else {
+            ClassLoader loader = resolveClassLoader();
+            for (Path file : javaFiles(root, violations)) {
+                String normalized = file.toString().replace('\\', '/');
+                if (isDataPackage(normalized)) {
+                    continue;
+                }
+                Class<?> clazz = loadClass(javaSourceRoot, file, loader, violations);
+                if (clazz == null || clazz.isInterface() || clazz.isEnum()
+                        || clazz.isRecord() || clazz.isAnnotation()) {
+                    continue;
+                }
+                Map<Class<?>, Integer> typeCounts = new HashMap<>();
+                for (Field field : clazz.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()) {
+                        continue;
+                    }
+                    typeCounts.merge(field.getType(), 1, Integer::sum);
+                }
+                for (Field field : clazz.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()) {
+                        continue;
+                    }
+                    Class<?> fieldType = field.getType();
+                    if (typeCounts.getOrDefault(fieldType, 0) > 1
+                            || !isCollaboratorType(fieldType, suffixes)) {
+                        continue;
+                    }
+                    String simple = fieldType.getSimpleName();
+                    String expected = Character.toLowerCase(simple.charAt(0)) + simple.substring(1);
+                    if (!field.getName().equals(expected)) {
+                        violations.add(clazz.getSimpleName()
+                                + "#" + field.getName()
+                                + " (" + simple + ") -> " + expected);
+                    }
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                () -> "协作者字段命名须与类型小驼峰全称保持一致（同类型多字段除外）:\n"
+                        + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：严格包结构与命名收口检查。
+     *
+     * <ul>
+     *     <li>禁止残留 {@code *Port.java}、{@code *QueryAdapter.java}、{@code *Criteria.java}；</li>
+     *     <li>禁止残留 {@code /application/query/port/}、{@code /application/support/}、
+     *     {@code /application/document/}、{@code /application/criteria/}、
+     *     {@code /infrastructure/persistence/adapter/} 等历史杂物包；</li>
+     *     <li>{@code /infrastructure/persistence/store/*.java} 须以 {@code Impl.java} 结尾、
+     *     标注 {@code @Repository} 并实现对应端口接口。</li>
+     * </ul>
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程或限界上下文根包
+     * @since 4.3.0
+     */
+    public static void assertStrictPackageConventions(Path javaSourceRoot, String basePackage) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            violations.add("源码根目录不存在: " + root);
+        } else {
+            for (Path file : javaFiles(root, violations)) {
+                String name = file.getFileName().toString();
+                String normalized = file.toString().replace('\\', '/');
+                if (name.endsWith("Port.java") || name.endsWith("QueryAdapter.java")) {
+                    violations.add(file + " 端口与查询适配器应按业务角色命名（读端口 *Queries/*QueriesImpl），不得残留 *Port / *QueryAdapter");
+                }
+                if (name.endsWith("Criteria.java") || normalized.contains("/application/criteria/")) {
+                    violations.add(file + " 查询条件应统一收敛至 application/query/*Query，不得残留 *Criteria 或 application/criteria");
+                }
+                if (normalized.contains("/application/query/port/")) {
+                    violations.add(file + " 读侧查询端口应统一位于 application/port，不得残留 application/query/port");
+                }
+                if (normalized.contains("/application/support/")) {
+                    violations.add(file + " application 层应保持 command/query/result/port/service 清晰结构，不得残留 application/support");
+                }
+                if (normalized.contains("/application/document/")) {
+                    violations.add(file + " 不得残留 application/document 历史目录，请按职责收敛至 application/port 或 domain");
+                }
+                if (normalized.contains("/infrastructure/persistence/adapter/")) {
+                    violations.add(file + " persistence 层应按 repository/、query/、store/ 拆分，不得残留 infrastructure/persistence/adapter");
+                }
+                if (normalized.contains("/infrastructure/persistence/store/")) {
+                    String codeOnly = stripCommentsAndStrings(read(file, violations));
+                    if (!name.endsWith("Impl.java")
+                            || !codeOnly.contains("@Repository")
+                            || !codeOnly.contains("implements ")) {
+                        violations.add(file + " infrastructure/persistence/store 下的非聚合持久化实现须以 Impl 结尾、标注 @Repository 并实现对应端口");
+                    }
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                () -> "严格包结构与命名收口约束不满足:\n" + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：{@code application/port}（含 {@code application/importexport/port}）下的出站端口
+     * 仅允许由 {@code infrastructure} 层实现，且 {@code infrastructure/persistence/mapper} 下的
+     * MyBatis Mapper 不得直接继承或实现应用层端口（须经 {@code persistence/store/*Impl} 或
+     * {@code persistence/query/*QueriesImpl} 适配）。
+     *
+     * <p>服务级跨模块端口（例如 {@code common/port/*}）不在本断言拦截范围内。</p>
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程或限界上下文根包
+     * @since 4.4.0
+     */
+    public static void assertApplicationPortsImplementedOnlyInInfrastructure(
+            Path javaSourceRoot, String basePackage) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            violations.add("源码根目录不存在: " + root);
+        } else {
+            ClassLoader loader = resolveClassLoader();
+            List<Path> sources = javaFiles(root, violations);
+            Map<Class<?>, String> ports = applicationPorts(javaSourceRoot, sources, loader, violations);
+            for (Path file : sources) {
+                String normalized = normalizePath(file);
+                boolean allowedLocation = normalized.contains("/infrastructure/")
+                        && !normalized.contains("/infrastructure/persistence/mapper/");
+                if (allowedLocation) {
+                    continue;
+                }
+                Class<?> candidate = loadClass(javaSourceRoot, file, loader, violations);
+                if (candidate == null) {
+                    continue;
+                }
+                for (Map.Entry<Class<?>, String> port : ports.entrySet()) {
+                    if (isPortImplementation(candidate, port.getKey())) {
+                        violations.add(relativePath(root, file) + " -> " + port.getValue());
+                    }
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                () -> "application/port 仅允许由 infrastructure（且非 Mapper 直接继承）实现:\n"
+                        + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：{@code application/port} 下非查询端口（文件名不以 {@code Queries.java} 结尾的接口）
+     * 不得以 {@code application.result} 或 {@code application.importexport.result} 下的读模型作为方法入参
+     * （递归检查泛型参数、数组与通配符边界）。
+     *
+     * <p>本规则仅约束方法入参，允许端口在读/返回路径返回 {@code *Result}；同时不约束
+     * {@code application/importexport/port/*ExportWriter} 等导出写出端口。</p>
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程或限界上下文根包
+     * @since 4.4.0
+     */
+    public static void assertWritePortsDoNotAcceptApplicationResults(
+            Path javaSourceRoot, String basePackage) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            violations.add("源码根目录不存在: " + root);
+        } else {
+            ClassLoader loader = resolveClassLoader();
+            for (Path file : javaFiles(root, violations)) {
+                String normalized = normalizePath(file);
+                String fileName = file.getFileName().toString();
+                if (!normalized.contains("/application/port/")
+                        || normalized.contains("/application/port/dto/")
+                        || fileName.endsWith("Queries.java")) {
+                    continue;
+                }
+                Class<?> portType = loadClass(javaSourceRoot, file, loader, violations);
+                if (portType == null || !portType.isInterface()) {
+                    continue;
+                }
+                for (Method method : portType.getDeclaredMethods()) {
+                    if (method.isSynthetic() || method.isBridge()) {
+                        continue;
+                    }
+                    Set<String> resultTypes = new TreeSet<>();
+                    for (Type paramType : method.getGenericParameterTypes()) {
+                        collectApplicationResultTypes(paramType, resultTypes);
+                    }
+                    for (String resultType : resultTypes) {
+                        violations.add(relativePath(root, file)
+                                + "#" + method.getName()
+                                + "(" + resultType + ")");
+                    }
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                () -> "application/port 下非查询端口不得以 application.result 读模型作为写入入参:\n"
+                        + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：{@code application/{command,query,result}}（含 {@code application/importexport/{command,query,result}}）
+     * 不得反向依赖 {@code application/service}（含 {@code import} 与全限定名引用）。
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程或限界上下文根包
+     * @since 4.4.0
+     */
+    public static void assertApplicationContractsDoNotDependOnServices(
+            Path javaSourceRoot, String basePackage) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            violations.add("源码根目录不存在: " + root);
+        } else {
+            for (Path file : javaFiles(root, violations)) {
+                if (!isApplicationContractPath(normalizePath(file))) {
+                    continue;
+                }
+                String codeOnly = stripCommentsAndStrings(read(file, violations));
+                if (codeOnly.contains(".application.service.")
+                        || codeOnly.contains(".application.importexport.service.")) {
+                    violations.add(relativePath(root, file) + " 不得反向依赖 application.service");
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                () -> "application/{command,query,result} 不得反向依赖 application/service:\n"
+                        + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：{@code application/service}（含 {@code application/importexport/service}）下除
+     * {@code *ApplicationService} 外的内部协作类与载体须声明为包私有（不得使用 {@code public} 修饰符）。
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程或限界上下文根包
+     * @since 4.4.0
+     */
+    public static void assertApplicationServiceHelpersArePackagePrivate(
+            Path javaSourceRoot, String basePackage) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            violations.add("源码根目录不存在: " + root);
+        } else {
+            ClassLoader loader = resolveClassLoader();
+            for (Path file : javaFiles(root, violations)) {
+                String normalized = normalizePath(file);
+                String fileName = file.getFileName().toString();
+                if (!isApplicationServicePath(normalized) || fileName.endsWith("ApplicationService.java")) {
+                    continue;
+                }
+                Class<?> type = loadClass(javaSourceRoot, file, loader, violations);
+                if (type != null && Modifier.isPublic(type.getModifiers())) {
+                    violations.add(relativePath(root, file) + " 应声明为包私有（仅 *ApplicationService 对外公开）");
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                () -> "application/service 下除 *ApplicationService 外的协作类与载体须声明为包私有:\n"
+                        + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：{@code application/result}（含 {@code application/importexport/result}）下的读模型
+     * 不得直接暴露 {@code domain.model.*} 领域聚合、实体、值对象或枚举（递归检查泛型参数、数组、通配符边界与嵌套类型）。
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程或限界上下文根包
+     * @since 4.4.0
+     */
+    public static void assertResultsDoNotExposeDomainModels(Path javaSourceRoot, String basePackage) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            violations.add("源码根目录不存在: " + root);
+        } else {
+            ClassLoader loader = resolveClassLoader();
+            for (Path file : javaFiles(root, violations)) {
+                String normalized = normalizePath(file);
+                if (!normalized.contains("/application/result/")
+                        && !normalized.contains("/application/importexport/result/")) {
+                    continue;
+                }
+                Class<?> resultClass = loadClass(javaSourceRoot, file, loader, violations);
+                if (resultClass != null) {
+                    inspectResultClassFields(resultClass, relativePath(root, file), violations);
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                () -> "application/result 读模型不得直接暴露 domain.model.* 领域类型:\n"
+                        + String.join("\n", violations));
+    }
+
+    private static void inspectResultClassFields(Class<?> type, String relativePath, List<String> violations) {
+        for (Field field : type.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()) {
+                continue;
+            }
+            if (containsDomainModelType(field.getGenericType())) {
+                violations.add(relativePath
+                        + "#" + type.getSimpleName() + "." + field.getName()
+                        + " -> " + field.getGenericType().getTypeName());
+            }
+        }
+        for (Class<?> nested : type.getDeclaredClasses()) {
+            inspectResultClassFields(nested, relativePath, violations);
+        }
+    }
+
+    private static Map<Class<?>, String> applicationPorts(
+            Path javaSourceRoot, List<Path> sources, ClassLoader loader, List<String> violations) {
+        Map<Class<?>, String> ports = new LinkedHashMap<>();
+        for (Path file : sources) {
+            String normalized = normalizePath(file);
+            boolean isPortDir = (normalized.contains("/application/port/")
+                    && !normalized.contains("/application/port/dto/"))
+                    || (normalized.contains("/application/importexport/port/")
+                    && !normalized.contains("/application/importexport/port/dto/"));
+            if (!isPortDir) {
+                continue;
+            }
+            Class<?> type = loadClass(javaSourceRoot, file, loader, violations);
+            if (type != null && type.isInterface() && Modifier.isPublic(type.getModifiers())) {
+                ports.put(type, type.getSimpleName());
+            }
+        }
+        return ports;
+    }
+
+    private static boolean isPortImplementation(Class<?> candidate, Class<?> port) {
+        if (port.isAssignableFrom(candidate) && !port.equals(candidate)) {
+            return true;
+        }
+        for (Class<?> nested : candidate.getDeclaredClasses()) {
+            if (isPortImplementation(nested, port)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void collectApplicationResultTypes(Type type, Set<String> resultTypes) {
+        if (type instanceof Class<?> clazz) {
+            if (clazz.isArray()) {
+                collectApplicationResultTypes(clazz.getComponentType(), resultTypes);
+                return;
+            }
+            String packageName = clazz.getPackageName();
+            if (packageName.endsWith(".application.result")
+                    || packageName.contains(".application.result.")
+                    || packageName.endsWith(".application.importexport.result")
+                    || packageName.contains(".application.importexport.result.")) {
+                resultTypes.add(clazz.getName().substring(packageName.length() + 1).replace('$', '.'));
+            }
+            return;
+        }
+        if (type instanceof ParameterizedType parameterized) {
+            collectApplicationResultTypes(parameterized.getRawType(), resultTypes);
+            for (Type arg : parameterized.getActualTypeArguments()) {
+                collectApplicationResultTypes(arg, resultTypes);
+            }
+            return;
+        }
+        if (type instanceof GenericArrayType arrayType) {
+            collectApplicationResultTypes(arrayType.getGenericComponentType(), resultTypes);
+            return;
+        }
+        if (type instanceof WildcardType wildcard) {
+            for (Type bound : wildcard.getUpperBounds()) {
+                collectApplicationResultTypes(bound, resultTypes);
+            }
+            for (Type bound : wildcard.getLowerBounds()) {
+                collectApplicationResultTypes(bound, resultTypes);
+            }
+            return;
+        }
+        if (type instanceof TypeVariable<?> variable) {
+            for (Type bound : variable.getBounds()) {
+                collectApplicationResultTypes(bound, resultTypes);
+            }
+        }
+    }
+
+    private static boolean isApplicationContractPath(String normalizedPath) {
+        return normalizedPath.contains("/application/command/")
+                || normalizedPath.contains("/application/query/")
+                || normalizedPath.contains("/application/result/")
+                || normalizedPath.contains("/application/importexport/command/")
+                || normalizedPath.contains("/application/importexport/query/")
+                || normalizedPath.contains("/application/importexport/result/");
+    }
+
+    private static boolean isApplicationServicePath(String normalizedPath) {
+        return normalizedPath.contains("/application/service/")
+                || normalizedPath.contains("/application/importexport/service/");
+    }
+
+    private static String normalizePath(Path path) {
+        return path.toString().replace('\\', '/');
+    }
+
+    private static String relativePath(Path root, Path file) {
+        return normalizePath(root.relativize(file));
+    }
+
+    private static ClassLoader resolveClassLoader() {
+        ClassLoader contextLoader = Thread.currentThread().getContextClassLoader();
+        return contextLoader != null ? contextLoader : DddArchitectureAssertions.class.getClassLoader();
+    }
+
+    private static Class<?> loadClass(
+            Path javaSourceRoot, Path file, ClassLoader loader, List<String> violations) {
+        String relative = javaSourceRoot.relativize(file).toString().replace('\\', '/');
+        String className = relative.substring(0, relative.length() - ".java".length()).replace('/', '.');
+        try {
+            return Class.forName(className, false, loader);
+        } catch (ClassNotFoundException ex) {
+            violations.add("无法加载类 " + className + "（请先编译对应源码）: " + ex.getMessage());
+            return null;
+        }
+    }
+
+    private static boolean isDataPackage(String normalizedPath) {
+        return DATA_PACKAGE_SEGMENTS.stream().anyMatch(normalizedPath::contains);
+    }
+
+    private static boolean isCollaboratorType(Class<?> fieldType, Set<String> collaboratorSuffixes) {
+        if (fieldType.isPrimitive() || fieldType.isArray()) {
+            return false;
+        }
+        String simple = fieldType.getSimpleName();
+        if (simple.isEmpty()) {
+            return false;
+        }
+        for (String suffix : collaboratorSuffixes) {
+            if (simple.endsWith(suffix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsDomainModelType(Type type) {
+        if (type instanceof Class<?> clazz) {
+            if (clazz.isArray()) {
+                return containsDomainModelType(clazz.getComponentType());
+            }
+            return clazz.getName().contains(".domain.model.");
+        }
+        if (type instanceof ParameterizedType parameterized) {
+            if (containsDomainModelType(parameterized.getRawType())) {
+                return true;
+            }
+            for (Type arg : parameterized.getActualTypeArguments()) {
+                if (containsDomainModelType(arg)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (type instanceof GenericArrayType arrayType) {
+            return containsDomainModelType(arrayType.getGenericComponentType());
+        }
+        if (type instanceof WildcardType wildcard) {
+            for (Type bound : wildcard.getUpperBounds()) {
+                if (containsDomainModelType(bound)) {
+                    return true;
+                }
+            }
+            for (Type bound : wildcard.getLowerBounds()) {
+                if (containsDomainModelType(bound)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (type instanceof TypeVariable<?> variable) {
+            for (Type bound : variable.getBounds()) {
+                if (containsDomainModelType(bound)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     static void inspectExternalApiImports(
@@ -344,7 +1034,10 @@ public final class DddArchitectureAssertions {
         if (domainEnums.isEmpty()) {
             return;
         }
-        for (Path file : javaFiles(boundedContext.resolve("application/result"), violations)) {
+        List<Path> resultFiles = new ArrayList<>();
+        resultFiles.addAll(javaFiles(boundedContext.resolve("application/result"), violations));
+        resultFiles.addAll(javaFiles(boundedContext.resolve("application/importexport/result"), violations));
+        for (Path file : resultFiles) {
             String codeOnly = stripCommentsAndStrings(read(file, violations));
             List<String> declaredTypes = new ArrayList<>();
             Matcher header = RECORD_HEADER.matcher(codeOnly);

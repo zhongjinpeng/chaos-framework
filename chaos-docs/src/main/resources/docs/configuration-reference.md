@@ -24,7 +24,7 @@ python3 scripts/generate-configuration-reference.py
 - [`chaos.job`](#chaosjob)（5 项）
 - [`chaos.logging`](#chaoslogging)（3 项）
 - [`chaos.mq`](#chaosmq)（37 项）
-- [`chaos.mybatis`](#chaosmybatis)（44 项）
+- [`chaos.mybatis`](#chaosmybatis)（47 项）
 - [`chaos.nacos`](#chaosnacos)（3 项）
 - [`chaos.number`](#chaosnumber)（5 项）
 - [`chaos.openapi`](#chaosopenapi)（7 项）
@@ -35,9 +35,9 @@ python3 scripts/generate-configuration-reference.py
 - [`chaos.security`](#chaossecurity)（35 项）
 - [`chaos.service`](#chaosservice)（23 项）
 - [`chaos.storage`](#chaosstorage)（11 项）
-- [`chaos.tenant`](#chaostenant)（4 项）
+- [`chaos.tenant`](#chaostenant)（10 项）
 - [`chaos.time`](#chaostime)（1 项）
-- [`chaos.web`](#chaosweb)（44 项）
+- [`chaos.web`](#chaosweb)（50 项）
 
 ## chaos.ai
 
@@ -339,8 +339,11 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.mybatis.encryption.primary-key-id` | `String` |  | 加密新数据使用的密钥 ID，必须是 keys 中的一项。 |  | `chaos-mybatis` |
 | `chaos.mybatis.id-generator.datacenter-id` | `Long` |  | 数据中心 ID，取值范围 0-31；生产多节点建议显式指定且保持唯一组合。 |  | `chaos-mybatis` |
 | `chaos.mybatis.id-generator.lease-time` | `Duration` | `30s` | Redis 节点租约时长，至少 3 秒，默认 30 秒；续期周期为租约的三分之一。 |  | `chaos-mybatis` |
+| `chaos.mybatis.id-generator.max-node-id` | `Integer` | `1023` | 允许配置的 `node-id` 最大上限（默认 1023）；需要为停机恢复等运维工具保留高位节点时可设为 1022。 |  | `chaos-mybatis` |
 | `chaos.mybatis.id-generator.namespace` | `String` |  | Redis 节点租约命名空间：同一命名空间内的实例共享 1024 个节点槽位。 |  | `chaos-mybatis` |
 | `chaos.mybatis.id-generator.node-allocation` | `NodeAllocation` | `auto` | 节点分配方式。 |  | `chaos-mybatis` |
+| `chaos.mybatis.id-generator.node-id` | `Integer` |  | 统一 10 位雪花节点编号（0-1023），等价于 `workerId = nodeId & 31` 与 `datacenterId = nodeId >> 5`； 与 `worker-id`/`datacenter-id` 互斥，不能同时配置。 |  | `chaos-mybatis` |
+| `chaos.mybatis.id-generator.required-prod-env-property` | `String` | `""` | 生产环境（激活 `prod`/`production`/`prd` profile 或开启生产安全模式）强制要求显式存在的 环境属性或环境变量名（例如 `GONGCELIAN_SNOWFLAKE_NODE_ID`）；留空时不额外校验特定环境变量名。 |  | `chaos-mybatis` |
 | `chaos.mybatis.id-generator.worker-id` | `Long` |  | 工作机器 ID，取值范围 0-31；生产多节点建议显式指定且保持唯一组合。 |  | `chaos-mybatis` |
 | `chaos.mybatis.pagination.max-limit` | `Long` | `500` | 单页最大条数。 |  | `chaos-mybatis` |
 | `chaos.mybatis.pagination.overflow` | `Boolean` | `false` | 页码超过总页数时是否回到第一页。 |  | `chaos-mybatis` |
@@ -551,6 +554,12 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.tenant.fail-closed` | `Boolean` | `true` | 租户状态未知、缺失或不可访问时是否拒绝请求。 |  | `chaos-autoconfigure` |
 | `chaos.tenant.filter.enabled` | `Boolean` | `false` | 是否在业务服务中启用租户状态校验过滤器（Servlet 注册 `TenantAccessServletFilter`， WebFlux 注册响应式过滤器；网关使用 `chaos.gateway.tenant.*`）。 默认关闭；启用前需要接入真实的 TenantStatusProvider，并确认租户 ID 来自认证结果。 |  | `chaos-autoconfigure` |
 | `chaos.tenant.filter.exclude-paths` | `List<String>` |  | 不校验租户的路径（Ant 风格），例如 `/actuator/**`、登录接口。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.platform-tenant-id` | `String` | `""` | 平台租户标识；配置为非空白值时自动注册 `PlatformTenantContext` 与基于策略映射的 `ConfigurableTenantAccessAuthorizer`，替代默认的套餐配额判定器。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.policy.denied-error-code` | `String` | `""` | 策略拒绝时抛出的自定义业务错误码（例如 `COMMON_TENANT_ACCESS_FORBIDDEN`）； 留空时默认使用框架内置的 `COMMON_FORBIDDEN`。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.policy.denied-message` | `String` | `""` | 策略拒绝时的默认提示文案；仅在配置了 `denied-error-code` 且本项非空时生效。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.policy.enforce` | `Boolean` |  | 是否强制拒绝不满足策略的请求；未配置（`null`）时沿用 `chaos.tenant.fail-closed`。 关闭时仅记录拒绝告警日志并放行，用于灰度迁移期观察。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.policy.interceptor-order` | `Integer` |  | MVC 策略拦截器顺序，默认为 `Ordered#HIGHEST_PRECEDENCE` 以尽量早于业务拦截器执行。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.policy.mappings` | `Map<String,PolicyKind>` |  | 策略名到 `ConfigurableTenantAccessAuthorizer.PolicyKind` 的映射表； 仅在配置了 `chaos.tenant.platform-tenant-id` 时生效。留空时默认提供 `PLATFORM`/`ORGANIZATION`/`SHARED`/`PUBLIC` 四项标准映射。 YAML 中包含大写与下划线的键名建议使用方括号包裹（如 `"[PUBLIC_READ]": SHARED`）以保持原样。 |  | `chaos-autoconfigure` |
 
 ## chaos.time
 
@@ -565,6 +574,12 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.web.dict.enabled` | `Boolean` | `true` | 是否为标注 `@Dict` 的响应字段追加 `<字段名>Label`。 |  | `chaos-web` |
 | `chaos.web.dict.endpoint-enabled` | `Boolean` | `false` | 是否开放字典查询接口 GET /api/dicts/items?type=，供前端渲染选项；需要登录访问。 |  | `chaos-web` |
 | `chaos.web.dict.enums` | `Map<String,String>` |  | 枚举字典：字典类型 → 实现 DictEnum 的枚举类全名，如 order_status: com.acme.order.OrderStatus。 |  | `chaos-web` |
+| `chaos.web.error-status.default-status` | `Integer` | `400` | 命中前缀但未匹配任何精确或后缀规则时的默认 HTTP 状态码，默认 400。 |  | `chaos-web` |
+| `chaos.web.error-status.enabled` | `Boolean` | `false` | 是否自动注册基于前缀与后缀约定的 `ErrorCodeHttpStatusMapper`。 |  | `chaos-web` |
+| `chaos.web.error-status.exact-statuses` | `Map<String,Integer>` |  | 精确错误码到 HTTP 状态码（400-599）的覆写映射，优先级最高； YAML 中包含大写与下划线的键名建议使用方括号包裹（如 `"[ORDER_STAGE_FORBIDDEN]": 409`）。 |  | `chaos-web` |
+| `chaos.web.error-status.prefixes` | `List<String>` |  | 归属本服务的业务错误码前缀列表（例如 `COMMON_`、`REPORT_`）；未匹配前缀的错误码交由框架默认规则处理。 |  | `chaos-web` |
+| `chaos.web.error-status.suffix-statuses` | `Map<String,Integer>` |  | 自定义错误码后缀到 HTTP 状态码（400-599）的覆写映射，优先于内置后缀约定（按后缀长度降序匹配）； YAML 中包含前导下划线的键名建议使用方括号包裹（如 `"[_LIMIT_EXCEEDED]": 413`）。 |  | `chaos-web` |
+| `chaos.web.fail-on-null-for-primitives` | `Boolean` |  | 是否在 JSON 反序列化时拒绝缺失或 `null` 的 Java 原生类型字段（`boolean`/`int`/`long`）。 Jackson 3 将 `FAIL_ON_NULL_FOR_PRIMITIVES` 默认值由 Jackson 2 的 `false` 改为 `true`， 会导致未显式传递可选原始字段的既有 HTTP JSON 契约反序列化失败。Chaos 默认将其关闭（`false`）以保持兼容； 若需严格模式可显式配置 `chaos.web.fail-on-null-for-primitives=true` 或 `spring.jackson.deserialization.fail-on-null-for-primitives=true`。 @since 4.4.0 |  | `chaos-web` |
 | `chaos.web.forwarding.trust-gray-header` | `Boolean` | `false` | 是否无条件信任入站 `X-Gray-Tag` 灰度请求头（即使直连对端未配置在 `#trustedProxies` 中）。 默认 `false`：默认仅当请求来自 `#trustedProxies` 中的可信代理时才采纳灰度头； 内网直连调试或全链路灰度联调时可显式开启。 |  | `chaos-web` |
 | `chaos.web.forwarding.trust-identity-headers` | `Boolean` | `false` | 是否信任可信代理透传的 `X-User-Id`/`X-Tenant-Id` 身份请求头。 默认 `false`。开启后仍要求直连对端命中 `#trustedProxies`， 且上游网关必须先删除外部请求携带的同名请求头。 |  | `chaos-web` |
 | `chaos.web.forwarding.trusted-proxies` | `List<String>` |  | 可信反向代理地址（精确 IP 或 CIDR），只有直连地址命中时才解析 X-Forwarded-For / X-Real-IP；Servlet、WebFlux、网关与授权服务器共用，默认为空表示不信任任何转发头。 | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.1/32` | `chaos-autoconfigure` |

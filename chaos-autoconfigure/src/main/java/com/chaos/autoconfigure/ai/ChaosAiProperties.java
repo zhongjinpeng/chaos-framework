@@ -92,9 +92,8 @@ public class ChaosAiProperties {
     /**
      * 对话助手，key 为助手名称（字母、数字、下划线、短横线），通过 {@code ChatAssistants.get(name)} 获取。
      */
-    @Valid
     @NotNull
-    private Map<String, Assistant> assistants = new LinkedHashMap<>();
+    private Map<String, @Valid Assistant> assistants = new LinkedHashMap<>();
 
     public Memory getMemory() {
         return memory;
@@ -526,9 +525,8 @@ public class ChaosAiProperties {
         /**
          * 自定义规则，按顺序在内置规则之后应用。
          */
-        @Valid
         @NotNull
-        private List<Rule> rules = new ArrayList<>();
+        private List<@Valid Rule> rules = new ArrayList<>();
 
         public List<Rule> getRules() {
             return rules;

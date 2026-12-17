@@ -168,9 +168,8 @@ public class ChaosSecurityProperties {
         /**
          * 允许发起服务委托的 OAuth2 {@code clientId} 到调用方规则映射。
          */
-        @Valid
         @NotNull(message = "chaos.security.service-delegation.callers must not be null")
-        private Map<String, CallerRule> callers = new LinkedHashMap<>();
+        private Map<String, @Valid CallerRule> callers = new LinkedHashMap<>();
 
         /**
          * 转换为 {@link ServiceDelegationFilter.Caller} 映射表。

@@ -112,6 +112,36 @@ class TransactionalDomainEventPublisherTest {
         assertThat(published).containsExactly("outer", "committed", "after-resume");
     }
 
+    /**
+     * 同事务发布时即使处于活跃事务中也立即同步派发，不等待 AFTER_COMMIT。
+     */
+    @Test
+    void shouldPublishImmediatelyInsideActiveTransactionWhenPublishInTransactionCalled() {
+        List<Object> published = new ArrayList<>();
+        TransactionalDomainEventPublisher publisher = new TransactionalDomainEventPublisher(published::add);
+        TransactionSynchronizationManager.initSynchronization();
+
+        publisher.publishAllInTransaction(List.of(new SampleEvent("audit-1"), new SampleEvent("audit-2")));
+
+        assertThat(published).hasSize(2);
+        assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
+    }
+
+    /**
+     * 同事务发布的监听器异常必须向上传播，以便触发当前业务事务原子回滚。
+     */
+    @Test
+    void shouldPropagateListenerFailureInsideActiveTransactionWhenPublishInTransactionCalled() {
+        TransactionalDomainEventPublisher publisher = new TransactionalDomainEventPublisher(event -> {
+            throw new IllegalStateException("audit write failed");
+        });
+        TransactionSynchronizationManager.initSynchronization();
+
+        assertThatThrownBy(() -> publisher.publishInTransaction(new SampleEvent("audit")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("audit write failed");
+    }
+
     private static final class SampleEvent implements DomainEvent {
 
         private final String name;

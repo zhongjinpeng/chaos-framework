@@ -80,6 +80,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy;
 import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
 
@@ -293,10 +294,50 @@ public class ChaosMybatisAutoConfiguration {
         ChaosMybatisProperties.IdGenerator idGenerator = properties.getIdGenerator();
         Long workerId = idGenerator.getWorkerId();
         Long datacenterId = idGenerator.getDatacenterId();
+        Integer nodeId = idGenerator.getNodeId();
+        if (nodeId != null && (workerId != null || datacenterId != null)) {
+            throw new ChaosDiagnosticException(new ChaosDiagnostic(
+                    "chaos.mybatis.id-generator.node-id 不能与 worker-id/datacenter-id 同时配置",
+                    List.of("node-id 会按 5 位 worker-id 与 5 位 datacenter-id 自动拆分，两者同时配置会产生冲突"),
+                    List.of("只配置 chaos.mybatis.id-generator.node-id（0..1023），或只成对配置 worker-id 与 datacenter-id")));
+        }
         if ((workerId == null) != (datacenterId == null)) {
             throw partialIdGeneratorDiagnostic();
         }
         ChaosMybatisProperties.NodeAllocation mode = idGenerator.getNodeAllocation();
+        if (nodeId != null) {
+            if (mode == ChaosMybatisProperties.NodeAllocation.REDIS) {
+                throw new ChaosDiagnosticException(new ChaosDiagnostic(
+                        "chaos.mybatis.id-generator.node-allocation=REDIS 与显式 node-id 同时配置",
+                        List.of("REDIS 模式由 Redis 租约分配节点，显式节点会被忽略，容易误以为生效"),
+                        List.of("删除 node-id，或把 node-allocation 改为 STATIC/AUTO")));
+            }
+            int maxNodeId = idGenerator.getMaxNodeId();
+            if (maxNodeId < 0 || maxNodeId > 1023) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "chaos.mybatis.id-generator.max-node-id 超出有效范围: " + maxNodeId,
+                        "雪花节点上限必须在 0..1023 之间",
+                        "将 chaos.mybatis.id-generator.max-node-id 设置为 0..1023 之间的整数"));
+            }
+            if (nodeId < 0 || nodeId > maxNodeId) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "雪花节点编号超出允许范围: " + nodeId,
+                        "chaos.mybatis.id-generator.node-id 必须在 0.." + maxNodeId + " 之间",
+                        "为当前实例分配 0.." + maxNodeId + " 范围内唯一的 node-id"));
+            }
+            String requiredProp = idGenerator.getRequiredProdEnvProperty();
+            if (requiredProp != null
+                    && !requiredProp.isBlank()
+                    && isStrictProdEnvironment(environment)
+                    && !environment.containsProperty(requiredProp)) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "生产实例必须显式设置雪花节点属性: " + requiredProp,
+                        "当前处于生产环境且配置了 chaos.mybatis.id-generator.required-prod-env-property="
+                                + requiredProp + "，但运行环境未提供该属性，防止多副本误用默认 node-id 导致主键冲突",
+                        "为每个并行写入实例显式注入唯一的环境变量或属性 " + requiredProp));
+            }
+            return new SnowflakeIdGenerator(nodeId & 31, nodeId >> 5);
+        }
         if (workerId != null) {
             if (mode == ChaosMybatisProperties.NodeAllocation.REDIS) {
                 throw new ChaosDiagnosticException(new ChaosDiagnostic(
@@ -325,6 +366,11 @@ public class ChaosMybatisAutoConfiguration {
                             "或改用 node-allocation=STATIC 并为每个实例配置不同的 worker-id/datacenter-id")));
         }
         return new SnowflakeIdGenerator();
+    }
+
+    private static boolean isStrictProdEnvironment(Environment environment) {
+        return ProductionSafety.isProductionEnvironment(environment)
+                || environment.acceptsProfiles(Profiles.of("prod", "production", "prd"));
     }
 
     private static ChaosDiagnosticException partialIdGeneratorDiagnostic() {

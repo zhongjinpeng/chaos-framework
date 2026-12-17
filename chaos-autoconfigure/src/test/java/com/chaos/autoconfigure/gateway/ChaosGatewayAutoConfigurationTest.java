@@ -21,7 +21,9 @@ import com.chaos.gateway.filter.GatewayRateLimitFilter;
 import com.chaos.gateway.filter.GatewayResilienceFilter;
 import com.chaos.gateway.filter.GatewayTraceFilter;
 import com.chaos.gateway.filter.JwtAuthenticationGatewayFilter;
+import com.chaos.gateway.filter.AuthResponseEnvelopeGatewayFilterFactory;
 import com.chaos.gateway.filter.OAuth2ClientAuthenticationGatewayFilterFactory;
+import com.chaos.gateway.filter.OAuth2GrantTypeRestrictionGatewayFilterFactory;
 import com.chaos.gateway.filter.TenantGatewayFilter;
 import com.chaos.gateway.ratelimit.GatewayRateLimitKeyResolver;
 import com.chaos.security.api.access.AccessSubject;
@@ -82,6 +84,8 @@ class ChaosGatewayAutoConfigurationTest {
             assertThat(context).hasSingleBean(GatewayRateLimitFilter.class);
             assertThat(context).hasSingleBean(JwtAuthenticationGatewayFilter.class);
             assertThat(context).hasSingleBean(OAuth2ClientAuthenticationGatewayFilterFactory.class);
+            assertThat(context).hasSingleBean(OAuth2GrantTypeRestrictionGatewayFilterFactory.class);
+            assertThat(context).hasSingleBean(AuthResponseEnvelopeGatewayFilterFactory.class);
             assertThat(context).hasSingleBean(TenantGatewayFilter.class);
             assertThat(context).hasSingleBean(GatewayFallbackExceptionHandler.class);
         });

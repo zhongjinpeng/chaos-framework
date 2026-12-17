@@ -120,9 +120,8 @@ public class ChaosMybatisProperties {
         /**
          * 只读副本列表，多个时轮询；未单独配置的连接池参数沿用 HikariCP 默认值。
          */
-        @Valid
         @NotNull(message = "chaos.mybatis.read-write.replicas must not be null")
-        private List<Replica> replicas = new ArrayList<>();
+        private List<@Valid Replica> replicas = new ArrayList<>();
 
         /**
          * 所有副本都不可用（获取连接失败或处于退避期）时，只读事务是否改用主库连接；关闭后直接抛出获取连接的异常。
@@ -839,6 +838,27 @@ public class ChaosMybatisProperties {
         private Long datacenterId;
 
         /**
+         * 统一 10 位雪花节点编号（0-1023），等价于 {@code workerId = nodeId & 31} 与 {@code datacenterId = nodeId >> 5}；
+         * 与 {@code worker-id}/{@code datacenter-id} 互斥，不能同时配置。
+         */
+        @Min(value = 0, message = "chaos.mybatis.id-generator.node-id must be between 0 and 1023")
+        @Max(value = 1023, message = "chaos.mybatis.id-generator.node-id must be between 0 and 1023")
+        private Integer nodeId;
+
+        /**
+         * 允许配置的 {@code node-id} 最大上限（默认 1023）；需要为停机恢复等运维工具保留高位节点时可设为 1022。
+         */
+        @Min(value = 0, message = "chaos.mybatis.id-generator.max-node-id must be between 0 and 1023")
+        @Max(value = 1023, message = "chaos.mybatis.id-generator.max-node-id must be between 0 and 1023")
+        private int maxNodeId = 1023;
+
+        /**
+         * 生产环境（激活 {@code prod}/{@code production}/{@code prd} profile 或开启生产安全模式）强制要求显式存在的
+         * 环境属性或环境变量名（例如 {@code GONGCELIAN_SNOWFLAKE_NODE_ID}）；留空时不额外校验特定环境变量名。
+         */
+        private String requiredProdEnvProperty = "";
+
+        /**
          * 节点分配方式。
          */
         @NotNull(message = "chaos.mybatis.id-generator.node-allocation must not be null")
@@ -893,6 +913,30 @@ public class ChaosMybatisProperties {
 
         public void setDatacenterId(Long datacenterId) {
             this.datacenterId = datacenterId;
+        }
+
+        public Integer getNodeId() {
+            return nodeId;
+        }
+
+        public void setNodeId(Integer nodeId) {
+            this.nodeId = nodeId;
+        }
+
+        public int getMaxNodeId() {
+            return maxNodeId;
+        }
+
+        public void setMaxNodeId(int maxNodeId) {
+            this.maxNodeId = maxNodeId;
+        }
+
+        public String getRequiredProdEnvProperty() {
+            return requiredProdEnvProperty;
+        }
+
+        public void setRequiredProdEnvProperty(String requiredProdEnvProperty) {
+            this.requiredProdEnvProperty = requiredProdEnvProperty == null ? "" : requiredProdEnvProperty.trim();
         }
     }
 

@@ -35,9 +35,8 @@ public class ChaosNumberProperties {
     /**
      * 单号规则：规则编码 → 规则。
      */
-    @Valid
     @NotNull(message = "chaos.number.rules must not be null")
-    private Map<String, Rule> rules = new LinkedHashMap<>();
+    private Map<String, @Valid Rule> rules = new LinkedHashMap<>();
 
     /**
      * JDBC 号段配置。

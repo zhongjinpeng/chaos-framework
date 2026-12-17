@@ -76,9 +76,8 @@ public class ChaosResilienceProperties {
     /**
      * 按目标服务名（Feign 客户端名或 {@code host[:port]}）覆盖弹性策略。
      */
-    @Valid
     @NotNull(message = "chaos.resilience.services must not be null")
-    private Map<String, ServiceResilienceRule> services = new LinkedHashMap<>();
+    private Map<String, @Valid ServiceResilienceRule> services = new LinkedHashMap<>();
 
     /**
      * 转换为内核默认弹性策略对象。

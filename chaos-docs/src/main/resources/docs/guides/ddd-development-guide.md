@@ -22,11 +22,11 @@ com.acme.trade
 │   ├── messaging/                    MQ / 集成事件监听器（*Listener，按事件 ID 幂等，先转换为本地 *Command）
 │   └── facade/                       门面实现（*FacadeImpl，仅多业务包服务：兄弟业务包的进程内入口，只做类型转换）
 ├── application                       应用层（用例编排、事务边界、数据权限、CQRS、事件中继）
-│   ├── service/                      应用服务（TradeOrderApplicationService，不直接放在 application 根下；可选 *CommandHandler / *QueryHandler 也放这里）
-│   ├── command/                      写命令（*Command）
-│   ├── query/                        读查询（*Query、*PageQuery）
-│   ├── result/                       应用层输出模型（*Result）
-│   └── port/                         出站端口，按职责命名：读侧查询（TradeOrderQueries，返回 *Result / PageResult<*Result>）、外部服务（如 OrderPlacement）
+│   ├── service/                      应用服务（TradeOrderApplicationService，不直接放在 application 根下；包内内部协作类须为包私有，不建 application/support）
+│   ├── command/                      写命令（*Command，禁止反向依赖 application/service）
+│   ├── query/                        读查询（*Query、*PageQuery，禁止反向依赖 application/service）
+│   ├── result/                       应用层输出模型（*Result，禁止反向依赖 application/service）
+│   └── port/                         出站端口，按职责命名：读侧查询（TradeOrderQueries）、非聚合持久化写端口（*Store/*Log/*Ledger，禁收 *Result 入参）、外部服务（如 OrderPlacement）
 ├── domain                            领域层（纯 Java 业务核心，零 Spring/MyBatis/Redis/MQ 依赖）
 │   ├── model/                        领域模型：一个聚合一个子包，只放聚合根和它自己的枚举、值对象、规约
 │   │   ├── tradeorder/
@@ -43,8 +43,9 @@ com.acme.trade
     │   ├── po/                       数据库表映射对象（*PO extends BaseEntity，含 @Version 乐观锁）
     │   ├── mapper/                   MyBatis Mapper（*Mapper extends BaseMapper<*PO>）
     │   ├── converter/                聚合根 <-> PO 双向转换、PO -> *Result 投影（*Converter）
-    │   ├── repository/               TradeOrderRepositoryImpl（写仓储实现）
-    │   └── query/                    TradeOrderQueriesImpl（读端口实现）
+    │   ├── repository/               TradeOrderRepositoryImpl（聚合写仓储实现）
+    │   ├── query/                    TradeOrderQueriesImpl（读端口实现）
+    │   └── store/                    TradeOrderAuditStoreImpl（非聚合写端口实现，标注 @Repository，Mapper 不直接继承端口）
     ├── client/adapter/               外部服务防腐层适配器（*Adapter 实现 application/port 的远程端口，外部 *-api 类型不出此包）
     └── messaging/                    消息发布、IntegrationEventConverter
 ```
@@ -110,7 +111,7 @@ public class Order extends AggregateRoot<Long> {
 应用层 `*Result` 同样以 `String` 编码输出状态（如 `order.status().code()`），由架构测试守护（[架构规范第 4 节](../standards/service-architecture-standards.md#4-领域枚举不外泄)）。
 
 ### 3.3 领域事件 vs 跨服务集成事件
-- **进程内领域事件（`DomainEvent`）**：同一个限界上下文内部解耦（使用 `DomainEventPublisher`）。
+- **进程内领域事件（`DomainEvent`）**：同一个限界上下文内部解耦（使用 `DomainEventPublisher`；默认 `publish(...)` 提交后派发，状态历史/审计等要求同事务原子一致的监听器使用 `publishInTransaction(...)`）。
 - **跨服务集成事件（`IntegrationEvent` + Outbox）**：跨微服务最终一致性通信必须经由 `OutboxIntegrationEventRelay` 或 `OutboxPublisher` 在业务数据库同一事务中写入 `chaos_mq_outbox` 表，严禁在事务内同步直发外部 MQ。
 
 ### 3.4 分布式长事务 Saga 编排（`com.chaos.process.saga`）

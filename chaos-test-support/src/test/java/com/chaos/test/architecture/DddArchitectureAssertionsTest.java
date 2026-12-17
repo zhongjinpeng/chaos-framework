@@ -121,6 +121,143 @@ class DddArchitectureAssertionsTest {
     }
 
     @Test
+    void strictPackageConventionsShouldRejectLegacyPackagesAndValidateStoreImpl() throws IOException {
+        write("com/example/strict/application/port/OrderQueries.java",
+                "package com.example.strict.application.port; public interface OrderQueries {}");
+        write("com/example/strict/infrastructure/persistence/store/OrderAuditStoreImpl.java",
+                "package com.example.strict.infrastructure.persistence.store;\n"
+                        + "@Repository\npublic class OrderAuditStoreImpl implements OrderAuditStore {}");
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertStrictPackageConventions(
+                sourceRoot, "com.example.strict"));
+
+        write("com/example/strict/application/port/LegacyPort.java",
+                "package com.example.strict.application.port; public interface LegacyPort {}");
+        write("com/example/strict/application/criteria/OrderCriteria.java",
+                "package com.example.strict.application.criteria; public record OrderCriteria() {}");
+        write("com/example/strict/application/support/Helper.java",
+                "package com.example.strict.application.support; public class Helper {}");
+        write("com/example/strict/application/document/DocBuilder.java",
+                "package com.example.strict.application.document; public class DocBuilder {}");
+        write("com/example/strict/infrastructure/persistence/adapter/OldAdapter.java",
+                "package com.example.strict.infrastructure.persistence.adapter; public class OldAdapter {}");
+        write("com/example/strict/infrastructure/persistence/store/BadStore.java",
+                "package com.example.strict.infrastructure.persistence.store; public class BadStore {}");
+
+        AssertionFailedError error = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertStrictPackageConventions(sourceRoot, "com.example.strict"));
+        assertContains(error, "LegacyPort.java");
+        assertContains(error, "OrderCriteria.java");
+        assertContains(error, "Helper.java");
+        assertContains(error, "DocBuilder.java");
+        assertContains(error, "OldAdapter.java");
+        assertContains(error, "BadStore.java");
+    }
+
+    @Test
+    void reflectionStrictAssertionsShouldValidateReturnTypesConstructorsAndCollaboratorFieldNames() {
+        Path testSourceRoot = Files.isDirectory(Path.of("src/test/java"))
+                ? Path.of("src/test/java")
+                : Path.of("chaos-test-support/src/test/java");
+        String goodBase = "com.chaos.test.architecture.fixture.good";
+        String badBase = "com.chaos.test.architecture.fixture.bad";
+
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertApplicationServicesDoNotReturnDomainModels(
+                testSourceRoot, goodBase));
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertApplicationServicesHaveSingleConstructor(
+                testSourceRoot, goodBase));
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertCollaboratorFieldsMatchTypeName(
+                testSourceRoot, goodBase));
+
+        AssertionFailedError domainReturnError = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertApplicationServicesDoNotReturnDomainModels(
+                        testSourceRoot, badBase));
+        assertContains(domainReturnError, "BadSampleApplicationService#listAggregates");
+
+        AssertionFailedError constructorError = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertApplicationServicesHaveSingleConstructor(
+                        testSourceRoot, badBase));
+        assertContains(constructorError, "BadSampleApplicationService constructors=2");
+
+        AssertionFailedError collaboratorError = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertCollaboratorFieldsMatchTypeName(
+                        testSourceRoot, badBase));
+        assertContains(collaboratorError, "BadSampleApplicationService#queryPort (SampleQueries) -> sampleQueries");
+    }
+
+    @Test
+    void portAndServiceBoundaryAssertionsShouldAcceptCompliantFixturesAndRejectViolations() {
+        Path testSourceRoot = Files.isDirectory(Path.of("src/test/java"))
+                ? Path.of("src/test/java")
+                : Path.of("chaos-test-support/src/test/java");
+        String goodBase = "com.chaos.test.architecture.fixture.good";
+        String badBase = "com.chaos.test.architecture.fixture.bad";
+
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(
+                testSourceRoot, goodBase));
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertWritePortsDoNotAcceptApplicationResults(
+                testSourceRoot, goodBase));
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(
+                testSourceRoot, goodBase));
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertApplicationServiceHelpersArePackagePrivate(
+                testSourceRoot, goodBase));
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertResultsDoNotExposeDomainModels(
+                testSourceRoot, goodBase));
+
+        AssertionFailedError portImplError = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(
+                        testSourceRoot, badBase));
+        assertContains(portImplError, "application/service/MisplacedStoreImpl.java -> BadSampleStore");
+        assertContains(portImplError, "infrastructure/persistence/mapper/BadDirectPortMapper.java -> BadSampleStore");
+
+        AssertionFailedError writePortError = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertWritePortsDoNotAcceptApplicationResults(
+                        testSourceRoot, badBase));
+        assertContains(writePortError, "application/port/BadSampleStore.java#saveAll(SampleResult)");
+
+        AssertionFailedError contractError = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(
+                        testSourceRoot, badBase));
+        assertContains(contractError, "application/command/BadLeakyCommand.java");
+
+        AssertionFailedError helperError = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertApplicationServiceHelpersArePackagePrivate(
+                        testSourceRoot, badBase));
+        assertContains(helperError, "application/service/BadHelper.java");
+        assertTrue(!helperError.getMessage().contains("MisplacedStoreImpl.java"), helperError::getMessage);
+
+        AssertionFailedError resultError = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertResultsDoNotExposeDomainModels(
+                        testSourceRoot, badBase));
+        assertContains(resultError, "application/result/BadLeakyResult.java#BadLeakyResult.specs");
+        assertContains(resultError, "application/importexport/result/BadLeakyExportResult.java#BadLeakyExportResult.spec");
+    }
+
+    @Test
+    void applicationContractGuardShouldIgnoreCommentsAndStringsButCatchFqcnReferences() throws IOException {
+        write("com/example/contract/application/result/CleanResult.java",
+                "package com.example.contract.application.result;\n"
+                        + "/** com.example.contract.application.service.OrderHelper */\n"
+                        + "public record CleanResult(String note) {\n"
+                        + "    static final String HINT = \"com.example.contract.application.service.OrderHelper\";\n"
+                        + "}");
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(
+                sourceRoot, "com.example.contract"));
+
+        write("com/example/contract/application/importexport/query/LeakyExportQuery.java",
+                "package com.example.contract.application.importexport.query;\n"
+                        + "public record LeakyExportQuery(String code) {\n"
+                        + "    public static LeakyExportQuery of(String raw) {\n"
+                        + "        return new LeakyExportQuery(\n"
+                        + "                com.example.contract.application.importexport.service.Helper.trim(raw));\n"
+                        + "    }\n"
+                        + "}");
+        AssertionFailedError error = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(
+                        sourceRoot, "com.example.contract"));
+        assertContains(error, "application/importexport/query/LeakyExportQuery.java");
+    }
+
+    @Test
     void rejectsDomainEnumLeakingIntoInterfacesPersistenceAndResult() throws IOException {
         writeCompliantOrderContext();
         write("com/example/order/interfaces/rest/response/OrderStatusResponse.java",
@@ -193,6 +330,10 @@ class DddArchitectureAssertionsTest {
                 "package com.example.app.inventory.interfaces.facade;\n"
                         + "import com.example.app.inventory.facade.InventoryFacade;\n"
                         + "public class InventoryFacadeImpl implements InventoryFacade {}");
+        write("com/example/app/inventory/application/service/InventoryApplicationService.java",
+                "package com.example.app.inventory.application.service;\n"
+                        + "import com.example.app.inventory.facade.event.StockReservedEvent;\n"
+                        + "public class InventoryApplicationService {}");
         write("com/example/app/checkout/application/service/CheckoutApplicationService.java",
                 "package com.example.app.checkout.application.service;\n"
                         + "import com.example.app.inventory.facade.InventoryFacade;\n"
@@ -201,6 +342,15 @@ class DddArchitectureAssertionsTest {
 
         assertDoesNotThrow(() -> DddArchitectureAssertions.assertCrossModuleAccessOnlyViaFacade(
                 sourceRoot, "com.example.app", List.of("inventory", "checkout")));
+
+        write("com/example/app/inventory/application/service/BadOwnFacadeService.java",
+                "package com.example.app.inventory.application.service;\n"
+                        + "import com.example.app.inventory.facade.dto.StockDTO;\n"
+                        + "public class BadOwnFacadeService {}");
+        write("com/example/app/inventory/domain/model/sku/BadOwnFacadeDomain.java",
+                "package com.example.app.inventory.domain.model.sku;\n"
+                        + "import com.example.app.inventory.facade.event.StockReservedEvent;\n"
+                        + "public class BadOwnFacadeDomain {}");
 
         write("com/example/app/checkout/application/service/CheckoutQueryService.java",
                 "package com.example.app.checkout.application.service;\n"
@@ -220,6 +370,8 @@ class DddArchitectureAssertionsTest {
         assertContains(error, "LeakyDTO.java facade 只能暴露");
         assertContains(error, "inventory/facade/InventoryFacadeImpl.java 门面实现 *FacadeImpl 应放在 interfaces/facade");
         assertContains(error, "facade/InventoryFacadeImpl.java facade 根包类型应以 Facade 结尾");
+        assertContains(error, "BadOwnFacadeService.java 内部层不得反向依赖本模块 facade");
+        assertContains(error, "BadOwnFacadeDomain.java 内部层不得反向依赖本模块 facade");
     }
 
     @Test
