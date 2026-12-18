@@ -70,6 +70,28 @@ pom.xml (chaos-parent)       parent 为 chaos-dependencies，只维护构建插�
 - `central-publishing-maven-plugin` 配置为 `autoPublish=false`，上传后需要在 Portal 上人工确认发布。
 - `chaos-examples`、`chaos-architecture-tests`、`chaos-benchmarks`、`chaos-docs` 设置了 `maven.deploy.skip=true`，不会被发布；`chaos-archetypes` 作为 Maven 工程脚手架随版本发布，但不进入运行时公共 BOM。
 
+### 私服发布与运维（Nexus）
+
+根 POM 与 `chaos-dependencies/pom.xml` 的 `<distributionManagement>` 指向团队私有 Nexus（`112.124.23.38:8081`，服务目录 `/opt/nexus/sonatype-work/nexus3`）：
+
+| 用途 | Server ID / 仓库名 | 地址 | 说明 |
+| --- | --- | --- | --- |
+| 正式发布 | `gongcelian-releases`（`maven-releases`） | `http://112.124.23.38:8081/repository/maven-releases/` | 禁止同版本覆盖（重发会返回 `400 ... cannot be updated`） |
+| 快照发布 | `gongcelian-snapshots`（`maven-snapshots`） | `http://112.124.23.38:8081/repository/maven-snapshots/` | 快照仓库 |
+| 聚合拉取 | `gongcelian-public`（`maven-public`） | `http://112.124.23.38:8081/repository/maven-public/` | 聚合私服与 `maven-central` 代理 |
+
+发布与维护约定：
+
+- **发布命令（不要带 `-Pchaos-release`）**：`-Pchaos-release` 会启用 `central-publishing-maven-plugin` 走 Maven Central Portal 流程；发布到团队私服应直接执行 `maven-deploy-plugin`，并指定包含私服凭据的本地 `settings` 文件（不要把密码提交进仓库）：
+
+  ```bash
+  ./mvnw -B -s /path/to/settings-nexus.xml -DskipTests deploy
+  ```
+
+- **`maven-central` 代理与 `500` 排查**：Nexus 中的 `maven-central` 代理上游已配置为阿里云镜像 `https://maven.aliyun.com/repository/central`（避免回源海外 `repo1.maven.org` 超时）。若拉取或发布偶发 `500` 且服务端日志 `/opt/nexus/sonatype-work/nexus3/log/nexus.log` 出现 `FileBlobStore` 对 `blobs/default/content/tmp` 的 `NoSuchFileException` / `FileAlreadyExistsException`，属 Nexus `3.77.0` 并发写入临时目录的竞态；上游 Jenkins/CI 日常构建应避免无差别使用 `mvn -U` 强制并发回源刷新已缓存的 release 构件。
+- **清理误发版本**：`settings-nexus.xml` 中的 `maven-ci` 账号仅具备拉取与上传权限，调用删除接口会返回 `403`。清理误发版本需使用管理员账号在 Nexus 控制台或通过 REST API `DELETE /service/rest/v1/components/{id}` 删除对应组件，Nexus 会自动重算各构件的 `maven-metadata.xml`。
+- **宿主机维护与凭据安全**：宿主机 `112.124.23.38` 的 SSH 端口为 `223`，运维连接统一在个人 `~/.ssh/config` 中配置 `IdentityFile` 免密登录；严禁将 Nexus 管理员密码、Token 或 SSH 私钥写入项目源码与文档。
+
 ## API 兼容检查
 
 API 兼容检查使用 `japicmp-maven-plugin`，绑定在 `chaos-release` profile 的 `verify` 阶段，普通 `test` 不运行。
