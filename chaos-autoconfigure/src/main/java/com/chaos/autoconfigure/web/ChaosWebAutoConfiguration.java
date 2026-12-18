@@ -220,7 +220,7 @@ public class ChaosWebAutoConfiguration {
      * 允许通过 {@code chaos.web.fail-on-null-for-primitives} 或
      * {@code spring.jackson.deserialization.fail-on-null-for-primitives} 显式覆盖。
      *
-     * @since 4.4.0
+     * @since 4.3.0
      */
     @Bean
     @ConditionalOnMissingBean(name = "chaosJacksonPrimitiveNullCustomizer")

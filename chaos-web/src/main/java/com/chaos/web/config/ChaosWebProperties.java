@@ -55,7 +55,7 @@ public class ChaosWebProperties {
      * 若需严格模式可显式配置 {@code chaos.web.fail-on-null-for-primitives=true} 或
      * {@code spring.jackson.deserialization.fail-on-null-for-primitives=true}。</p>
      *
-     * @since 4.4.0
+     * @since 4.3.0
      */
     private Boolean failOnNullForPrimitives;
 
@@ -70,7 +70,7 @@ public class ChaosWebProperties {
     /**
      * 实际生效的原生类型 null 反序列化失败开关（未配置时为 {@code false}）。
      *
-     * @since 4.4.0
+     * @since 4.3.0
      */
     public boolean failOnNullForPrimitivesEnabled() {
         return Boolean.TRUE.equals(failOnNullForPrimitives);

@@ -37,7 +37,7 @@ public interface DomainEventPublisher {
      * 事务感知实现应覆写本方法并在当前事务内立即派发。</p>
      *
      * @param event 领域事件
-     * @since 4.4.0
+     * @since 4.3.0
      */
     default void publishInTransaction(DomainEvent event) {
         publish(event);
@@ -47,7 +47,7 @@ public interface DomainEventPublisher {
      * 在当前事务内同步批量发布领域事件。
      *
      * @param events 领域事件集合
-     * @since 4.4.0
+     * @since 4.3.0
      */
     default void publishAllInTransaction(Collection<? extends DomainEvent> events) {
         events.forEach(this::publishInTransaction);

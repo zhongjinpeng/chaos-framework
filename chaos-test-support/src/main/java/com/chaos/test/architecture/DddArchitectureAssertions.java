@@ -581,7 +581,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.4.0
+     * @since 4.3.0
      */
     public static void assertApplicationPortsImplementedOnlyInInfrastructure(
             Path javaSourceRoot, String basePackage) {
@@ -626,7 +626,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.4.0
+     * @since 4.3.0
      */
     public static void assertWritePortsDoNotAcceptApplicationResults(
             Path javaSourceRoot, String basePackage) {
@@ -675,7 +675,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.4.0
+     * @since 4.3.0
      */
     public static void assertApplicationContractsDoNotDependOnServices(
             Path javaSourceRoot, String basePackage) {
@@ -706,7 +706,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.4.0
+     * @since 4.3.0
      */
     public static void assertApplicationServiceHelpersArePackagePrivate(
             Path javaSourceRoot, String basePackage) {
@@ -739,7 +739,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.4.0
+     * @since 4.3.0
      */
     public static void assertResultsDoNotExposeDomainModels(Path javaSourceRoot, String basePackage) {
         Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));

@@ -25,7 +25,7 @@ import org.springframework.test.context.TestPropertySource;
  * {@code addFilters = true} 或直接使用原生 {@link WebMvcTest}。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 4.3.0
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)

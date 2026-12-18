@@ -160,7 +160,7 @@ DddArchitectureAssertions.assertStrictPackageConventions(mainJava, "com.acme.mal
 DddArchitectureAssertions.assertApplicationServicesHaveSingleConstructor(mainJava, "com.acme.mall");
 DddArchitectureAssertions.assertApplicationServicesDoNotReturnDomainModels(mainJava, "com.acme.mall");
 DddArchitectureAssertions.assertCollaboratorFieldsMatchTypeName(mainJava, "com.acme.mall");
-// DDD（4.4.0+）：端口仅在 infrastructure（非 Mapper）实现、写端口禁收 *Result（仅校验入参，纯界面读查询仍须放 *Queries 而非 *Store/*Log）、契约禁反依赖 service、service 辅助类须包私有、Result 禁暴露 domain.model.*
+// DDD（4.3.0+）：端口仅在 infrastructure（非 Mapper）实现、写端口禁收 *Result（仅校验入参，纯界面读查询仍须放 *Queries 而非 *Store/*Log）、契约禁反依赖 service、service 辅助类须包私有、Result 禁暴露 domain.model.*
 DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(mainJava, "com.acme.mall");
 DddArchitectureAssertions.assertWritePortsDoNotAcceptApplicationResults(mainJava, "com.acme.mall");
 DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(mainJava, "com.acme.mall");

@@ -76,10 +76,10 @@ public class ChaosWebReactiveProperties {
     /**
      * 是否在 JSON 反序列化时拒绝缺失或 {@code null} 的 Java 原生类型字段（{@code boolean}/{@code int}/{@code long}）。
      *
-     * <p>默认关闭（Servlet 与 WebFlux 一致，自 4.4.0 起）以兼容 Jackson 2 与既有 JSON 契约；
+     * <p>默认关闭（Servlet 与 WebFlux 一致，自 4.3.0 起）以兼容 Jackson 2 与既有 JSON 契约；
      * 需要严格校验时显式配置 {@code true} 或通过 {@code spring.jackson.deserialization.fail-on-null-for-primitives} 覆盖。</p>
      *
-     * @since 4.4.0
+     * @since 4.3.0
      */
     private Boolean failOnNullForPrimitives;
 
@@ -223,7 +223,7 @@ public class ChaosWebReactiveProperties {
     /**
      * WebFlux 栈实际生效的原生类型 null 反序列化失败开关（未配置时为 {@code false}）。
      *
-     * @since 4.4.0
+     * @since 4.3.0
      */
     public boolean failOnNullForPrimitivesEnabled() {
         return Boolean.TRUE.equals(failOnNullForPrimitives);
