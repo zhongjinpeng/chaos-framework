@@ -62,7 +62,7 @@ flowchart TB
 1. `domain` 禁止依赖 Spring、MyBatis、Servlet、JPA 及本上下文的 `application` / `interfaces` / `infrastructure`，禁止 `*PO`、`*DTO`、`*Mapper` 等技术后缀；`domain/model` 根下不放类型。
 2. `domain/repository` 只放继承 `Repository<A, ID>` 的聚合写仓储，不出现分页与 `*Result`；读查询放 `application/port/*Queries`，写、读实现分属 `persistence/repository/*RepositoryImpl` 与 `persistence/query/*QueriesImpl`；`application/port` 端口按职责命名，不使用 `Port` / `Repository` 后缀。
 3. `application` 禁止依赖 `infrastructure` / `interfaces`；`interfaces` 与 `persistence/po` 禁止依赖 `domain`；`*Result` 字段不使用领域枚举。
-4. `@Configuration` 只放在 `infrastructure/config`；`Controller` 与 `ApplicationService` 禁止内嵌声明 `record`。
+4. `@Configuration` 只放在 `infrastructure/config`；`Controller` 禁止内嵌声明 `record`，`ApplicationService` 仅允许内嵌声明类内 `private record`（禁止非 `private` 嵌套 `record`）。
 
 ---
 
@@ -99,6 +99,7 @@ public class Order extends AggregateRoot<Long> {
 ### 3.1 按需启用轻量 CQRS（`com.chaos.service.cqrs`）
 - **写路径（Command）**：修改业务状态的操作通过 `Command<R>` + `CommandHandler<C, R>`（由 `CommandBus` 路由）或 `ApplicationService` 执行，加载完整聚合根并在同一本地事务内落库。
 - **读路径（Query）**：分页列表、详情与复杂多表投影通过 `Query<R>` + `QueryHandler<Q, R>`（由 `QueryBus` 路由）或 `application/port` 下的 `OrderQueries` 直接映射为只读 `*Result`，无需还原聚合根；实现 `OrderQueriesImpl` 放在 `infrastructure/persistence/query`。领域层 `OrderRepository` 只负责聚合写入，不承载 `page(...)` 等读方法。
+- **非聚合持久化写路径（`*Store` / `*Log` 等）**：仅承接只追加审计/历史日志、大基数关联表、技术性副作用（幂等/行锁/台账/计数）及派生汇总刷新，定义在 `application/port` 并由 `infrastructure/persistence/store/*Impl` 实现。端口内仅可保留同事务写路径所需的读方法（如加锁加载、写后重算、状态恢复），列表/计数/占用等只读查询一律归入 `*Queries`（完整边界与父聚合乐观锁说明见 [架构规范第 3 节](../standards/service-architecture-standards.md#3-读写分离)）。
 
 ### 3.2 领域枚举不要直接暴露到接口层和表映射
 

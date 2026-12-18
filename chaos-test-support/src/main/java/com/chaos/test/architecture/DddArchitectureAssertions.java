@@ -149,6 +149,10 @@ public final class DddArchitectureAssertions {
 
     private static final Pattern RECORD_HEADER = Pattern.compile("\\brecord\\s+\\w+\\s*(?:<[^>]*>)?\\s*\\(([^)]*)\\)");
 
+    private static final Pattern RECORD_DECLARATION = Pattern.compile(
+            "((?:\\b(?:public|protected|private|static|final|strictfp)\\b\\s+)*)"
+                    + "\\brecord\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^(){};]*>)?\\s*\\(");
+
     private static final Pattern FIELD_DECLARATION = Pattern.compile(
             "(?m)^\\s*(?:(?:private|protected|public|final|static|transient|volatile)\\s+)+"
                     + "([A-Za-z0-9_.<>,\\s?\\[\\]]+?)\\s+\\w+\\s*(?:=[^;]*)?;");
@@ -1176,9 +1180,17 @@ public final class DddArchitectureAssertions {
 
     private static void inspectApplicationServices(Path application, List<String> violations) {
         for (Path file : javaFiles(application, violations)) {
+            if (!typeName(file).endsWith("ApplicationService")) {
+                continue;
+            }
             String codeOnly = stripCommentsAndStrings(read(file, violations));
-            if (typeName(file).endsWith("ApplicationService") && codeOnly.contains(" record ")) {
-                violations.add(file + " ApplicationService 不应内嵌声明 Command/Query/Result 或辅助记录");
+            Matcher matcher = RECORD_DECLARATION.matcher(codeOnly);
+            while (matcher.find()) {
+                if (!matcher.group(1).contains("private")) {
+                    violations.add(file
+                            + " ApplicationService 仅允许内嵌声明 private record 作为类内临时载体，禁止非 private 嵌套记录: "
+                            + matcher.group(2));
+                }
             }
         }
     }

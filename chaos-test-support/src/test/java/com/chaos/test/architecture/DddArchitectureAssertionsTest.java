@@ -92,6 +92,38 @@ class DddArchitectureAssertionsTest {
     }
 
     @Test
+    void applicationServiceShouldAllowPrivateNestedRecordAndRejectNonPrivate() throws IOException {
+        write("com/example/nested/application/service/OrderApplicationService.java",
+                "package com.example.nested.application.service;\n"
+                        + "public class OrderApplicationService {\n"
+                        + "    void record(String record) { String hint = \"public record Ignored(String id) {}\"; }\n"
+                        + "    private record DraftPayload(String id) {}\n"
+                        + "    @SuppressWarnings(\"unused\")\n"
+                        + "    private static final record Box<T>(T value) {}\n"
+                        + "}\n");
+
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertLayeredArchitecture(
+                sourceRoot, "com.example.nested"));
+
+        write("com/example/nested/application/service/LeakyApplicationService.java",
+                "package com.example.nested.application.service;\n"
+                        + "public class LeakyApplicationService {\n"
+                        + "    public record PublicCommand(String id) {}\n"
+                        + "    protected record ProtectedResult(String id) {}\n"
+                        + "    record PackageRecord(String id) {}\n"
+                        + "    static record StaticPackageRecord(String id) {}\n"
+                        + "}\n");
+
+        AssertionFailedError error = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertLayeredArchitecture(sourceRoot, "com.example.nested"));
+        assertContains(error, "PublicCommand");
+        assertContains(error, "ProtectedResult");
+        assertContains(error, "PackageRecord");
+        assertContains(error, "StaticPackageRecord");
+        assertTrue(!error.getMessage().contains("OrderApplicationService.java"), error::getMessage);
+    }
+
+    @Test
     void acceptsConventionalWriteReadSplitLayout() throws IOException {
         writeCompliantOrderContext();
 
