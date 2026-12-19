@@ -43,6 +43,13 @@ public record ChatRequest(String system, List<ChatMessage> messages, List<ToolSp
     }
 
     /**
+     * 请求中是否包含非文本媒体片段（例如图片）。
+     */
+    public boolean hasMedia() {
+        return messages.stream().anyMatch(ChatMessage::hasMedia);
+    }
+
+    /**
      * 单轮用户提问。
      */
     public static ChatRequest of(String userMessage) {
@@ -90,6 +97,16 @@ public record ChatRequest(String system, List<ChatMessage> messages, List<ToolSp
         /** 追加一条用户消息。 */
         public Builder user(String content) {
             return message(ChatMessage.user(content));
+        }
+
+        /** 追加一条多模态用户消息。 */
+        public Builder user(List<ContentPart> parts) {
+            return message(ChatMessage.user(parts));
+        }
+
+        /** 追加一条带可选前缀文本的多模态用户消息。 */
+        public Builder user(String text, List<ContentPart> parts) {
+            return message(ChatMessage.user(text, parts));
         }
 
         /** 追加一条助手消息。 */

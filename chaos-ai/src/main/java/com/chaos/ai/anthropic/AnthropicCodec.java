@@ -5,6 +5,7 @@ import com.anthropic.core.ObjectMappers;
 import com.anthropic.errors.AnthropicIoException;
 import com.anthropic.errors.AnthropicServiceException;
 import com.anthropic.errors.SseException;
+import com.anthropic.models.messages.Base64ImageSource;
 import com.anthropic.models.messages.ContentBlock;
 import com.anthropic.models.messages.ContentBlockParam;
 import com.anthropic.models.messages.Message;
@@ -14,12 +15,14 @@ import com.anthropic.models.messages.StopReason;
 import com.anthropic.models.messages.Tool;
 import com.anthropic.models.messages.ToolResultBlockParam;
 import com.anthropic.models.messages.ToolUseBlockParam;
+import com.anthropic.models.messages.UrlImageSource;
 import com.anthropic.models.messages.Usage;
 import com.chaos.ai.AiErrorCode;
 import com.chaos.ai.AiException;
 import com.chaos.ai.ChatMessage;
 import com.chaos.ai.ChatRequest;
 import com.chaos.ai.ChatResponse;
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.FinishReason;
 import com.chaos.ai.ProviderPayload;
 import com.chaos.ai.TokenUsage;
@@ -97,7 +100,7 @@ final class AnthropicCodec {
                         .toolUseId(message.toolCallId())
                         .content(message.content())
                         .build()));
-                case USER -> pendingUser.add(ContentBlockParam.ofText(message.content()));
+                case USER -> appendUserBlocks(message, pendingUser);
                 default -> {
                     flushUser(pendingUser, result);
                     result.add(assistant(message));
@@ -106,6 +109,37 @@ final class AnthropicCodec {
         }
         flushUser(pendingUser, result);
         return result;
+    }
+
+    private static void appendUserBlocks(ChatMessage message, List<ContentBlockParam> pendingUser) {
+        if (!message.hasMedia()) {
+            pendingUser.add(ContentBlockParam.ofText(message.content()));
+            return;
+        }
+        for (ContentPart part : message.parts()) {
+            switch (part) {
+                case ContentPart.TextPart text -> pendingUser.add(ContentBlockParam.ofText(text.text()));
+                case ContentPart.ImageDataPart image -> pendingUser.add(ContentBlockParam.ofImage(
+                        Base64ImageSource.builder()
+                                .mediaType(imageMediaType(image.mediaType()))
+                                .data(image.base64Data())
+                                .build()));
+                case ContentPart.ImageUrlPart image -> pendingUser.add(ContentBlockParam.ofImage(
+                        UrlImageSource.builder()
+                                .url(image.url())
+                                .build()));
+            }
+        }
+    }
+
+    private static Base64ImageSource.MediaType imageMediaType(String mediaType) {
+        return switch (mediaType) {
+            case "image/jpeg" -> Base64ImageSource.MediaType.IMAGE_JPEG;
+            case "image/png" -> Base64ImageSource.MediaType.IMAGE_PNG;
+            case "image/gif" -> Base64ImageSource.MediaType.IMAGE_GIF;
+            case "image/webp" -> Base64ImageSource.MediaType.IMAGE_WEBP;
+            default -> Base64ImageSource.MediaType.of(mediaType);
+        };
     }
 
     private static void flushUser(List<ContentBlockParam> pendingUser, List<MessageParam> result) {

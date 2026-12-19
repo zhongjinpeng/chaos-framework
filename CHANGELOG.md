@@ -2,6 +2,26 @@
 
 所有重要变更都记录在这里。版本格式遵循语义化版本：`MAJOR.MINOR.PATCH`。
 
+## 4.4.0 — 2026-12-19
+
+### 新增
+
+- `chaos-ai` 多模态 `ChatMessage`（文本 + 图片）：
+  - 新增 `ContentPart` 密封接口，包含 `TextPart`、`ImageDataPart`（允许 `image/png`、`image/jpeg`、`image/webp`、`image/gif`，拒绝 `data:` URI 前缀，零分配校验标准 Base64 与 10 MiB 上限，`toString()` 不输出原始 Base64）与 `ImageUrlPart`（仅允许带主机的 `https://` 地址，支持可选 `detail`：`auto` / `low` / `high`）。
+  - `ChatMessage` 新增 `List<ContentPart> parts` 字段（仅 `USER` 角色允许携带，保留原有 4 参与 5 参构造器完全兼容）、`user(List<ContentPart>)` / `user(String, List<ContentPart>)` 工厂、`hasMedia()` 与 `withoutMedia()`（剥离图片并替换为 `[图片]` 占位文本）。
+  - `ChatRequest` 新增 `hasMedia()` 与多模态 `Builder.user(...)` 重载；`ModelInfo.requireSupports` 发送前按 `ModelCapabilities.vision()` 校验，未开启时抛出 `AI_CAPABILITY_UNSUPPORTED`，`FallbackChatModel` 自动跳过不支持视觉的候选模型。
+  - `OpenAiCompatibleCodec` 保持纯文本消息为字符串 `content`，含媒体时编码为 `content` 数组（`text` + `image_url`）；`AnthropicCodec` 编码为 `image` 内容块（`Base64ImageSource` / `UrlImageSource`，忽略 `detail`）。
+  - `MaskingChatModel` 仅脱敏多模态消息中的 `TextPart`，不改动图片 Base64 数据与图片地址。
+  - `ChatMessageJson` 支持 `parts` 编解码，纯文本消息不输出 `parts`，向下兼容不含 `parts` 的历史 JSON。
+  - `ChatAssistant` 新增接收 `List<ContentPart>` 与 `(String, List<ContentPart>)` 的 `chat` / `stream` 重载；本轮工具调用循环内保留图片，写入 `ChatMemory` 时通过 `withoutMedia()` 替换为 `[图片]` 占位文本，避免存储膨胀或复用过期签名链接。
+- `chaos-ai` / `chaos-web` / `chaos-web-reactive` 流式推理与多模态 SSE 支持：
+  - `AssistantListener` 新增默认空实现 `onReasoning(String delta)`，`ChatAssistant` 流式转发模型思考过程增量（取消后停止转发）。
+  - `AssistantSse` 与 `AssistantFlux` 新增 `stream(ChatAssistant, String, List<ContentPart>)` 及带前缀文本的重载，并将 `onReasoning` 输出为 `reasoning` SSE 事件。
+- `chaos-test-support` / `chaos-web` / `chaos-http-client` / `chaos-gateway` / `chaos-core` 增强：
+  - `DddArchitectureAssertions` 新增应用层端口/写端口（`*Store`）/契约/辅助类/`Result` 泄漏及自有门面等架构守卫，并允许应用服务内定义私有嵌套 record。
+  - 新增 `@ChaosWebMvcTest` 元注解以简化 Spring Boot 4 WebMvc 切片测试；`chaos-web` 与 `chaos-web-reactive` 新增 `fail-on-null-for-primitives`（默认 `false`）以兼容 Jackson 3 与旧契约。
+  - 新增 `CodeAllocator`、`ServiceExchangeClientFactory`、`BoundedClientHttpResponseInterceptor`，以及网关 `OAuth2GrantTypeRestriction` / `AuthResponseEnvelope` 过滤器。
+
 ## 4.3.0 — 2026-12-11
 
 ### 新增

@@ -24,6 +24,101 @@ class ChatContractTest {
     }
 
     @Test
+    void shouldValidateContentPartsAndMultimodalMessages() {
+        ContentPart.TextPart text = ContentPart.text("看这张图");
+        ContentPart.ImageDataPart png = ContentPart.imageData(" IMAGE/PNG ", "AQID");
+        ContentPart.ImageDataPart fromBytes = ContentPart.imageData("image/jpeg", new byte[]{1, 2, 3, 4});
+        ContentPart.ImageUrlPart url = ContentPart.imageUrl("https://cdn.example.com/a.png", "HIGH");
+        ContentPart.ImageUrlPart blankDetail = ContentPart.imageUrl("https://cdn.example.com/b.png", "  ");
+
+        assertThat(text.isMedia()).isFalse();
+        assertThat(png.isMedia()).isTrue();
+        assertThat(png.mediaType()).isEqualTo("image/png");
+        assertThat(png.toDataUri()).isEqualTo("data:image/png;base64,AQID");
+        assertThat(png.toString()).doesNotContain("AQID").contains("base64Length=4");
+        assertThat(fromBytes.mediaType()).isEqualTo("image/jpeg");
+        assertThat(url.detail()).isEqualTo("high");
+        assertThat(blankDetail.detail()).isNull();
+        assertThat(new ContentPart.ImageUrlPart("https://cdn.example.com/c.png").detail()).isNull();
+
+        assertThatThrownBy(() -> ContentPart.text(" ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageData("image/svg+xml", "AQID"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("mediaType");
+        assertThatThrownBy(() -> ContentPart.imageData(" ", "AQID")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageData("image/png", " ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageData("image/png", "data:image/png;base64,AQID"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("data URI");
+        assertThatThrownBy(() -> ContentPart.imageData("image/png", "abc")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageData("image/png", "AQ=A"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageData("image/png", "A==="))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageData("image/png", "AQ!D"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageData("image/png", new byte[0]))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageData("image/png", new byte[ContentPart.ImageDataPart.MAX_BYTES + 1]))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("maximum size");
+        assertThatThrownBy(() -> ContentPart.imageData("image/png",
+                "A".repeat(((ContentPart.ImageDataPart.MAX_BYTES + 2) / 3) * 4 + 4)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("maximum size");
+        assertThatThrownBy(() -> ContentPart.imageUrl(" ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageUrl("http://cdn.example.com/a.png"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("https");
+        assertThatThrownBy(() -> ContentPart.imageUrl("file:///etc/passwd"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageUrl("javascript:alert(1)"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageUrl("https:///no-host"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ContentPart.imageUrl("https://cdn.example.com/a.png", "ultra"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("detail");
+
+        // 兼容旧构造器与工厂
+        ChatMessage legacy = new ChatMessage(ChatMessage.Role.USER, "hi", List.of(), null, null);
+        assertThat(legacy.parts()).isEmpty();
+        assertThat(legacy.hasMedia()).isFalse();
+        assertThat(legacy.withoutMedia()).isSameAs(legacy);
+
+        // 纯文本 parts 归约为普通用户消息
+        assertThat(ChatMessage.user(List.of(ContentPart.text("a"), ContentPart.text("b"))))
+                .isEqualTo(ChatMessage.user("a\nb"));
+        assertThat(ChatMessage.user("hi", List.of())).isEqualTo(ChatMessage.user("hi"));
+        assertThat(ChatMessage.user("hi", null)).isEqualTo(ChatMessage.user("hi"));
+
+        // 混合与纯图片消息
+        ChatMessage mixed = ChatMessage.user("看这张图", List.of(png, url));
+        assertThat(mixed.hasMedia()).isTrue();
+        assertThat(mixed.content()).isEqualTo("看这张图");
+        assertThat(mixed.parts()).containsExactly(text, png, url);
+        assertThat(mixed.withoutMedia()).isEqualTo(ChatMessage.user("看这张图\n[图片]\n[图片]"));
+
+        ChatMessage imageOnly = ChatMessage.user(" ", List.of(png));
+        assertThat(imageOnly.content()).isNull();
+        assertThat(imageOnly.hasMedia()).isTrue();
+        assertThat(imageOnly.withoutMedia()).isEqualTo(ChatMessage.user("[图片]"));
+
+        // 非法构造
+        assertThatThrownBy(() -> ChatMessage.user(List.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ChatMessage(ChatMessage.Role.ASSISTANT, "ok", List.of(), null, null,
+                List.of(png))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ChatMessage(ChatMessage.Role.USER, "重复", List.of(), null, null, List.of(png)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("TextPart");
+
+        // ChatRequest.hasMedia 与 ModelInfo.requireSupports
+        ChatRequest visionRequest = ChatRequest.builder().user("看图", List.of(png)).build();
+        assertThat(visionRequest.hasMedia()).isTrue();
+        assertThat(ChatRequest.of("hi").hasMedia()).isFalse();
+        ModelInfo textOnly = new ModelInfo("text", "p", "m", ModelCapabilities.DEFAULT);
+        assertThatThrownBy(() -> textOnly.requireSupports(visionRequest, false))
+                .isInstanceOfSatisfying(AiException.class, e -> {
+                    assertThat(e.aiErrorCode()).isEqualTo(AiErrorCode.AI_CAPABILITY_UNSUPPORTED);
+                    assertThat(e.providerDetail()).contains("vision");
+                });
+        new ModelInfo("vl", "p", "m", new ModelCapabilities(true, true, true, 0)).requireSupports(visionRequest, false);
+    }
+
+    @Test
     void shouldValidateRequests() {
         assertThatThrownBy(() -> ChatRequest.builder().build()).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ChatRequest.builder().assistant("hi").user("x").build())

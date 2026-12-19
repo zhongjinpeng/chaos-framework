@@ -5,6 +5,7 @@ import com.chaos.ai.AiException;
 import com.chaos.ai.ChatRequest;
 import com.chaos.ai.ChatResponse;
 import com.chaos.ai.ChatStreamHandle;
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.ModelCapabilities;
 import com.chaos.ai.ToolSpec;
 import com.chaos.ai.testing.RecordingListener;
@@ -64,6 +65,13 @@ class FallbackChatModelTest {
         assertThatThrownBy(() -> new FallbackChatModel(List.of(noTools)).chat(request))
                 .isInstanceOfSatisfying(AiException.class,
                         e -> assertThat(e.aiErrorCode()).isEqualTo(AiErrorCode.AI_CAPABILITY_UNSUPPORTED));
+
+        StubChatModel textOnly = new StubChatModel("text-only", new ModelCapabilities(true, true, false, 0));
+        StubChatModel vision = new StubChatModel("vision", new ModelCapabilities(true, true, true, 0)).thenReply("看到图了");
+        ChatRequest visionRequest = ChatRequest.builder()
+                .user(List.of(ContentPart.imageData("image/png", "AQID"))).build();
+        assertThat(new FallbackChatModel(List.of(textOnly, vision)).chat(visionRequest).text()).isEqualTo("看到图了");
+        assertThat(textOnly.requests).isEmpty();
     }
 
     @Test

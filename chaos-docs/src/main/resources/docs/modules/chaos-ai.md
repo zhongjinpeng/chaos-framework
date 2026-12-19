@@ -8,7 +8,7 @@
 | --- | --- |
 | `ChatModel` | 对话模型端口：`chat`（同步）、`stream`（流式）、`info`（厂商、模型 ID、能力声明） |
 | `ChatModels` | 按逻辑名称取模型（`get("assistant")`、`getDefault()`），业务代码注入它而不是具体实现 |
-| `ChatRequest` / `ChatMessage` | 请求与消息：系统提示词、对话历史、工具、最大输出 token、厂商专有参数 |
+| `ChatRequest` / `ChatMessage` / `ContentPart` | 请求与消息：系统提示词、对话历史、多模态内容片段（文本与图片）、工具、最大输出 token、厂商专有参数 |
 | `ChatResponse` / `TokenUsage` / `FinishReason` | 结果：文本、推理过程、工具调用、用量（含缓存命中）、停止原因 |
 | `ToolSpec` / `ToolCall` | 工具定义（JSON Schema）与模型发起的调用 |
 | `ChatStreamListener` / `ChatStreamHandle` | 流式回调与控制（取消、完成信号） |
@@ -178,6 +178,28 @@ Claude 的推理（thinking）块在工具调用循环中必须原样带回。`C
 通过 `onReasoning` 回调和 `ChatResponse.reasoning()` 获取。用 `providerOption("output_config", Map.of("effort", "low"))`
 控制推理强度（影响延迟与成本）。
 
+### 多模态输入（图片）
+
+用户消息可通过 `ContentPart` 携带内联 Base64 图片（`image/png`、`image/jpeg`、`image/webp`、`image/gif`，单张不超过 10 MiB）
+或 `https://` 图片地址；纯文本消息仍按字符串发送以保持兼容：
+
+```java
+ChatRequest request = ChatRequest.builder()
+        .user("识别这张委托单里的样品名称", List.of(
+                ContentPart.imageData("image/png", imageBytes),
+                ContentPart.imageUrl("https://cdn.example.com/sample.jpg", "high")))
+        .build();
+```
+
+- 发送前按 `chaos.ai.models.<name>.vision`（默认 `false`）校验，未开启时抛出 `AI_CAPABILITY_UNSUPPORTED`；
+  `FallbackChatModel` 会自动跳过不支持视觉的候选模型。
+- OpenAI 兼容适配器编码为 `content` 数组（`image_url` + `data:` URI 或 HTTPS 地址，可选 `detail`）；
+  Anthropic 适配器编码为 `image` 内容块（`base64` / `url` source，忽略 `detail`）。
+- 开启 `mask-input` 时仅脱敏 `TextPart`，不改动图片 Base64 数据与图片地址。
+- `ChatAssistant` 提供接收 `List<ContentPart>` 的 `chat` / `stream` 重载；同一轮工具调用循环内保留图片，
+  写入 `ChatMemory` 历史时自动替换为 `[图片]` 占位文本，避免 Redis 存储膨胀或复用过期签名链接。
+  SSE 场景可直接调用 `AssistantSse.stream(assistant, id, parts)` / `AssistantFlux.stream(assistant, id, parts)`，或通过 `AssistantSse.emit` / `AssistantFlux.events` 自定义桥接。
+
 ## 回退
 
 `chaos.ai.models.<name>.fallbacks` 列出备用模型（`models` 下的其它 key）。首选模型抛出可重试错误
@@ -315,6 +337,7 @@ public SseEmitter confirm(@PathVariable String id, @RequestBody ConfirmRequest r
 | 事件 | data |
 | --- | --- |
 | `text` | 一段回复文本（纯文本） |
+| `reasoning` | 一段推理过程增量文本（纯文本，仅推理模型触发） |
 | `tool` | `{"name": "orderStatus"}`，即将执行的工具，可提示“正在查询…” |
 | `done` | `{"text", "finishReason", "usage", "pendingToolCalls"}`，`pendingToolCalls` 非空时等待确认 |
 | `error` | `{"code", "message"}`，`message` 可直接展示 |
@@ -337,7 +360,7 @@ public SseEmitter confirm(@PathVariable String id, @RequestBody ConfirmRequest r
 | `AI_TIMEOUT` | 503 | 连接、响应或流空闲超时 | 是 |
 | `AI_UNAVAILABLE` | 503 | 厂商 5xx、网络不可达、流被截断 | 是 |
 | `AI_CONTENT_FORBIDDEN` | 403 | 内容未通过厂商审核 | 否 |
-| `AI_CAPABILITY_UNSUPPORTED` | 500 | 模型未声明支持工具调用或流式（发送前拒绝） | 否 |
+| `AI_CAPABILITY_UNSUPPORTED` | 500 | 模型未声明支持工具调用、流式或图片输入（发送前拒绝） | 否 |
 | `AI_QUOTA_RATE_LIMITED` | 429 | 超出本系统设置的每日 token 配额 | 否 |
 | `AI_PROVIDER_ERROR` | 500 | 鉴权失败、配额用尽、请求被拒、响应无法解析等，通常是配置问题 | 否 |
 

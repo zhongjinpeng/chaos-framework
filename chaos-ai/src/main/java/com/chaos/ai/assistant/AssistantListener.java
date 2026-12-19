@@ -17,6 +17,14 @@ public interface AssistantListener {
     void onText(String delta);
 
     /**
+     * 收到一段推理过程（思考链）增量文本；非推理模型或未开启推理展示时不会触发。默认忽略。
+     *
+     * @since 4.4.0
+     */
+    default void onReasoning(String delta) {
+    }
+
+    /**
      * 即将执行一个工具（不需要确认的，或用户已确认的）。可用于在界面上提示“正在查询订单…”。
      */
     default void onToolCall(ToolCall call) {

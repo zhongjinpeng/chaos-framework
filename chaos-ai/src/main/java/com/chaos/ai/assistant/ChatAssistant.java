@@ -8,6 +8,7 @@ import com.chaos.ai.ChatRequest;
 import com.chaos.ai.ChatResponse;
 import com.chaos.ai.ChatStreamHandle;
 import com.chaos.ai.ChatStreamListener;
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.FinishReason;
 import com.chaos.ai.TokenUsage;
 import com.chaos.ai.ToolCall;
@@ -144,7 +145,22 @@ public final class ChatAssistant {
      */
     public AssistantReply chat(String conversationId, String message) {
         requireText(message);
-        return run(key(conversationId), message, null, this::callSync, NoopListener.INSTANCE, null);
+        return run(key(conversationId), ChatMessage.user(message), null, this::callSync, NoopListener.INSTANCE, null);
+    }
+
+    /**
+     * 发送一条多模态用户消息，同步返回本轮结果。写入对话历史时会自动把媒体片段替换为占位文本。
+     */
+    public AssistantReply chat(String conversationId, List<ContentPart> parts) {
+        return run(key(conversationId), ChatMessage.user(parts), null, this::callSync, NoopListener.INSTANCE, null);
+    }
+
+    /**
+     * 发送一条带可选前缀文本的多模态用户消息，同步返回本轮结果。写入对话历史时会自动把媒体片段替换为占位文本。
+     */
+    public AssistantReply chat(String conversationId, String message, List<ContentPart> parts) {
+        return run(key(conversationId), ChatMessage.user(message, parts), null, this::callSync,
+                NoopListener.INSTANCE, null);
     }
 
     /**
@@ -162,7 +178,23 @@ public final class ChatAssistant {
      */
     public AssistantStream stream(String conversationId, String message, AssistantListener listener) {
         requireText(message);
-        return start(key(conversationId), message, null, listener);
+        return start(key(conversationId), ChatMessage.user(message), null, listener);
+    }
+
+    /**
+     * 流式发送一条多模态用户消息。在工作线程上执行，发起时的请求上下文（租户、用户、链路等）会带过去。
+     * 写入对话历史时会自动把媒体片段替换为占位文本。
+     */
+    public AssistantStream stream(String conversationId, List<ContentPart> parts, AssistantListener listener) {
+        return start(key(conversationId), ChatMessage.user(parts), null, listener);
+    }
+
+    /**
+     * 流式发送一条带可选前缀文本的多模态用户消息。写入对话历史时会自动把媒体片段替换为占位文本。
+     */
+    public AssistantStream stream(String conversationId, String message, List<ContentPart> parts,
+                                  AssistantListener listener) {
+        return start(key(conversationId), ChatMessage.user(message, parts), null, listener);
     }
 
     /**
@@ -204,12 +236,13 @@ public final class ChatAssistant {
         return keyPrefix + tenant + ":" + user + ":" + name + ":" + conversationId;
     }
 
-    private AssistantStream start(String key, String message, Set<String> approved, AssistantListener listener) {
+    private AssistantStream start(String key, ChatMessage userMessage, Set<String> approved,
+                                  AssistantListener listener) {
         Objects.requireNonNull(listener, "listener");
         StreamRun run = new StreamRun(listener);
         executor.execute(ContextPropagation.wrap(() -> {
             try {
-                run.complete(run(key, message, approved, run::call, run.listener, run));
+                run.complete(run(key, userMessage, approved, run::call, run.listener, run));
             } catch (Cancelled ignored) {
                 // 调用方已取消，不再回调
             } catch (RuntimeException e) {
@@ -219,18 +252,18 @@ public final class ChatAssistant {
         return run;
     }
 
-    private AssistantReply run(String key, String message, Set<String> approved, RoundCaller caller,
+    private AssistantReply run(String key, ChatMessage userMessage, Set<String> approved, RoundCaller caller,
                                AssistantListener listener, StreamRun stream) {
         List<ChatMessage> history = ConversationWindow.recent(memory.load(key), maxHistoryMessages);
         List<ToolCall> waiting = unanswered(history);
         List<ChatMessage> added = new ArrayList<>();
         boolean executedTools = false;
         try {
-            if (message != null) {
+            if (userMessage != null) {
                 for (ToolCall call : waiting) {
                     added.add(ChatMessage.toolResult(call.id(), NOT_CONFIRMED));
                 }
-                added.add(ChatMessage.user(message));
+                added.add(userMessage);
             } else {
                 if (waiting.isEmpty()) {
                     throw new IllegalStateException("no tool call is waiting for confirmation");
@@ -280,23 +313,27 @@ public final class ChatAssistant {
                 if (round >= maxToolRounds) {
                     added.add(ChatMessage.assistant(ROUND_LIMIT_NOTICE));
                     listener.onText(ROUND_LIMIT_NOTICE);
-                    memory.append(key, added);
+                    memory.append(key, withoutMedia(added));
                     return new AssistantReply(ROUND_LIMIT_NOTICE, FinishReason.OTHER, usage, List.of());
                 }
             }
-            memory.append(key, added);
+            memory.append(key, withoutMedia(added));
             return new AssistantReply(last.text(), last.finishReason(), usage, pending);
         } catch (RuntimeException e) {
             // 已经执行过的工具有副作用，必须记入历史，避免模型重试时重复执行；没有副作用时丢弃本轮
             if (executedTools) {
                 try {
-                    memory.append(key, added);
+                    memory.append(key, withoutMedia(added));
                 } catch (RuntimeException saveFailure) {
                     e.addSuppressed(saveFailure);
                 }
             }
             throw e;
         }
+    }
+
+    private static List<ChatMessage> withoutMedia(List<ChatMessage> messages) {
+        return messages.stream().map(ChatMessage::withoutMedia).toList();
     }
 
     private ChatMessage execute(ToolCall call, AssistantListener listener) {
@@ -439,6 +476,13 @@ public final class ChatAssistant {
                 }
 
                 @Override
+                public void onReasoning(String delta) {
+                    if (!cancelled) {
+                        delegate.onReasoning(delta);
+                    }
+                }
+
+                @Override
                 public void onToolCall(ToolCall call) {
                     if (!cancelled) {
                         delegate.onToolCall(call);
@@ -467,6 +511,11 @@ public final class ChatAssistant {
                 @Override
                 public void onText(String delta) {
                     listener.onText(delta);
+                }
+
+                @Override
+                public void onReasoning(String delta) {
+                    listener.onReasoning(delta);
                 }
 
                 @Override

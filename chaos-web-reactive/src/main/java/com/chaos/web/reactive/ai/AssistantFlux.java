@@ -1,5 +1,6 @@
 package com.chaos.web.reactive.ai;
 
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.ToolCall;
 import com.chaos.ai.assistant.AssistantListener;
 import com.chaos.ai.assistant.AssistantReply;
@@ -15,13 +16,14 @@ import reactor.core.publisher.FluxSink;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 
 /**
  * 把 {@link ChatAssistant} 的流式对话输出为 WebFlux SSE 事件流，事件与 Servlet 版 {@code AssistantSse} 一致：
- * {@code text}、{@code tool}、{@code done}、{@code error}。
+ * {@code text}、{@code reasoning}、{@code tool}、{@code done}、{@code error}。
  *
  * <pre>
  * &#64;PostMapping(path = "/api/assistant/{id}/messages", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -50,6 +52,26 @@ public final class AssistantFlux {
     }
 
     /**
+     * 发送多模态用户消息。
+     *
+     * @since 4.4.0
+     */
+    public static Flux<ServerSentEvent<Object>> stream(ChatAssistant assistant, String conversationId,
+                                                       List<ContentPart> parts) {
+        return events(listener -> assistant.stream(conversationId, parts, listener));
+    }
+
+    /**
+     * 发送带可选前缀文本的多模态用户消息。
+     *
+     * @since 4.4.0
+     */
+    public static Flux<ServerSentEvent<Object>> stream(ChatAssistant assistant, String conversationId,
+                                                       String message, List<ContentPart> parts) {
+        return events(listener -> assistant.stream(conversationId, message, parts, listener));
+    }
+
+    /**
      * 确认等待中的工具调用。
      */
     public static Flux<ServerSentEvent<Object>> confirm(ChatAssistant assistant, String conversationId,
@@ -71,6 +93,11 @@ public final class AssistantFlux {
             @Override
             public void onText(String delta) {
                 sink.next(event("text", delta));
+            }
+
+            @Override
+            public void onReasoning(String delta) {
+                sink.next(event("reasoning", delta));
             }
 
             @Override

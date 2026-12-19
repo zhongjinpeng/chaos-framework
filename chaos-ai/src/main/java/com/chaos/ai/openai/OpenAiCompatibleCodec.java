@@ -5,6 +5,7 @@ import com.chaos.ai.AiException;
 import com.chaos.ai.ChatMessage;
 import com.chaos.ai.ChatRequest;
 import com.chaos.ai.ChatResponse;
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.FinishReason;
 import com.chaos.ai.TokenUsage;
 import com.chaos.ai.ToolCall;
@@ -205,7 +206,7 @@ final class OpenAiCompatibleCodec {
     private ObjectNode encodeMessage(ChatMessage message) {
         ObjectNode node = MAPPER.createObjectNode();
         switch (message.role()) {
-            case USER -> node.put("role", "user").put("content", message.content());
+            case USER -> encodeUserMessage(node, message);
             case ASSISTANT -> {
                 node.put("role", "assistant");
                 if (message.content() == null) {
@@ -228,6 +229,35 @@ final class OpenAiCompatibleCodec {
             default -> throw new IllegalArgumentException("unsupported role " + message.role());
         }
         return node;
+    }
+
+    private static void encodeUserMessage(ObjectNode node, ChatMessage message) {
+        node.put("role", "user");
+        if (!message.hasMedia()) {
+            node.put("content", message.content());
+            return;
+        }
+        ArrayNode content = node.putArray("content");
+        for (ContentPart part : message.parts()) {
+            switch (part) {
+                case ContentPart.TextPart text -> content.addObject()
+                        .put("type", "text")
+                        .put("text", text.text());
+                case ContentPart.ImageDataPart image -> content.addObject()
+                        .put("type", "image_url")
+                        .putObject("image_url")
+                        .put("url", image.toDataUri());
+                case ContentPart.ImageUrlPart image -> {
+                    ObjectNode imageUrl = content.addObject()
+                            .put("type", "image_url")
+                            .putObject("image_url")
+                            .put("url", image.url());
+                    if (image.detail() != null) {
+                        imageUrl.put("detail", image.detail());
+                    }
+                }
+            }
+        }
     }
 
     private static JsonNode parseSchema(ToolSpec tool) {

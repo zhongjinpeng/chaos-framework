@@ -35,7 +35,7 @@ import java.util.concurrent.TimeoutException;
  *     <li>不跟随重定向，避免 API Key 被转发到其它主机；</li>
  *     <li>非流式响应体有上限（{@link OpenAiCompatibleOptions#maxResponseBytes()}），错误响应最多读取 64 KiB；</li>
  *     <li>非流式请求整体受 {@code readTimeout} 约束，流式请求的两次数据间隔受 {@code streamIdleTimeout} 约束；</li>
- *     <li>请求发送前按 {@link com.chaos.ai.ModelCapabilities} 检查工具调用与流式支持。</li>
+ *     <li>请求发送前按 {@link com.chaos.ai.ModelCapabilities} 检查工具调用、流式与图片输入支持。</li>
  * </ul>
  *
  * <p>不做重试：是否重试、是否切换备用模型由上层按 {@link AiException#retryable()} 决定。

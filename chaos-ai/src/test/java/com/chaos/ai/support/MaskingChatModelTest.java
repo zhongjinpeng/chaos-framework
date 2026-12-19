@@ -2,6 +2,7 @@ package com.chaos.ai.support;
 
 import com.chaos.ai.ChatMessage;
 import com.chaos.ai.ChatRequest;
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.ToolCall;
 import com.chaos.ai.testing.StubChatModel;
 import org.junit.jupiter.api.Test;
@@ -51,5 +52,27 @@ class MaskingChatModelTest {
         assertThat(sent.messages().get(1).toolCalls()).hasSize(1);
         assertThat(sent.messages().get(2).content()).isEqualTo("{\"mobile\":\"139****5678\"}");
         assertThat(sent.messages().get(2).toolCallId()).isEqualTo("c1");
+    }
+
+    @Test
+    void multimodalMessagesShouldMaskTextOnlyAndPreserveImages() {
+        StubChatModel stub = new StubChatModel("m").thenReply("ok");
+        MaskingChatModel model = new MaskingChatModel(stub, masker);
+        // 包含会被手机号正则命中的 11 位数字（+ 作为非数字边界），验证不会被脱敏破坏
+        ContentPart.ImageDataPart image = ContentPart.imageData("image/png", "13812345678+ABCD");
+        ContentPart.ImageUrlPart url = ContentPart.imageUrl("https://cdn.example.com/13812345678.png?sig=13912345678");
+
+        model.chat(ChatRequest.builder()
+                .user("联系 13812345678", List.of(image, url))
+                .build());
+
+        ChatMessage sent = stub.requests.getFirst().messages().getFirst();
+        assertThat(sent.content()).isEqualTo("联系 138****5678");
+        assertThat(sent.parts()).containsExactly(ContentPart.text("联系 138****5678"), image, url);
+
+        // 自定义规则把文本完全清空时保留图片
+        MaskingChatModel wipeText = new MaskingChatModel(stub.thenReply("ok"), text -> "   ");
+        wipeText.chat(ChatRequest.builder().user("secret", List.of(image)).build());
+        assertThat(stub.requests.get(1).messages().getFirst().parts()).containsExactly(image);
     }
 }
