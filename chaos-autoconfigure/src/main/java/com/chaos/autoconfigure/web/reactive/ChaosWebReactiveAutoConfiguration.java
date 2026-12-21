@@ -80,6 +80,7 @@ import com.chaos.web.reactive.security.ReactiveBearerAuthenticationWebFilter;
 import com.chaos.web.reactive.security.ReactiveResourceServerSettings;
 import com.chaos.web.reactive.security.ReactiveResourceServerSupport;
 import com.chaos.web.reactive.xss.ReactiveSecurityWebFilter;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.binder.MeterBinder;
@@ -107,6 +108,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.jackson.autoconfigure.JacksonProperties;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.webclient.WebClientCustomizer;
@@ -173,12 +175,13 @@ public class ChaosWebReactiveAutoConfiguration {
     }
 
     /**
-     * 存在 Jackson 时注册响应式 {@code @Sensitive} 脱敏、{@code SafeLong} 与 ISO 日期序列化定制。
+     * 存在 Jackson 时注册响应式 {@code @Sensitive} 脱敏、{@code SafeLong}、ISO 日期与原生类型 null 兼容定制。
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass({
             ObjectMapper.class,
             JsonMapperBuilderCustomizer.class,
+            JacksonProperties.class,
             ReactiveJacksonCustomizer.class
     })
     static class ReactiveJacksonConfiguration {
@@ -187,6 +190,25 @@ public class ChaosWebReactiveAutoConfiguration {
         @ConditionalOnMissingBean(name = "chaosReactiveJacksonCustomizer")
         JsonMapperBuilderCustomizer chaosReactiveJacksonCustomizer(ChaosWebReactiveProperties properties) {
             return new ReactiveJacksonCustomizer(properties.safeLongSerializationEnabled());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosReactiveJacksonPrimitiveNullCustomizer")
+        JsonMapperBuilderCustomizer chaosReactiveJacksonPrimitiveNullCustomizer(
+                ChaosWebReactiveProperties properties, ObjectProvider<JacksonProperties> jacksonProperties) {
+            return builder -> {
+                Boolean explicitChaos = properties.getFailOnNullForPrimitives();
+                if (explicitChaos != null) {
+                    builder.configure(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES, explicitChaos);
+                    return;
+                }
+                JacksonProperties jackson = jacksonProperties.getIfAvailable();
+                if (jackson != null
+                        && jackson.getDeserialization().containsKey(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)) {
+                    return;
+                }
+                builder.disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
+            };
         }
     }
 

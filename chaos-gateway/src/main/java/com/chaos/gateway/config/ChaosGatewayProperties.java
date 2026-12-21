@@ -65,9 +65,8 @@ public class ChaosGatewayProperties {
      * <p>注册名称由路由上的 {@code OAuth2ClientAuthentication} 过滤器引用。这里必须配置原始客户端密钥，
      * 不能配置授权服务器保存的 BCrypt 摘要。</p>
      */
-    @Valid
     @NotNull(message = "chaos.gateway.oauth2-clients must not be null")
-    private Map<String, OAuth2Client> oauth2Clients = new LinkedHashMap<>();
+    private Map<String, @Valid OAuth2Client> oauth2Clients = new LinkedHashMap<>();
 
     /**
      * 网关跨域访问配置；默认关闭，开启后由 Chaos 在路由匹配与鉴权前统一处理跨域请求。
@@ -709,9 +708,8 @@ public class ChaosGatewayProperties {
         /**
          * 路径级限流规则。
          */
-        @Valid
         @NotNull(message = "chaos.gateway.rate-limit.rules must not be null")
-        private List<Rule> rules = new ArrayList<>();
+        private List<@Valid Rule> rules = new ArrayList<>();
 
         public boolean isEnabled() {
             return enabled;
@@ -890,9 +888,8 @@ public class ChaosGatewayProperties {
         /**
          * 按路由 ID（如 {@code example-order-service}）覆盖 {@code chaos.resilience.*} 默认策略，只需填写要覆盖的字段。
          */
-        @Valid
         @NotNull(message = "chaos.gateway.resilience.rules must not be null")
-        private Map<String, RouteResilienceRule> rules = new LinkedHashMap<>();
+        private Map<String, @Valid RouteResilienceRule> rules = new LinkedHashMap<>();
 
         /**
          * 将按路由 ID 配置的覆盖规则转为策略映射。
@@ -1027,9 +1024,8 @@ public class ChaosGatewayProperties {
         /**
          * 灰度流量染色规则列表，按配置顺序匹配，首条命中规则生效。
          */
-        @Valid
         @NotNull(message = "chaos.gateway.gray.rules must not be null")
-        private List<GrayRule> rules = new ArrayList<>();
+        private List<@Valid GrayRule> rules = new ArrayList<>();
 
         public boolean isAllowExternalGrayTag() {
             return allowExternalGrayTag;

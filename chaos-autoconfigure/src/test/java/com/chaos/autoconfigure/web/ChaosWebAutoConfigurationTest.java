@@ -85,6 +85,27 @@ class ChaosWebAutoConfigurationTest {
     }
 
     @Test
+    void shouldDisableFailOnNullForPrimitivesByDefaultAndRespectExplicitOverride() {
+        record SamplePayload(boolean flag, int count) {
+        }
+        contextRunner.run(context -> {
+            var builder = tools.jackson.databind.json.JsonMapper.builder();
+            context.getBean("chaosJacksonPrimitiveNullCustomizer",
+                    org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer.class).customize(builder);
+            SamplePayload parsed = builder.build().readValue("{}", SamplePayload.class);
+            assertThat(parsed.flag()).isFalse();
+            assertThat(parsed.count()).isZero();
+        });
+        contextRunner.withPropertyValues("chaos.web.fail-on-null-for-primitives=true").run(context -> {
+            var builder = tools.jackson.databind.json.JsonMapper.builder();
+            context.getBean("chaosJacksonPrimitiveNullCustomizer",
+                    org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer.class).customize(builder);
+            assertThat(builder.build().deserializationConfig()
+                    .isEnabled(tools.jackson.databind.DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)).isTrue();
+        });
+    }
+
+    @Test
     void shouldDisableRequestTimingWithTheSingleSwitch() {
         contextRunner.withPropertyValues("chaos.web.request-timing-enabled=false")
                 .run(context -> assertThat(context).doesNotHaveBean("accessLogFilter"));
@@ -355,6 +376,36 @@ class ChaosWebAutoConfigurationTest {
                     lifecycle.stop();
                     assertThat(lifecycle.isRunning()).isFalse();
                     assertThat(registry.connectionCount()).isZero();
+                });
+    }
+
+    @Test
+    void shouldRegisterConventionErrorCodeHttpStatusMapperWhenEnabled() {
+        contextRunner.run(context -> assertThat(context)
+                .doesNotHaveBean(com.chaos.web.exception.ErrorCodeHttpStatusMapper.class));
+
+        contextRunner
+                .withPropertyValues(
+                        "chaos.web.error-status.enabled=true",
+                        "chaos.web.error-status.prefixes[0]=COMMON_",
+                        "chaos.web.error-status.prefixes[1]=REPORT_",
+                        "chaos.web.error-status.exact-statuses[REPORT_STAGE_FORBIDDEN]=409",
+                        "chaos.web.error-status.suffix-statuses[_LIMIT_EXCEEDED]=413",
+                        "chaos.web.error-status.suffix-statuses[_UNAVAILABLE]=400")
+                .run(context -> {
+                    com.chaos.web.exception.ErrorCodeHttpStatusMapper mapper =
+                            context.getBean(com.chaos.web.exception.ErrorCodeHttpStatusMapper.class);
+                    assertThat(mapper.resolve("REPORT_TEMPLATE_NOT_FOUND"))
+                            .isEqualTo(org.springframework.http.HttpStatus.NOT_FOUND);
+                    assertThat(mapper.resolve("REPORT_STAGE_FORBIDDEN"))
+                            .isEqualTo(org.springframework.http.HttpStatus.CONFLICT);
+                    assertThat(mapper.resolve("REPORT_FILE_LIMIT_EXCEEDED"))
+                            .isEqualTo(org.springframework.http.HttpStatus.valueOf(413));
+                    assertThat(mapper.resolve("REPORT_SOURCE_UNAVAILABLE"))
+                            .isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST);
+                    assertThat(mapper.resolve("COMMON_TENANT_ACCESS_FORBIDDEN"))
+                            .isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN);
+                    assertThat(mapper.resolve("OTHER_NOT_FOUND")).isNull();
                 });
     }
 }

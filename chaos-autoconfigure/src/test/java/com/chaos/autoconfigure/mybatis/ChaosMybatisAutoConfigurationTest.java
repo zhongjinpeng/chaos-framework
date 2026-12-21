@@ -482,4 +482,76 @@ class ChaosMybatisAutoConfigurationTest {
                         "chaos.mybatis.read-write.replicas[0].maximum-pool-size=0")
                 .run(context -> assertThat(context).hasFailed());
     }
+
+    @Test
+    void shouldSupportSingleNodeIdAndRejectOverflowOrConflict() {
+        contextRunner
+                .withPropertyValues(
+                        "chaos.mybatis.id-generator.node-id=65",
+                        "chaos.mybatis.id-generator.max-node-id=1022")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    com.chaos.mybatis.id.SnowflakeIdGenerator generator =
+                            context.getBean(com.chaos.mybatis.id.SnowflakeIdGenerator.class);
+                    assertThat(generator.isAutoAssignedNode()).isFalse();
+                    assertThat(generator.nextId()).isPositive();
+                });
+
+        contextRunner
+                .withPropertyValues(
+                        "chaos.mybatis.id-generator.node-id=1023",
+                        "chaos.mybatis.id-generator.max-node-id=1022")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .rootCause()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("0..1022"));
+
+        contextRunner
+                .withPropertyValues(
+                        "chaos.mybatis.id-generator.node-id=10",
+                        "chaos.mybatis.id-generator.worker-id=1",
+                        "chaos.mybatis.id-generator.datacenter-id=1")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .rootCause()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("node-id"));
+
+        contextRunner
+                .withPropertyValues(
+                        "chaos.mybatis.id-generator.node-id=10",
+                        "chaos.mybatis.id-generator.node-allocation=REDIS")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .rootCause()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("REDIS"));
+    }
+
+    @Test
+    void shouldRequireExplicitProdEnvPropertyWhenConfigured() {
+        contextRunner
+                .withPropertyValues(
+                        "spring.profiles.active=prod",
+                        "chaos.mybatis.id-generator.node-id=2",
+                        "chaos.mybatis.id-generator.required-prod-env-property=APP_SNOWFLAKE_NODE_ID")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure()
+                        .rootCause()
+                        .isInstanceOf(ChaosDiagnosticException.class)
+                        .hasMessageContaining("APP_SNOWFLAKE_NODE_ID"));
+
+        contextRunner
+                .withPropertyValues(
+                        "spring.profiles.active=prod",
+                        "chaos.mybatis.data-scope.enabled=false",
+                        "APP_SNOWFLAKE_NODE_ID=2",
+                        "chaos.mybatis.id-generator.node-id=2",
+                        "chaos.mybatis.id-generator.required-prod-env-property=APP_SNOWFLAKE_NODE_ID")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(com.chaos.mybatis.id.SnowflakeIdGenerator.class);
+                });
+    }
 }

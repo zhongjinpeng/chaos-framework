@@ -23,6 +23,16 @@ class ExampleOrderArchitectureTest {
     @Test
     void shouldFollowDddLayeredArchitecture() {
         DddArchitectureAssertions.assertLayeredArchitecture(SOURCE_ROOT, "com.chaos.examples.order");
+        DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(
+                SOURCE_ROOT, "com.chaos.examples.order");
+        DddArchitectureAssertions.assertWritePortsDoNotAcceptApplicationResults(
+                SOURCE_ROOT, "com.chaos.examples.order");
+        DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(
+                SOURCE_ROOT, "com.chaos.examples.order");
+        DddArchitectureAssertions.assertApplicationServiceHelpersArePackagePrivate(
+                SOURCE_ROOT, "com.chaos.examples.order");
+        DddArchitectureAssertions.assertResultsDoNotExposeDomainModels(
+                SOURCE_ROOT, "com.chaos.examples.order");
     }
 
     /**

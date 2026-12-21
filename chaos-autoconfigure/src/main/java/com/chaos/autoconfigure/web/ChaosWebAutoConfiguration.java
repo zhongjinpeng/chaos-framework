@@ -31,6 +31,7 @@ import com.chaos.web.config.SafeLongSerializer;
 import com.chaos.web.dict.ContextAwareCompositeDictionaryProvider;
 import com.chaos.web.dict.DictJacksonModule;
 import com.chaos.web.dict.DictionaryController;
+import com.chaos.web.exception.ConventionErrorCodeHttpStatusMapper;
 import com.chaos.web.exception.ErrorCodeHttpStatusMapper;
 import com.chaos.web.exception.GlobalExceptionHandler;
 import com.chaos.web.filter.AccessLogFilter;
@@ -58,6 +59,7 @@ import com.chaos.web.support.ClientIpResolver;
 import com.chaos.web.xss.XssFilter;
 import com.chaos.web.xss.XssMode;
 import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.binder.MeterBinder;
@@ -68,8 +70,10 @@ import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.media.StringSchema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springdoc.core.customizers.OpenApiCustomizer;
@@ -97,6 +101,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.DispatcherServlet;
 
@@ -136,6 +141,45 @@ public class ChaosWebAutoConfiguration {
     private static final int IDEMPOTENT_REPLAY_FILTER_ORDER = Ordered.LOWEST_PRECEDENCE - 100;
 
     /**
+     * 注册基于配置的约定式错误码到 HTTP 状态码映射器（{@code chaos.web.error-status.enabled=true} 时生效）。
+     */
+    @Bean
+    @ConditionalOnMissingBean(ErrorCodeHttpStatusMapper.class)
+    @ConditionalOnProperty(prefix = "chaos.web.error-status", name = "enabled", havingValue = "true")
+    public ErrorCodeHttpStatusMapper conventionErrorCodeHttpStatusMapper(ChaosWebProperties properties) {
+        ChaosWebProperties.ErrorStatus errorStatus = properties.getErrorStatus();
+        Set<String> prefixes = new LinkedHashSet<>(errorStatus.getPrefixes());
+        Map<String, HttpStatus> exactStatuses = resolveStatuses(
+                "chaos.web.error-status.exact-statuses", errorStatus.getExactStatuses());
+        Map<String, HttpStatus> suffixStatuses = resolveStatuses(
+                "chaos.web.error-status.suffix-statuses", errorStatus.getSuffixStatuses());
+        HttpStatus defaultStatus = resolveStatus(
+                "chaos.web.error-status.default-status", errorStatus.getDefaultStatus());
+        return new ConventionErrorCodeHttpStatusMapper(prefixes, exactStatuses, suffixStatuses, defaultStatus);
+    }
+
+    private static Map<String, HttpStatus> resolveStatuses(String propertyPath, Map<String, Integer> raw) {
+        Map<String, HttpStatus> resolved = new LinkedHashMap<>();
+        raw.forEach((key, statusCode) -> {
+            if (key != null && !key.isBlank() && statusCode != null) {
+                resolved.put(key.trim(), resolveStatus(propertyPath + "." + key, statusCode));
+            }
+        });
+        return resolved;
+    }
+
+    private static HttpStatus resolveStatus(String propertyPath, int statusCode) {
+        HttpStatus status = HttpStatus.resolve(statusCode);
+        if (status == null || statusCode < 400 || statusCode > 599) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "错误码 HTTP 状态映射配置无效：" + propertyPath + "=" + statusCode,
+                    propertyPath + " 必须配置为 400-599 之间的合法 HTTP 错误状态码",
+                    "将 " + propertyPath + " 修改为标准 HTTP 4xx/5xx 状态码（如 400、403、404、409、413、503）"));
+        }
+        return status;
+    }
+
+    /**
      * 注册全局异常处理器。
      */
     @Bean
@@ -168,6 +212,32 @@ public class ChaosWebAutoConfiguration {
                 safeLong.addSerializer(Long.TYPE, serializer);
                 builder.addModule(safeLong);
             }
+        };
+    }
+
+    /**
+     * 兼容 Jackson 3 默认开启的 {@code FAIL_ON_NULL_FOR_PRIMITIVES}：默认关闭以兼容既有 HTTP/JSON 契约，
+     * 允许通过 {@code chaos.web.fail-on-null-for-primitives} 或
+     * {@code spring.jackson.deserialization.fail-on-null-for-primitives} 显式覆盖。
+     *
+     * @since 4.3.0
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "chaosJacksonPrimitiveNullCustomizer")
+    public JsonMapperBuilderCustomizer chaosJacksonPrimitiveNullCustomizer(
+            ChaosWebProperties properties, ObjectProvider<JacksonProperties> jacksonProperties) {
+        return builder -> {
+            Boolean explicitChaos = properties.getFailOnNullForPrimitives();
+            if (explicitChaos != null) {
+                builder.configure(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES, explicitChaos);
+                return;
+            }
+            JacksonProperties jackson = jacksonProperties.getIfAvailable();
+            if (jackson != null
+                    && jackson.getDeserialization().containsKey(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)) {
+                return;
+            }
+            builder.disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
         };
     }
 

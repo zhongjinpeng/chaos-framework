@@ -1,10 +1,14 @@
 package com.chaos.autoconfigure.tenant;
 
+import com.chaos.tenant.access.ConfigurableTenantAccessAuthorizer;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.core.Ordered;
 import org.springframework.validation.annotation.Validated;
 
 /**
@@ -28,11 +32,24 @@ public class ChaosTenantProperties {
     private boolean failClosed = true;
 
     /**
+     * 平台租户标识；配置为非空白值时自动注册 {@code PlatformTenantContext} 与基于策略映射的
+     * {@code ConfigurableTenantAccessAuthorizer}，替代默认的套餐配额判定器。
+     */
+    private String platformTenantId = "";
+
+    /**
      * 业务服务端（Servlet 或 WebFlux，网关除外）租户状态校验过滤器配置。
      */
     @Valid
     @NotNull(message = "chaos.tenant.filter must not be null")
     private Filter filter = new Filter();
+
+    /**
+     * 基于 {@code @RequireTenantAccess} 的接口租户访问策略配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.tenant.policy must not be null")
+    private Policy policy = new Policy();
 
     public boolean isEnabled() {
         return enabled;
@@ -50,12 +67,28 @@ public class ChaosTenantProperties {
         this.failClosed = failClosed;
     }
 
+    public String getPlatformTenantId() {
+        return platformTenantId;
+    }
+
+    public void setPlatformTenantId(String platformTenantId) {
+        this.platformTenantId = platformTenantId == null ? "" : platformTenantId.trim();
+    }
+
     public Filter getFilter() {
         return filter;
     }
 
     public void setFilter(Filter filter) {
         this.filter = filter == null ? new Filter() : filter;
+    }
+
+    public Policy getPolicy() {
+        return policy;
+    }
+
+    public void setPolicy(Policy policy) {
+        this.policy = policy == null ? new Policy() : policy;
     }
 
     /**
@@ -90,6 +123,114 @@ public class ChaosTenantProperties {
 
         public void setExcludePaths(List<String> excludePaths) {
             this.excludePaths = excludePaths == null ? new ArrayList<>() : excludePaths;
+        }
+    }
+
+    /**
+     * 接口级 {@code @RequireTenantAccess} 策略校验与拦截器配置。
+     */
+    public static class Policy {
+
+        /**
+         * 是否强制拒绝不满足策略的请求；未配置（{@code null}）时沿用 {@code chaos.tenant.fail-closed}。
+         * 关闭时仅记录拒绝告警日志并放行，用于灰度迁移期观察。
+         */
+        private Boolean enforce;
+
+        /**
+         * MVC 策略拦截器顺序，默认为 {@link Ordered#HIGHEST_PRECEDENCE} 以尽量早于业务拦截器执行。
+         */
+        private int interceptorOrder = Ordered.HIGHEST_PRECEDENCE;
+
+        /**
+         * 策略拒绝时抛出的自定义业务错误码（例如 {@code COMMON_TENANT_ACCESS_FORBIDDEN}）；
+         * 留空时默认使用框架内置的 {@code COMMON_FORBIDDEN}。
+         */
+        private String deniedErrorCode = "";
+
+        /**
+         * 策略拒绝时的默认提示文案；仅在配置了 {@code denied-error-code} 且本项非空时生效。
+         */
+        private String deniedMessage = "";
+
+        /**
+         * 策略名到 {@link ConfigurableTenantAccessAuthorizer.PolicyKind} 的映射表；
+         * 仅在配置了 {@code chaos.tenant.platform-tenant-id} 时生效。留空时默认提供
+         * {@code PLATFORM}/{@code ORGANIZATION}/{@code SHARED}/{@code PUBLIC} 四项标准映射。
+         * YAML 中包含大写与下划线的键名建议使用方括号包裹（如 {@code "[PUBLIC_READ]": SHARED}）以保持原样。
+         */
+        private Map<String, ConfigurableTenantAccessAuthorizer.PolicyKind> mappings = new LinkedHashMap<>();
+
+        public Boolean getEnforce() {
+            return enforce;
+        }
+
+        public void setEnforce(Boolean enforce) {
+            this.enforce = enforce;
+        }
+
+        /**
+         * 返回实际生效的策略强制开关：显式配置 {@code enforce} 优先，否则沿用全局 {@code failClosed}。
+         *
+         * @param failClosed 全局 fail-closed 开关
+         * @return 是否强制拒绝
+         */
+        public boolean effectiveEnforce(boolean failClosed) {
+            return enforce != null ? enforce : failClosed;
+        }
+
+        public int getInterceptorOrder() {
+            return interceptorOrder;
+        }
+
+        public void setInterceptorOrder(int interceptorOrder) {
+            this.interceptorOrder = interceptorOrder;
+        }
+
+        public String getDeniedErrorCode() {
+            return deniedErrorCode;
+        }
+
+        public void setDeniedErrorCode(String deniedErrorCode) {
+            this.deniedErrorCode = deniedErrorCode == null ? "" : deniedErrorCode.trim();
+        }
+
+        public String getDeniedMessage() {
+            return deniedMessage;
+        }
+
+        public void setDeniedMessage(String deniedMessage) {
+            this.deniedMessage = deniedMessage == null ? "" : deniedMessage.trim();
+        }
+
+        public Map<String, ConfigurableTenantAccessAuthorizer.PolicyKind> getMappings() {
+            return mappings;
+        }
+
+        public void setMappings(Map<String, ConfigurableTenantAccessAuthorizer.PolicyKind> mappings) {
+            this.mappings = mappings == null ? new LinkedHashMap<>() : new LinkedHashMap<>(mappings);
+        }
+
+        /**
+         * 返回生效的策略映射表：已配置自定义映射时原样返回，否则返回四项标准默认映射。
+         *
+         * @return 不可变策略映射表
+         */
+        public Map<String, ConfigurableTenantAccessAuthorizer.PolicyKind> effectiveMappings() {
+            if (mappings.isEmpty()) {
+                return Map.of(
+                        "PLATFORM", ConfigurableTenantAccessAuthorizer.PolicyKind.PLATFORM,
+                        "ORGANIZATION", ConfigurableTenantAccessAuthorizer.PolicyKind.ORGANIZATION,
+                        "SHARED", ConfigurableTenantAccessAuthorizer.PolicyKind.SHARED,
+                        "PUBLIC", ConfigurableTenantAccessAuthorizer.PolicyKind.PUBLIC);
+            }
+            Map<String, ConfigurableTenantAccessAuthorizer.PolicyKind> cleaned = new LinkedHashMap<>();
+            mappings.forEach((key, value) -> {
+                if (key != null && !key.isBlank() && value != null) {
+                    cleaned.put(key.trim(), value);
+                }
+            });
+            return Map.copyOf(cleaned);
         }
     }
 }

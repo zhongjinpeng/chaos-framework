@@ -4,6 +4,8 @@ import com.chaos.ai.AiErrorCode;
 import com.chaos.ai.AiException;
 import com.chaos.ai.ChatMessage;
 import com.chaos.ai.ChatRequest;
+import com.chaos.ai.ContentPart;
+import com.chaos.ai.ModelCapabilities;
 import com.chaos.ai.ToolCall;
 import com.chaos.ai.memory.InMemoryChatMemory;
 import com.chaos.ai.testing.StubChatModel;
@@ -242,6 +244,37 @@ class ChatAssistantTest {
     }
 
     @Test
+    void streamShouldForwardReasoningDeltas() {
+        StubChatModel model = new StubChatModel("r1").thenReasoningReply("思考", "结论");
+        List<String> events = new CopyOnWriteArrayList<>();
+
+        AssistantStream stream = assistant(model).stream("s-r1", "分析一下", new AssistantListener() {
+            @Override
+            public void onText(String delta) {
+                events.add("text:" + delta);
+            }
+
+            @Override
+            public void onReasoning(String delta) {
+                events.add("reasoning:" + delta);
+            }
+
+            @Override
+            public void onComplete(AssistantReply reply) {
+                events.add("done");
+            }
+
+            @Override
+            public void onError(RuntimeException error) {
+                events.add("error");
+            }
+        });
+
+        assertThat(stream.completion().join().text()).isEqualTo("结论");
+        assertThat(events).containsExactly("reasoning:思", "reasoning:考", "text:结", "text:论", "done");
+    }
+
+    @Test
     void cancelledStreamShouldStopCallbacks() {
         StubChatModel model = new StubChatModel("m").thenHang();
         List<String> events = new ArrayList<>();
@@ -268,6 +301,91 @@ class ChatAssistantTest {
         assertThat(stream.completion()).isCancelled();
         org.awaitility.Awaitility.await().until(() -> model.cancelled);
         assertThat(events).isEmpty();
+    }
+
+    @Test
+    void multimodalTurnShouldSendMediaToModelAndPersistPlaceholder() {
+        StubChatModel model = new StubChatModel("vl", new ModelCapabilities(true, true, true, 0))
+                .thenToolCalls("", new ToolCall("c1", "order", "{\"orderNo\":\"1001\"}"))
+                .thenReply("订单已发货")
+                .thenReply("好的")
+                .thenReply("流式收到")
+                .thenReply("纯文本回复")
+                .thenReply("带文本流式");
+        ChatAssistant assistant = assistant(model);
+        ContentPart.ImageDataPart image = ContentPart.imageData("image/png", "AQID");
+        ContentPart.ImageUrlPart url = ContentPart.imageUrl("https://cdn.example.com/receipt.png");
+
+        AssistantReply reply = assistant.chat("s1", "查一下这张截图里的订单", List.of(image));
+        assertThat(reply.text()).isEqualTo("订单已发货");
+        // 本轮工具调用循环内模型始终能看到原始图片
+        assertThat(model.requests.get(0).messages().getFirst().hasMedia()).isTrue();
+        assertThat(model.requests.get(0).messages().getFirst().parts())
+                .containsExactly(ContentPart.text("查一下这张截图里的订单"), image);
+        assertThat(model.requests.get(1).messages().getFirst().hasMedia()).isTrue();
+
+        // 写入历史与下一轮请求中图片已被替换为占位文本
+        ChatMessage stored = assistant.history("s1").getFirst();
+        assertThat(stored).isEqualTo(ChatMessage.user("查一下这张截图里的订单\n[图片]"));
+        assertThat(stored.hasMedia()).isFalse();
+
+        assistant.chat("s1", "谢谢");
+        assertThat(model.requests.get(2).messages().getFirst()).isEqualTo(ChatMessage.user("查一下这张截图里的订单\n[图片]"));
+
+        // 流式发送与纯图片消息
+        List<String> events = new CopyOnWriteArrayList<>();
+        AssistantStream stream = assistant.stream("s2", List.of(url), new AssistantListener() {
+            @Override
+            public void onText(String delta) {
+                events.add(delta);
+            }
+
+            @Override
+            public void onComplete(AssistantReply r) {
+                events.add("done");
+            }
+
+            @Override
+            public void onError(RuntimeException error) {
+                events.add("error");
+            }
+        });
+        assertThat(stream.completion().join().text()).isEqualTo("流式收到");
+        assertThat(model.requests.get(3).messages().getFirst().parts()).containsExactly(url);
+        assertThat(assistant.history("s2").getFirst()).isEqualTo(ChatMessage.user("[图片]"));
+        assertThat(events).containsExactly("流", "式", "收", "到", "done");
+
+        // 同步与流式其余重载、非法媒体快速失败
+        assertThat(assistant.chat("s3", List.of(ContentPart.text("仅文本"))).text()).isEqualTo("纯文本回复");
+        assertThat(model.requests.get(4).messages().getFirst().hasMedia()).isFalse();
+        AssistantStream withText = assistant.stream("s4", "说明", List.of(image), new AssistantListener() {
+            @Override
+            public void onText(String delta) {
+            }
+
+            @Override
+            public void onComplete(AssistantReply r) {
+            }
+
+            @Override
+            public void onError(RuntimeException error) {
+            }
+        });
+        assertThat(withText.completion().join().text()).isEqualTo("带文本流式");
+        assertThat(assistant.history("s4").getFirst()).isEqualTo(ChatMessage.user("说明\n[图片]"));
+        assertThatThrownBy(() -> assistant.stream("s5", List.of(), new AssistantListener() {
+            @Override
+            public void onText(String delta) {
+            }
+
+            @Override
+            public void onComplete(AssistantReply r) {
+            }
+
+            @Override
+            public void onError(RuntimeException error) {
+            }
+        })).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

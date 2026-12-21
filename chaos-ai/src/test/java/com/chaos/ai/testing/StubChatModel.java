@@ -47,6 +47,15 @@ public final class StubChatModel implements ChatModel {
     }
 
     /**
+     * 下一次调用返回推理过程与文本（流式时均拆成单字符输出），用量 10/5。
+     */
+    public StubChatModel thenReasoningReply(String reasoning, String text) {
+        script.add(request -> new ChatResponse(text, reasoning, List.of(), FinishReason.STOP,
+                new TokenUsage(10, 5, 0), info.modelId()));
+        return this;
+    }
+
+    /**
      * 下一次调用返回工具调用（可带一段文本）。
      */
     public StubChatModel thenToolCalls(String text, ToolCall... calls) {
@@ -115,6 +124,9 @@ public final class StubChatModel implements ChatModel {
             return handle;
         }
         ChatResponse response = (ChatResponse) next;
+        if (response.reasoning() != null && !response.reasoning().isEmpty()) {
+            response.reasoning().chars().forEach(c -> listener.onReasoning(String.valueOf((char) c)));
+        }
         response.text().chars().forEach(c -> listener.onText(String.valueOf((char) c)));
         listener.onComplete(response);
         completion.complete(response);

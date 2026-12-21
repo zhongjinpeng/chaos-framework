@@ -88,6 +88,25 @@ class ChaosWebReactiveAutoConfigurationTest {
     }
 
     @Test
+    void shouldDisableFailOnNullForPrimitivesByDefaultAndRespectExplicitOverride() {
+        record SamplePayload(boolean flag) {
+        }
+        contextRunner.run(context -> {
+            var builder = tools.jackson.databind.json.JsonMapper.builder();
+            context.getBean("chaosReactiveJacksonPrimitiveNullCustomizer",
+                    org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer.class).customize(builder);
+            assertThat(builder.build().readValue("{}", SamplePayload.class).flag()).isFalse();
+        });
+        contextRunner.withPropertyValues("chaos.web.fail-on-null-for-primitives=true").run(context -> {
+            var builder = tools.jackson.databind.json.JsonMapper.builder();
+            context.getBean("chaosReactiveJacksonPrimitiveNullCustomizer",
+                    org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer.class).customize(builder);
+            assertThat(builder.build().deserializationConfig()
+                    .isEnabled(tools.jackson.databind.DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)).isTrue();
+        });
+    }
+
+    @Test
     void shouldPreferRedisReactiveStoresAndEnforceProductionSafety() {
         contextRunner
                 .withBean(ReactiveStringRedisTemplate.class, () -> mock(ReactiveStringRedisTemplate.class))

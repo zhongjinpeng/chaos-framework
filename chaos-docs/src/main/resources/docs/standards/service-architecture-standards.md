@@ -36,11 +36,11 @@
 │   ├── messaging/                 *Listener（MQ / 集成事件消费入口）
 │   └── facade/                    *FacadeImpl（兄弟业务包进程内调用的入口，仅多业务包服务）
 ├── application                    用例编排、事务边界
-│   ├── service/                   *ApplicationService
+│   ├── service/                   *ApplicationService（唯一公开入口；包内内部协作类须为包私有）
 │   ├── command/                   *Command
 │   ├── query/                     *Query、*PageQuery
 │   ├── result/                    *Result
-│   └── port/                      出站端口，按职责命名：*Queries（读端口）、OrderPlacement、SessionRevoker 等
+│   └── port/                      出站端口，按职责命名：*Queries（读端口）、*Store/*Log/*Ledger（非聚合持久化写端口）、OrderPlacement、SessionRevoker 等
 │       └── dto/                   端口自有的 *DTO（远程结果的本地表示）
 ├── domain                         纯业务核心
 │   ├── model/
@@ -54,8 +54,9 @@
 │   │   ├── po/                    *PO
 │   │   ├── mapper/                *Mapper
 │   │   ├── converter/             *Converter（聚合 <-> PO、PO -> *Result）
-│   │   ├── repository/            *RepositoryImpl（写仓储实现）
-│   │   └── query/                 *QueriesImpl（读端口实现）
+│   │   ├── repository/            *RepositoryImpl（聚合写仓储实现）
+│   │   ├── query/                 *QueriesImpl（读端口实现）
+│   │   └── store/                 *Impl（非聚合写端口持久化实现，标注 @Repository）
 │   ├── client/                    远程调用：adapter/*Adapter（实现 application/port 的远程端口）
 │   └── messaging/                 消息发布、IntegrationEventConverter
 └── facade                         仅多业务包服务：对兄弟业务包公开的门面（第 7 节）
@@ -69,12 +70,15 @@
    领域类型不使用 `*PO`、`*DTO`、`*Command`、`*Result`、`*Mapper` 等技术后缀。守护：`DDD`。
 4. **禁止** 应用层依赖本业务包的 `infrastructure` 与 `interfaces`；需要外部能力时在 `application/port` 定义端口，由基础设施实现。守护：`DDD`。
 5. **禁止** 接口层依赖 `infrastructure`（含 `*PO`、`*Mapper`）与 `domain`；Controller、`*FacadeImpl` 只调用应用服务。守护：`DDD`。
-6. **禁止** 在 Controller 或 ApplicationService 内嵌声明 `record`；Request / Response / Command / Query / Result 各自独立成文件。守护：`DDD`。
-7. **必须** 出站端口按职责命名，说明它做什么，而不是它在架构里的角色：读端口 `*Queries`（`OrderQueries`），其他外部能力用
+6. **禁止** 在 Controller 内嵌声明 `record`，亦**禁止**在 ApplicationService 内嵌声明非 `private` `record`；Request / Response / Command / Query / Result 各自独立成文件，仅限单个 ApplicationService 内部使用的临时载体可声明为类内 `private record`。守护：`DDD`。
+7. **必须** 出站端口按职责命名，说明它做什么，而不是它在架构里的角色：读端口 `*Queries`（`OrderQueries`），非聚合持久化写端口按具体语义命名（`*Store`、`*Log`、`*Ledger`、`*Counter` 等），其他外部能力用
    “对象 + 动作”的名词（`OrderPlacement`、`SessionRevoker`、`TenantStatusPublisher`）；**禁止** 使用 `*Port`、`*Repository`、`*Impl` 后缀。
-   守护：`DDD`。理由：端口已经在 `port` 包里，`Port` 后缀不提供新信息；`Repository` 专指聚合的集合（§3），读投影不是聚合。
-8. **建议** 属于领域概念的协作接口（如密码哈希 `PasswordHasher`）定义在使用它的聚合子包 `domain/model/<聚合>/`，由基础设施实现，
-   而不是放进 `application/port`：`application/port` 放的是应用层编排用到的外部集成（读模型、远程服务、消息发布）。
+   守护：`DDD`。理由：端口已经在 `port` 包里，`Port` 后缀不提供新信息；`Repository` 专指聚合的集合（§3），读投影与非聚合台账/审计表不是聚合。
+8. **必须** `application/port` 下的端口只能由 `infrastructure` 层实现（非聚合持久化实现位于 `infrastructure/persistence/store/*Impl`，标注 `@Repository`），**禁止** 在 `application/service` 实现端口或由 `infrastructure/persistence/mapper/*Mapper` 直接继承端口接口。守护：opt-in `assertApplicationPortsImplementedOnlyInInfrastructure`、`assertStrictPackageConventions`。
+9. **必须** `application/port` 下非查询端口（非 `*Queries`）**禁止** 接收 `application/result/*Result` 读模型作为写入入参，须使用 `*Command` 或显式标量参数（读/返回路径允许返回 `*Result`；`application/importexport/port/*ExportWriter` 导出写出端口豁免）。守护：opt-in `assertWritePortsDoNotAcceptApplicationResults`。
+10. **必须** `application/service` 仅将 `*ApplicationService` 暴露为 `public` 入口；禁止另建 `application/support` 杂物包，仅限单个服务使用的临时载体可内联为类内 `private record`，跨两个及以上同包服务复用的内部协作类与载体须声明为**包私有**；`application/{command,query,result}` **禁止** 反向依赖 `application/service`（枚举解析归位领域枚举 `fromCode(...)`，映射归位 `Command.toDomain()` / `Result.from(...)`）。守护：opt-in `assertStrictPackageConventions`、`assertApplicationServiceHelpersArePackagePrivate`、`assertApplicationContractsDoNotDependOnServices`。
+11. **建议** 属于领域概念的协作接口（如密码哈希 `PasswordHasher`）定义在使用它的聚合子包 `domain/model/<聚合>/`，由基础设施实现，
+    而不是放进 `application/port`：`application/port` 放的是应用层编排用到的外部集成与非聚合读写端口（读模型、审计/台账持久化、远程服务、消息发布）。
 
 ## 3. 读写分离
 
@@ -86,6 +90,10 @@
    **禁止** 一个类同时实现两者。守护：`DDD`。
 4. **建议** 读写共用同一张表；只有读模型与写模型差异显著（多表宽表投影、搜索引擎、独立报表库）时才建独立读模型存储或投影，
    并在设计文档说明同步方式与延迟。
+5. **非聚合持久化写端口（`*Store` / `*Log` / `*Ledger` / `*Counter` / `*Refresher`）的边界**：
+   - **允许绕开聚合根直接写入的四类场景**：（1）只追加的审计日志、状态历史与操作流水；（2）大基数关联/关系表（存在跨聚合数据库唯一约束或按主表批量释放）；（3）技术性副作用（幂等状态机、行锁控制、发号台账、计数器、外部文件元状态）；（4）由主数据派生的汇总/统计刷新。**注意**：若关联表写入后仍需在同一事务内更新父聚合根的汇总字段并经由乐观锁落库，则拆出 `*Store` **不会**降低父表行锁/乐观锁竞争，其主要收益是避免每次加载整组关联集合，以及借助数据库唯一索引执行跨聚合唯一性校验。
+   - **允许与禁止保留的读方法**：`*Store` / `*Log` 仅允许保留服务于**同一事务写路径**的读方法（如 `lock*` 加锁加载、写后重算如 `sumActiveAmount`、状态恢复如 `findStatusBefore`、受锁保护的快照读取或写前 upsert/diff 查找）；**禁止**在其中保留面向界面/接口的列表、分页、详情查询、批量计数（`countActiveBy*`）以及与 `*Queries` / `*UsageQueries` 重叠的引用占用查询，此类只读方法须迁入 `application/port/*Queries`。
+   - **后缀语义区分**：只追加的审计/状态/操作记录优先用 `*Log`；需要更新或行锁控制的非聚合持久化用 `*Store`；幂等/分配流水台账用 `*Ledger`；计数与派生刷新分别用 `*Counter`、`*Refresher`。**禁止**仅把历史 `*Repository` 改名为 `*Store` 却把列表查询方法与“仓储”注释一并留存。
 
 ```java
 // 正确：写仓储只面向聚合
@@ -234,7 +242,7 @@ import com.acme.mall.inventory.domain.model.skuinventory.SkuInventory;
 | `application/port` | 读端口 `*Queries`；其他按职责命名，禁止 `*Port` / `*Repository` / `*Impl`；`port/dto/*DTO` | `OrderQueries`、`OrderPlacement` |
 | `domain/model/<聚合>` | 业务名词，无技术后缀 | `Order`、`OrderStatus` |
 | `domain/repository`、`domain/event` | `*Repository`、`*Event` | `OrderCreatedEvent` |
-| `infrastructure/persistence` | `po/*PO`、`mapper/*Mapper`、`converter/*Converter`、`repository/*RepositoryImpl`、`query/*QueriesImpl` | `OrderQueriesImpl` |
+| `infrastructure/persistence` | `po/*PO`、`mapper/*Mapper`、`converter/*Converter`、`repository/*RepositoryImpl`、`query/*QueriesImpl`、`store/*Impl` | `OrderQueriesImpl`、`OrderAuditStoreImpl` |
 | `infrastructure/client/adapter` | `*Adapter` | `FeignOrderRemoteAdapter` |
 | `infrastructure/config` | `*Configuration`、`*Properties` | `CheckoutRemoteClientConfiguration` |
 | `facade` | `*Facade`；`command/*Command`、`dto/*DTO`、`event/*Event` | `InventoryFacade` |
@@ -262,6 +270,15 @@ class ArchitectureTest {
         DddArchitectureAssertions.assertExternalApiConfinedToAdapters(
                 MAIN, "com.acme.mall.checkout", List.of("com.acme.order.api"));
         DddArchitectureAssertions.assertRemoteAdaptersSelectedByProperty(MAIN, "com.acme.mall.checkout");
+        DddArchitectureAssertions.assertStrictPackageConventions(MAIN, "com.acme.mall");
+        DddArchitectureAssertions.assertApplicationServicesHaveSingleConstructor(MAIN, "com.acme.mall");
+        DddArchitectureAssertions.assertApplicationServicesDoNotReturnDomainModels(MAIN, "com.acme.mall");
+        DddArchitectureAssertions.assertCollaboratorFieldsMatchTypeName(MAIN, "com.acme.mall");
+        DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(MAIN, "com.acme.mall");
+        DddArchitectureAssertions.assertWritePortsDoNotAcceptApplicationResults(MAIN, "com.acme.mall");
+        DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(MAIN, "com.acme.mall");
+        DddArchitectureAssertions.assertApplicationServiceHelpersArePackagePrivate(MAIN, "com.acme.mall");
+        DddArchitectureAssertions.assertResultsDoNotExposeDomainModels(MAIN, "com.acme.mall");
     }
 }
 ```
@@ -271,9 +288,16 @@ class ArchitectureTest {
 | 分层依赖、领域纯净、聚合子包、仓储/事件后缀、端口命名（§2） | `assertLayeredArchitecture` | — |
 | 读写分离（§3）、领域枚举不外泄（§4）、DDD 装配位置（§5） | `assertLayeredArchitecture` | — |
 | 跨业务包不穿透内部层（§7.2） | `assertModularBoundaries` | — |
-| 只经 facade、facade 自包含、`*FacadeImpl` 位置（§7.2–7.4） | — | `assertCrossModuleAccessOnlyViaFacade` |
+| 只经 facade、facade 自包含、`*FacadeImpl` 位置、内部层禁反向依赖本模块 facade（§7.2–7.4） | — | `assertCrossModuleAccessOnlyViaFacade` |
 | 外部 `*-api` 类型只在适配器（§8.6） | — | `assertExternalApiConfinedToAdapters`、`assertExternalApiConfinedToClientImplementations` |
 | 远程实现按属性选择、禁止 `@Primary`（§8.7） | — | `assertRemoteAdaptersSelectedByProperty`、`assertRemoteClientsSelectedByProperty` |
+| 严格包收口与 `persistence/store/*Impl` 校验（§2.8、§2.10） | — | `assertStrictPackageConventions` |
+| 应用服务单构造器、不返回领域模型、协作者字段与类型同名 | — | `assertApplicationServicesHaveSingleConstructor`、`assertApplicationServicesDoNotReturnDomainModels`、`assertCollaboratorFieldsMatchTypeName` |
+| 端口仅在 `infrastructure`（非 Mapper）实现（§2.8） | — | `assertApplicationPortsImplementedOnlyInInfrastructure` |
+| 写端口禁收 `*Result` 读模型入参（§2.9） | — | `assertWritePortsDoNotAcceptApplicationResults` |
+| `application/{command,query,result}` 禁反依赖 `application/service`（§2.10） | — | `assertApplicationContractsDoNotDependOnServices` |
+| `application/service` 非 `*ApplicationService` 协作类须包私有（§2.10） | — | `assertApplicationServiceHelpersArePackagePrivate` |
+| `application/result` 禁暴露 `domain.model.*` 值对象/聚合/枚举（§4） | — | `assertResultsDoNotExposeDomainModels` |
 | LAYERED 结构、后缀、装配位置（§9） | `assertFourTierStructure` | — |
 | LAYERED 兄弟包边界（§9.4） | `assertSiblingModuleBoundaries` | — |
 | `*-api` HTTP 契约一致（§8.2）、监听幂等（§8.10）、业务包无环（§7.7） | — | 服务自己的契约测试 / 代码评审 |

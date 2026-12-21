@@ -89,6 +89,16 @@ public class TransactionalDomainEventPublisher implements DomainEventPublisher {
         }
     }
 
+    @Override
+    public void publishInTransaction(DomainEvent event) {
+        Objects.requireNonNull(event, "event must not be null");
+        OutboxIntegrationEventRelay relay = outboxRelaySupplier.get();
+        if (relay != null && !relay.isRelaying(event)) {
+            relay.enqueueConverted(event);
+        }
+        applicationEventPublisher.publishEvent(event);
+    }
+
     /**
      * 当前同步列表是否属于正在执行 AFTER_COMMIT 回调的已提交事务：此时再登记同步回调永远不会触发，必须立即发布。
      */

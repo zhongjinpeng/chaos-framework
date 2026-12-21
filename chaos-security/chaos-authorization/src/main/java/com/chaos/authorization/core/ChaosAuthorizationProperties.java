@@ -807,9 +807,8 @@ public class ChaosAuthorizationProperties {
          * <p>密钥轮换时把旧公钥放在这里保留到旧 token 全部过期（至少一个 access token TTL），
          * 避免切换签名密钥的瞬间所有在途 token 验签失败。</p>
          */
-        @Valid
         @NotNull(message = "chaos.authorization.jwk.previous-public-keys must not be null")
-        private List<PreviousKey> previousPublicKeys = new ArrayList<>();
+        private List<@Valid PreviousKey> previousPublicKeys = new ArrayList<>();
 
         /**
          * JWK 存储方式：LOCAL 使用本地 PEM 或启动生成密钥；REDIS 通过 Redis 共享与动态轮换 JWK 集合。
@@ -1024,9 +1023,8 @@ public class ChaosAuthorizationProperties {
         /**
          * 多客户端注册配置；非空时替代单客户端 id/secret/scopes 配置。
          */
-        @Valid
         @NotNull(message = "chaos.authorization.client.registrations must not be null")
-        private Map<String, ClientRegistration> registrations = new LinkedHashMap<>();
+        private Map<String, @Valid ClientRegistration> registrations = new LinkedHashMap<>();
 
         public ClientStoreType getStoreType() {
             return storeType;
@@ -1114,12 +1112,14 @@ public class ChaosAuthorizationProperties {
          * 该客户端调用邮箱发码接口时的配置，未配置的项使用 chaos.authorization.email.*。
          */
         @Valid
+        @NotNull(message = "chaos.authorization.client.registrations.*.email must not be null")
         private ClientEmailCode email = new ClientEmailCode();
 
         /**
          * 该客户端调用短信发码接口时的配置，未配置的项使用 chaos.authorization.sms.*。
          */
         @Valid
+        @NotNull(message = "chaos.authorization.client.registrations.*.sms must not be null")
         private ClientSmsCode sms = new ClientSmsCode();
 
         public String getClientId() {

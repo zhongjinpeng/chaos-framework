@@ -214,4 +214,62 @@ class ChaosTenantAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class))
                 .run(context -> assertThat(context).hasSingleBean(ReactiveTenantPolicyWebFilter.class));
     }
+
+    @Test
+    void shouldAutoConfigurePlatformTenantContextConfigurableAuthorizerAndCustomDeniedCode() {
+        new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class))
+                .withPropertyValues(
+                        "chaos.tenant.platform-tenant-id=gongcelian",
+                        "chaos.tenant.policy.enforce=true",
+                        "chaos.tenant.policy.denied-error-code=COMMON_TENANT_ACCESS_FORBIDDEN",
+                        "chaos.tenant.policy.denied-message=当前租户无权访问该接口",
+                        "chaos.tenant.policy.mappings[PLATFORM]=PLATFORM",
+                        "chaos.tenant.policy.mappings[ORGANIZATION]=ORGANIZATION",
+                        "chaos.tenant.policy.mappings[PUBLIC_SUBMIT]=ORGANIZATION",
+                        "chaos.tenant.policy.mappings[SHARED]=SHARED",
+                        "chaos.tenant.policy.mappings[PUBLIC_READ]=SHARED",
+                        "chaos.tenant.policy.mappings[PUBLIC]=PUBLIC")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    com.chaos.tenant.PlatformTenantContext tenantContext =
+                            context.getBean(com.chaos.tenant.PlatformTenantContext.class);
+                    assertThat(tenantContext.platformTenantId()).isEqualTo("gongcelian");
+                    assertThat(tenantContext.isPlatformTenant("gongcelian")).isTrue();
+                    assertThat(tenantContext.isPlatformTenant("org-a")).isFalse();
+
+                    TenantAccessAuthorizer authorizer = context.getBean(TenantAccessAuthorizer.class);
+                    assertThat(authorizer)
+                            .isInstanceOf(com.chaos.tenant.access.ConfigurableTenantAccessAuthorizer.class);
+                    assertThat(authorizer.isAllowed("PLATFORM", "gongcelian")).isTrue();
+                    assertThat(authorizer.isAllowed("PLATFORM", "org-a")).isFalse();
+                    assertThat(authorizer.isAllowed("PUBLIC_SUBMIT", "org-a")).isTrue();
+                    assertThat(authorizer.isAllowed("PUBLIC_SUBMIT", "gongcelian")).isFalse();
+                    assertThat(authorizer.isAllowed("PUBLIC_READ", "org-a")).isTrue();
+                    assertThat(authorizer.isAllowed("PUBLIC", "")).isTrue();
+
+                    com.chaos.tenant.access.TenantAccessDeniedHandler deniedHandler =
+                            context.getBean(com.chaos.tenant.access.TenantAccessDeniedHandler.class);
+                    RuntimeException denied = deniedHandler.accessDenied("PLATFORM", "org-a");
+                    assertThat(denied).isInstanceOf(BizException.class);
+                    BizException biz = (BizException) denied;
+                    assertThat(biz.errorCode().code()).isEqualTo("COMMON_TENANT_ACCESS_FORBIDDEN");
+                    assertThat(biz.getMessage()).isEqualTo("当前租户无权访问该接口");
+                });
+    }
+
+    @Test
+    void shouldUseLoginUserProviderForPlatformTenantContextWhenPresent() {
+        com.chaos.security.api.auth.LoginUser user = new com.chaos.security.api.auth.LoginUser(
+                "u1", "alice", "gongcelian", java.util.Set.of(), java.util.Set.of());
+        contextRunner
+                .withBean(com.chaos.security.api.auth.LoginUserProvider.class, () -> () -> java.util.Optional.of(user))
+                .withPropertyValues("chaos.tenant.platform-tenant-id=gongcelian")
+                .run(context -> {
+                    com.chaos.tenant.PlatformTenantContext tenantContext =
+                            context.getBean(com.chaos.tenant.PlatformTenantContext.class);
+                    assertThat(tenantContext.currentTenantId()).isEqualTo("gongcelian");
+                    assertThat(tenantContext.isPlatformTenant()).isTrue();
+                });
+    }
 }

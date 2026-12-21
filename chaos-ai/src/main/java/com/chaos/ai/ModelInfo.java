@@ -36,5 +36,9 @@ public record ModelInfo(String name, String provider, String modelId, ModelCapab
             throw new AiException(AiErrorCode.AI_CAPABILITY_UNSUPPORTED, provider,
                     "model '" + name + "' does not support tool calls");
         }
+        if (request.hasMedia() && !capabilities.vision()) {
+            throw new AiException(AiErrorCode.AI_CAPABILITY_UNSUPPORTED, provider,
+                    "model '" + name + "' does not support vision");
+        }
     }
 }

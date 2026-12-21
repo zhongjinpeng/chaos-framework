@@ -31,7 +31,9 @@ import com.chaos.gateway.filter.GatewayTraceFilter;
 import com.chaos.gateway.filter.GrayTagFilter;
 import com.chaos.gateway.filter.JwtAuthenticationGatewayFilter;
 import com.chaos.gateway.filter.OpaqueTokenAuthenticationGatewayFilter;
+import com.chaos.gateway.filter.AuthResponseEnvelopeGatewayFilterFactory;
 import com.chaos.gateway.filter.OAuth2ClientAuthenticationGatewayFilterFactory;
+import com.chaos.gateway.filter.OAuth2GrantTypeRestrictionGatewayFilterFactory;
 import com.chaos.gateway.filter.TenantGatewayFilter;
 import com.chaos.gateway.ratelimit.GatewayRateLimitKeyResolver;
 import com.chaos.gateway.ratelimit.GatewayRateLimiter;
@@ -483,6 +485,34 @@ public class ChaosGatewayAutoConfiguration {
     public OAuth2ClientAuthenticationGatewayFilterFactory oauth2ClientAuthenticationGatewayFilterFactory(
             ChaosGatewayProperties properties) {
         return new OAuth2ClientAuthenticationGatewayFilterFactory(properties);
+    }
+
+    /**
+     * 注册 OAuth2 授权类型白名单路由过滤器，防止登录代理路由被滥用提交非用户授权类型。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public OAuth2GrantTypeRestrictionGatewayFilterFactory oauth2GrantTypeRestrictionGatewayFilterFactory() {
+        return new OAuth2GrantTypeRestrictionGatewayFilterFactory();
+    }
+
+    /**
+     * 面向前端认证路由的统一响应信封包装过滤器装配。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "tools.jackson.databind.ObjectMapper")
+    static class AuthResponseEnvelopeConfiguration {
+
+        /**
+         * 注册将认证路由 2xx JSON 响应包装为 Chaos 统一信封的路由过滤器。
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        AuthResponseEnvelopeGatewayFilterFactory authResponseEnvelopeGatewayFilterFactory(
+                ObjectProvider<tools.jackson.databind.ObjectMapper> objectMapperProvider) {
+            return new AuthResponseEnvelopeGatewayFilterFactory(
+                    objectMapperProvider.getIfAvailable(tools.jackson.databind.ObjectMapper::new));
+        }
     }
 
     /**

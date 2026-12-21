@@ -23,9 +23,20 @@ class MallCheckoutArchitectureTest {
 
     @Test
     void checkoutPackageShouldFollowDddLayering() {
+        Path mainJava = resolveMainJava();
         DddArchitectureAssertions.assertLayeredArchitecture(
-                resolveMainJava(),
+                mainJava,
                 "com.chaos.examples.mall.checkout");
+        DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(
+                mainJava, "com.chaos.examples.mall");
+        DddArchitectureAssertions.assertWritePortsDoNotAcceptApplicationResults(
+                mainJava, "com.chaos.examples.mall");
+        DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(
+                mainJava, "com.chaos.examples.mall");
+        DddArchitectureAssertions.assertApplicationServiceHelpersArePackagePrivate(
+                mainJava, "com.chaos.examples.mall");
+        DddArchitectureAssertions.assertResultsDoNotExposeDomainModels(
+                mainJava, "com.chaos.examples.mall");
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.chaos.web.config;
 
 import com.chaos.web.xss.XssMode;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -44,6 +45,35 @@ public class ChaosWebProperties {
      */
     public boolean safeLongSerializationEnabled() {
         return safeLongSerialization == null || safeLongSerialization;
+    }
+
+    /**
+     * 是否在 JSON 反序列化时拒绝缺失或 {@code null} 的 Java 原生类型字段（{@code boolean}/{@code int}/{@code long}）。
+     *
+     * <p>Jackson 3 将 {@code FAIL_ON_NULL_FOR_PRIMITIVES} 默认值由 Jackson 2 的 {@code false} 改为 {@code true}，
+     * 会导致未显式传递可选原始字段的既有 HTTP JSON 契约反序列化失败。Chaos 默认将其关闭（{@code false}）以保持兼容；
+     * 若需严格模式可显式配置 {@code chaos.web.fail-on-null-for-primitives=true} 或
+     * {@code spring.jackson.deserialization.fail-on-null-for-primitives=true}。</p>
+     *
+     * @since 4.3.0
+     */
+    private Boolean failOnNullForPrimitives;
+
+    public Boolean getFailOnNullForPrimitives() {
+        return failOnNullForPrimitives;
+    }
+
+    public void setFailOnNullForPrimitives(Boolean failOnNullForPrimitives) {
+        this.failOnNullForPrimitives = failOnNullForPrimitives;
+    }
+
+    /**
+     * 实际生效的原生类型 null 反序列化失败开关（未配置时为 {@code false}）。
+     *
+     * @since 4.3.0
+     */
+    public boolean failOnNullForPrimitivesEnabled() {
+        return Boolean.TRUE.equals(failOnNullForPrimitives);
     }
 
 
@@ -142,6 +172,21 @@ public class ChaosWebProperties {
     @Valid
     @NotNull(message = "chaos.web.push must not be null")
     private Push push = new Push();
+
+    /**
+     * 业务错误码到 HTTP 状态码的约定式映射配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.web.error-status must not be null")
+    private ErrorStatus errorStatus = new ErrorStatus();
+
+    public ErrorStatus getErrorStatus() {
+        return errorStatus;
+    }
+
+    public void setErrorStatus(ErrorStatus errorStatus) {
+        this.errorStatus = errorStatus == null ? new ErrorStatus() : errorStatus;
+    }
 
     public Push getPush() {
         return push;
@@ -820,6 +865,81 @@ public class ChaosWebProperties {
 
         public void setMaxLocalRecords(int maxLocalRecords) {
             this.maxLocalRecords = maxLocalRecords;
+        }
+    }
+
+    /**
+     * 业务错误码到 HTTP 状态码的约定式映射配置。
+     */
+    public static class ErrorStatus {
+
+        /**
+         * 是否自动注册基于前缀与后缀约定的 {@code ErrorCodeHttpStatusMapper}。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 归属本服务的业务错误码前缀列表（例如 {@code COMMON_}、{@code REPORT_}）；未匹配前缀的错误码交由框架默认规则处理。
+         */
+        private List<String> prefixes = new ArrayList<>();
+
+        /**
+         * 精确错误码到 HTTP 状态码（400-599）的覆写映射，优先级最高；
+         * YAML 中包含大写与下划线的键名建议使用方括号包裹（如 {@code "[ORDER_STAGE_FORBIDDEN]": 409}）。
+         */
+        private Map<String, Integer> exactStatuses = new LinkedHashMap<>();
+
+        /**
+         * 自定义错误码后缀到 HTTP 状态码（400-599）的覆写映射，优先于内置后缀约定（按后缀长度降序匹配）；
+         * YAML 中包含前导下划线的键名建议使用方括号包裹（如 {@code "[_LIMIT_EXCEEDED]": 413}）。
+         */
+        private Map<String, Integer> suffixStatuses = new LinkedHashMap<>();
+
+        /**
+         * 命中前缀但未匹配任何精确或后缀规则时的默认 HTTP 状态码，默认 400。
+         */
+        @Min(value = 400, message = "chaos.web.error-status.default-status must be between 400 and 599")
+        @Max(value = 599, message = "chaos.web.error-status.default-status must be between 400 and 599")
+        private int defaultStatus = 400;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public List<String> getPrefixes() {
+            return prefixes;
+        }
+
+        public void setPrefixes(List<String> prefixes) {
+            this.prefixes = prefixes == null ? new ArrayList<>() : new ArrayList<>(prefixes);
+        }
+
+        public Map<String, Integer> getExactStatuses() {
+            return exactStatuses;
+        }
+
+        public void setExactStatuses(Map<String, Integer> exactStatuses) {
+            this.exactStatuses = exactStatuses == null ? new LinkedHashMap<>() : new LinkedHashMap<>(exactStatuses);
+        }
+
+        public Map<String, Integer> getSuffixStatuses() {
+            return suffixStatuses;
+        }
+
+        public void setSuffixStatuses(Map<String, Integer> suffixStatuses) {
+            this.suffixStatuses = suffixStatuses == null ? new LinkedHashMap<>() : new LinkedHashMap<>(suffixStatuses);
+        }
+
+        public int getDefaultStatus() {
+            return defaultStatus;
+        }
+
+        public void setDefaultStatus(int defaultStatus) {
+            this.defaultStatus = defaultStatus;
         }
     }
 

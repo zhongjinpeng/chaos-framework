@@ -1,6 +1,7 @@
 package com.chaos.ai.memory;
 
 import com.chaos.ai.ChatMessage;
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.ProviderPayload;
 import com.chaos.ai.ToolCall;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ChatMemoryTest {
 
@@ -21,9 +23,23 @@ class ChatMemoryTest {
     @Test
     void jsonShouldRoundTripEveryField() {
         for (ChatMessage message : List.of(ChatMessage.user("你好"), ASSISTANT_WITH_TOOLS,
-                ChatMessage.toolResult("c1", "{\"status\":\"ok\"}"), ChatMessage.assistant("好的"))) {
+                ChatMessage.toolResult("c1", "{\"status\":\"ok\"}"), ChatMessage.assistant("好的"),
+                ChatMessage.user("看图", List.of(ContentPart.imageData("image/png", "AQID"),
+                        ContentPart.imageUrl("https://cdn.example.com/a.png", "low"),
+                        ContentPart.imageUrl("https://cdn.example.com/b.png"))),
+                ChatMessage.user(List.of(ContentPart.imageData("image/webp", "AQID"))))) {
             assertThat(ChatMessageJson.decode(ChatMessageJson.encode(message))).isEqualTo(message);
         }
+        assertThat(ChatMessageJson.encode(ChatMessage.user("纯文本"))).doesNotContain("\"parts\"");
+        // 兼容不含 parts 字段的历史 JSON
+        assertThat(ChatMessageJson.decode("{\"role\":\"USER\",\"content\":\"旧消息\"}"))
+                .isEqualTo(ChatMessage.user("旧消息"));
+        // 非法或未知 part 类型应拒绝
+        assertThatThrownBy(() -> ChatMessageJson.decode(
+                "{\"role\":\"USER\",\"parts\":[{\"type\":\"video\",\"url\":\"https://cdn.example.com/a.mp4\"}]}"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("video");
+        assertThatThrownBy(() -> ChatMessageJson.decode("{\"role\":\"USER\",\"parts\":[{}]}"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("type");
     }
 
     @Test

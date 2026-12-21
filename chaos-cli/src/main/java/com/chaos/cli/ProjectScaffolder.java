@@ -969,11 +969,16 @@ public final class ProjectScaffolder {
 
                     @Test
                     void shouldRespectDddLayerBoundaries() {
-                        DddArchitectureAssertions.assertLayeredArchitecture(
-                                Path.of("src/main/java"), "%s");
+                        Path mainJava = Path.of("src/main/java");
+                        DddArchitectureAssertions.assertLayeredArchitecture(mainJava, "%1$s");
+                        DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(mainJava, "%1$s");
+                        DddArchitectureAssertions.assertWritePortsDoNotAcceptApplicationResults(mainJava, "%1$s");
+                        DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(mainJava, "%1$s");
+                        DddArchitectureAssertions.assertApplicationServiceHelpersArePackagePrivate(mainJava, "%1$s");
+                        DddArchitectureAssertions.assertResultsDoNotExposeDomainModels(mainJava, "%1$s");
                     }
                 }
-                """.formatted(basePackage, basePackage);
+                """.formatted(basePackage);
     }
 
     private static String renderLayeredArchitectureTest(String basePackage) {

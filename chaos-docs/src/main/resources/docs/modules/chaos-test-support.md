@@ -69,6 +69,7 @@ try (ChaosSecurityTestSupport.Scope ignored = ChaosSecurityTestSupport.withLogin
 
 Authentication 的构造方式与生产 JWT 转换器一致：principal 为 `LoginUser`，角色映射为 `ROLE_xxx`，权限编码原样作为 authority。
 MockMvc 需要挂载 Spring Security 过滤器链（`@WebMvcTest` 自动挂载；手动构建时 `apply(springSecurity())`）。
+若切片测试仅验证 Controller 路由、参数校验、OpenAPI 或响应结构且不需要真实 OAuth2 资源服务器配置，可直接使用 `@ChaosWebMvcTest(controllers = ...)`（`com.chaos.test.web`），它默认关闭安全过滤器链并自动排除 `OAuth2ResourceServerAutoConfiguration` 与 `OAuth2ResourceServerWebSecurityAutoConfiguration`。
 
 集成测试（放在 `src/integration-test/java`，类名 `*IT`，通过 `-Pchaos-integration-test` 运行）：
 
@@ -140,7 +141,7 @@ class ServiceArchitectureTest {
 
 | 方法 | 检查内容 |
 | --- | --- |
-| `DddArchitectureAssertions.assertLayeredArchitecture` | 领域层不依赖 Spring/MyBatis/Servlet/JPA 及本包 `application`/`interfaces`/`infrastructure`；`domain/model` 根下不放类型（按聚合分子包）；`domain/repository` 为继承 `Repository<A, ID>` 的 `*Repository`，不含读查询、分页与 `*Result`/`*DTO`；`domain/event` 为 `*Event`；`application` 不依赖 `infrastructure`/`interfaces`；`application/port` 端口按职责命名（读端口 `*Queries`，禁止 `*Port`/`*Repository`/`*Impl` 后缀）、`port/dto` 为 `*DTO`；`*Result` 字段不使用领域枚举；`interfaces` 与 `persistence/po` 不依赖 `domain`；`persistence/repository/*RepositoryImpl` 与 `persistence/query/*QueriesImpl` 不互相实现对方端口；`interfaces/facade` 只放 `*FacadeImpl`；`@Configuration` 只在 `infrastructure/config`；以及原有的命名后缀与禁止内嵌 `record` |
+| `DddArchitectureAssertions.assertLayeredArchitecture` | 领域层不依赖 Spring/MyBatis/Servlet/JPA 及本包 `application`/`interfaces`/`infrastructure`；`domain/model` 根下不放类型（按聚合分子包）；`domain/repository` 为继承 `Repository<A, ID>` 的 `*Repository`，不含读查询、分页与 `*Result`/`*DTO`；`domain/event` 为 `*Event`；`application` 不依赖 `infrastructure`/`interfaces`；`application/port` 端口按职责命名（读端口 `*Queries`，禁止 `*Port`/`*Repository`/`*Impl` 后缀）、`port/dto` 为 `*DTO`；`*Result` 字段不使用领域枚举；`interfaces` 与 `persistence/po` 不依赖 `domain`；`persistence/repository/*RepositoryImpl` 与 `persistence/query/*QueriesImpl` 不互相实现对方端口；`interfaces/facade` 只放 `*FacadeImpl`；`@Configuration` 只在 `infrastructure/config`；以及原有的命名后缀、`Controller` 禁止内嵌 `record` 与 `ApplicationService` 禁止非 `private` 嵌套 `record` |
 | `DddArchitectureAssertions.assertModularBoundaries` | 业务包之间不 import 对方 `application`/`domain`/`infrastructure` |
 | `LayeredArchitectureAssertions.assertFourTierStructure` | 各目录后缀（含 `model/query` 的 `*Query`）、Controller 不依赖 Mapper/Entity、`@Configuration` 只在本业务包 `config` |
 | `LayeredArchitectureAssertions.assertSiblingModuleBoundaries` | 兄弟业务包只依赖 `service` 接口与 `model.*` |
@@ -154,6 +155,17 @@ DddArchitectureAssertions.assertCrossModuleAccessOnlyViaFacade(mainJava, "com.ac
 DddArchitectureAssertions.assertExternalApiConfinedToAdapters(mainJava, "com.acme.mall.checkout", List.of("com.acme.order.api"));
 // DDD：infrastructure/client 下禁止 @Primary，按配置属性 + @ConditionalOnProperty 选择实现
 DddArchitectureAssertions.assertRemoteAdaptersSelectedByProperty(mainJava, "com.acme.mall.checkout");
+// DDD（4.3.0+）：严格包收口、应用服务单构造器/禁返领域模型/协作者字段命名对齐
+DddArchitectureAssertions.assertStrictPackageConventions(mainJava, "com.acme.mall");
+DddArchitectureAssertions.assertApplicationServicesHaveSingleConstructor(mainJava, "com.acme.mall");
+DddArchitectureAssertions.assertApplicationServicesDoNotReturnDomainModels(mainJava, "com.acme.mall");
+DddArchitectureAssertions.assertCollaboratorFieldsMatchTypeName(mainJava, "com.acme.mall");
+// DDD（4.3.0+）：端口仅在 infrastructure（非 Mapper）实现、写端口禁收 *Result（仅校验入参，纯界面读查询仍须放 *Queries 而非 *Store/*Log）、契约禁反依赖 service、service 辅助类须包私有、Result 禁暴露 domain.model.*
+DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(mainJava, "com.acme.mall");
+DddArchitectureAssertions.assertWritePortsDoNotAcceptApplicationResults(mainJava, "com.acme.mall");
+DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(mainJava, "com.acme.mall");
+DddArchitectureAssertions.assertApplicationServiceHelpersArePackagePrivate(mainJava, "com.acme.mall");
+DddArchitectureAssertions.assertResultsDoNotExposeDomainModels(mainJava, "com.acme.mall");
 // LAYERED：外部 *-api 类型只出现在 client 子包（impl、dto 等）、config、listener
 LayeredArchitectureAssertions.assertExternalApiConfinedToClientImplementations(
         mainJava, "com.acme.crm.ticket", List.of("com.acme.order.api"));

@@ -6,6 +6,7 @@ import com.chaos.ai.ChatMessage;
 import com.chaos.ai.ChatRequest;
 import com.chaos.ai.ChatResponse;
 import com.chaos.ai.ChatStreamHandle;
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.FinishReason;
 import com.chaos.ai.ModelCapabilities;
 import com.chaos.ai.ProviderPayload;
@@ -329,9 +330,45 @@ class AnthropicChatModelTest {
                             e -> assertThat(e.aiErrorCode()).isEqualTo(AiErrorCode.AI_CAPABILITY_UNSUPPORTED));
             assertThatThrownBy(() -> limited.stream(ChatRequest.of("hi"), new RecordingListener()))
                     .isInstanceOf(AiException.class);
+            assertThatThrownBy(() -> limited.chat(ChatRequest.builder()
+                    .user(List.of(ContentPart.imageData("image/png", "AQID"))).build()))
+                    .isInstanceOfSatisfying(AiException.class,
+                            e -> assertThat(e.aiErrorCode()).isEqualTo(AiErrorCode.AI_CAPABILITY_UNSUPPORTED));
             assertThat(server.requests()).isEmpty();
         } finally {
             limited.close();
+        }
+    }
+
+    @Test
+    void shouldEncodeMultimodalUserMessageAsContentBlocks() {
+        AnthropicChatModel vision = newModel(new ModelCapabilities(true, true, true, 0), Duration.ofSeconds(5));
+        server.respond(exchange -> FakeModelServer.sse(exchange, 0, messageStart(),
+                blockStart(0, "{\"type\":\"text\",\"text\":\"\"}"),
+                delta(0, "{\"type\":\"text_delta\",\"text\":\"收到\"}"),
+                blockStop(0), messageDelta("end_turn"), messageStop()));
+        try {
+            ChatResponse response = vision.chat(ChatRequest.builder()
+                    .user("分析图片", List.of(
+                            ContentPart.imageData("image/png", "AQID"),
+                            ContentPart.imageData("image/jpeg", "AQID"),
+                            ContentPart.imageData("image/gif", "AQID"),
+                            ContentPart.imageData("image/webp", "AQID"),
+                            ContentPart.imageUrl("https://cdn.example.com/a.png", "high")))
+                    .build());
+
+            assertThat(response.text()).isEqualTo("收到");
+            String body = server.lastRequest().body();
+            assertThat(body)
+                    .contains("{\"text\":\"分析图片\",\"type\":\"text\"}")
+                    .contains("{\"source\":{\"data\":\"AQID\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"}")
+                    .contains("{\"source\":{\"data\":\"AQID\",\"media_type\":\"image/jpeg\",\"type\":\"base64\"},\"type\":\"image\"}")
+                    .contains("{\"source\":{\"data\":\"AQID\",\"media_type\":\"image/gif\",\"type\":\"base64\"},\"type\":\"image\"}")
+                    .contains("{\"source\":{\"data\":\"AQID\",\"media_type\":\"image/webp\",\"type\":\"base64\"},\"type\":\"image\"}")
+                    .contains("{\"source\":{\"type\":\"url\",\"url\":\"https://cdn.example.com/a.png\"},\"type\":\"image\"}")
+                    .doesNotContain("\"detail\"");
+        } finally {
+            vision.close();
         }
     }
 

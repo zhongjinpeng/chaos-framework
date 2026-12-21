@@ -1,5 +1,6 @@
 package com.chaos.web.ai;
 
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.ToolCall;
 import com.chaos.ai.assistant.AssistantListener;
 import com.chaos.ai.assistant.AssistantReply;
@@ -13,6 +14,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -21,6 +23,7 @@ import java.util.function.Function;
  *
  * <ul>
  *     <li>{@code text}：一段回复文本，data 为纯文本；</li>
+ *     <li>{@code reasoning}：一段推理过程文本，data 为纯文本（仅推理模型触发）；</li>
  *     <li>{@code tool}：即将执行的工具，data 为 {@code {"name": ...}}（不含参数）；</li>
  *     <li>{@code done}：本轮结束，data 为 {@code {"text", "finishReason", "usage", "pendingToolCalls"}}，
  *     {@code pendingToolCalls} 非空时等待用户确认；</li>
@@ -55,6 +58,25 @@ public final class AssistantSse {
     }
 
     /**
+     * 发送多模态用户消息并以 SSE 返回。
+     *
+     * @since 4.4.0
+     */
+    public static SseEmitter stream(ChatAssistant assistant, String conversationId, List<ContentPart> parts) {
+        return emit(DEFAULT_TIMEOUT, listener -> assistant.stream(conversationId, parts, listener));
+    }
+
+    /**
+     * 发送带可选前缀文本的多模态用户消息并以 SSE 返回。
+     *
+     * @since 4.4.0
+     */
+    public static SseEmitter stream(ChatAssistant assistant, String conversationId, String message,
+                                    List<ContentPart> parts) {
+        return emit(DEFAULT_TIMEOUT, listener -> assistant.stream(conversationId, message, parts, listener));
+    }
+
+    /**
      * 确认等待中的工具调用并以 SSE 返回。
      */
     public static SseEmitter confirm(ChatAssistant assistant, String conversationId,
@@ -71,6 +93,11 @@ public final class AssistantSse {
             @Override
             public void onText(String delta) {
                 send(emitter, SseEmitter.event().name("text").data(delta, MediaType.TEXT_PLAIN));
+            }
+
+            @Override
+            public void onReasoning(String delta) {
+                send(emitter, SseEmitter.event().name("reasoning").data(delta, MediaType.TEXT_PLAIN));
             }
 
             @Override

@@ -1,12 +1,16 @@
 package com.chaos.autoconfigure.tenant;
 
 import com.chaos.autoconfigure.support.ProductionSafety;
+import com.chaos.core.context.RequestContext;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.CommonErrorCode;
+import com.chaos.core.exception.ErrorCode;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.tenant.NoopTenantStatusProvider;
+import com.chaos.tenant.PlatformTenantContext;
 import com.chaos.tenant.TenantAccessValidator;
 import com.chaos.tenant.TenantStatusProvider;
+import com.chaos.tenant.access.ConfigurableTenantAccessAuthorizer;
 import com.chaos.tenant.access.PlanTenantAccessAuthorizer;
 import com.chaos.tenant.access.TenantAccessAuthorizer;
 import com.chaos.tenant.access.TenantAccessDeniedHandler;
@@ -19,16 +23,21 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -49,6 +58,63 @@ public class ChaosTenantAutoConfiguration {
      * Spring Security 过滤器链默认顺序为 -100，租户校验必须在认证之后执行才能拿到租户 ID。
      */
     private static final int TENANT_FILTER_ORDER = -90;
+
+    /**
+     * 平台租户上下文与可配置策略解释器装配（配置非空 {@code chaos.tenant.platform-tenant-id} 时生效；
+     * 嵌套配置先于外层默认 {@link PlanTenantAccessAuthorizer} 处理）。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @Conditional(PlatformTenantConfiguredCondition.class)
+    static class PlatformTenantConfiguration {
+
+        /**
+         * 存在 {@code chaos-security-api} 时优先通过 {@code LoginUserProvider} 读取已认证租户，
+         * 与 {@code LoginUserUtils#requiredTenantId()} 保持一致（未登录抛 401、租户为空抛 403）；
+         * 容器无 {@code LoginUserProvider} Bean 时回退读取 {@link RequestContext#tenantId()}。
+         */
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnClass(name = "com.chaos.security.api.auth.LoginUserProvider")
+        static class SecurityPlatformTenantContextConfiguration {
+
+            @Bean
+            @ConditionalOnMissingBean(PlatformTenantContext.class)
+            PlatformTenantContext securityPlatformTenantContext(
+                    ChaosTenantProperties properties,
+                    ObjectProvider<com.chaos.security.api.auth.LoginUserProvider> loginUserProvider) {
+                return new PlatformTenantContext(properties.getPlatformTenantId(), () -> {
+                    com.chaos.security.api.auth.LoginUserProvider provider = loginUserProvider.getIfAvailable();
+                    if (provider != null) {
+                        var user = provider.currentUser()
+                                .orElseThrow(() -> new BizException(CommonErrorCode.UNAUTHORIZED));
+                        String tenantId = user.tenantId();
+                        if (tenantId == null || tenantId.isBlank()) {
+                            throw new BizException(CommonErrorCode.FORBIDDEN);
+                        }
+                        return tenantId;
+                    }
+                    return requiredRequestContextTenant();
+                });
+            }
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(PlatformTenantContext.class)
+        PlatformTenantContext platformTenantContext(ChaosTenantProperties properties) {
+            return new PlatformTenantContext(
+                    properties.getPlatformTenantId(),
+                    ChaosTenantAutoConfiguration::requiredRequestContextTenant);
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(TenantAccessAuthorizer.class)
+        TenantAccessAuthorizer configurableTenantAccessAuthorizer(
+                PlatformTenantContext platformTenantContext,
+                ChaosTenantProperties properties) {
+            return new ConfigurableTenantAccessAuthorizer(
+                    platformTenantContext::isPlatformTenant,
+                    properties.getPolicy().effectiveMappings());
+        }
+    }
 
     /**
      * 注册默认租户状态提供者。
@@ -174,7 +240,7 @@ public class ChaosTenantAutoConfiguration {
             return new ReactiveTenantPolicyWebFilter(
                     () -> handlerMappings.orderedStream().toList(),
                     authorizer,
-                    properties.isFailClosed(),
+                    properties.getPolicy().effectiveEnforce(properties.isFailClosed()),
                     metricsProvider.getIfAvailable());
         }
     }
@@ -192,7 +258,18 @@ public class ChaosTenantAutoConfiguration {
 
         @Bean
         @ConditionalOnMissingBean(TenantAccessDeniedHandler.class)
-        TenantAccessDeniedHandler chaosTenantAccessDeniedHandler() {
+        TenantAccessDeniedHandler chaosTenantAccessDeniedHandler(ChaosTenantProperties properties) {
+            ChaosTenantProperties.Policy policyConfig = properties.getPolicy();
+            String deniedCode = policyConfig.getDeniedErrorCode();
+            String deniedMessage = policyConfig.getDeniedMessage();
+            if (deniedCode != null && !deniedCode.isBlank()) {
+                return (policy, tenantId) -> {
+                    String effectiveMessage = deniedMessage != null && !deniedMessage.isBlank()
+                            ? deniedMessage
+                            : "Tenant policy '" + policy + "' denied access for tenant '" + tenantId + "'";
+                    return new BizException(new ConfiguredTenantDeniedErrorCode(deniedCode, effectiveMessage));
+                };
+            }
             return (policy, tenantId) -> new BizException(
                     CommonErrorCode.FORBIDDEN,
                     "Tenant policy '" + policy + "' denied access for tenant '" + tenantId + "'");
@@ -208,14 +285,38 @@ public class ChaosTenantAutoConfiguration {
             TenantPolicyAccessInterceptor interceptor = new TenantPolicyAccessInterceptor(
                     authorizer,
                     deniedHandler,
-                    properties.isFailClosed(),
+                    properties.getPolicy().effectiveEnforce(properties.isFailClosed()),
                     metricsProvider.getIfAvailable());
+            int order = properties.getPolicy().getInterceptorOrder();
             return new WebMvcConfigurer() {
                 @Override
                 public void addInterceptors(InterceptorRegistry registry) {
-                    registry.addInterceptor(interceptor);
+                    registry.addInterceptor(interceptor).order(order);
                 }
             };
         }
+    }
+
+    private static String requiredRequestContextTenant() {
+        String tenantId = RequestContext.tenantId();
+        if (tenantId == null || tenantId.isBlank()) {
+            throw new BizException(CommonErrorCode.UNAUTHORIZED);
+        }
+        return tenantId;
+    }
+
+    private static final class PlatformTenantConfiguredCondition extends SpringBootCondition {
+
+        @Override
+        public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            String value = context.getEnvironment().getProperty("chaos.tenant.platform-tenant-id");
+            if (value != null && !value.isBlank()) {
+                return ConditionOutcome.match("chaos.tenant.platform-tenant-id is configured");
+            }
+            return ConditionOutcome.noMatch("chaos.tenant.platform-tenant-id is absent or blank");
+        }
+    }
+
+    private record ConfiguredTenantDeniedErrorCode(String code, String message) implements ErrorCode {
     }
 }

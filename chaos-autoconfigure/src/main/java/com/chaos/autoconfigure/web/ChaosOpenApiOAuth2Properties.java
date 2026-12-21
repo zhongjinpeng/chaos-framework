@@ -53,7 +53,6 @@ public class ChaosOpenApiOAuth2Properties {
     /**
      * 安全方案映射，key 是 OpenAPI security scheme 名称；至少配置一个登录方案。
      */
-    @Valid
     @NotEmpty(message = "chaos.openapi.oauth2.schemes must not be empty")
     private Map<@NotBlank String, @Valid Scheme> schemes = new LinkedHashMap<>();
 

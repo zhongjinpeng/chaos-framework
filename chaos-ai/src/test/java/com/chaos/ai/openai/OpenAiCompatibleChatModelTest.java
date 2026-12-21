@@ -11,6 +11,7 @@ import com.chaos.ai.AiException;
 import com.chaos.ai.ChatMessage;
 import com.chaos.ai.ChatRequest;
 import com.chaos.ai.ChatResponse;
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.FinishReason;
 import com.chaos.ai.ModelCapabilities;
 import com.chaos.ai.ToolCall;
@@ -18,6 +19,7 @@ import com.chaos.ai.ToolSpec;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -82,7 +84,37 @@ class OpenAiCompatibleChatModelTest {
         assertThat(body.path("temperature").asDouble()).isEqualTo(0.2);
         assertThat(body.has("stream")).isFalse();
         assertThat(body.path("messages").get(0).path("role").asString()).isEqualTo("system");
+        assertThat(body.path("messages").get(1).path("content").isString()).isTrue();
         assertThat(body.path("messages").get(1).path("content").asString()).isEqualTo("hi");
+    }
+
+    @Test
+    void shouldEncodeMultimodalUserMessageWhenVisionEnabled() {
+        model.close();
+        model = new OpenAiCompatibleChatModel(options(new ModelCapabilities(true, true, true, 8192),
+                Duration.ofSeconds(5), 1024 * 1024));
+        server.respond(exchange -> FakeModelServer.json(exchange, 200,
+                "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"一只猫\"}}]}"));
+
+        ChatResponse response = model.chat(ChatRequest.builder()
+                .user("图里有什么", List.of(
+                        ContentPart.imageData("image/png", "AQID"),
+                        ContentPart.imageUrl("https://cdn.example.com/cat.jpg", "high"),
+                        ContentPart.imageUrl("https://cdn.example.com/dog.jpg")))
+                .build());
+
+        assertThat(response.text()).isEqualTo("一只猫");
+        JsonNode content = OpenAiCompatibleCodec.mapper().readTree(server.lastRequest().body())
+                .path("messages").get(0).path("content");
+        assertThat(content.isArray()).isTrue();
+        assertThat(content).hasSize(4);
+        assertThat(content.get(0).path("type").asString()).isEqualTo("text");
+        assertThat(content.get(0).path("text").asString()).isEqualTo("图里有什么");
+        assertThat(content.get(1).path("type").asString()).isEqualTo("image_url");
+        assertThat(content.get(1).path("image_url").path("url").asString()).isEqualTo("data:image/png;base64,AQID");
+        assertThat(content.get(2).path("image_url").path("url").asString()).isEqualTo("https://cdn.example.com/cat.jpg");
+        assertThat(content.get(2).path("image_url").path("detail").asString()).isEqualTo("high");
+        assertThat(content.get(3).path("image_url").has("detail")).isFalse();
     }
 
     @Test
@@ -275,6 +307,10 @@ class OpenAiCompatibleChatModelTest {
                 .isInstanceOfSatisfying(AiException.class,
                         e -> assertThat(e.aiErrorCode()).isEqualTo(AiErrorCode.AI_CAPABILITY_UNSUPPORTED));
         assertThatThrownBy(() -> model.stream(ChatRequest.of("hi"), new RecordingListener()))
+                .isInstanceOfSatisfying(AiException.class,
+                        e -> assertThat(e.aiErrorCode()).isEqualTo(AiErrorCode.AI_CAPABILITY_UNSUPPORTED));
+        assertThatThrownBy(() -> model.chat(ChatRequest.builder()
+                .user(List.of(ContentPart.imageData("image/png", "AQID"))).build()))
                 .isInstanceOfSatisfying(AiException.class,
                         e -> assertThat(e.aiErrorCode()).isEqualTo(AiErrorCode.AI_CAPABILITY_UNSUPPORTED));
         assertThat(server.requests()).isEmpty();

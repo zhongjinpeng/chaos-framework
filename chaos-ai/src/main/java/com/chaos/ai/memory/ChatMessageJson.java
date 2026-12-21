@@ -1,6 +1,7 @@
 package com.chaos.ai.memory;
 
 import com.chaos.ai.ChatMessage;
+import com.chaos.ai.ContentPart;
 import com.chaos.ai.ProviderPayload;
 import com.chaos.ai.ToolCall;
 import tools.jackson.databind.JsonNode;
@@ -45,6 +46,12 @@ public final class ChatMessageJson {
                     .put("format", message.providerPayload().format())
                     .put("data", message.providerPayload().data());
         }
+        if (!message.parts().isEmpty()) {
+            ArrayNode parts = node.putArray("parts");
+            for (ContentPart part : message.parts()) {
+                encodePart(parts, part);
+            }
+        }
         return MAPPER.writeValueAsString(node);
     }
 
@@ -56,11 +63,57 @@ public final class ChatMessageJson {
                     call.path("arguments").asString()));
         }
         JsonNode payload = node.path("payload");
+        List<ContentPart> parts = new ArrayList<>();
+        JsonNode partsNode = node.path("parts");
+        if (partsNode.isArray()) {
+            for (JsonNode part : partsNode) {
+                parts.add(decodePart(part));
+            }
+        }
         return new ChatMessage(ChatMessage.Role.valueOf(node.path("role").asString()),
-                node.hasNonNull("content") ? node.get("content").asString() : null,
+                stringOrNull(node, "content"),
                 calls,
-                node.hasNonNull("toolCallId") ? node.get("toolCallId").asString() : null,
+                stringOrNull(node, "toolCallId"),
                 payload.isObject() ? new ProviderPayload(payload.path("format").asString(),
-                        payload.path("data").asString()) : null);
+                        payload.path("data").asString()) : null,
+                parts);
+    }
+
+    private static void encodePart(ArrayNode parts, ContentPart part) {
+        switch (part) {
+            case ContentPart.TextPart text -> parts.addObject()
+                    .put("type", "text")
+                    .put("text", text.text());
+            case ContentPart.ImageDataPart image -> parts.addObject()
+                    .put("type", "image_data")
+                    .put("mediaType", image.mediaType())
+                    .put("base64Data", image.base64Data());
+            case ContentPart.ImageUrlPart image -> {
+                ObjectNode item = parts.addObject()
+                        .put("type", "image_url")
+                        .put("url", image.url());
+                if (image.detail() != null) {
+                    item.put("detail", image.detail());
+                }
+            }
+        }
+    }
+
+    private static ContentPart decodePart(JsonNode part) {
+        String type = stringOrNull(part, "type");
+        if (type == null) {
+            throw new IllegalArgumentException("content part type must not be null");
+        }
+        return switch (type) {
+            case "text" -> ContentPart.text(stringOrNull(part, "text"));
+            case "image_data" -> ContentPart.imageData(stringOrNull(part, "mediaType"),
+                    stringOrNull(part, "base64Data"));
+            case "image_url" -> ContentPart.imageUrl(stringOrNull(part, "url"), stringOrNull(part, "detail"));
+            default -> throw new IllegalArgumentException("unsupported content part type: " + type);
+        };
+    }
+
+    private static String stringOrNull(JsonNode node, String field) {
+        return node.hasNonNull(field) ? node.get(field).asString() : null;
     }
 }
