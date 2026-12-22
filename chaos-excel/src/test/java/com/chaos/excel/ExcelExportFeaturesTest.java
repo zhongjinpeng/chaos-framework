@@ -7,6 +7,7 @@ import com.chaos.excel.export.ExportOptions;
 import com.chaos.excel.export.ExportSheet;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.util.List;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -73,12 +74,54 @@ class ExcelExportFeaturesTest {
                 .hasMessageContaining("32768 characters");
     }
 
+    /**
+     * 数字单元格只有 15 位有效数字：雪花 ID 与高精度金额写成文本，回读得到原值；普通数字仍是数字单元格。
+     */
+    @Test
+    void shouldKeepLongIdsAndHighPrecisionDecimalsExact() throws Exception {
+        PreciseRow precise = new PreciseRow(1934567890123456789L, new BigDecimal("-12345678901234567.89"));
+        PreciseRow ordinary = new PreciseRow(123456789012345L, new BigDecimal("99.50"));
+        ExcelDocument document = ExcelExports.write("export", List.of(
+                ExportSheet.of("A", PreciseRow.class, List.of(List.of(precise, ordinary)))),
+                ExportOptions.defaults());
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(document.content()))) {
+            Sheet sheet = workbook.getSheet("A");
+            assertThat(sheet.getRow(1).getCell(0).getStringCellValue()).isEqualTo("1934567890123456789");
+            assertThat(sheet.getRow(1).getCell(1).getStringCellValue()).isEqualTo("-12345678901234567.89");
+            assertThat(sheet.getRow(2).getCell(0).getNumericCellValue()).isEqualTo(123456789012345d);
+            assertThat(sheet.getRow(2).getCell(1).getNumericCellValue()).isEqualTo(99.5d);
+        }
+        try (ExcelImports.StagedFile staged = ExcelImports.stage("export.xlsx",
+                new ByteArrayInputStream(document.content()), ExcelImports.Options.xlsx(document.content().length))) {
+            List<PreciseRow> imported = ExcelImports.read(staged, PreciseRow.class);
+            assertThat(imported.get(0).id).isEqualTo(precise.id);
+            assertThat(imported.get(0).amount).isEqualByComparingTo(precise.amount);
+            assertThat(imported.get(1).id).isEqualTo(ordinary.id);
+        }
+    }
+
     private static final class TrackingOutputStream extends ByteArrayOutputStream {
         private boolean closed;
 
         @Override
         public void close() {
             closed = true;
+        }
+    }
+
+    public static class PreciseRow {
+        @ExcelColumn(name = "ID", index = 0)
+        private Long id;
+        @ExcelColumn(name = "金额", index = 1)
+        private BigDecimal amount;
+
+        public PreciseRow() {
+        }
+
+        PreciseRow(Long id, BigDecimal amount) {
+            this.id = id;
+            this.amount = amount;
         }
     }
 

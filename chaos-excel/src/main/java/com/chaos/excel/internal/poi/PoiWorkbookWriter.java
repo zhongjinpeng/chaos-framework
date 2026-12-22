@@ -176,6 +176,13 @@ public final class PoiWorkbookWriter {
             return;
         }
         if (value instanceof Number number) {
+            String exactText = NumberPrecision.textIfLossy(number);
+            if (exactText != null) {
+                checkTextLength(exactText);
+                cell.setCellValue(exactText);
+                cell.setCellStyle(styles.bodyQuotePrefixed());
+                return;
+            }
             cell.setCellValue(number.doubleValue());
             cell.setCellStyle(styles.body);
             return;

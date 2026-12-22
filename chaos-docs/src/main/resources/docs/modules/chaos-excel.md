@@ -58,6 +58,9 @@ public class ReagentRow {
 行模型必须有无参构造器；字段通过反射写入。支持 `String`、数字、布尔、`LocalDate`、
 `LocalDateTime`、`Date`、枚举、`BigDecimal` 和自定义 `CellConverter`。
 
+Excel 数字单元格只保留 15 位有效数字，因此超过 15 位的 `Long` / `BigInteger`（如雪花 ID）和 `BigDecimal` 导出为文本单元格，
+原值不变且可以直接再导入；这些单元格不参与 Excel 求和。
+
 ### 字典双向自动转换与下拉填充（`@ExcelColumn(dictType = "...")`）
 
 当应用引入 `chaos-excel-starter` 且容器中存在 `DictionaryProvider`（如 `chaos.web.dict.enums` 枚举字典或自定义数据库字典，见 [字典与枚举翻译](../capabilities/dictionary.md)）时，`ChaosExcelAutoConfiguration` 自动桥接 `ExcelDictionaryBridge`：

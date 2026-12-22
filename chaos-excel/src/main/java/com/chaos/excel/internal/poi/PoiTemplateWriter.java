@@ -215,7 +215,12 @@ public final class PoiTemplateWriter {
             return;
         }
         if (value instanceof Number number) {
-            cell.setCellValue(number.doubleValue());
+            String exactText = NumberPrecision.textIfLossy(number);
+            if (exactText == null) {
+                cell.setCellValue(number.doubleValue());
+            } else {
+                cell.setCellValue(checkedText(cell, column, exactText));
+            }
             cell.setCellStyle(styles.body);
             return;
         }
