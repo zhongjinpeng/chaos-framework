@@ -26,12 +26,15 @@ import java.util.Objects;
  * @param userId       发起调用时的用户，没有时为 {@code null}
  * @param traceId      发起调用时的链路 ID，没有时为 {@code null}
  * @param occurredAt   调用结束时间
+ * @param cost         估算费用；没有配置单价或厂商未返回用量时为 {@code null}
+ * @param promptRef    所用提示词模板的 {@code 名称@版本}，没有时为 {@code null}
  * @author Michael
  * @since 4.1.0
  */
 public record AiCallEvent(String model, String provider, String modelId, boolean stream, Outcome outcome,
                           AiErrorCode errorCode, FinishReason finishReason, TokenUsage usage, Duration duration,
-                          String tenantId, String userId, String traceId, Instant occurredAt) {
+                          String tenantId, String userId, String traceId, Instant occurredAt,
+                          AiCost cost, String promptRef) {
 
     public AiCallEvent {
         Objects.requireNonNull(model, "model");
@@ -41,6 +44,16 @@ public record AiCallEvent(String model, String provider, String modelId, boolean
         usage = usage == null ? TokenUsage.EMPTY : usage;
         duration = duration == null ? Duration.ZERO : duration;
         occurredAt = occurredAt == null ? Instant.now() : occurredAt;
+    }
+
+    /**
+     * 创建不含费用与提示词信息的事件。
+     */
+    public AiCallEvent(String model, String provider, String modelId, boolean stream, Outcome outcome,
+                       AiErrorCode errorCode, FinishReason finishReason, TokenUsage usage, Duration duration,
+                       String tenantId, String userId, String traceId, Instant occurredAt) {
+        this(model, provider, modelId, stream, outcome, errorCode, finishReason, usage, duration, tenantId, userId,
+                traceId, occurredAt, null, null);
     }
 
     /**

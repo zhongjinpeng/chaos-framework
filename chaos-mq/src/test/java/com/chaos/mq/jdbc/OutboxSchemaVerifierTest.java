@@ -2,6 +2,7 @@ package com.chaos.mq.jdbc;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.chaos.core.sql.DatabaseType;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
@@ -59,9 +60,9 @@ class OutboxSchemaVerifierTest {
      */
     @Test
     void shouldSelectScriptByDatabaseProduct() {
-        assertThat(OutboxSchemaVerifier.schemaScript("MySQL")).isEqualTo("chaos-mq-outbox-schema-mysql.sql");
-        assertThat(OutboxSchemaVerifier.schemaScript("MariaDB")).isEqualTo("chaos-mq-outbox-schema-mysql.sql");
-        assertThat(OutboxSchemaVerifier.schemaScript("PostgreSQL")).isEqualTo("chaos-mq-outbox-schema-postgresql.sql");
-        assertThat(OutboxSchemaVerifier.schemaScript("Oracle")).contains("{mysql,postgresql,h2}");
+        assertThat(OutboxSchemaVerifier.schemaScript(DatabaseType.MYSQL)).isEqualTo("chaos-mq-outbox-schema-mysql.sql");
+        assertThat(OutboxSchemaVerifier.schemaScript(DatabaseType.MARIADB)).isEqualTo("chaos-mq-outbox-schema-mysql.sql");
+        assertThat(OutboxSchemaVerifier.schemaScript(DatabaseType.POSTGRESQL)).isEqualTo("chaos-mq-outbox-schema-postgresql.sql");
+        assertThat(OutboxSchemaVerifier.schemaScript(DatabaseType.UNKNOWN)).contains("{mysql,postgresql,h2}");
     }
 }

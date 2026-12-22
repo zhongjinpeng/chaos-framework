@@ -22,6 +22,30 @@
   - 新增 `@ChaosWebMvcTest` 元注解以简化 Spring Boot 4 WebMvc 切片测试；`chaos-web` 与 `chaos-web-reactive` 新增 `fail-on-null-for-primitives`（默认 `false`）以兼容 Jackson 3 与旧契约。
   - 新增 `CodeAllocator`、`ServiceExchangeClientFactory`、`BoundedClientHttpResponseInterceptor`，以及网关 `OAuth2GrantTypeRestriction` / `AuthResponseEnvelope` 过滤器。
 
+- `chaos-mq` 消费端 Inbox：`chaos.mq.consumer.inbox.enabled=true` 时去重记录与业务数据在同一事务提交，需要执行 `db/chaos-mq-inbox-schema-*.sql`；直接写在监听方法里的逻辑使用 `InboxTemplate.executeOnce`。
+- `chaos-mq` Outbox 并行派发：`chaos.mq.outbox.dispatcher.concurrency`（默认 1，行为不变），相同顺序键的消息仍依次发送。
+- `chaos-redis` 延迟队列死信：无法解码的消息移入死信，不再无限重投或丢失；新增 `deadLetter`、`deadLetters`、`replayDeadLetter`、`deleteDeadLetter`。
+- 单号序列表定期清理：设置 `chaos.number.jdbc.retention` 后自动删除过期周期，默认不清理。
+- `chaos-ai`：
+  - 结构化输出 `StructuredChat`：按 Java 类型返回并校验，不合格自动重试；新增错误码 `AI_OUTPUT_INVALID`。
+  - 提示词版本与灰度发布 `chaos.ai.prompts`，支持配置文件与数据库存储，助手通过 `prompt` 引用。
+  - 模型单价 `chaos.ai.models.*.price`，费用写入指标 `chaos.ai.cost` 与审计；离线评测 `Evaluation`。
+  - 向量模型 `chaos.ai.embeddings` 与知识库 `chaos.ai.rag`：pgvector 存储，按租户与用户、部门、角色过滤，可作为助手工具。
+  - MCP：`chaos.ai.mcp.server` 以登录用户身份向外部 AI 客户端开放工具，需要确认的工具由本人在业务系统内批准；`chaos.ai.mcp.clients` 引入外部 MCP 服务的工具。需要引入 `io.modelcontextprotocol.sdk:mcp`。
+- `chaos-core` 新增 `SqlIdentifiers` 与 `DatabaseType`，统一框架自有表的表名校验与数据库识别；架构测试固定“框架自有表用 JDBC、业务表用 MyBatis”。
+- `chaos-authorization`：
+  - 两步验证 `chaos.authorization.mfa`：第一步返回 `mfa_required` 与 `mfa_token`，第二步使用 `grant_type=mfa`；内置动态口令，业务实现 `TotpSecretSource`。
+  - 外部身份登录 `grant_type=external`：LDAP / AD、企业微信、钉钉，业务实现 `loadByExternalIdentity`。
+  - 登录配额 `chaos.authorization.rate-limit.login.grant-types` 的默认值加入 `external` 与 `mfa`；自行配置过该项的应用需要手工加入。
+
+### 修复
+
+- `chaos-gateway`：`AuthResponseEnvelope` 不再丢失上游响应头（`Set-Cookie`、`Cache-Control`、`Content-Type` 等），非 2xx 响应真正原样透传。
+- `chaos-ai`：并发确认同一个 `@AiTool(confirm = true)` 调用时只执行一次；`ChatMemory` 新增默认方法 `claimToolCall` / `releaseToolCall`，
+  自定义实现需要覆盖才有并发保护。
+- `chaos-ai`：流式调用被取消，或输出一部分后失败时，按估算用量计入 token 配额，此前完全不计。
+- `chaos-redis`：`RedissonDistributedLock` 查询持有状态失败时仍会释放锁；`execute` 的释放失败只记录日志，不再掩盖业务结果。
+
 ## 4.3.0 — 2026-12-11
 
 ### 新增

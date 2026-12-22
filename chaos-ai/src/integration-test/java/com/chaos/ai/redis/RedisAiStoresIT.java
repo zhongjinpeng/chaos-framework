@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.chaos.ai.ChatMessage;
 import com.chaos.ai.ProviderPayload;
 import com.chaos.ai.ToolCall;
+import com.chaos.ai.support.ToolConfirmation;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -75,5 +77,30 @@ class RedisAiStoresIT {
         assertThat(store.add(key, 30, Duration.ofHours(48))).isEqualTo(150);
         assertThat(store.get(key)).isEqualTo(150);
         assertThat(redissonClient.getKeys().remainTimeToLive(key)).isPositive();
+    }
+
+    @Test
+    void toolCallClaimShouldBeExclusiveUntilReleased() {
+        RedisChatMemory memory = new RedisChatMemory(redissonClient, 3, Duration.ofMinutes(5));
+        String key = "it:chat:t1:u1:support:claim";
+
+        assertThat(memory.claimToolCall(key, "c1")).isTrue();
+        assertThat(memory.claimToolCall(key, "c1")).isFalse();
+        assertThat(redissonClient.getKeys().remainTimeToLive(key + ":claim:c1")).isPositive();
+        memory.releaseToolCall(key, "c1");
+        assertThat(memory.claimToolCall(key, "c1")).isTrue();
+    }
+
+    @Test
+    void toolConfirmationShouldRoundTripAndBeRemovedOnce() {
+        RedisToolConfirmationStore store = new RedisToolConfirmationStore(redissonClient, "it:confirmation:");
+        ToolConfirmation confirmation = new ToolConfirmation("c1", "cancel", "{\"orderNo\":\"A1\"}", "t1", "alice",
+                Instant.parse("2026-12-21T00:00:00Z"));
+        store.save(confirmation, Duration.ofMinutes(5));
+        assertThat(store.find("c1")).contains(confirmation);
+        assertThat(redissonClient.getKeys().remainTimeToLive("it:confirmation:c1")).isPositive();
+        assertThat(store.remove("c1")).isTrue();
+        assertThat(store.remove("c1")).isFalse();
+        assertThat(store.find("c1")).isEmpty();
     }
 }

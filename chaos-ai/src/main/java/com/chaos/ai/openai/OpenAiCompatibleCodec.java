@@ -7,6 +7,8 @@ import com.chaos.ai.ChatRequest;
 import com.chaos.ai.ChatResponse;
 import com.chaos.ai.ContentPart;
 import com.chaos.ai.FinishReason;
+import com.chaos.ai.ResponseFormat;
+import com.chaos.ai.StructuredOutputMode;
 import com.chaos.ai.TokenUsage;
 import com.chaos.ai.ToolCall;
 import com.chaos.ai.ToolSpec;
@@ -36,6 +38,8 @@ final class OpenAiCompatibleCodec {
     /** 框架管理的请求字段，providerOptions 不能覆盖。 */
     static final Set<String> RESERVED_KEYS = Set.of("model", "messages", "tools", "stream", "stream_options");
 
+    private static final String RESPONSE_FORMAT = "response_format";
+
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     private final OpenAiCompatibleOptions options;
@@ -51,8 +55,12 @@ final class OpenAiCompatibleCodec {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("model", options.modelId());
         ArrayNode messages = body.putArray("messages");
-        if (request.system() != null && !request.system().isBlank()) {
-            messages.addObject().put("role", "system").put("content", request.system());
+        StructuredOutputMode outputMode = options.capabilities().structuredOutput();
+        ResponseFormat format = request.responseFormat();
+        String system = format == null || outputMode == StructuredOutputMode.JSON_SCHEMA
+                ? request.system() : format.appendTo(request.system());
+        if (system != null && !system.isBlank()) {
+            messages.addObject().put("role", "system").put("content", system);
         }
         for (ChatMessage message : request.messages()) {
             messages.add(encodeMessage(message));
@@ -70,9 +78,16 @@ final class OpenAiCompatibleCodec {
         if (maxTokens != null) {
             body.put("max_tokens", maxTokens);
         }
+        if (format != null) {
+            encodeResponseFormat(body, format, outputMode);
+        }
         for (Map.Entry<String, Object> option : request.providerOptions().entrySet()) {
             if (RESERVED_KEYS.contains(option.getKey())) {
                 throw new IllegalArgumentException("providerOptions must not override '" + option.getKey() + "'");
+            }
+            if (format != null && RESPONSE_FORMAT.equals(option.getKey())) {
+                throw new IllegalArgumentException("providerOptions must not override 'response_format' "
+                        + "when the request already has a response format");
             }
             body.set(option.getKey(), MAPPER.valueToTree(option.getValue()));
         }
@@ -83,6 +98,21 @@ final class OpenAiCompatibleCodec {
             }
         }
         return MAPPER.writeValueAsBytes(body);
+    }
+
+    private static void encodeResponseFormat(ObjectNode body, ResponseFormat format, StructuredOutputMode mode) {
+        switch (mode) {
+            case JSON_SCHEMA -> {
+                ObjectNode schema = body.putObject(RESPONSE_FORMAT).put("type", "json_schema").putObject("json_schema");
+                schema.put("name", format.name());
+                schema.put("strict", format.strict());
+                schema.set("schema", MAPPER.readTree(format.jsonSchema()));
+            }
+            case JSON_OBJECT -> body.putObject(RESPONSE_FORMAT).put("type", "json_object");
+            case PROMPT -> {
+                // 只靠系统提示词约束
+            }
+        }
     }
 
     /**

@@ -1,6 +1,6 @@
 package com.chaos.mq.jdbc;
 
-import java.util.Locale;
+import com.chaos.core.sql.DatabaseType;
 
 /**
  * JDBC outbox 抢占到期消息的方式。
@@ -42,17 +42,12 @@ public enum OutboxClaimStrategy {
      * @return 支持时为 {@code true}
      */
     public static boolean supportsSkipLocked(String databaseProduct, int majorVersion, int minorVersion) {
-        String product = databaseProduct == null ? "" : databaseProduct.toLowerCase(Locale.ROOT);
-        if (product.contains("mariadb")) {
-            return majorVersion > 10 || (majorVersion == 10 && minorVersion >= 6);
-        }
-        if (product.contains("mysql")) {
-            return majorVersion >= 8;
-        }
-        if (product.contains("postgres")) {
-            return majorVersion > 9 || (majorVersion == 9 && minorVersion >= 5);
-        }
-        return false;
+        return switch (DatabaseType.of(databaseProduct)) {
+            case MARIADB -> majorVersion > 10 || (majorVersion == 10 && minorVersion >= 6);
+            case MYSQL -> majorVersion >= 8;
+            case POSTGRESQL -> majorVersion > 9 || (majorVersion == 9 && minorVersion >= 5);
+            case H2, UNKNOWN -> false;
+        };
     }
 
     /**
@@ -64,7 +59,7 @@ public enum OutboxClaimStrategy {
      * @return 自动选择 SKIP LOCKED 时为 {@code true}
      */
     public static boolean autoSelectsSkipLocked(String databaseProduct, int majorVersion, int minorVersion) {
-        String product = databaseProduct == null ? "" : databaseProduct.toLowerCase(Locale.ROOT);
-        return product.contains("postgres") && supportsSkipLocked(databaseProduct, majorVersion, minorVersion);
+        return DatabaseType.of(databaseProduct) == DatabaseType.POSTGRESQL
+                && supportsSkipLocked(databaseProduct, majorVersion, minorVersion);
     }
 }

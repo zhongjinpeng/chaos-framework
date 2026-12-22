@@ -2,6 +2,8 @@ package com.chaos.autoconfigure.mq;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -122,6 +124,21 @@ public class ChaosMqProperties {
         @NotNull(message = "chaos.mq.consumer.kafka-error-handler must not be null")
         private KafkaErrorHandler kafkaErrorHandler = new KafkaErrorHandler();
 
+        /**
+         * 消费端 Inbox（去重记录与业务数据同事务提交）配置。
+         */
+        @Valid
+        @NotNull(message = "chaos.mq.consumer.inbox must not be null")
+        private Inbox inbox = new Inbox();
+
+        public Inbox getInbox() {
+            return inbox;
+        }
+
+        public void setInbox(Inbox inbox) {
+            this.inbox = inbox == null ? new Inbox() : inbox;
+        }
+
         public String getGroup() {
             return group;
         }
@@ -192,6 +209,89 @@ public class ChaosMqProperties {
 
         public void setKafkaErrorHandler(KafkaErrorHandler kafkaErrorHandler) {
             this.kafkaErrorHandler = kafkaErrorHandler == null ? new KafkaErrorHandler() : kafkaErrorHandler;
+        }
+    }
+
+    /**
+     * 消费端 Inbox 配置。
+     */
+    public static class Inbox {
+
+        /**
+         * 是否用 Inbox 表做消费去重：去重记录与业务数据在同一数据库事务提交，替代 Redis 幂等标记。
+         * 作用于经 ReliableMessageConsumerFactory 包装的消费者（含自动织入的 RocketMQ 监听器）；
+         * 普通 @KafkaListener 方法需在方法内调用 InboxTemplate#executeOnce。
+         */
+        private boolean enabled = false;
+
+        /**
+         * inbox 表名，必须与业务表在同一数据源，只允许普通标识符（可带 schema 前缀）。
+         */
+        @NotBlank(message = "chaos.mq.consumer.inbox.table-name must not be blank")
+        private String tableName = "chaos_mq_inbox";
+
+        /**
+         * 去重记录保留时长，应大于 MQ 最长重投间隔与人工重放死信的时间窗；超过后同一消息再次投递会重新执行。
+         */
+        @NotNull(message = "chaos.mq.consumer.inbox.retention must not be null")
+        private Duration retention = Duration.ofDays(30);
+
+        /**
+         * 清理过期记录的间隔。
+         */
+        @NotNull(message = "chaos.mq.consumer.inbox.cleanup-interval must not be null")
+        private Duration cleanupInterval = Duration.ofHours(1);
+
+        /**
+         * 每批清理条数。
+         */
+        @Min(value = 1, message = "chaos.mq.consumer.inbox.cleanup-batch-size must be greater than 0")
+        private int cleanupBatchSize = 500;
+
+        @AssertTrue(message = "chaos.mq.consumer.inbox.retention and cleanup-interval must be positive")
+        boolean isDurationsPositive() {
+            return retention == null || cleanupInterval == null
+                    || retention.isPositive() && cleanupInterval.isPositive();
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getTableName() {
+            return tableName;
+        }
+
+        public void setTableName(String tableName) {
+            this.tableName = tableName;
+        }
+
+        public Duration getRetention() {
+            return retention;
+        }
+
+        public void setRetention(Duration retention) {
+            this.retention = retention;
+        }
+
+        public Duration getCleanupInterval() {
+            return cleanupInterval;
+        }
+
+        public void setCleanupInterval(Duration cleanupInterval) {
+            this.cleanupInterval = cleanupInterval;
+        }
+
+        public int getCleanupBatchSize() {
+            return cleanupBatchSize;
+        }
+
+        public void setCleanupBatchSize(int cleanupBatchSize) {
+            this.cleanupBatchSize = cleanupBatchSize;
         }
     }
 
@@ -490,6 +590,15 @@ public class ChaosMqProperties {
         private int batchSize = 100;
 
         /**
+         * 批内并发发送数，1 表示逐条发送。带相同顺序键（消息头 chaos-ordering-key）的消息始终按序发送；
+         * 没有顺序键的消息并发后不再保证按写入顺序到达。大于 1 时自定义 MessagePublisher 与 DeadLetterMessageHandler
+         * 必须线程安全，且每个并发发送会占用一个数据库连接回写状态，应小于连接池大小。
+         */
+        @Min(value = 1, message = "chaos.mq.outbox.dispatcher.concurrency must be greater than 0")
+        @Max(value = 256, message = "chaos.mq.outbox.dispatcher.concurrency must not be greater than 256")
+        private int concurrency = 1;
+
+        /**
          * 最大重试次数，超过后进入死信。
          */
         @Min(value = 0, message = "chaos.mq.outbox.dispatcher.max-retry-times must not be negative")
@@ -573,6 +682,14 @@ public class ChaosMqProperties {
 
         public void setBatchSize(int batchSize) {
             this.batchSize = batchSize;
+        }
+
+        public int getConcurrency() {
+            return concurrency;
+        }
+
+        public void setConcurrency(int concurrency) {
+            this.concurrency = concurrency;
         }
 
         public int getMaxRetryTimes() {

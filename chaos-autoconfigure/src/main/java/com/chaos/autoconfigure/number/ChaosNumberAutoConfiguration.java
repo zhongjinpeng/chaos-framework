@@ -4,6 +4,9 @@ import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.autoconfigure.support.PeriodicTaskLifecycle;
+import com.chaos.core.lock.DistributedLock;
+import com.chaos.core.schedule.PeriodicTask;
 import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.number.BusinessNumberGenerator;
 import com.chaos.core.number.InMemorySequenceStore;
@@ -12,6 +15,7 @@ import com.chaos.redis.key.RedisKeyPrefix;
 import com.chaos.redis.number.RedisSequenceStore;
 import com.chaos.service.number.JdbcSequenceStore;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -158,6 +162,35 @@ public class ChaosNumberAutoConfiguration {
                 ChaosNumberProperties properties) {
             return new JdbcSequenceStore(jdbcOperations, new TransactionTemplate(transactionManager),
                     properties.getJdbc().getTableName(), properties.getJdbc().getStep());
+        }
+
+        /**
+         * 配置了 {@code chaos.number.jdbc.retention} 时定时清理历史周期记录；有分布式锁时同一时刻只有一个实例清理。
+         */
+        @Bean
+        @ConditionalOnBean(JdbcSequenceStore.class)
+        @ConditionalOnProperty(prefix = "chaos.number.jdbc", name = "retention")
+        @ConditionalOnMissingBean(name = "chaosNumberRetentionTask")
+        PeriodicTaskLifecycle chaosNumberRetentionTask(JdbcSequenceStore sequenceStore,
+                ChaosNumberProperties properties, ObjectProvider<Clock> clockProvider,
+                ObjectProvider<DistributedLock> distributedLock) {
+            ChaosNumberProperties.Jdbc jdbc = properties.getJdbc();
+            ZoneId zone = properties.getZone() == null || properties.getZone().isBlank()
+                    ? ZoneId.systemDefault() : ZoneId.of(properties.getZone());
+            Clock clock = clockProvider.getIfAvailable(Clock::systemUTC);
+            return new PeriodicTaskLifecycle(new PeriodicTask(
+                    "number-retention",
+                    jdbc.getCleanupInterval(),
+                    jdbc.getCleanupInterval(),
+                    () -> {
+                        LocalDate cutoff = LocalDate.ofInstant(clock.instant().minus(jdbc.getRetention()), zone);
+                        int deleted = sequenceStore.purgeExpiredPeriods(cutoff, jdbc.getCleanupBatchSize());
+                        if (deleted > 0) {
+                            LOGGER.info("Purged {} expired business number period(s) before {}", deleted, cutoff);
+                        }
+                    },
+                    distributedLock.getIfAvailable(),
+                    jdbc.getCleanupInterval()));
         }
     }
 }

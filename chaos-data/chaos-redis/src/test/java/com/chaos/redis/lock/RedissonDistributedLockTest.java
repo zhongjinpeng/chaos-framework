@@ -1,5 +1,7 @@
 package com.chaos.redis.lock;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -64,5 +66,46 @@ class RedissonDistributedLockTest {
 
         verify(lock).unlock();
         verify(lock, never()).unlockAsync(anyLong());
+    }
+
+    /**
+     * 持有状态查询失败时不能跳过释放（watchdog 会一直续期），也不能掩盖已经成功的业务结果。
+     */
+    @Test
+    void executeShouldReleaseAndReturnResultWhenOwnershipCheckFails() throws Exception {
+        RedissonClient client = mock(RedissonClient.class);
+        RLock lock = mock(RLock.class);
+        when(client.getLock("order:3")).thenReturn(lock);
+        when(lock.tryLock(0L, -1L, TimeUnit.MILLISECONDS)).thenReturn(true);
+        when(lock.isHeldByCurrentThread()).thenThrow(new IllegalStateException("redis timeout"));
+
+        String result = new RedissonDistributedLock(client).execute("order:3", null, null, () -> "done");
+
+        assertThat(result).isEqualTo("done");
+        verify(lock).unlock();
+    }
+
+    /**
+     * 释放失败不能掩盖业务异常；句柄释放失败后可以重试。
+     */
+    @Test
+    void unlockFailureShouldNotMaskActionAndShouldBeRetryable() throws Exception {
+        RedissonClient client = mock(RedissonClient.class);
+        RLock lock = mock(RLock.class);
+        when(client.getLock("order:4")).thenReturn(lock);
+        when(lock.tryLock(0L, -1L, TimeUnit.MILLISECONDS)).thenReturn(true);
+        when(lock.isHeldByCurrentThread()).thenReturn(true);
+        org.mockito.Mockito.doThrow(new IllegalStateException("redis timeout"))
+                .doThrow(new IllegalStateException("redis timeout")).doNothing().when(lock).unlock();
+        RedissonDistributedLock distributedLock = new RedissonDistributedLock(client);
+
+        assertThatThrownBy(() -> distributedLock.execute("order:4", null, null, () -> {
+            throw new IllegalArgumentException("business");
+        })).isInstanceOf(IllegalArgumentException.class).hasMessage("business");
+
+        LockHandle handle = distributedLock.tryLock("order:4", null, null).orElseThrow();
+        assertThatThrownBy(handle::unlock).hasMessage("redis timeout");
+        handle.unlock();
+        verify(lock, times(3)).unlock();
     }
 }

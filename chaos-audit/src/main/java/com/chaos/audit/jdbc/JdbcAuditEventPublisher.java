@@ -1,5 +1,6 @@
 package com.chaos.audit.jdbc;
 
+import com.chaos.core.sql.SqlIdentifiers;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import com.chaos.audit.AuditAttributeSanitizer;
@@ -16,7 +17,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.ConnectionCallback;
@@ -50,8 +50,6 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
     public static final String DEFAULT_TABLE_NAME = "chaos_audit_event";
 
     private static final Logger log = LoggerFactory.getLogger(JdbcAuditEventPublisher.class);
-
-    private static final Pattern IDENTIFIER_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
     /**
      * 与 db/chaos-audit-schema.sql 保持一致的字段长度。
@@ -142,7 +140,7 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.attributeSanitizer = Objects.requireNonNull(attributeSanitizer, "attributeSanitizer must not be null");
         this.failFast = failFast;
-        this.tableName = normalizeTableName(tableName);
+        this.tableName = SqlIdentifiers.tableName(tableName, "audit tableName");
         this.insertSql = buildInsertSql(this.tableName, idGenerator != null);
         this.transactionOperations = transactionOperations;
     }
@@ -295,22 +293,5 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
                     attributes
                 ) VALUES (%s?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """.formatted(tableName, applicationId ? "id, " : "", applicationId ? "?, " : "").replaceAll("\\s+", " ").trim();
-    }
-
-    static String normalizeTableName(String tableName) {
-        String normalized = tableName == null ? "" : tableName.trim();
-        if (normalized.isBlank()) {
-            throw new IllegalArgumentException("tableName must not be blank");
-        }
-        String[] parts = normalized.split("\\.", -1);
-        if (parts.length > 2) {
-            throw new IllegalArgumentException("tableName only supports table or schema.table format");
-        }
-        for (String part : parts) {
-            if (!IDENTIFIER_PATTERN.matcher(part).matches()) {
-                throw new IllegalArgumentException("tableName contains illegal identifier: " + tableName);
-            }
-        }
-        return normalized;
     }
 }

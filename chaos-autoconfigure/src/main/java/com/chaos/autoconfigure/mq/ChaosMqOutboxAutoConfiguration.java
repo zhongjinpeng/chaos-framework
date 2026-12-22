@@ -163,7 +163,8 @@ public class ChaosMqOutboxAutoConfiguration {
                 Clock.systemUTC(),
                 outbox.getDispatcher().getMaxRetryTimes(),
                 outbox.getClaimTimeout(),
-                metricsProvider.getIfAvailable());
+                metricsProvider.getIfAvailable(),
+                outbox.getDispatcher().getConcurrency());
     }
 
     /**

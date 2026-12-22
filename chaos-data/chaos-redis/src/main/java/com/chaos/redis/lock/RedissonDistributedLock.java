@@ -14,6 +14,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
@@ -104,11 +105,26 @@ public class RedissonDistributedLock implements DistributedLock {
         try {
             return action.call();
         } finally {
+            releaseAfterAction(handle, key, leaseTime);
+        }
+    }
+
+    /**
+     * 业务已经执行完，检查与释放的失败只记录日志：抛出会掩盖业务结果，检查失败也不能跳过释放。
+     */
+    private static void releaseAfterAction(LockHandle handle, String key, Duration leaseTime) {
+        try {
             if (!handle.isHeldByCurrentThread()) {
                 log.error("Distributed lock expired before action completed, mutual exclusion may be broken, key={}, "
                         + "leaseTime={}", key, leaseTime);
             }
+        } catch (RuntimeException ex) {
+            log.warn("Failed to check distributed lock ownership after action, releasing anyway, key={}", key, ex);
+        }
+        try {
             handle.unlock();
+        } catch (RuntimeException ex) {
+            log.error("Failed to release distributed lock after action, key={}", key, ex);
         }
     }
 
@@ -131,17 +147,27 @@ public class RedissonDistributedLock implements DistributedLock {
         /**
          * 释放锁；重复调用静默忽略，锁已因租约过期被释放时只告警，不抛出异常。
          * 在非加锁线程调用时按加锁线程 ID 释放，同时停止该锁的 watchdog 续期。
+         * 持有状态查询失败时仍会尝试释放；释放抛出异常后可以再次调用重试。
          */
         @Override
         public void unlock() {
             if (!released.compareAndSet(false, true)) {
                 return;
             }
-            if (Thread.currentThread().threadId() != ownerThreadId) {
-                unlockOnBehalfOfOwner();
-                return;
+            try {
+                if (Thread.currentThread().threadId() != ownerThreadId) {
+                    unlockOnBehalfOfOwner();
+                } else {
+                    unlockByOwner();
+                }
+            } catch (RuntimeException ex) {
+                released.set(false);
+                throw ex;
             }
-            if (!lock.isHeldByCurrentThread()) {
+        }
+
+        private void unlockByOwner() {
+            if (knownNotHeld(lock::isHeldByCurrentThread)) {
                 log.warn("Distributed lock is no longer held by current thread (lease expired or already released), key={}",
                         lockKey);
                 return;
@@ -155,7 +181,7 @@ public class RedissonDistributedLock implements DistributedLock {
         }
 
         private void unlockOnBehalfOfOwner() {
-            if (!lock.isHeldByThread(ownerThreadId)) {
+            if (knownNotHeld(() -> lock.isHeldByThread(ownerThreadId))) {
                 log.warn("Distributed lock is no longer held by its owner thread (lease expired or already released), "
                         + "key={}", lockKey);
                 return;
@@ -170,6 +196,15 @@ public class RedissonDistributedLock implements DistributedLock {
                 }
                 throw new IllegalStateException("Failed to release distributed lock " + lockKey
                         + " on behalf of owner thread " + ownerThreadId, cause);
+            }
+        }
+
+        private boolean knownNotHeld(BooleanSupplier held) {
+            try {
+                return !held.getAsBoolean();
+            } catch (RuntimeException ex) {
+                log.warn("Failed to check distributed lock ownership, trying to release anyway, key={}", lockKey, ex);
+                return false;
             }
         }
 

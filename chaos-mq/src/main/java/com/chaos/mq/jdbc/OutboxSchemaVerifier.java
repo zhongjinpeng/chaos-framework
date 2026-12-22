@@ -1,9 +1,9 @@
 package com.chaos.mq.jdbc;
 
 import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.sql.DatabaseType;
 import java.sql.DatabaseMetaData;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import org.springframework.dao.DataAccessException;
@@ -46,7 +46,7 @@ public final class OutboxSchemaVerifier {
             jdbcOperations.queryForObject("select count(*) from " + table + " where 1 = 0", Long.class);
             return Optional.empty();
         } catch (DataAccessException ex) {
-            String script = schemaScript(databaseProduct(jdbcOperations));
+            String script = schemaScript(databaseType(jdbcOperations));
             return Optional.of(new ChaosDiagnostic(
                     "outbox 表 " + table + " 不可访问，可靠消息无法写入或派发",
                     List.of("数据库返回：" + rootMessage(ex),
@@ -58,34 +58,32 @@ public final class OutboxSchemaVerifier {
     }
 
     /**
-     * 按数据库产品名选择建表脚本。
+     * 按数据库类型选择建表脚本。
      */
-    static String schemaScript(String databaseProduct) {
-        String product = databaseProduct == null ? "" : databaseProduct.toLowerCase(Locale.ROOT);
-        if (product.contains("mysql") || product.contains("mariadb")) {
-            return "chaos-mq-outbox-schema-mysql.sql";
-        }
-        if (product.contains("postgres")) {
-            return "chaos-mq-outbox-schema-postgresql.sql";
-        }
-        if (product.contains("h2")) {
-            return "chaos-mq-outbox-schema-h2.sql";
-        }
-        return "chaos-mq-outbox-schema-{mysql,postgresql,h2}.sql";
+    static String schemaScript(DatabaseType databaseType) {
+        return "chaos-mq-outbox-schema-" + switch (databaseType) {
+            case MYSQL, MARIADB -> "mysql";
+            case POSTGRESQL -> "postgresql";
+            case H2 -> "h2";
+            case UNKNOWN -> "{mysql,postgresql,h2}";
+        } + ".sql";
     }
 
-    private static String databaseProduct(JdbcOperations jdbcOperations) {
+    /**
+     * 识别当前数据库，数据库不可用时返回 {@link DatabaseType#UNKNOWN}。
+     */
+    static DatabaseType databaseType(JdbcOperations jdbcOperations) {
         try {
-            return jdbcOperations.execute((ConnectionCallback<String>) connection -> {
+            return jdbcOperations.execute((ConnectionCallback<DatabaseType>) connection -> {
                 DatabaseMetaData metaData = connection.getMetaData();
-                return metaData == null ? "" : metaData.getDatabaseProductName();
+                return DatabaseType.of(metaData == null ? null : metaData.getDatabaseProductName());
             });
         } catch (DataAccessException ex) {
-            return "";
+            return DatabaseType.UNKNOWN;
         }
     }
 
-    private static String rootMessage(Throwable ex) {
+    static String rootMessage(Throwable ex) {
         Throwable current = ex;
         while (current.getCause() != null && current.getCause() != current) {
             current = current.getCause();

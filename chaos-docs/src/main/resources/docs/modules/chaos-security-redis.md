@@ -11,7 +11,7 @@
 | `com.chaos.security.redis.token` | `RedisJwtRevocationService`：全框架唯一的跨栈 JWT 黑名单实现 |
 | `com.chaos.security.redis.access` | `RedisAuthorizationPolicySource`：从 Redis 动态读取 ABAC 策略（Servlet 资源服务器与 Gateway 共用） |
 | `com.chaos.security.redis.signature` | `RedisNonceStore`（开放 API 签名防重放）、`RedisApiCredentialProvider`（动态开放 API 调用方凭据） |
-| `com.chaos.security.redis.authorization` | 授权服务器 Redis 存储：`RedisOAuth2AuthorizationService`、`RedisRegisteredClientRepository`、`RedisOAuth2AuthorizationConsentService`、`RedisAuthorizationSessionRegistry`、`RedisAuthorizationKickoutService`、`RedisCaptchaStore`、`RedisLoginFailureLimiter`、`RedisSmsVerificationCodeStore`、`RedisRefreshTokenTombstoneStore`、`RedisJwkSource` |
+| `com.chaos.security.redis.authorization` | 授权服务器 Redis 存储：`RedisOAuth2AuthorizationService`、`RedisRegisteredClientRepository`、`RedisOAuth2AuthorizationConsentService`、`RedisAuthorizationSessionRegistry`、`RedisAuthorizationKickoutService`、`RedisCaptchaStore`、`RedisLoginFailureLimiter`、`RedisSmsVerificationCodeStore`、`RedisRefreshTokenTombstoneStore`、`RedisJwkSource`、`RedisMfaChallengeStore`（两步验证，4.4.0+） |
 
 依赖 `chaos-security-api`；`chaos-authorization`、`spring-data-redis` 为 optional。
 

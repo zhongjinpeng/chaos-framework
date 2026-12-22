@@ -10,10 +10,12 @@ package com.chaos.ai;
  * @param streaming     是否支持流式输出
  * @param vision        是否支持图片输入
  * @param contextWindow 上下文窗口（token 数），0 表示未声明
+ * @param structuredOutput 结构化输出方式
  * @author Michael
  * @since 4.1.0
  */
-public record ModelCapabilities(boolean tools, boolean streaming, boolean vision, int contextWindow) {
+public record ModelCapabilities(boolean tools, boolean streaming, boolean vision, int contextWindow,
+                                StructuredOutputMode structuredOutput) {
 
     /**
      * 默认能力：支持工具调用与流式输出，不支持图片，未声明上下文窗口。
@@ -24,5 +26,13 @@ public record ModelCapabilities(boolean tools, boolean streaming, boolean vision
         if (contextWindow < 0) {
             throw new IllegalArgumentException("contextWindow must not be negative");
         }
+        structuredOutput = structuredOutput == null ? StructuredOutputMode.JSON_OBJECT : structuredOutput;
+    }
+
+    /**
+     * 使用默认结构化输出方式 {@link StructuredOutputMode#JSON_OBJECT}。
+     */
+    public ModelCapabilities(boolean tools, boolean streaming, boolean vision, int contextWindow) {
+        this(tools, streaming, vision, contextWindow, StructuredOutputMode.JSON_OBJECT);
     }
 }

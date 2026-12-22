@@ -1,10 +1,19 @@
 package com.chaos.autoconfigure.mq;
 
+import com.chaos.autoconfigure.support.PeriodicTaskLifecycle;
+import com.chaos.core.diagnostic.ChaosDiagnostic;
+import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.core.lock.DistributedLock;
+import com.chaos.core.schedule.PeriodicTask;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.mq.consumer.ContextHeaderTrustPolicy;
 import com.chaos.mq.consumer.ReliableMessageConsumerFactory;
 import tools.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessagePublisher;
+import com.chaos.mq.inbox.InboxRepository;
+import com.chaos.mq.inbox.InboxTemplate;
+import com.chaos.mq.jdbc.InboxSchemaVerifier;
+import com.chaos.mq.jdbc.JdbcInboxRepository;
 import com.chaos.mq.jdbc.JdbcOutboxMessageRepository;
 import com.chaos.mq.jdbc.OutboxClaimStrategy;
 import com.chaos.mq.jdbc.OutboxSchemaVerifier;
@@ -18,6 +27,8 @@ import com.chaos.mq.reliable.OutboxMessageRepository;
 import com.chaos.mq.rocketmq.RocketMqListenerContainerPostProcessor;
 import com.chaos.mq.rocketmq.RocketMqMessagePublisher;
 import java.lang.reflect.Method;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import javax.sql.DataSource;
@@ -84,6 +95,8 @@ public class ChaosMqAutoConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ChaosMqAutoConfiguration.class);
 
+    private static final int MAX_CLEANUP_ROUNDS = 100;
+
     /**
      * 注册可靠消费者工厂：Kafka / RocketMQ 监听适配器和业务消费者通过它获得上下文还原与幂等去重。
      *
@@ -95,14 +108,27 @@ public class ChaosMqAutoConfiguration {
     public ReliableMessageConsumerFactory reliableMessageConsumerFactory(
             ChaosMqProperties properties,
             ObjectProvider<IdempotentRepository> idempotentRepository,
+            ObjectProvider<InboxTemplate> inbox,
             Environment environment) {
         ChaosMqProperties.Consumer consumer = properties.getConsumer();
         String appName = environment.getProperty("spring.application.name", "");
         String group = consumer.getGroup().isBlank() ? appName : consumer.getGroup();
         IdempotentRepository repository = consumer.isIdempotentEnabled() ? idempotentRepository.getIfAvailable() : null;
-        return new ReliableMessageConsumerFactory(repository, consumer.isIdempotentEnabled(), group, appName,
+        ReliableMessageConsumerFactory factory = new ReliableMessageConsumerFactory(
+                repository, consumer.isIdempotentEnabled(), group, appName,
                 consumer.getIdempotentTtl(), consumer.getProcessingTtl(),
                 ContextHeaderTrustPolicy.of(consumer.isTrustContextHeaders(), consumer.getTrustedTopics()));
+        if (!consumer.getInbox().isEnabled()) {
+            return factory;
+        }
+        InboxTemplate template = inbox.getIfAvailable();
+        if (template == null) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "MQ 消费 Inbox 已开启，但容器中没有 InboxTemplate",
+                    "chaos.mq.consumer.inbox.enabled=true 需要 JdbcTemplate 和管理同一数据源的事务管理器",
+                    "引入 spring-boot-starter-jdbc 或 MyBatis starter 并配置数据源；不使用时设置 chaos.mq.consumer.inbox.enabled=false"));
+        }
+        return factory.withInbox(template);
     }
 
     /**
@@ -147,9 +173,10 @@ public class ChaosMqAutoConfiguration {
             String appName = environment.getProperty("spring.application.name", "");
             String group = consumer.getGroup().isBlank() ? appName : consumer.getGroup();
             IdempotentRepository repository = consumer.isIdempotentEnabled() ? idempotentRepository.getIfAvailable() : null;
+            // 开启 Inbox 后去重以数据库登记为准：拦截器有幂等存储时仍先拦一道重复投递，没有时不再要求。
             return new ChaosKafkaRecordInterceptor<>(
                     repository,
-                    consumer.isIdempotentEnabled(),
+                    consumer.isIdempotentEnabled() && !consumer.getInbox().isEnabled(),
                     group,
                     appName,
                     consumer.getIdempotentTtl(),
@@ -424,6 +451,89 @@ public class ChaosMqAutoConfiguration {
                 }
                 OutboxSchemaVerifier.verify(jdbcOperations, properties.getOutbox().getTableName())
                         .ifPresent(diagnostic -> LOGGER.warn("\n{}", diagnostic.format()));
+            };
+        }
+    }
+
+    /**
+     * 消费端 Inbox 装配：去重记录与业务数据在同一事务提交。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({JdbcOperations.class, InboxTemplate.class, PlatformTransactionManager.class})
+    @ConditionalOnProperty(prefix = "chaos.mq.consumer.inbox", name = "enabled", havingValue = "true")
+    static class InboxConfiguration {
+
+        @Bean
+        @ConditionalOnBean(JdbcOperations.class)
+        @ConditionalOnMissingBean
+        InboxRepository chaosInboxRepository(JdbcOperations jdbcOperations, ChaosMqProperties properties) {
+            return new JdbcInboxRepository(jdbcOperations, properties.getConsumer().getInbox().getTableName());
+        }
+
+        /**
+         * 事务管理器必须管理 Inbox 表所在的数据源，否则登记与业务写入不在同一事务，去重保证不成立，因此直接启动失败。
+         */
+        @Bean
+        @ConditionalOnBean(InboxRepository.class)
+        @ConditionalOnMissingBean
+        InboxTemplate chaosInboxTemplate(InboxRepository repository, ObjectProvider<JdbcOperations> jdbcOperations,
+                ObjectProvider<PlatformTransactionManager> transactionManagers, ObjectProvider<Clock> clock) {
+            PlatformTransactionManager transactionManager = JdbcOutboxConfiguration.claimTransactionManager(
+                    jdbcOperations.getIfAvailable(), transactionManagers);
+            if (transactionManager == null) {
+                throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                        "MQ 消费 Inbox 已开启，但没有管理 inbox 数据源的事务管理器",
+                        "去重登记必须与业务数据在同一事务提交；KafkaTransactionManager 等不管理该数据源",
+                        "注册该数据源的 DataSourceTransactionManager / JdbcTransactionManager / JpaTransactionManager，"
+                                + "或自行注册 InboxTemplate"));
+            }
+            TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+            return new InboxTemplate(repository,
+                    action -> Boolean.TRUE.equals(transactions.execute(status -> action.getAsBoolean())),
+                    clock.getIfAvailable(Clock::systemUTC));
+        }
+
+        /**
+         * 定时清理过期登记；有分布式锁时同一时刻只有一个实例清理。
+         */
+        @Bean
+        @ConditionalOnBean(InboxRepository.class)
+        @ConditionalOnMissingBean(name = "chaosInboxCleanupTask")
+        PeriodicTaskLifecycle chaosInboxCleanupTask(InboxRepository repository, ChaosMqProperties properties,
+                ObjectProvider<Clock> clockProvider, ObjectProvider<DistributedLock> distributedLock) {
+            ChaosMqProperties.Inbox inbox = properties.getConsumer().getInbox();
+            Clock clock = clockProvider.getIfAvailable(Clock::systemUTC);
+            return new PeriodicTaskLifecycle(new PeriodicTask(
+                    "mq-inbox-cleanup",
+                    inbox.getCleanupInterval(),
+                    inbox.getCleanupInterval(),
+                    () -> {
+                        Instant before = clock.instant().minus(inbox.getRetention());
+                        int rounds = 0;
+                        while (repository.deleteBefore(before, inbox.getCleanupBatchSize())
+                                >= inbox.getCleanupBatchSize() && ++rounds < MAX_CLEANUP_ROUNDS) {
+                            if (Thread.currentThread().isInterrupted()) {
+                                return;
+                            }
+                        }
+                    },
+                    distributedLock.getIfAvailable(),
+                    inbox.getCleanupInterval()));
+        }
+
+        /**
+         * 启动时检查 inbox 表，缺表时输出带建表脚本路径的 WARN。
+         */
+        @Bean
+        @ConditionalOnBean(JdbcOperations.class)
+        @ConditionalOnProperty(prefix = "chaos.diagnostics", name = "enabled", havingValue = "true", matchIfMissing = true)
+        SmartInitializingSingleton chaosInboxSchemaVerifier(JdbcOperations jdbcOperations,
+                ObjectProvider<InboxRepository> repository, ChaosMqProperties properties) {
+            return () -> {
+                if (repository.getIfAvailable() instanceof JdbcInboxRepository) {
+                    InboxSchemaVerifier.verify(jdbcOperations, properties.getConsumer().getInbox().getTableName())
+                            .ifPresent(diagnostic -> LOGGER.warn("\n{}", diagnostic.format()));
+                }
             };
         }
     }

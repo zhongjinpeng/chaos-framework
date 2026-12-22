@@ -16,11 +16,14 @@ import java.util.Objects;
  * @param maxTokens       最大输出 token 数，{@code null} 表示使用模型配置的默认值
  * @param providerOptions 厂商专有参数，原样合并进请求体（例如通义千问的 {@code enable_thinking}、
  *                        {@code temperature}）；不能覆盖框架管理的字段（model、messages、tools、stream 等）
+ * @param responseFormat  要求模型按指定 JSON Schema 输出，{@code null} 表示不限制；通常由
+ *                        {@code com.chaos.ai.structured.StructuredChat} 设置
+ * @param promptRef       所用提示词模板的 {@code 名称@版本}，只用于成本统计与审计，不发送给厂商；没有时为 {@code null}
  * @author Michael
  * @since 4.1.0
  */
 public record ChatRequest(String system, List<ChatMessage> messages, List<ToolSpec> tools, Integer maxTokens,
-                          Map<String, Object> providerOptions) {
+                          Map<String, Object> providerOptions, ResponseFormat responseFormat, String promptRef) {
 
     public ChatRequest {
         messages = List.copyOf(Objects.requireNonNull(messages, "messages"));
@@ -40,6 +43,15 @@ public record ChatRequest(String system, List<ChatMessage> messages, List<ToolSp
         }
         providerOptions = providerOptions == null ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(providerOptions));
+        promptRef = promptRef == null || promptRef.isBlank() ? null : promptRef;
+    }
+
+    /**
+     * 创建不限制输出格式、未关联提示词模板的请求。
+     */
+    public ChatRequest(String system, List<ChatMessage> messages, List<ToolSpec> tools, Integer maxTokens,
+                       Map<String, Object> providerOptions) {
+        this(system, messages, tools, maxTokens, providerOptions, null, null);
     }
 
     /**
@@ -67,7 +79,8 @@ public record ChatRequest(String system, List<ChatMessage> messages, List<ToolSp
      * 基于当前请求创建构建器，常用于工具调用循环里追加消息。
      */
     public Builder toBuilder() {
-        Builder builder = new Builder().system(system).maxTokens(maxTokens);
+        Builder builder = new Builder().system(system).maxTokens(maxTokens)
+                .responseFormat(responseFormat).promptRef(promptRef);
         builder.messages.addAll(messages);
         builder.tools.addAll(tools);
         builder.providerOptions.putAll(providerOptions);
@@ -84,6 +97,8 @@ public record ChatRequest(String system, List<ChatMessage> messages, List<ToolSp
         private final Map<String, Object> providerOptions = new LinkedHashMap<>();
         private String system;
         private Integer maxTokens;
+        private ResponseFormat responseFormat;
+        private String promptRef;
 
         private Builder() {
         }
@@ -144,9 +159,21 @@ public record ChatRequest(String system, List<ChatMessage> messages, List<ToolSp
             return this;
         }
 
+        /** 设置输出格式。 */
+        public Builder responseFormat(ResponseFormat responseFormat) {
+            this.responseFormat = responseFormat;
+            return this;
+        }
+
+        /** 设置所用提示词模板的 {@code 名称@版本}。 */
+        public Builder promptRef(String promptRef) {
+            this.promptRef = promptRef;
+            return this;
+        }
+
         /** 构建请求。 */
         public ChatRequest build() {
-            return new ChatRequest(system, messages, tools, maxTokens, providerOptions);
+            return new ChatRequest(system, messages, tools, maxTokens, providerOptions, responseFormat, promptRef);
         }
     }
 }

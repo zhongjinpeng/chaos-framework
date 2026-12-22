@@ -2,6 +2,7 @@ package com.chaos.service.task;
 
 import com.chaos.core.result.PageQuery;
 import com.chaos.core.result.PageResult;
+import com.chaos.core.sql.SqlIdentifiers;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -10,7 +11,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Pattern;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcOperations;
 
@@ -21,9 +21,6 @@ import org.springframework.jdbc.core.JdbcOperations;
  * @since 1.0.0
  */
 public class JdbcFileTaskRepository implements FileTaskRepository {
-
-    private static final Pattern SAFE_TABLE_NAME =
-            Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?");
 
     private static final String COLUMNS = "task_id, task_type, tenant_id, owner_id, status, progress, file_name, "
             + "object_key, message, instance_id, created_at, updated_at";
@@ -40,10 +37,7 @@ public class JdbcFileTaskRepository implements FileTaskRepository {
      */
     public JdbcFileTaskRepository(JdbcOperations jdbcOperations, String tableName) {
         this.jdbcOperations = Objects.requireNonNull(jdbcOperations, "jdbcOperations must not be null");
-        if (tableName == null || !SAFE_TABLE_NAME.matcher(tableName).matches()) {
-            throw new IllegalArgumentException("illegal file task table name: " + tableName);
-        }
-        this.tableName = tableName;
+        this.tableName = SqlIdentifiers.tableName(tableName, "file task tableName");
     }
 
     @Override

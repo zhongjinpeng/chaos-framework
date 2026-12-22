@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +27,7 @@ public final class InMemoryChatMemory implements ChatMemory {
     private final Duration ttl;
     private final Clock clock;
     private final LinkedHashMap<String, Entry> conversations = new LinkedHashMap<>(16, 0.75f, true);
+    private final Map<ClaimKey, Instant> claims = new HashMap<>();
 
     /**
      * @param maxConversations 最多保留的会话数
@@ -81,6 +83,18 @@ public final class InMemoryChatMemory implements ChatMemory {
         conversations.remove(key);
     }
 
+    @Override
+    public synchronized boolean claimToolCall(String key, String toolCallId) {
+        Instant now = clock.instant();
+        claims.values().removeIf(expiresAt -> !now.isBefore(expiresAt));
+        return claims.putIfAbsent(new ClaimKey(key, toolCallId), now.plus(ttl)) == null;
+    }
+
+    @Override
+    public synchronized void releaseToolCall(String key, String toolCallId) {
+        claims.remove(new ClaimKey(key, toolCallId));
+    }
+
     private void evict(Instant now) {
         Iterator<Map.Entry<String, Entry>> iterator = conversations.entrySet().iterator();
         while (iterator.hasNext()) {
@@ -89,6 +103,9 @@ public final class InMemoryChatMemory implements ChatMemory {
                 iterator.remove();
             }
         }
+    }
+
+    private record ClaimKey(String conversation, String toolCallId) {
     }
 
     private static final class Entry {

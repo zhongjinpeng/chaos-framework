@@ -11,7 +11,8 @@ import java.util.Objects;
 
 /**
  * 把模型调用记录为 Micrometer 指标：{@link ChaosMeterNames#AI_CALLS}、{@link ChaosMeterNames#AI_CALL_DURATION}、
- * {@link ChaosMeterNames#AI_TOKENS}。标签只用配置中的逻辑名称和厂商名称，基数可控。
+ * {@link ChaosMeterNames#AI_TOKENS}，配置了单价时还有 {@link ChaosMeterNames#AI_COST}。
+ * 标签只用配置中的逻辑名称、厂商名称和提示词版本，基数可控；按租户、用户统计请用审计记录。
  *
  * @author Michael
  * @since 4.1.0
@@ -40,6 +41,14 @@ public final class MicrometerAiCallListener implements AiCallListener {
         tokens(event, "input", usage.inputTokens());
         tokens(event, "output", usage.outputTokens());
         tokens(event, "cache_read", usage.cacheReadTokens());
+        if (event.cost() != null) {
+            registry.counter(ChaosMeterNames.AI_COST,
+                    "model", event.model(),
+                    "provider", event.provider(),
+                    "currency", event.cost().currency(),
+                    "prompt", event.promptRef() == null ? "none" : event.promptRef())
+                    .increment(event.cost().amount().doubleValue());
+        }
     }
 
     private void tokens(AiCallEvent event, String type, long amount) {

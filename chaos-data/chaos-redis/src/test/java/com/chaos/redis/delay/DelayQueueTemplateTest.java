@@ -27,6 +27,7 @@ import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.ByteArrayCodec;
 import org.redisson.client.codec.StringCodec;
+import org.redisson.codec.SerializationCodec;
 
 /**
  * 延迟队列模板单元测试（Lua 语义由 {@code RedisInfrastructureIT} 在真实 Redis 上验证）。
@@ -182,6 +183,78 @@ class DelayQueueTemplateTest {
 
         assertThat(template.<String>poll("orders", Duration.ofSeconds(30))).isEmpty();
         verify(legacyDelayed).destroy();
+    }
+
+    private static final List<Object> ALL_KEYS = List.of(
+            "app:chaos:delay:{orders}:due",
+            "app:chaos:delay:{orders}:processing",
+            "app:chaos:delay:{orders}:payloads",
+            "app:chaos:delay:{orders}:attempts",
+            "app:chaos:delay:{orders}:dead",
+            "app:chaos:delay:{orders}:dead-payloads",
+            "app:chaos:delay:{orders}:dead-reasons");
+
+    /**
+     * 内容无法解码的消息连同原始字节移入死信，继续取下一条，不抛出异常也不丢失。
+     */
+    @Test
+    void undecodablePayloadShouldMoveToDeadLettersAndNotBlockTheQueue() {
+        template = new DelayQueueTemplate(client, RedisKeyPrefix.of("app"),
+                new SerializationCodec(), Duration.ofMillis(5));
+        when(script.eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.RESERVE_SCRIPT),
+                eq(RScript.ReturnType.LIST), eq(KEYS), any()))
+                .thenReturn(List.of(bytes("id-1"), bytes("not-java-serialized"), bytes("1")))
+                .thenReturn(List.of());
+
+        assertThat(template.<String>poll("orders", Duration.ofSeconds(30))).isEmpty();
+
+        ArgumentCaptor<Object> args = ArgumentCaptor.forClass(Object.class);
+        verify(script).eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.DEAD_LETTER_SCRIPT),
+                eq(RScript.ReturnType.LONG), eq(ALL_KEYS), args.capture(), args.capture(), args.capture(),
+                args.capture(), args.capture());
+        assertThat(args.getAllValues().stream().map(DelayQueueTemplateTest::text).toList())
+                .startsWith("id-1", "1", "not-java-serialized").endsWith("1");
+    }
+
+    /**
+     * 取出即删除模式下消息已从队列移除，移入死信时不能再校验投递次数。
+     */
+    @Test
+    void undecodablePayloadInAutoAckModeShouldSkipAttemptCheck() {
+        template = new DelayQueueTemplate(client, RedisKeyPrefix.of("app"),
+                new SerializationCodec(), Duration.ofMillis(5));
+        when(script.eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.RESERVE_SCRIPT),
+                eq(RScript.ReturnType.LIST), eq(KEYS), any()))
+                .thenReturn(List.of(bytes("id-1"), bytes("bad"), bytes("1"))).thenReturn(List.of());
+
+        assertThat(template.<String>poll("orders", Duration.ZERO)).isEmpty();
+
+        ArgumentCaptor<Object> verifyAttempt = ArgumentCaptor.forClass(Object.class);
+        verify(script).eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.DEAD_LETTER_SCRIPT),
+                eq(RScript.ReturnType.LONG), eq(ALL_KEYS), any(), any(), any(), any(), verifyAttempt.capture());
+        assertThat(text(verifyAttempt.getValue())).isEqualTo("0");
+    }
+
+    /**
+     * 死信查询、重放与删除。
+     */
+    @Test
+    void deadLettersShouldBeListedReplayedAndDeleted() {
+        when(script.eval(anyString(), eq(RScript.Mode.READ_ONLY), eq(DelayQueueTemplate.DEAD_LETTER_LIST_SCRIPT),
+                eq(RScript.ReturnType.LIST), eq(ALL_KEYS), any(), any()))
+                .thenReturn(List.of(bytes("id-1"), bytes("1766300000000"), bytes("boom")));
+        when(script.eval(anyString(), eq(RScript.Mode.READ_WRITE), eq(DelayQueueTemplate.DEAD_LETTER_REPLAY_SCRIPT),
+                eq(RScript.ReturnType.LONG), eq(ALL_KEYS), any(), any())).thenReturn(1L);
+
+        assertThat(template.deadLetters("orders", 0, 10)).singleElement().satisfies(dead -> {
+            assertThat(dead.id()).isEqualTo("id-1");
+            assertThat(dead.reason()).isEqualTo("boom");
+            assertThat(dead.deadAt().toEpochMilli()).isEqualTo(1766300000000L);
+        });
+        assertThat(template.replayDeadLetter("orders", "id-1", Duration.ZERO)).isTrue();
+        assertThat(template.deleteDeadLetter("orders", "id-1")).isFalse();
+        assertThatThrownBy(() -> template.replayDeadLetter("orders", " ", Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static byte[] bytes(String value) {

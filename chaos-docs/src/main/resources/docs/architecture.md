@@ -322,7 +322,23 @@ com.chaos.{boundedContext}
     └── client
 ```
 
-## 7. 模块粒度决策
+## 7. 数据访问约定
+
+| 数据 | 使用 | 原因 |
+| --- | --- | --- |
+| 业务表 | MyBatis-Plus（`chaos-mybatis`） | 自动应用租户、数据权限、字段加密与变更记录 |
+| 框架自有表（Outbox、Inbox、流程、Saga、审计、单号、文件任务、提示词、知识库） | `spring-jdbc`（optional） | 不强迫使用方选择 ORM；后台任务需要跨租户处理；与 MyBatis 使用同一数据源时共用事务 |
+
+新增框架自有表时：
+
+1. JDBC 不经过 MyBatis 插件。面向用户的列表查询必须带租户条件；按 ID 读取的，由上层服务核对租户，并补充跨租户测试。
+2. 可配置的表名用 `chaos-core` 的 `SqlIdentifiers` 校验，数据库差异用 `DatabaseType` 判断，不自行编写正则。
+3. 提供 MySQL、PostgreSQL 与 H2 建表脚本，并编写真实数据库上的集成测试。
+4. 在 `LayerBoundaryArchitectureTest#jdbcAccessShouldStayInRegisteredStores` 登记新的存储类。
+
+业务代码不直接使用 `JdbcTemplate` 访问业务表，否则会绕过租户隔离与数据权限。
+
+## 8. 模块粒度决策
 
 每个能力域拆成三层：核心契约（不依赖 Spring，放在 `chaos-core` 或对应功能库）、集中的自动装配（`chaos-autoconfigure`，功能库与三方框架均为 optional）、
 纯依赖聚合的 starter（无 Java 代码）。
@@ -344,7 +360,7 @@ OpenFeign 透传拦截器与 MDC 日志模板在 `chaos-trace`，Nacos 约定在
 已合并或取消的模块：`chaos-audit-jdbc-starter`（JDBC 审计适配器并入 `chaos-audit`）、`chaos-gateway-nacos` 与其 starter（并入 `chaos-gateway` 与 `chaos-cloud-nacos-starter`）、
 `chaos-auth-server-starter`（并入 `chaos-authorization-starter`）、`chaos-process-*-starter`、`chaos-mq-jdbc-starter`、`chaos-job-starter`。
 
-## 8. 专题文档
+## 9. 专题文档
 
 可观测性、审计、租户、可靠消息、授权等能力的完整说明在各自文档中，本文只描述架构与边界：
 

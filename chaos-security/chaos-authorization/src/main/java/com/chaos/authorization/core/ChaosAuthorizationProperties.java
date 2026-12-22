@@ -1910,9 +1910,10 @@ public class ChaosAuthorizationProperties {
     public static class LoginRateLimit {
 
         /**
-         * 受配额约束的 grant_type，默认 password 与 sms_code。
+         * 受配额约束的 grant_type，默认包含全部内置登录方式与两步验证。
          */
-        private List<String> grantTypes = new ArrayList<>(List.of("password", "sms_code", "email_code"));
+        private List<String> grantTypes = new ArrayList<>(List.of(
+                "password", "sms_code", "email_code", "external", "mfa"));
 
         /**
          * 单个客户端 IP 的登录请求配额，格式 {@code <次数>/<窗口>}，默认 {@code 60/1m}；{@code 0} 关闭。

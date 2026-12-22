@@ -7,7 +7,14 @@ import com.chaos.mq.MessagePublisher;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,6 +55,8 @@ public class ReliableMessageDispatcher {
     private final Duration claimTimeout;
 
     private final ChaosMetrics metrics;
+
+    private final int concurrency;
 
     /**
      * 创建可靠消息派发器。
@@ -92,6 +101,32 @@ public class ReliableMessageDispatcher {
             int maxRetryTimes,
             Duration claimTimeout,
             ChaosMetrics metrics) {
+        this(repository, messagePublisher, deadLetterMessageHandler, retryBackoffStrategy, clock, maxRetryTimes,
+                claimTimeout, metrics, 1);
+    }
+
+    /**
+     * 创建可并发发送的可靠消息派发器。
+     *
+     * <p>同一批次内最多 {@code concurrency} 条消息同时等待 broker 确认；带相同顺序键的消息始终由同一线程按抢占顺序发送。
+     * 大于 1 时，{@link MessagePublisher} 与 {@link DeadLetterMessageHandler} 会被并发调用，实现必须线程安全；
+     * 每个并发发送还会使用一个数据库连接回写状态，连接池应留出余量。</p>
+     *
+     * @param metrics 治理指标上报端口，可为 {@code null}
+     * @param concurrency 批内并发发送数，小于 1 时按 1 处理；1 表示逐条发送
+     * @since 4.4.0
+     */
+    public ReliableMessageDispatcher(
+            OutboxMessageRepository repository,
+            MessagePublisher messagePublisher,
+            DeadLetterMessageHandler deadLetterMessageHandler,
+            RetryBackoffStrategy retryBackoffStrategy,
+            Clock clock,
+            int maxRetryTimes,
+            Duration claimTimeout,
+            ChaosMetrics metrics,
+            int concurrency) {
+        this.concurrency = Math.max(concurrency, 1);
         this.repository = repository;
         this.messagePublisher = messagePublisher;
         this.deadLetterMessageHandler = deadLetterMessageHandler == null
@@ -122,20 +157,68 @@ public class ReliableMessageDispatcher {
                 now.minus(claimTimeout)
         );
         Instant releaseAfter = now.plus(claimTimeout.dividedBy(2));
-        for (int i = 0; i < messages.size(); i++) {
-            ReliableMessage message = messages.get(i);
-            if (Instant.now(clock).isAfter(releaseAfter)) {
-                release(messages.subList(i, messages.size()));
-                break;
-            }
-            try {
-                dispatchOne(message);
-            } catch (RuntimeException ex) {
-                // 单条隔离：状态回写或死信处理失败时只记录日志，claim 超时后该消息会被重新回收。
-                log.error("Outbox message dispatch failed unexpectedly, messageId={}", messageId(message), ex);
+        Queue<List<ReliableMessage>> groups = orderedGroups(messages);
+        Queue<ReliableMessage> unsent = new ConcurrentLinkedQueue<>();
+        int workers = Math.min(concurrency, groups.size());
+        if (workers <= 1) {
+            drain(groups, releaseAfter, unsent);
+        } else {
+            // 发送主要在等待 broker 确认，用虚拟线程；close() 等待全部完成，被中断时会中断各发送线程。
+            try (ExecutorService executor = Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("chaos-outbox-publish-", 0).factory())) {
+                for (int i = 0; i < workers; i++) {
+                    executor.execute(() -> drain(groups, releaseAfter, unsent));
+                }
             }
         }
+        if (!unsent.isEmpty()) {
+            release(List.copyOf(unsent));
+        }
         return messages.size();
+    }
+
+    /**
+     * 顺序执行时整批为一组；并发执行时相同顺序键的消息归为一组并保持抢占顺序，其余消息各自成组。
+     */
+    private Queue<List<ReliableMessage>> orderedGroups(List<ReliableMessage> messages) {
+        Queue<List<ReliableMessage>> groups = new ConcurrentLinkedQueue<>();
+        if (concurrency == 1) {
+            if (!messages.isEmpty()) {
+                groups.add(messages);
+            }
+            return groups;
+        }
+        Map<String, List<ReliableMessage>> byKey = new HashMap<>();
+        for (ReliableMessage message : messages) {
+            String orderingKey = message.message().orderingKey();
+            if (orderingKey == null) {
+                groups.add(List.of(message));
+                continue;
+            }
+            byKey.computeIfAbsent(orderingKey, ignored -> {
+                List<ReliableMessage> group = new ArrayList<>();
+                groups.add(group);
+                return group;
+            }).add(message);
+        }
+        return groups;
+    }
+
+    private void drain(Queue<List<ReliableMessage>> groups, Instant releaseAfter, Queue<ReliableMessage> unsent) {
+        for (List<ReliableMessage> group = groups.poll(); group != null; group = groups.poll()) {
+            for (ReliableMessage message : group) {
+                if (Instant.now(clock).isAfter(releaseAfter)) {
+                    unsent.add(message);
+                    continue;
+                }
+                try {
+                    dispatchOne(message);
+                } catch (RuntimeException ex) {
+                    // 单条隔离：状态回写或死信处理失败时只记录日志，claim 超时后该消息会被重新回收。
+                    log.error("Outbox message dispatch failed unexpectedly, messageId={}", messageId(message), ex);
+                }
+            }
+        }
     }
 
     /**

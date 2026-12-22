@@ -277,6 +277,84 @@ curl -u web:<secret> -X POST http://localhost:9000/oauth2/token \
 - 需要 HTML 邮件或第三方邮件服务时注册自己的 `EmailSender`；完全自定义核验时注册 `EmailCodeVerifier`。
 - 生产模式下邮箱验证码在用（有客户端声明 `email_code`）时，本地内存存储 `InMemoryEmailCodeStore` 会被拒绝启动，引入 `chaos-redis-starter` 后自动使用 `RedisEmailCodeStore`（key 前缀 `chaos.authorization.email.redis-key-prefix`）。
 
+## 两步验证（4.4.0+）
+
+```yaml
+chaos:
+  authorization:
+    mfa:
+      enabled: true
+      ttl: 5m               # 第一步通过后提交验证码的有效期
+      max-attempts: 5       # 一次登录最多尝试次数；另外按用户计入登录失败锁定
+```
+
+业务实现 `TotpSecretSource` 返回用户的动态口令密钥；绑定时用 `Totp.generateSecret()` 与 `Totp.provisioningUri(...)`
+生成密钥和二维码内容，用 `Totp.match(...)` 确认用户输入正确后再保存。密钥等同于密码，必须加密保存。
+
+```text
+1. grant_type=password&username=...&password=...
+   400 {"error":"mfa_required","mfa_token":"...","mfa_methods":["totp"],"expires_in":300}
+2. grant_type=mfa&mfa_token=...&code=123456
+   200 {"access_token":"...","refresh_token":"..."}
+```
+
+- 只有绑定了第二因子的用户需要第二步。注册 `SecondFactorPolicy` Bean 可以按角色、租户强制要求，
+  没有绑定时返回 `mfa_enrollment_required`，需要由管理员先完成绑定。
+- `mfa` 不需要加入客户端的 `grant-types`：`mfa_token` 只能由发起第一步的客户端使用。网关若配置了
+  `OAuth2GrantTypeRestriction`，需要在白名单中加入 `mfa`。
+- 同一动态口令只接受一次。第二步通过后会用 `loadByUserId` 重新加载用户，期间被停用的账号不能登录。
+- 恢复码、短信等其它方式：实现 `SecondFactor`，请求时用 `mfa_method` 指定。
+- 状态保存在 Redis；没有 Redis 时使用进程内存储，生产环境启动时拒绝。
+- 只作用于 `password`、`sms_code`、`email_code`、`external` 等本框架的登录方式，不影响标准的授权码流程。
+
+第一步通过时写入审计动作 `auth.login.mfa_required`；只有这个动作而没有后续成功，可能说明密码已经泄露。
+
+## 外部身份登录：LDAP、企业微信、钉钉（4.4.0+）
+
+```yaml
+chaos:
+  authorization:
+    client:
+      registrations:
+        web:
+          grant-types: [password, external, refresh_token]
+    external:
+      providers:
+        corp-ad:
+          type: ldap
+          tenant: acme                       # 只能登录该租户；多租户系统必须配置
+          ldap:
+            url: ldaps://ad.example.com
+            bind-dn: cn=svc,dc=example,dc=com
+            bind-password: ${LDAP_PASSWORD}
+            base-dn: dc=example,dc=com
+            user-filter: (sAMAccountName={0})
+            subject-attribute: objectGUID    # OpenLDAP 使用默认的 entryUUID
+        wecom:
+          type: wecom
+          client-id: ${WECOM_CORP_ID}
+          client-secret: ${WECOM_SECRET}
+        dingtalk:
+          type: dingtalk
+          client-id: ${DINGTALK_CLIENT_ID}
+          client-secret: ${DINGTALK_CLIENT_SECRET}
+```
+
+| 身份源 | 请求参数（`grant_type=external`） | 稳定标识 |
+| --- | --- | --- |
+| LDAP / AD | `provider`、`username`、`password`；启用图形验证码时还需要 `captcha_id`、`captcha_code` | `entryUUID` / `objectGUID` |
+| 企业微信 | `provider`、`code` | 企业内 `userid` |
+| 钉钉 | `provider`、`code`（前端得到的 `authCode`） | `unionId` |
+
+业务必须覆盖 `ChaosAuthorizationUserService#loadByExternalIdentity`，否则启动失败。应按“租户 + 身份源名称 + 稳定标识”
+查找账号绑定，**不要用手机号、邮箱或用户名自动关联已有账号**：它们可能被重新分配，任何钉钉用户也都能完成授权。
+没有绑定时抛出 `BadCredentialsException`。
+
+- 企业微信、钉钉登录由前端发起，必须生成并核对 `state`，防止登录被替换为他人账号。
+- 生产环境使用明文 `ldap://` 会拒绝启动，因为用户密码会明文传输。
+- LDAP 登录计入失败锁定；身份源故障返回 `server_error`，不计入失败次数。
+- 其它身份源：注册 `ExternalIdentityProvider` Bean。
+
 ## 图形验证码
 
 开启后，框架通过 JDK AWT 在后端生成 PNG 图片，并使用 Redis 保存带 TTL 的答案摘要：

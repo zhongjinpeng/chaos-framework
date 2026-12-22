@@ -115,6 +115,26 @@ class FileTaskServiceTest {
         awaitMetric("chaos.file.tasks:type,order-export,outcome,succeeded");
     }
 
+    /**
+     * 存储按任务 ID 读取时不带租户条件，由服务核对租户与提交人，结果文件同样不能跨租户读取。
+     */
+    @Test
+    void taskShouldBeInvisibleToOtherTenantsAndUsers() throws Exception {
+        String taskId = fileTaskService.submitExport("order-export", "a.csv",
+                context -> context.output().write(1)).taskId();
+        awaitFinished(taskId);
+
+        for (String[] caller : new String[][] {{"tenant-b", "1001"}, {"tenant-a", "1002"}, {"", "1001"}}) {
+            RequestContext.setTenantId(caller[0]);
+            RequestContext.setUserId(caller[1]);
+            assertThatThrownBy(() -> fileTaskService.find(taskId)).isInstanceOf(BizException.class);
+            assertThatThrownBy(() -> fileTaskService.openResult(taskId)).isInstanceOf(BizException.class);
+            assertThatThrownBy(() -> fileTaskService.downloadUrl(taskId, Duration.ofMinutes(5)))
+                    .isInstanceOf(BizException.class);
+            assertThat(fileTaskService.findMyTasks(null).records()).isEmpty();
+        }
+    }
+
     @Test
     void submitInsideTransactionShouldRunOnlyAfterCommit() throws Exception {
         TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));

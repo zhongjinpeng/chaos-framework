@@ -101,7 +101,7 @@ key 形如 `{prefix}chaos:rate-limit:{业务key}:{窗口序号}`，业务 key �
 ### DelayQueueTemplate
 
 基于 Redis 有序集合 + Lua 脚本实现，不再依赖 Redisson `RDelayedQueue` 的客户端转移任务：到期判断使用 Redis 服务端 `TIME`，
-任何实例（包括从未调用 `offer` 的纯消费实例）都能直接取到到期元素。每个队列使用同一 hash tag 下的四个 key：
+任何实例（包括从未调用 `offer` 的纯消费实例）都能直接取到到期元素。每个队列使用同一 hash tag 下的一组 key（死信另有 `:dead`、`:dead-payloads`、`:dead-reasons`）：
 `{prefix}chaos:delay:{队列名}:due` / `:processing` / `:payloads` / `:attempts`，Redis Cluster 下脚本可原子执行。
 
 | API | 语义 |
@@ -122,7 +122,16 @@ try {
 }
 ```
 
-阻塞 `take` 通过轮询实现：队列为空时每 200ms（构造参数 `pollInterval`）检查一次，下一个元素未到期时休眠到到期时间（不超过轮询间隔）。
+无法解码的消息（例如类被改名）不再无限重投或丢失，而是移入死信（4.4.0+），并记录 ERROR 日志；业务也可以主动放弃一条消息：
+
+| API | 语义 |
+|-----|------|
+| `deadLetter(message, reason)` | 把处理中的消息移入死信 |
+| `deadLetters(queue, offset, limit)` | 按进入时间查询死信的原因与投递次数，不含消息内容 |
+| `replayDeadLetter(queue, id, delay)` | 延迟 `delay` 后重新投递 |
+| `deleteDeadLetter(queue, id)` | 删除 |
+
+死信不会自动过期，需要监控并处理。阻塞 `take` 通过轮询实现：队列为空时每 200ms（构造参数 `pollInterval`）检查一次，下一个元素未到期时休眠到到期时间（不超过轮询间隔）。
 可见性超时应大于单条消息的最长处理时间，否则消息会在处理过程中被重投。
 
 升级兼容：旧版本数据位于 `{prefix}{队列名}` 列表与 Redisson `redisson_delay_queue_timeout:{...}` 等内部 key。新版本读取队列时如发现旧数据，

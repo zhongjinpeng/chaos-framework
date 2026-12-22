@@ -1,6 +1,7 @@
 package com.chaos.service.number;
 
 import com.chaos.core.number.SequenceStore;
+import com.chaos.core.sql.SqlIdentifiers;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -10,7 +11,6 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.regex.Pattern;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcOperations;
@@ -31,9 +31,6 @@ import org.springframework.transaction.support.TransactionTemplate;
  * @since 1.0.0
  */
 public class JdbcSequenceStore implements SequenceStore {
-
-    private static final Pattern SAFE_TABLE_NAME =
-            Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?");
 
     private static final DateTimeFormatter YEAR_MONTH_FORMAT = DateTimeFormatter.ofPattern("yyyyMM");
 
@@ -65,10 +62,7 @@ public class JdbcSequenceStore implements SequenceStore {
         this.transactionTemplate = new TransactionTemplate(Objects.requireNonNull(
                 transactionTemplate.getTransactionManager(), "transactionManager must not be null"));
         this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        if (tableName == null || !SAFE_TABLE_NAME.matcher(tableName).matches()) {
-            throw new IllegalArgumentException("Invalid sequence table name: " + tableName);
-        }
-        this.tableName = tableName;
+        this.tableName = SqlIdentifiers.tableName(tableName, "sequence tableName");
         this.step = Math.max(step, 1);
     }
 

@@ -1,5 +1,6 @@
 package com.chaos.process.jdbc;
 
+import com.chaos.core.sql.SqlIdentifiers;
 import com.chaos.process.saga.SagaInstance;
 import com.chaos.process.saga.SagaStateRepository;
 import com.chaos.process.saga.SagaStatus;
@@ -14,7 +15,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.IntSupplier;
-import java.util.regex.Pattern;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.transaction.support.TransactionOperations;
@@ -39,9 +39,6 @@ import org.springframework.transaction.support.TransactionOperations;
  * @since 1.0.0
  */
 public class JdbcSagaStateRepository implements SagaStateRepository {
-
-    private static final Pattern TABLE_NAME_PATTERN =
-            Pattern.compile("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)?");
 
     private static final String COLUMNS = "saga_id, saga_name, tenant_id, user_id, trace_id, status, "
             + "completed_steps, compensated_steps, context_data, last_error, attempts, version, created_at, updated_at";
@@ -85,10 +82,7 @@ public class JdbcSagaStateRepository implements SagaStateRepository {
             TransactionOperations writeTransaction) {
         this.writeTransaction = writeTransaction;
         this.jdbcOperations = Objects.requireNonNull(jdbcOperations, "jdbcOperations must not be null");
-        if (tableName == null || !TABLE_NAME_PATTERN.matcher(tableName).matches()) {
-            throw new IllegalArgumentException("illegal saga table name: " + tableName);
-        }
-        this.tableName = tableName;
+        this.tableName = SqlIdentifiers.tableName(tableName, "saga tableName");
     }
 
     @Override

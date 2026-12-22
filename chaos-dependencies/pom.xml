@@ -76,6 +76,7 @@
         <jjwt.version>0.12.6</jjwt.version>
         <minio.version>8.6.0</minio.version>
         <anthropic-java.version>3.20.0</anthropic-java.version>
+        <mcp-sdk.version>2.2.1</mcp-sdk.version>
         <aliyun-oss.version>3.18.3</aliyun-oss.version>
         <rocketmq-spring.version>2.3.6</rocketmq-spring.version>
         <!-- nimbus-jose-jwt 与 oauth2-oidc-sdk 必须成对升级，否则 dependencyConvergence 会失败。 -->
@@ -198,6 +199,11 @@
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-jackson</artifactId>
                 <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp</artifactId>
+                <version>${mcp-sdk.version}</version>
             </dependency>
             <dependency>
                 <groupId>com.anthropic</groupId>

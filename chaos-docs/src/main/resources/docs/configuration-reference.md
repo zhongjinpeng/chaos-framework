@@ -14,19 +14,19 @@ python3 scripts/generate-configuration-reference.py
 
 ## 目录
 
-- [`chaos.ai`](#chaosai)（15 项）
+- [`chaos.ai`](#chaosai)（36 项）
 - [`chaos.audit`](#chaosaudit)（14 项）
-- [`chaos.authorization`](#chaosauthorization)（87 项）
+- [`chaos.authorization`](#chaosauthorization)（93 项）
 - [`chaos.cloud`](#chaoscloud)（9 项）
 - [`chaos.diagnostics`](#chaosdiagnostics)（4 项）
 - [`chaos.feature`](#chaosfeature)（1 项）
 - [`chaos.gateway`](#chaosgateway)（48 项）
 - [`chaos.job`](#chaosjob)（5 项）
 - [`chaos.logging`](#chaoslogging)（3 项）
-- [`chaos.mq`](#chaosmq)（37 项）
+- [`chaos.mq`](#chaosmq)（43 项）
 - [`chaos.mybatis`](#chaosmybatis)（47 项）
 - [`chaos.nacos`](#chaosnacos)（3 项）
-- [`chaos.number`](#chaosnumber)（5 项）
+- [`chaos.number`](#chaosnumber)（8 项）
 - [`chaos.openapi`](#chaosopenapi)（7 项）
 - [`chaos.process`](#chaosprocess)（19 项）
 - [`chaos.production-safety`](#chaosproduction-safety)（6 项）
@@ -46,18 +46,39 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.ai.assistants` | `Map<String,Assistant>` |  | 对话助手，key 为助手名称（字母、数字、下划线、短横线），通过 `ChatAssistants.get(name)` 获取。 |  | `chaos-autoconfigure` |
 | `chaos.ai.audit.enabled` | `Boolean` | `false` | 是否把每次模型调用写入审计（动作 `ai.chat`，含模型、用量与结果，不含提示词与回复内容）。 |  | `chaos-autoconfigure` |
 | `chaos.ai.default-model` | `String` |  | 默认模型名称（`models` 下的 key），`ChatModels.getDefault()` 返回它；只配置了一个模型时可以不填。 |  | `chaos-autoconfigure` |
+| `chaos.ai.embeddings` | `Map<String,Embedding>` |  | 向量模型，key 为业务使用的名称，通过 `EmbeddingModels.get(name)` 获取，被知识库引用。 |  | `chaos-autoconfigure` |
 | `chaos.ai.masking.rules` | `List<Rule>` |  | 自定义规则，按顺序在内置规则之后应用。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.clients` | `Map<String,Client>` |  | 外部 MCP 服务，key 为连接名称，同时作为工具名前缀 `<名称>_<工具名>`。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.allowed-origins` | `List<String>` |  | 允许的浏览器来源。默认拒绝所有带 `Origin` 头的请求，桌面与服务端客户端不受影响。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.confirmation-key-prefix` | `String` | `chaos:ai:confirmation:` | 待确认调用的 Redis key 前缀。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.confirmation-ttl` | `Duration` | `10m` | 待确认调用的有效期。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.enabled` | `Boolean` | `false` | 是否启用。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.max-result-chars` | `Integer` | `20000` | 单个工具结果的最大字符数，超出截断。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.name` | `String` |  | 服务名称，默认取 `spring.application.name`。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.path` | `String` | `/mcp` | 请求路径。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.tools` | `List<String>` |  | 开放的工具名称，必须逐个列出，不支持 `*`，避免新增工具时被意外开放。 需要确认的工具不会直接执行，由发起人在业务系统内通过 `ToolConfirmations` 确认。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.version` | `String` | `1.0.0` | 服务版本。 |  | `chaos-autoconfigure` |
 | `chaos.ai.memory.key-prefix` | `String` | `chaos:ai:chat:` | 存储 key 前缀，完整 key 为 `前缀 + 租户:用户:助手:会话ID`。 |  | `chaos-autoconfigure` |
 | `chaos.ai.memory.max-conversations` | `Integer` | `10000` | 进程内存储最多保留的会话数，超出时淘汰最久未使用的；Redis 存储忽略此项。 |  | `chaos-autoconfigure` |
 | `chaos.ai.memory.max-messages` | `Integer` | `200` | 每个会话最多保存的消息数（包括工具调用与结果），超出时丢弃最早的。 |  | `chaos-autoconfigure` |
 | `chaos.ai.memory.ttl` | `Duration` | `7d` | 会话最后一次写入后的保留时间。 |  | `chaos-autoconfigure` |
 | `chaos.ai.models` | `Map<String,Model>` |  | 逻辑模型，key 为业务代码使用的名称（例如 `assistant`）。 |  | `chaos-autoconfigure` |
+| `chaos.ai.prompts.release-cache-ttl` | `Duration` | `30s` | 数据库存储时发布信息的本地缓存时间，也是新版本生效的最长延迟。 |  | `chaos-autoconfigure` |
+| `chaos.ai.prompts.store` | `PromptStore` | `config` | 存储方式。 |  | `chaos-autoconfigure` |
+| `chaos.ai.prompts.templates` | `Map<String,Prompt>` |  | 配置文件中的提示词，key 为提示词名称；只用于 `store=config`。 |  | `chaos-autoconfigure` |
 | `chaos.ai.providers` | `Map<String,Provider>` |  | 厂商连接，key 为连接名称，被 `models.*.provider` 引用。 |  | `chaos-autoconfigure` |
 | `chaos.ai.quota.enabled` | `Boolean` | `false` | 是否启用配额。 |  | `chaos-autoconfigure` |
 | `chaos.ai.quota.key-prefix` | `String` | `chaos:ai:quota:` | 计数 key 前缀。 |  | `chaos-autoconfigure` |
 | `chaos.ai.quota.tenant-daily-tokens` | `Long` |  | 每个租户每天可用的 token 数，不填表示不限。 |  | `chaos-autoconfigure` |
 | `chaos.ai.quota.user-daily-tokens` | `Long` |  | 每个用户每天可用的 token 数，不填表示不限。 |  | `chaos-autoconfigure` |
 | `chaos.ai.quota.zone` | `ZoneId` |  | 划分自然日的时区，默认取系统时区。 |  | `chaos-autoconfigure` |
+| `chaos.ai.rag.enabled` | `Boolean` | `false` | 是否启用知识库。 |  | `chaos-autoconfigure` |
+| `chaos.ai.rag.iterative-scan` | `Boolean` | `true` | 是否开启 HNSW 迭代扫描，避免按权限过滤后结果不足；需要 pgvector 0.8 及以上。 |  | `chaos-autoconfigure` |
+| `chaos.ai.rag.knowledge-bases` | `Map<String,Knowledge>` |  | 知识库，key 为名称，通过 `KnowledgeBases.get(name)` 获取。 |  | `chaos-autoconfigure` |
+| `chaos.ai.rag.store` | `Store` | `memory` | 向量存储。`memory` 只适合开发，生产环境启动时拒绝。 |  | `chaos-autoconfigure` |
+| `chaos.ai.rag.table-name` | `String` | `chaos_ai_knowledge_chunk` | pgvector 表名，支持 `schema.table`；表结构见 `db/chaos-ai-knowledge-schema-postgresql.sql`。 |  | `chaos-autoconfigure` |
+| `chaos.ai.rag.tenant-required` | `Boolean` | `true` | 检索时是否必须有租户。单租户系统设为 `false`；多租户系统关闭会让没有租户的请求访问公共空间。 |  | `chaos-autoconfigure` |
+| `chaos.ai.rag.unrestricted-roles` | `List<String>` |  | 可以检索租户内全部文档的角色，仍受租户隔离约束。 |  | `chaos-autoconfigure` |
 
 ## chaos.audit
 
@@ -108,6 +129,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.authorization.email.subject` | `String` | `登录验证码` | 内置 SMTP 投递的邮件主题模板，支持占位符 {code}、{minutes}、{tenant}。 |  | `chaos-authorization` |
 | `chaos.authorization.email.text-template` | `String` | `您的登录验证码是 {code}，{minutes} 分钟内有效。如非本人操作，请忽略本邮件。` | 内置 SMTP 投递的纯文本正文模板，支持占位符 {code}、{minutes}、{tenant}。 |  | `chaos-authorization` |
 | `chaos.authorization.email.ttl` | `Duration` | `5m` | 邮箱验证码有效期。 |  | `chaos-authorization` |
+| `chaos.authorization.external.providers` | `Map<String,Provider>` |  | 身份源，key 为名称，对应请求参数 `provider`；账号绑定会引用它，投入使用后不要修改。 |  | `chaos-authorization` |
 | `chaos.authorization.grant.default-email-enabled` | `Boolean` | `true` | 是否注册邮箱验证码登录处理器（`grant_type=email_code`）。与 password 一样默认注册，客户端在 registrations.*.grant-types 中声明 email_code 后才能使用；声明了时 ChaosAuthorizationUserService 必须实现 loadByEmail。 |  | `chaos-authorization` |
 | `chaos.authorization.grant.default-password-enabled` | `Boolean` | `true` | 是否注册用户名密码登录处理器（`grant_type=password`）。客户端在 registrations.*.grant-types 中声明 password 后才能使用。 |  | `chaos-authorization` |
 | `chaos.authorization.grant.default-sms-enabled` | `Boolean` | `true` | 是否注册手机号验证码登录处理器（`grant_type=sms_code`）。客户端在 registrations.*.grant-types 中声明 sms_code 后才能使用。 |  | `chaos-authorization` |
@@ -134,6 +156,11 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.authorization.login-lock.redis-key-prefix` | `String` | `chaos:authorization:login-failure` | Redis 存储 key 前缀；存在 StringRedisTemplate 时使用 Redis 实现，否则退化为单实例内存实现。 |  | `chaos-authorization` |
 | `chaos.authorization.logout.enabled` | `Boolean` | `true` | 是否启用框架统一的退出登录端点。 |  | `chaos-authorization` |
 | `chaos.authorization.logout.path` | `String` | `/api/v1/auth/logout` | 退出登录端点路径。 |  | `chaos-authorization` |
+| `chaos.authorization.mfa.enabled` | `Boolean` | `false` | 是否启用。需要业务提供 `TotpSecretSource` 或其它 `SecondFactor` Bean。 |  | `chaos-authorization` |
+| `chaos.authorization.mfa.grant-types` | `List<String>` |  | 哪些登录方式需要第二步验证。自定义的 `SecondFactorPolicy` Bean 会取代该配置。 |  | `chaos-authorization` |
+| `chaos.authorization.mfa.max-attempts` | `Integer` | `5` | 一次登录最多尝试的次数。 |  | `chaos-authorization` |
+| `chaos.authorization.mfa.redis-key-prefix` | `String` | `chaos:authorization:mfa` | Redis key 前缀。 |  | `chaos-authorization` |
+| `chaos.authorization.mfa.ttl` | `Duration` | `5m` | 第一步通过后提交验证码的有效期。 |  | `chaos-authorization` |
 | `chaos.authorization.permit-all-paths` | `List<String>` |  | 授权服务器默认安全链（非 OAuth2 协议端点）额外放行的匿名访问路径列表。 默认已包含 `/login`、`/error`、`/actuator/health/**` 以及按开关启用的验证码、退出登录、短信发码路径； 业务若需在内网暴露 `/actuator/prometheus`、`/actuator/info` 或自定义公开接口，可通过本配置项显式追加。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.captcha.global` | `RateQuota` | `0` | 全站创建配额（如 `2000/1m`），默认 `0` 关闭。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.captcha.per-ip` | `RateQuota` | `30/1m` | 单个客户端 IP 的创建配额，格式 `<次数>/<窗口>`，默认 `30/1m`；`0` 关闭。 |  | `chaos-authorization` |
@@ -143,7 +170,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.authorization.rate-limit.enabled` | `Boolean` | `true` | 是否启用认证端点配额。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.fail-open` | `Boolean` | `true` | 限流后端故障（例如 Redis 不可用）时是否放行；默认放行并记录告警，避免限流组件故障导致全员无法登录。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.login.global` | `RateQuota` | `0` | 全站登录请求配额（如 `5000/1m`），默认 `0` 关闭：全局登录配额本身可被攻击者耗尽而拒绝所有正常用户，按容量规划谨慎开启。 |  | `chaos-authorization` |
-| `chaos.authorization.rate-limit.login.grant-types` | `List<String>` |  | 受配额约束的 grant_type，默认 password 与 sms_code。 |  | `chaos-authorization` |
+| `chaos.authorization.rate-limit.login.grant-types` | `List<String>` |  | 受配额约束的 grant_type，默认包含全部内置登录方式与两步验证。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.login.per-ip` | `RateQuota` | `60/1m` | 单个客户端 IP 的登录请求配额，格式 `<次数>/<窗口>`，默认 `60/1m`；`0` 关闭。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.max-local-keys` | `Integer` | `100000` | 退化为本地内存限流时最多保留的计数 key 数。 |  | `chaos-authorization` |
 | `chaos.authorization.rate-limit.redis-key-prefix` | `String` | `chaos:authorization:rate-limit` | 未注册 RateLimiter Bean 且存在 StringRedisTemplate 时，Redis 计数 key 的前缀。 |  | `chaos-authorization` |
@@ -277,6 +304,11 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.mq.consumer.group` | `String` | `""` | 消费组，参与幂等键。为空时使用 `spring.application.name`；多个服务消费同一 topic 时必须不同。 |  | `chaos-autoconfigure` |
 | `chaos.mq.consumer.idempotent-enabled` | `Boolean` | `true` | 是否按 consumerGroup + topic + messageId 做消费幂等。开启时容器中必须有 IdempotentRepository。 |  | `chaos-autoconfigure` |
 | `chaos.mq.consumer.idempotent-ttl` | `Duration` | `1d` | 消费完成标记的保留时长，即幂等窗口。应大于 MQ 最长重投间隔。 |  | `chaos-autoconfigure` |
+| `chaos.mq.consumer.inbox.cleanup-batch-size` | `Integer` | `500` | 每批清理条数。 |  | `chaos-autoconfigure` |
+| `chaos.mq.consumer.inbox.cleanup-interval` | `Duration` | `1h` | 清理过期记录的间隔。 |  | `chaos-autoconfigure` |
+| `chaos.mq.consumer.inbox.enabled` | `Boolean` | `false` | 是否用 Inbox 表做消费去重：去重记录与业务数据在同一数据库事务提交，替代 Redis 幂等标记。 作用于经 ReliableMessageConsumerFactory 包装的消费者（含自动织入的 RocketMQ 监听器）； 普通 @KafkaListener 方法需在方法内调用 InboxTemplate#executeOnce。 |  | `chaos-autoconfigure` |
+| `chaos.mq.consumer.inbox.retention` | `Duration` | `30d` | 去重记录保留时长，应大于 MQ 最长重投间隔与人工重放死信的时间窗；超过后同一消息再次投递会重新执行。 |  | `chaos-autoconfigure` |
+| `chaos.mq.consumer.inbox.table-name` | `String` | `chaos_mq_inbox` | inbox 表名，必须与业务表在同一数据源，只允许普通标识符（可带 schema 前缀）。 |  | `chaos-autoconfigure` |
 | `chaos.mq.consumer.kafka-auto-wrap` | `Boolean` | `true` | 是否自动为 Spring Kafka 监听容器工厂织入上下文还原与消费幂等拦截器。 |  | `chaos-autoconfigure` |
 | `chaos.mq.consumer.kafka-error-handler.backoff-interval` | `Duration` | `2s` | 重试固定退避间隔。 |  | `chaos-autoconfigure` |
 | `chaos.mq.consumer.kafka-error-handler.dead-letter-enabled` | `Boolean` | `true` | 重试耗尽后是否转发至死信 Topic。 |  | `chaos-autoconfigure` |
@@ -295,6 +327,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.mq.outbox.cleanup.interval` | `Duration` | `1h` | 清理间隔。 |  | `chaos-autoconfigure` |
 | `chaos.mq.outbox.cleanup.retention` | `Duration` | `7d` | 已发送消息保留时长。 |  | `chaos-autoconfigure` |
 | `chaos.mq.outbox.dispatcher.batch-size` | `Integer` | `100` | 每轮抢占的消息条数。 |  | `chaos-autoconfigure` |
+| `chaos.mq.outbox.dispatcher.concurrency` | `Integer` | `1` | 批内并发发送数，1 表示逐条发送。带相同顺序键（消息头 chaos-ordering-key）的消息始终按序发送； 没有顺序键的消息并发后不再保证按写入顺序到达。大于 1 时自定义 MessagePublisher 与 DeadLetterMessageHandler 必须线程安全，且每个并发发送会占用一个数据库连接回写状态，应小于连接池大小。 |  | `chaos-autoconfigure` |
 | `chaos.mq.outbox.dispatcher.enabled` | `Boolean` | `true` | 是否自动运行派发器。需要同时存在 outbox 仓储和真实 MessagePublisher（Kafka/RocketMQ/自定义）。 |  | `chaos-autoconfigure` |
 | `chaos.mq.outbox.dispatcher.initial-delay` | `Duration` | `10s` | 应用启动后首次派发延迟。 |  | `chaos-autoconfigure` |
 | `chaos.mq.outbox.dispatcher.interval` | `Duration` | `1s` | 两轮派发之间的间隔。 |  | `chaos-autoconfigure` |
@@ -376,6 +409,9 @@ python3 scripts/generate-configuration-reference.py
 
 | 配置项 | 类型 | 默认值 | 说明 | 可选值 | 所属 artifact |
 | --- | --- | --- | --- | --- | --- |
+| `chaos.number.jdbc.cleanup-batch-size` | `Integer` | `1000` | 每次清理最多删除的记录数。 |  | `chaos-autoconfigure` |
+| `chaos.number.jdbc.cleanup-interval` | `Duration` | `1d` | 清理间隔，仅在配置 retention 后生效。 |  | `chaos-autoconfigure` |
+| `chaos.number.jdbc.retention` | `Duration` |  | 历史周期计数记录的保留时长，配置后定时清理已结束周期（按日、按月、按年重置）的记录；不配置则不清理。 至少 2 天，避免时钟偏差或跨时区实例仍在使用的周期被删除后重新从 1 计数。永不重置的规则不受影响。 |  | `chaos-autoconfigure` |
 | `chaos.number.jdbc.step` | `Integer` | `100` | 每次分配的号段大小；越大访问数据库越少，重启后跳号越多。1 表示严格连续。 |  | `chaos-autoconfigure` |
 | `chaos.number.jdbc.table-name` | `String` | `chaos_sequence` | 表名。 |  | `chaos-autoconfigure` |
 | `chaos.number.rules` | `Map<String,Rule>` |  | 单号规则：规则编码 → 规则。 |  | `chaos-autoconfigure` |

@@ -70,7 +70,11 @@ class LayerBoundaryArchitectureTest {
             "chaos-mq/src/main/java/com/chaos/mq/rocketmq",
             "chaos-storage/src/main/java/com/chaos/storage/minio",
             "chaos-storage/src/main/java/com/chaos/storage/oss",
-            "chaos-ai/src/main/java/com/chaos/ai/redis"
+            "chaos-ai/src/main/java/com/chaos/ai/redis",
+            // 数据库提示词与 pgvector 向量库依赖可选的 spring-jdbc
+            "chaos-ai/src/main/java/com/chaos/ai/jdbc",
+            // MCP 服务端以 Servlet 暴露，依赖可选的 MCP SDK 与 jakarta.servlet
+            "chaos-ai/src/main/java/com/chaos/ai/mcp"
     );
 
     private static final List<String> FORBIDDEN_IMPORT_PREFIXES = List.of(
@@ -121,6 +125,71 @@ class LayerBoundaryArchitectureTest {
         }
 
         assertTrue(violations.isEmpty(), () -> "核心契约模块出现基础设施依赖:\n" + String.join("\n", violations));
+    }
+
+    /**
+     * 框架自有表用 JDBC、业务表用 MyBatis：只有 chaos-mybatis 及其装配可以依赖 MyBatis，其它模块依赖后会迫使使用方选择它。
+     */
+    @Test
+    void onlyMybatisModuleShouldDependOnMybatis() throws IOException {
+        List<String> violations = new ArrayList<>();
+        for (Path javaFile : frameworkSources()) {
+            String path = relativePath(javaFile);
+            if (path.startsWith("chaos-data/chaos-mybatis/") || path.contains("/com/chaos/autoconfigure/mybatis/")) {
+                continue;
+            }
+            ProjectModel.codeWithoutComments(javaFile).lines().map(String::trim)
+                    .filter(line -> line.matches("import (static )?(com\\.baomidou|org\\.apache\\.ibatis|org\\.mybatis)\\..*"))
+                    .forEach(line -> violations.add(path + " -> " + line));
+        }
+        assertTrue(violations.isEmpty(), () -> "框架自有表应使用 JDBC，不能依赖 MyBatis:\n" + String.join("\n", violations));
+    }
+
+    /**
+     * 执行 SQL 的代码集中在登记过的位置。JDBC 不经过 MyBatis 的租户、数据权限与加密插件，新增时必须自行处理租户条件并补充跨租户测试，
+     * 然后在这里登记。
+     */
+    @Test
+    void jdbcAccessShouldStayInRegisteredStores() throws IOException {
+        List<String> registered = List.of(
+                "chaos-ai/src/main/java/com/chaos/ai/jdbc/",
+                "chaos-audit/src/main/java/com/chaos/audit/jdbc/",
+                "chaos-mq/src/main/java/com/chaos/mq/jdbc/",
+                "chaos-process/src/main/java/com/chaos/process/jdbc/",
+                "chaos-service/src/main/java/com/chaos/service/number/JdbcSequenceStore.java",
+                "chaos-service/src/main/java/com/chaos/service/task/JdbcFileTaskRepository.java",
+                // 只负责创建上述存储，不执行 SQL
+                "chaos-autoconfigure/src/main/java/com/chaos/autoconfigure/");
+        List<String> violations = new ArrayList<>();
+        for (Path javaFile : frameworkSources()) {
+            String path = relativePath(javaFile);
+            String code = ProjectModel.codeWithoutComments(javaFile);
+            if (!code.contains("import org.springframework.jdbc.core.")) {
+                continue;
+            }
+            if (registered.stream().noneMatch(path::startsWith)) {
+                violations.add(path + " -> 未登记的 JDBC 访问");
+            }
+            boolean configurableTable = code.contains("String tableName;") || code.contains("String prefix;");
+            if (configurableTable && !code.contains("SqlIdentifiers.")) {
+                violations.add(path + " -> 可配置的表名必须用 SqlIdentifiers 校验后再拼接");
+            }
+        }
+        assertTrue(violations.isEmpty(), () -> "JDBC 使用不符合约定:\n" + String.join("\n", violations));
+    }
+
+    private static List<Path> frameworkSources() throws IOException {
+        try (Stream<Path> paths = walkWorkspaceFiles(projectRoot())) {
+            return paths.filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().endsWith(".java"))
+                    .filter(path -> relativePath(path).contains("src/main/java/"))
+                    .filter(path -> !relativePath(path).startsWith("chaos-examples/"))
+                    .toList();
+        }
+    }
+
+    private static String relativePath(Path path) {
+        return projectRoot().relativize(path).toString().replace('\\', '/');
     }
 
     /**

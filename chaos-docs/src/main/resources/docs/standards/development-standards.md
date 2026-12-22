@@ -234,6 +234,7 @@
 
 1. **必须** SQL 只写在 Mapper XML 中：Mapper 接口上禁止 `@Select`、`@Insert`、`@Update`、`@Delete` 及 `@*Provider` 注解。
    XML 放在 `src/main/resources/mapper/{业务包}/{Mapper 名}.xml`，`namespace` 为 Mapper 接口全限定名（MyBatis-Plus 默认扫描 `classpath*:/mapper/**/*.xml`）。守护：`chaos doctor`。
+   业务代码不使用 `JdbcTemplate` / `JdbcClient` 访问业务表：它们不经过 MyBatis 插件，会绕过租户隔离、数据权限与字段加密。
 2. **必须** Java 代码中不拼接 SQL 片段：不使用 `QueryWrapper` 的 `last(...)`、`apply(...)`、`inSql(...)` 等接收 SQL 字符串的方法。守护：`chaos doctor`。
 3. **可以** 单表按条件查询使用 `BaseMapper` 与 `LambdaQueryWrapper`（不含 SQL 字符串）；多表关联、聚合、批量更新一律写在 XML 中。
 4. **必须** XML 中使用 `#{}` 绑定参数；确需 `${}`（如动态排序列）时，取值必须来自代码中的白名单常量。

@@ -1,10 +1,17 @@
 package com.chaos.autoconfigure.ai;
 
+import com.chaos.ai.StructuredOutputMode;
 import com.chaos.ai.openai.OpenAiCompatibleOptions;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Duration;
 import java.time.ZoneId;
@@ -15,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.core.io.Resource;
 import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
 
@@ -61,7 +69,7 @@ public class ChaosAiProperties {
     /**
      * 逻辑模型，key 为业务代码使用的名称（例如 {@code assistant}）。
      */
-    private Map<String, Model> models = new LinkedHashMap<>();
+    private Map<String, @Valid Model> models = new LinkedHashMap<>();
 
     /**
      * 按租户、用户的每日 token 配额。
@@ -94,6 +102,35 @@ public class ChaosAiProperties {
      */
     @NotNull
     private Map<String, @Valid Assistant> assistants = new LinkedHashMap<>();
+
+    /**
+     * 提示词版本与灰度发布。
+     */
+    @Valid
+    @NotNull
+    private Prompts prompts = new Prompts();
+
+    /**
+     * 向量模型，key 为业务使用的名称，通过 {@code EmbeddingModels.get(name)} 获取，被知识库引用。
+     */
+    @NotNull
+    private Map<String, @Valid Embedding> embeddings = new LinkedHashMap<>();
+
+    public Prompts getPrompts() {
+        return prompts;
+    }
+
+    public void setPrompts(Prompts prompts) {
+        this.prompts = prompts == null ? new Prompts() : prompts;
+    }
+
+    public Map<String, @Valid Embedding> getEmbeddings() {
+        return embeddings;
+    }
+
+    public void setEmbeddings(Map<String, Embedding> embeddings) {
+        this.embeddings = embeddings == null ? new LinkedHashMap<>() : embeddings;
+    }
 
     public Memory getMemory() {
         return memory;
@@ -369,6 +406,35 @@ public class ChaosAiProperties {
          * 公有云模型建议开启；私有化部署的模型数据不出域，可以关闭。
          */
         private boolean maskInput;
+
+        /**
+         * 结构化输出方式：{@code JSON_SCHEMA} 由厂商保证格式，{@code JSON_OBJECT} 只保证是 JSON，{@code PROMPT} 只在提示词中要求。
+         * 各方式的结果都会在本地校验，不合格时重试。
+         */
+        private StructuredOutputMode structuredOutput = StructuredOutputMode.JSON_OBJECT;
+
+        /**
+         * 价格，配置后记录每次调用的费用；不填则不计费。
+         */
+        @Valid
+        @NotNull
+        private Price price = new Price();
+
+        public StructuredOutputMode getStructuredOutput() {
+            return structuredOutput;
+        }
+
+        public void setStructuredOutput(StructuredOutputMode structuredOutput) {
+            this.structuredOutput = structuredOutput;
+        }
+
+        public Price getPrice() {
+            return price;
+        }
+
+        public void setPrice(Price price) {
+            this.price = price == null ? new Price() : price;
+        }
 
         public List<String> getFallbacks() {
             return fallbacks;
@@ -709,6 +775,32 @@ public class ChaosAiProperties {
         @Positive
         private Integer maxTokens;
 
+        /**
+         * 系统提示词的名称（{@code chaos.ai.prompts}），按会话选择正式或灰度版本；与 {@code system-prompt} 二选一。
+         */
+        private String prompt;
+
+        /**
+         * 提示词模板的变量值。
+         */
+        private Map<String, String> promptVariables = new LinkedHashMap<>();
+
+        public String getPrompt() {
+            return prompt;
+        }
+
+        public void setPrompt(String prompt) {
+            this.prompt = prompt;
+        }
+
+        public Map<String, String> getPromptVariables() {
+            return promptVariables;
+        }
+
+        public void setPromptVariables(Map<String, String> promptVariables) {
+            this.promptVariables = promptVariables == null ? new LinkedHashMap<>() : promptVariables;
+        }
+
         public String getModel() {
             return model;
         }
@@ -763,6 +855,300 @@ public class ChaosAiProperties {
 
         public void setMaxTokens(Integer maxTokens) {
             this.maxTokens = maxTokens;
+        }
+    }
+
+    /**
+     * 模型单价，单位为每百万 token。
+     */
+    public static class Price {
+
+        /**
+         * 币种，例如 {@code CNY}、{@code USD}。不同币种分开统计，不做换算。
+         */
+        @NotBlank
+        private String currency = "CNY";
+
+        /**
+         * 输入单价，与输出单价同时配置才会计费。
+         */
+        @PositiveOrZero
+        private BigDecimal inputPerMillion;
+
+        /**
+         * 输出单价，与输入单价同时配置才会计费。
+         */
+        @PositiveOrZero
+        private BigDecimal outputPerMillion;
+
+        /**
+         * 命中缓存的输入单价，不填表示与输入单价相同。
+         */
+        @PositiveOrZero
+        private BigDecimal cachedInputPerMillion;
+
+        @AssertTrue(message = "price.input-per-million and price.output-per-million must be configured together")
+        boolean isPriceComplete() {
+            return (inputPerMillion == null) == (outputPerMillion == null)
+                    && (cachedInputPerMillion == null || inputPerMillion != null);
+        }
+
+        public String getCurrency() {
+            return currency;
+        }
+
+        public void setCurrency(String currency) {
+            this.currency = currency;
+        }
+
+        public BigDecimal getInputPerMillion() {
+            return inputPerMillion;
+        }
+
+        public void setInputPerMillion(BigDecimal inputPerMillion) {
+            this.inputPerMillion = inputPerMillion;
+        }
+
+        public BigDecimal getOutputPerMillion() {
+            return outputPerMillion;
+        }
+
+        public void setOutputPerMillion(BigDecimal outputPerMillion) {
+            this.outputPerMillion = outputPerMillion;
+        }
+
+        public BigDecimal getCachedInputPerMillion() {
+            return cachedInputPerMillion;
+        }
+
+        public void setCachedInputPerMillion(BigDecimal cachedInputPerMillion) {
+            this.cachedInputPerMillion = cachedInputPerMillion;
+        }
+    }
+
+    /**
+     * 提示词存储。
+     */
+    public enum PromptStore {
+        /** 配置文件，随应用发布。 */
+        CONFIG,
+        /** 数据库，可以在线发布新版本；表结构见 {@code db/chaos-ai-prompt-schema-*.sql}。 */
+        JDBC
+    }
+
+    /**
+     * 提示词版本与灰度发布。
+     */
+    public static class Prompts {
+
+        /**
+         * 存储方式。
+         */
+        @NotNull
+        private PromptStore store = PromptStore.CONFIG;
+
+        /**
+         * 数据库存储时发布信息的本地缓存时间，也是新版本生效的最长延迟。
+         */
+        @NotNull
+        private Duration releaseCacheTtl = Duration.ofSeconds(30);
+
+        /**
+         * 配置文件中的提示词，key 为提示词名称；只用于 {@code store=config}。
+         */
+        @NotNull
+        private Map<String, @Valid Prompt> templates = new LinkedHashMap<>();
+
+        public PromptStore getStore() {
+            return store;
+        }
+
+        public void setStore(PromptStore store) {
+            this.store = store;
+        }
+
+        public Duration getReleaseCacheTtl() {
+            return releaseCacheTtl;
+        }
+
+        public void setReleaseCacheTtl(Duration releaseCacheTtl) {
+            this.releaseCacheTtl = releaseCacheTtl;
+        }
+
+        public Map<String, @Valid Prompt> getTemplates() {
+            return templates;
+        }
+
+        public void setTemplates(Map<String, Prompt> templates) {
+            this.templates = templates == null ? new LinkedHashMap<>() : templates;
+        }
+    }
+
+    /**
+     * 一个提示词的全部版本与发布信息。
+     */
+    public static class Prompt {
+
+        /**
+         * 正式版本；只有一个版本时可以不填。
+         */
+        private String active;
+
+        /**
+         * 灰度版本。
+         */
+        private String candidate;
+
+        /**
+         * 灰度比例，0 到 100。同一会话始终使用同一版本。
+         */
+        @Min(0)
+        @Max(100)
+        private int candidatePercent = 0;
+
+        /**
+         * 版本内容，key 为版本号；已经使用过的版本不要修改内容，应新增版本。
+         */
+        @NotEmpty
+        private Map<String, @Valid PromptVersion> versions = new LinkedHashMap<>();
+
+        public String getActive() {
+            return active;
+        }
+
+        public void setActive(String active) {
+            this.active = active;
+        }
+
+        public String getCandidate() {
+            return candidate;
+        }
+
+        public void setCandidate(String candidate) {
+            this.candidate = candidate;
+        }
+
+        public int getCandidatePercent() {
+            return candidatePercent;
+        }
+
+        public void setCandidatePercent(int candidatePercent) {
+            this.candidatePercent = candidatePercent;
+        }
+
+        public Map<String, @Valid PromptVersion> getVersions() {
+            return versions;
+        }
+
+        public void setVersions(Map<String, PromptVersion> versions) {
+            this.versions = versions == null ? new LinkedHashMap<>() : versions;
+        }
+    }
+
+    /**
+     * 提示词版本内容，{@code content} 与 {@code location} 二选一。
+     */
+    public static class PromptVersion {
+
+        /**
+         * 模板内容，变量写作 {@code {{name}}}。
+         */
+        private String content;
+
+        /**
+         * 模板文件位置，例如 {@code classpath:prompts/service-v2.md}，按 UTF-8 读取。
+         */
+        private Resource location;
+
+        public String getContent() {
+            return content;
+        }
+
+        public void setContent(String content) {
+            this.content = content;
+        }
+
+        public Resource getLocation() {
+            return location;
+        }
+
+        public void setLocation(Resource location) {
+            this.location = location;
+        }
+    }
+
+    /**
+     * 向量模型，使用 OpenAI 兼容的 {@code /embeddings} 接口。
+     */
+    public static class Embedding {
+
+        /**
+         * 使用的厂商连接名称（{@code providers} 下的 key），必须是 OpenAI 兼容类型。
+         */
+        @NotBlank
+        private String provider;
+
+        /**
+         * 厂商侧的模型 ID，例如 {@code text-embedding-v4}、{@code bge-m3}。
+         */
+        @NotBlank
+        private String model;
+
+        /**
+         * 要求的向量维度，不填使用模型默认维度。必须与向量表的列维度一致。
+         */
+        @Positive
+        private Integer dimensions;
+
+        /**
+         * 单次请求的最大文本数，各厂商上限不同。
+         */
+        @Positive
+        private int batchSize = 10;
+
+        /**
+         * 发送前是否脱敏，规则与对话模型相同。
+         */
+        private boolean maskInput;
+
+        public String getProvider() {
+            return provider;
+        }
+
+        public void setProvider(String provider) {
+            this.provider = provider;
+        }
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+            this.model = model;
+        }
+
+        public Integer getDimensions() {
+            return dimensions;
+        }
+
+        public void setDimensions(Integer dimensions) {
+            this.dimensions = dimensions;
+        }
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+
+        public boolean isMaskInput() {
+            return maskInput;
+        }
+
+        public void setMaskInput(boolean maskInput) {
+            this.maskInput = maskInput;
         }
     }
 }

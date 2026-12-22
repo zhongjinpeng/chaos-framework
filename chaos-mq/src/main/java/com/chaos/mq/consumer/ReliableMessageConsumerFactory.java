@@ -4,6 +4,8 @@ import com.chaos.core.annotation.Beta;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.idempotent.IdempotentRepository;
+import com.chaos.mq.inbox.InboxMessageConsumer;
+import com.chaos.mq.inbox.InboxTemplate;
 import java.time.Duration;
 import java.util.Objects;
 
@@ -35,6 +37,8 @@ public class ReliableMessageConsumerFactory {
     private final Duration processingTtl;
 
     private final ContextHeaderTrustPolicy trustPolicy;
+
+    private final InboxTemplate inbox;
 
     /**
      * 创建可靠消费者工厂。
@@ -76,6 +80,20 @@ public class ReliableMessageConsumerFactory {
             Duration idempotentTtl,
             Duration processingTtl,
             ContextHeaderTrustPolicy trustPolicy) {
+        this(idempotentRepository, idempotentRequired, consumerGroup, appName, idempotentTtl, processingTtl,
+                trustPolicy, null);
+    }
+
+    private ReliableMessageConsumerFactory(
+            IdempotentRepository idempotentRepository,
+            boolean idempotentRequired,
+            String consumerGroup,
+            String appName,
+            Duration idempotentTtl,
+            Duration processingTtl,
+            ContextHeaderTrustPolicy trustPolicy,
+            InboxTemplate inbox) {
+        this.inbox = inbox;
         this.trustPolicy = trustPolicy == null ? ContextHeaderTrustPolicy.trustAll() : trustPolicy;
         this.idempotentRepository = idempotentRepository;
         this.idempotentRequired = idempotentRequired;
@@ -95,6 +113,10 @@ public class ReliableMessageConsumerFactory {
      */
     public <T> MessageConsumer<T> wrap(MessageConsumer<T> handler) {
         Objects.requireNonNull(handler, "handler must not be null");
+        if (inbox != null) {
+            return new ContextRestoringMessageConsumer<>(
+                    new InboxMessageConsumer<>(handler, inbox, consumerGroup), appName, trustPolicy);
+        }
         if (idempotentRequired && idempotentRepository == null) {
             throw new ChaosDiagnosticException(ChaosDiagnostic.of(
                     "MQ 消费幂等已开启，但容器中没有 IdempotentRepository",
@@ -118,16 +140,29 @@ public class ReliableMessageConsumerFactory {
         return group == null || group.isBlank() || group.trim().equals(consumerGroup)
                 ? this
                 : new ReliableMessageConsumerFactory(idempotentRepository, idempotentRequired, group, appName,
-                        idempotentTtl, processingTtl, trustPolicy);
+                        idempotentTtl, processingTtl, trustPolicy, inbox);
+    }
+
+    /**
+     * 返回改用 Inbox 去重、其余设置相同的工厂：去重记录与业务数据在同一数据库事务内提交，不再使用幂等存储。
+     *
+     * @param inbox Inbox 模板，不能为 {@code null}
+     * @return 使用 Inbox 的工厂
+     * @since 4.4.0
+     */
+    public ReliableMessageConsumerFactory withInbox(InboxTemplate inbox) {
+        return new ReliableMessageConsumerFactory(idempotentRepository, idempotentRequired, consumerGroup, appName,
+                idempotentTtl, processingTtl, trustPolicy,
+                Objects.requireNonNull(inbox, "inbox must not be null"));
     }
 
     /**
      * 是否启用了消费幂等。
      *
-     * @return 配置了幂等存储时返回 {@code true}
+     * @return 配置了幂等存储或 Inbox 时返回 {@code true}
      */
     public boolean idempotentEnabled() {
-        return idempotentRepository != null;
+        return inbox != null || idempotentRepository != null;
     }
 
     /**

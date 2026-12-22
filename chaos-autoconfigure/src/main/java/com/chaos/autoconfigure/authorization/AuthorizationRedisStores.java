@@ -13,6 +13,8 @@ import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.ratelimit.RateLimiter;
 import com.chaos.security.api.token.JwtRevocationService;
+import com.chaos.authorization.mfa.MfaChallengeStore;
+import com.chaos.security.redis.authorization.RedisMfaChallengeStore;
 import com.chaos.security.redis.authorization.AesGcmJwkSetProtector;
 import com.chaos.security.redis.authorization.JwkSetProtector;
 import com.chaos.security.redis.authorization.RedisAuthorizationKickoutService;
@@ -129,6 +131,10 @@ final class AuthorizationRedisStores {
                 beanFactory.getBean(StringRedisTemplate.class),
                 properties.getEmail().getRedisKeyPrefix()
         );
+    }
+
+    static MfaChallengeStore mfaChallengeStore(BeanFactory beanFactory, String keyPrefix) {
+        return new RedisMfaChallengeStore(beanFactory.getBean(StringRedisTemplate.class), keyPrefix);
     }
 
     static JWKSource<SecurityContext> jwkSource(

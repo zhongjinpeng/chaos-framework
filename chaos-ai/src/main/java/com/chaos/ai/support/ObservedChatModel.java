@@ -29,12 +29,23 @@ public final class ObservedChatModel implements ChatModel {
     private final ChatModel delegate;
     private final List<AiCallListener> listeners;
     private final Clock clock;
+    private final ModelPrice price;
 
     public ObservedChatModel(ChatModel delegate, List<? extends AiCallListener> listeners) {
         this(delegate, listeners, Clock.systemUTC());
     }
 
     public ObservedChatModel(ChatModel delegate, List<? extends AiCallListener> listeners, Clock clock) {
+        this(delegate, listeners, clock, null);
+    }
+
+    /**
+     * @param price 模型单价，用于计算每次调用的费用；{@code null} 表示不计算
+     * @since 4.4.0
+     */
+    public ObservedChatModel(ChatModel delegate, List<? extends AiCallListener> listeners, Clock clock,
+                             ModelPrice price) {
+        this.price = price;
         this.delegate = Objects.requireNonNull(delegate, "delegate");
         this.listeners = List.copyOf(listeners);
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -51,10 +62,10 @@ public final class ObservedChatModel implements ChatModel {
         long start = System.nanoTime();
         try {
             ChatResponse response = delegate.chat(request);
-            publish(false, context, start, response, null);
+            publish(request, false, context, start, response, null);
             return response;
         } catch (AiException e) {
-            publish(false, context, start, null, e);
+            publish(request, false, context, start, null, e);
             throw e;
         }
     }
@@ -67,14 +78,15 @@ public final class ObservedChatModel implements ChatModel {
         try {
             handle = delegate.stream(request, listener);
         } catch (AiException e) {
-            publish(true, context, start, null, e);
+            publish(request, true, context, start, null, e);
             throw e;
         }
-        handle.completion().whenComplete((response, error) -> publish(true, context, start, response, error));
+        handle.completion().whenComplete((response, error) -> publish(request, true, context, start, response, error));
         return handle;
     }
 
-    private void publish(boolean stream, CallContext context, long start, ChatResponse response, Throwable error) {
+    private void publish(ChatRequest request, boolean stream, CallContext context, long start, ChatResponse response,
+                         Throwable error) {
         if (listeners.isEmpty()) {
             return;
         }
@@ -95,7 +107,10 @@ public final class ObservedChatModel implements ChatModel {
                 response != null ? response.finishReason() : null,
                 response != null ? response.usage() : null,
                 Duration.ofNanos(System.nanoTime() - start),
-                context.tenantId(), context.userId(), context.traceId(), clock.instant());
+                context.tenantId(), context.userId(), context.traceId(), clock.instant(),
+                price != null && response != null && response.usage().totalTokens() > 0
+                        ? price.cost(response.usage()) : null,
+                request.promptRef());
         for (AiCallListener listener : listeners) {
             try {
                 listener.onCall(event);

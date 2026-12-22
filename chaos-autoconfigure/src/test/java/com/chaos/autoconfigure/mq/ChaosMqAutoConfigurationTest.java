@@ -33,6 +33,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import com.chaos.mq.consumer.MessageConsumer;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
 import org.junit.jupiter.api.Test;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
@@ -408,5 +412,40 @@ class ChaosMqAutoConfigurationTest {
                 .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
                 .withPropertyValues("chaos.mq.outbox.strict-ordering=false")
                 .run(context -> assertThat(context).hasSingleBean(OutboxMessageRepository.class));
+    }
+
+    /**
+     * 开启 Inbox 后去重与业务写入同事务，且不再要求 Redis 幂等存储；没有匹配的事务管理器时启动失败。
+     */
+    @Test
+    void shouldUseInboxForConsumersWhenEnabled() {
+        contextRunner.withPropertyValues("chaos.mq.consumer.inbox.enabled=true")
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("chaos.mq.consumer.inbox.enabled"));
+
+        EmbeddedDatabase database = new EmbeddedDatabaseBuilder().generateUniqueName(true)
+                .setType(EmbeddedDatabaseType.H2).addScript("db/chaos-mq-inbox-schema-h2.sql").build();
+        try {
+            ApplicationContextRunner jdbc = contextRunner
+                    .withPropertyValues("chaos.mq.consumer.inbox.enabled=true", "chaos.mq.consumer.group=orders",
+                            "chaos.mq.outbox.enabled=false")
+                    .withBean(JdbcTemplate.class, () -> new JdbcTemplate(database));
+            jdbc.run(context -> assertThat(context).hasFailed().getFailure()
+                    .hasStackTraceContaining("inbox 数据源的事务管理器"));
+            jdbc.withBean(DataSourceTransactionManager.class, () -> new DataSourceTransactionManager(database))
+                    .run(context -> {
+                        assertThat(context).hasNotFailed().hasBean("chaosInboxCleanupTask");
+                        List<String> consumed = new ArrayList<>();
+                        MessageConsumer<String> consumer = context.getBean(ReliableMessageConsumerFactory.class)
+                                .wrap(message -> consumed.add(message.messageId()));
+                        MessageEnvelope<String> message =
+                                new MessageEnvelope<>("m-1", "order.paid", null, "body", Map.of(), null);
+                        consumer.consume(message);
+                        consumer.consume(message);
+                        assertThat(consumed).containsExactly("m-1");
+                    });
+        } finally {
+            database.shutdown();
+        }
     }
 }

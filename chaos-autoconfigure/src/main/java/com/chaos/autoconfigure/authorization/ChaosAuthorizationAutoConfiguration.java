@@ -16,6 +16,8 @@ import com.chaos.authorization.core.ChaosAuthorizationUserService;
 import com.chaos.authorization.core.RegisteredClientIds;
 import com.chaos.authorization.core.RejectingChaosAuthorizationUserService;
 import com.chaos.authorization.email.DefaultEmailCodeService;
+import com.chaos.authorization.mfa.MfaLoginGate;
+import com.chaos.authorization.mfa.MfaTokenErrorResponseHandler;
 import com.chaos.authorization.email.EmailCodeController;
 import com.chaos.authorization.email.EmailCodeGrantAuthenticationHandler;
 import com.chaos.authorization.email.EmailCodeStore;
@@ -213,6 +215,9 @@ public class ChaosAuthorizationAutoConfiguration {
         AuthorizationRateLimiter authorizationRateLimiter = effectiveBeanFactory == null
                 ? null
                 : effectiveBeanFactory.getBeanProvider(AuthorizationRateLimiter.class).getIfAvailable();
+        MfaLoginGate mfaLoginGate = effectiveBeanFactory == null
+                ? null
+                : effectiveBeanFactory.getBeanProvider(MfaLoginGate.class).getIfAvailable();
         OAuth2AuthorizationServerConfigurer authorizationServerConfigurer =
                 new OAuth2AuthorizationServerConfigurer();
         http.securityMatcher(authorizationServerConfigurer.getEndpointsMatcher())
@@ -227,10 +232,12 @@ public class ChaosAuthorizationAutoConfiguration {
                                         kickoutService,
                                         sessionRegistry,
                                         auditEventPublisher,
-                                        authorizationRateLimiter
+                                        authorizationRateLimiter,
+                                        mfaLoginGate
                                 ))
-                                .errorResponseHandler(new RateLimitAwareTokenErrorResponseHandler(
-                                        loginRetryAfterSeconds(properties)))
+                                .errorResponseHandler(new MfaTokenErrorResponseHandler(
+                                        new RateLimitAwareTokenErrorResponseHandler(
+                                                loginRetryAfterSeconds(properties))))
                                 .authenticationProvider(new ChaosRefreshTokenAuthenticationProvider(
                                         authorizationService,
                                         tokenGenerator,

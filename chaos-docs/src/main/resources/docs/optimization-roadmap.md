@@ -24,10 +24,7 @@
 
 | 事项 | 现状 |
 | --- | --- |
-| 号段表清理 | `JdbcSequenceStore#purgeExpiredPeriods` 没有被自动配置调度：按日/按月重置、按租户计数的规则会让序列表持续增长，需要业务自行定期调用（本地号段缓存已按 TTL 淘汰） |
-| 延迟队列毒消息 | `DelayQueueTemplate` 载荷解码失败时：`visibilityTimeout > 0` 会无限重投，没有死信出口；`visibilityTimeout = 0` 时消息直接丢失 |
-| 示例 | `example-auth-server` 的生产配置使用 Redis JWK 存储但没有配置 `chaos.authorization.jwk.redis-encryption-key`，私钥明文存储 |
-| 示例覆盖 | 示例没有消息消费者（`example-order` 的 Outbox 只写日志），也没有文件任务、通知、推送、盲索引、API 签名、两级缓存、对象存储、Excel、功能开关与响应式服务示例 |
+| 示例覆盖 | 示例没有文件任务、通知、推送、盲索引、API 签名、两级缓存、对象存储、Excel、功能开关与响应式服务示例 |
 
 ### 运行时验证
 
@@ -45,6 +42,13 @@
 | --- | --- |
 | API 兼容检查在 CI 中执行 | 从 1.0.1 起已启用（`chaos.api.check.skip=false`）；`chaos-release` profile 的 enforcer 校验基线不为空转且与当前版本同一主版本。但 CI 只跑到 `validate`/`package`，japicmp 绑定在 `verify`，且基线制品不在 Maven Central 时会被 `ignoreMissingOldVersion` 静默跳过：目前只有本地手工发布并运行 `scripts/verify-api-compatibility.sh` 才真正执行。需要发布流水线或在 CI 中准备基线制品 |
 | 依赖漏洞扫描 | 移除 Dependabot 后，`dependency-review` 只检查 PR 增量，BOM 中已有依赖后来披露的 CVE 不会被发现；CycloneDX SBOM 已生成但未扫描。传递依赖的安全版本目前在 `chaos-dependencies` 中手工钉住 |
+
+### 已实现但缺少真实环境验证
+
+| 事项 | 现状 |
+| --- | --- |
+| 4.4.0 新增的数据库与 Redis 实现 | `PgVectorStoreIT`、`JdbcInbox*IT`、`RedisAuthorizationStoresIT`（两步验证）、`RedisAiStoresIT`（待确认调用）、`RedisInfrastructureIT`（延迟队列死信）已编写，需要在有 Docker 的环境运行一次 |
+| 企业微信、钉钉、MCP | 只对模拟服务验证过接口交互，需要用真实企业应用与常用 AI 客户端联调 |
 
 ### 待业务确认后再做
 

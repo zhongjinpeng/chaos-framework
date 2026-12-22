@@ -98,6 +98,34 @@ class RedisInfrastructureIT {
     }
 
     /**
+     * 延迟队列死信：主动移入、查询、重放后可再次消费，删除后不再出现。
+     */
+    @Test
+    void delayQueueDeadLettersShouldBeReplayable() throws InterruptedException {
+        DelayQueueTemplate queue = new DelayQueueTemplate(redissonClient, RedisKeyPrefix.of("it"));
+        try {
+            queue.offer("dead-orders", "order-1", Duration.ZERO);
+            DelayedMessage<String> taken = queue.take("dead-orders", Duration.ofSeconds(30));
+            assertThat(queue.deadLetter(taken, "unsupported")).isTrue();
+            assertThat(queue.deadLetter(taken, "again")).isFalse();
+            assertThat(queue.<String>poll("dead-orders", Duration.ofSeconds(1))).isEmpty();
+            assertThat(queue.deadLetters("dead-orders", 0, 10)).singleElement()
+                    .satisfies(dead -> assertThat(dead.reason()).isEqualTo("unsupported"));
+
+            assertThat(queue.replayDeadLetter("dead-orders", taken.id(), Duration.ZERO)).isTrue();
+            DelayedMessage<String> replayed = queue.take("dead-orders", Duration.ofSeconds(30));
+            assertThat(replayed.value()).isEqualTo("order-1");
+            assertThat(replayed.deliveryCount()).isEqualTo(1);
+            assertThat(queue.deadLetters("dead-orders", 0, 10)).isEmpty();
+            assertThat(queue.deadLetter(replayed, "drop")).isTrue();
+            assertThat(queue.deleteDeadLetter("dead-orders", replayed.id())).isTrue();
+            assertThat(queue.deadLetters("dead-orders", 0, 10)).isEmpty();
+        } finally {
+            queue.destroy();
+        }
+    }
+
+    /**
      * Redisson 分布式锁应能在真实 Redis 上加锁和释放。
      */
     @Test

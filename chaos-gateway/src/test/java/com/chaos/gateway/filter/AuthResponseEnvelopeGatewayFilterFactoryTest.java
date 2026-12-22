@@ -77,4 +77,34 @@ class AuthResponseEnvelopeGatewayFilterFactoryTest {
 
         assertThat(exchange.getResponse().getBodyAsString().block()).isEqualTo("{\"error\":\"invalid_grant\"}");
     }
+
+    /**
+     * 路由过滤器通过 getHeaders() 写入上游响应头，必须真正落到底层响应上。
+     */
+    @Test
+    void shouldKeepUpstreamHeadersForSuccessAndErrorResponses() {
+        for (HttpStatus status : new HttpStatus[] {HttpStatus.OK, HttpStatus.BAD_REQUEST}) {
+            GatewayFilter filter = factory.apply(new AuthResponseEnvelopeGatewayFilterFactory.Config());
+            MockServerWebExchange exchange =
+                    MockServerWebExchange.from(MockServerHttpRequest.post("/api/v1/auth/login"));
+            byte[] payload = "{\"a\":1}".getBytes(StandardCharsets.UTF_8);
+
+            filter.filter(exchange, decorated -> {
+                decorated.getResponse().setStatusCode(status);
+                decorated.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
+                decorated.getResponse().getHeaders().setCacheControl("no-store");
+                decorated.getResponse().getHeaders().add("Set-Cookie", "SID=abc; HttpOnly");
+                decorated.getResponse().getHeaders().setContentLength(payload.length);
+                return decorated.getResponse().writeWith(
+                        Mono.just(decorated.getResponse().bufferFactory().wrap(payload)));
+            }).block();
+
+            var headers = exchange.getResponse().getHeaders();
+            byte[] body = exchange.getResponse().getBodyAsString().block().getBytes(StandardCharsets.UTF_8);
+            assertThat(headers.getFirst("Set-Cookie")).isEqualTo("SID=abc; HttpOnly");
+            assertThat(headers.getCacheControl()).isEqualTo("no-store");
+            assertThat(headers.getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
+            assertThat(headers.getContentLength()).isEqualTo(body.length);
+        }
+    }
 }

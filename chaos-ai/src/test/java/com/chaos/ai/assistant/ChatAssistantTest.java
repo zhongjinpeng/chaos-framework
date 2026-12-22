@@ -7,6 +7,7 @@ import com.chaos.ai.ChatRequest;
 import com.chaos.ai.ContentPart;
 import com.chaos.ai.ModelCapabilities;
 import com.chaos.ai.ToolCall;
+import com.chaos.ai.memory.ChatMemory;
 import com.chaos.ai.memory.InMemoryChatMemory;
 import com.chaos.ai.testing.StubChatModel;
 import com.chaos.ai.tool.AiTool;
@@ -399,5 +400,135 @@ class ChatAssistantTest {
         List<ChatMessage> messages = model.requests.getLast().messages();
         return messages.stream().filter(message -> message.role() == ChatMessage.Role.TOOL)
                 .reduce((first, second) -> second).orElseThrow().content();
+    }
+
+    /**
+     * 第一个确认还在执行工具时，第二个确认必须被拒绝；直接追问则告诉模型结果未知。
+     */
+    @Test
+    void concurrentConfirmShouldRunToolOnlyOnce() {
+        StubChatModel model = new StubChatModel("m")
+                .thenToolCalls("", new ToolCall("c1", "slow", "{}"))
+                .thenReply("追问的回复").thenReply("已执行");
+        ChatAssistant[] self = new ChatAssistant[1];
+        List<String> runs = new ArrayList<>();
+        self[0] = ChatAssistant.builder(model).tools(AnnotatedTools.from(new Object() {
+            @AiTool(description = "敏感操作", confirm = true)
+            public String slow() {
+                runs.add("run");
+                assertThatThrownBy(() -> self[0].confirm("s1", Set.of("c1")))
+                        .isInstanceOf(IllegalStateException.class).hasMessageContaining("already being executed");
+                self[0].chat("s1", "好了吗");
+                return "ok";
+            }
+        })).build();
+        self[0].chat("s1", "执行");
+
+        assertThat(self[0].confirm("s1", Set.of("c1")).text()).isEqualTo("已执行");
+
+        assertThat(runs).hasSize(1);
+        List<ChatMessage> followUp = model.requests.get(1).messages();
+        assertThat(followUp.get(followUp.size() - 2).content()).isEqualTo(ChatAssistant.OUTCOME_UNKNOWN);
+    }
+
+    /**
+     * 读到旧历史的确认请求在认领成功后必须重新读取历史，不能再次执行已经完成的调用。
+     */
+    @Test
+    void confirmWithStaleHistoryShouldNotRunToolAgain() {
+        InMemoryChatMemory store = new InMemoryChatMemory();
+        ChatAssistant[] self = new ChatAssistant[1];
+        boolean[] race = new boolean[1];
+        ChatMemory memory = new ChatMemory() {
+            @Override
+            public List<ChatMessage> load(String key) {
+                List<ChatMessage> loaded = store.load(key);
+                if (race[0]) {
+                    race[0] = false;
+                    self[0].confirm("s1", Set.of("c1"));
+                }
+                return loaded;
+            }
+
+            @Override
+            public void append(String key, List<ChatMessage> messages) {
+                store.append(key, messages);
+            }
+
+            @Override
+            public void clear(String key) {
+                store.clear(key);
+            }
+
+            @Override
+            public boolean claimToolCall(String key, String toolCallId) {
+                return store.claimToolCall(key, toolCallId);
+            }
+
+            @Override
+            public void releaseToolCall(String key, String toolCallId) {
+                store.releaseToolCall(key, toolCallId);
+            }
+        };
+        StubChatModel model = new StubChatModel("m")
+                .thenToolCalls("", new ToolCall("c1", "cancel", "{\"orderNo\":\"1\"}")).thenReply("已取消");
+        self[0] = ChatAssistant.builder(model).memory(memory).tools(AnnotatedTools.from(tools)).build();
+        self[0].chat("s1", "取消 1");
+
+        race[0] = true;
+        assertThatThrownBy(() -> self[0].confirm("s1", Set.of("c1"))).isInstanceOf(IllegalStateException.class);
+
+        assertThat(tools.calls).containsExactly("cancel:1");
+    }
+
+    /**
+     * 工具已执行但历史写入失败时保留认领，重试不能再次执行。
+     */
+    @Test
+    void retryAfterHistoryWriteFailureShouldNotRunToolAgain() {
+        InMemoryChatMemory store = new InMemoryChatMemory();
+        boolean[] down = new boolean[1];
+        ChatMemory memory = new ChatMemory() {
+            @Override
+            public List<ChatMessage> load(String key) {
+                return store.load(key);
+            }
+
+            @Override
+            public void append(String key, List<ChatMessage> messages) {
+                if (down[0]) {
+                    throw new IllegalStateException("redis down");
+                }
+                store.append(key, messages);
+            }
+
+            @Override
+            public void clear(String key) {
+                store.clear(key);
+            }
+
+            @Override
+            public boolean claimToolCall(String key, String toolCallId) {
+                return store.claimToolCall(key, toolCallId);
+            }
+
+            @Override
+            public void releaseToolCall(String key, String toolCallId) {
+                store.releaseToolCall(key, toolCallId);
+            }
+        };
+        StubChatModel model = new StubChatModel("m")
+                .thenToolCalls("", new ToolCall("c1", "cancel", "{\"orderNo\":\"1\"}")).thenReply("已取消");
+        ChatAssistant assistant = ChatAssistant.builder(model).memory(memory)
+                .tools(AnnotatedTools.from(tools)).build();
+        assistant.chat("s1", "取消 1");
+        down[0] = true;
+        assertThatThrownBy(() -> assistant.confirm("s1", Set.of("c1"))).hasMessage("redis down");
+        down[0] = false;
+
+        assertThatThrownBy(() -> assistant.confirm("s1", Set.of("c1")))
+                .hasMessageContaining("already being executed");
+
+        assertThat(tools.calls).containsExactly("cancel:1");
     }
 }

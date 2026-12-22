@@ -95,11 +95,22 @@ public record OpenAiCompatibleOptions(
      * {@code /chat/completions} 的完整地址。
      */
     public URI chatCompletionsUri() {
+        return endpoint("/chat/completions");
+    }
+
+    /**
+     * {@code /embeddings} 的完整地址。
+     */
+    public URI embeddingsUri() {
+        return endpoint("/embeddings");
+    }
+
+    private URI endpoint(String path) {
         String base = baseUrl.toString();
         while (base.endsWith("/")) {
             base = base.substring(0, base.length() - 1);
         }
-        return URI.create(base + "/chat/completions");
+        return URI.create(base + path);
     }
 
     @Override

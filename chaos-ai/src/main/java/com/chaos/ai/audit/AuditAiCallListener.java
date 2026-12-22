@@ -44,6 +44,13 @@ public final class AuditAiCallListener implements AiCallListener {
         }
         attributes.put("inputTokens", Long.toString(event.usage().inputTokens()));
         attributes.put("outputTokens", Long.toString(event.usage().outputTokens()));
+        if (event.cost() != null) {
+            attributes.put("cost", event.cost().amount().toPlainString());
+            attributes.put("currency", event.cost().currency());
+        }
+        if (event.promptRef() != null) {
+            attributes.put("prompt", event.promptRef());
+        }
         attributes.put(AuditAttributeKeys.DURATION_MS, Long.toString(event.duration().toMillis()));
         if (failed && event.errorCode() != null) {
             attributes.put(AuditAttributeKeys.ERROR_TYPE, event.errorCode().code());

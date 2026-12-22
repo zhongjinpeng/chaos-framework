@@ -1,6 +1,7 @@
 com.chaos.autoconfigure.audit.ChaosAuditAutoConfiguration
 com.chaos.autoconfigure.audit.jdbc.ChaosAuditJdbcAutoConfiguration
 com.chaos.autoconfigure.authorization.ChaosAuthorizationAutoConfiguration
+com.chaos.autoconfigure.authorization.ChaosAuthorizationIdentityAutoConfiguration
 com.chaos.autoconfigure.cloud.ChaosCloudAutoConfiguration
 com.chaos.autoconfigure.cloud.loadbalancer.ChaosLoadBalancerAutoConfiguration
 com.chaos.autoconfigure.cloud.nacos.ChaosCloudNacosAutoConfiguration
@@ -25,6 +26,8 @@ com.chaos.autoconfigure.service.ChaosNotificationAutoConfiguration
 com.chaos.autoconfigure.service.ChaosServiceAutoConfiguration
 com.chaos.autoconfigure.storage.ChaosStorageAutoConfiguration
 com.chaos.autoconfigure.ai.ChaosAiAutoConfiguration
+com.chaos.autoconfigure.ai.ChaosAiMcpAutoConfiguration
+com.chaos.autoconfigure.ai.ChaosAiRagAutoConfiguration
 com.chaos.autoconfigure.tenant.ChaosTenantAutoConfiguration
 com.chaos.autoconfigure.time.ChaosTimeAutoConfiguration
 com.chaos.autoconfigure.trace.ChaosTraceAutoConfiguration

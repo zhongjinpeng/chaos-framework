@@ -58,7 +58,7 @@ public final class MaskingChatModel implements ChatModel {
             });
         }
         return new ChatRequest(request.system(), messages, request.tools(), request.maxTokens(),
-                request.providerOptions());
+                request.providerOptions(), request.responseFormat(), request.promptRef());
     }
 
     private ChatMessage maskUser(ChatMessage message) {

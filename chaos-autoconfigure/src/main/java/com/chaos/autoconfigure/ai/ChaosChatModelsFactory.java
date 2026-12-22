@@ -3,11 +3,20 @@ package com.chaos.autoconfigure.ai;
 import com.chaos.ai.ChatModel;
 import com.chaos.ai.ChatModels;
 import com.chaos.ai.ModelCapabilities;
+import com.chaos.ai.embedding.EmbeddingModel;
+import com.chaos.ai.embedding.EmbeddingModels;
 import com.chaos.ai.openai.OpenAiCompatibleChatModel;
+import com.chaos.ai.openai.OpenAiCompatibleEmbeddingModel;
 import com.chaos.ai.openai.OpenAiCompatibleOptions;
+import com.chaos.ai.prompt.InMemoryPromptRepository;
+import com.chaos.ai.prompt.PromptRelease;
+import com.chaos.ai.prompt.PromptRepository;
+import com.chaos.ai.prompt.PromptTemplate;
 import com.chaos.ai.support.AiCallListener;
 import com.chaos.ai.support.FallbackChatModel;
 import com.chaos.ai.support.MaskingChatModel;
+import com.chaos.ai.support.MaskingEmbeddingModel;
+import com.chaos.ai.support.ModelPrice;
 import com.chaos.ai.support.ObservedChatModel;
 import com.chaos.ai.support.QuotaChatModel;
 import com.chaos.ai.support.RegexTextMasker;
@@ -15,6 +24,9 @@ import com.chaos.ai.support.TextMasker;
 import com.chaos.ai.support.TokenQuota;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -52,7 +64,8 @@ final class ChaosChatModelsFactory {
                     model = new MaskingChatModel(model, masker);
                 }
                 if (!listeners.isEmpty()) {
-                    model = new ObservedChatModel(model, listeners);
+                    model = new ObservedChatModel(model, listeners, Clock.systemUTC(),
+                            price(entry.getValue().getPrice()));
                 }
                 concrete.put(entry.getKey(), model);
             }
@@ -101,6 +114,80 @@ final class ChaosChatModelsFactory {
         return new FallbackChatModel(chain);
     }
 
+    private static ModelPrice price(ChaosAiProperties.Price price) {
+        return price.getInputPerMillion() == null ? null : new ModelPrice(price.getCurrency(), price.getInputPerMillion(),
+                price.getOutputPerMillion(), price.getCachedInputPerMillion());
+    }
+
+    static EmbeddingModels embeddings(ChaosAiProperties properties) {
+        Map<String, EmbeddingModel> models = new LinkedHashMap<>();
+        List<AutoCloseable> resources = new ArrayList<>();
+        properties.getEmbeddings().forEach((name, config) -> {
+            String property = "chaos.ai.embeddings." + name;
+            ChaosAiProperties.Provider provider = properties.getProviders().get(config.getProvider());
+            if (provider == null || provider.getType() != ChaosAiProperties.ProviderType.OPENAI_COMPATIBLE
+                    || provider.getBaseUrl() == null) {
+                throw invalid(property + ".provider=" + config.getProvider() + " 不可用",
+                        "向量模型需要一个配置了 base-url 的 OpenAI 兼容连接，已配置的连接："
+                                + properties.getProviders().keySet(),
+                        "在 chaos.ai.providers 下配置该连接，或修改 " + property + ".provider");
+            }
+            long maxBytes = provider.getMaxResponseSize() == null ? 8L * 1024 * 1024
+                    : provider.getMaxResponseSize().toBytes();
+            OpenAiCompatibleEmbeddingModel adapter = new OpenAiCompatibleEmbeddingModel(new OpenAiCompatibleOptions(
+                    config.getProvider(), provider.getBaseUrl(), provider.getApiKey(), provider.getHeaders(), name,
+                    config.getModel(), ModelCapabilities.DEFAULT, null, provider.getConnectTimeout(),
+                    provider.getReadTimeout(), provider.getStreamIdleTimeout(), maxBytes, provider.isStreamUsage(),
+                    provider.getContentFilterCodes()), config.getDimensions(), config.getBatchSize());
+            resources.add(adapter);
+            models.put(name, config.isMaskInput()
+                    ? new MaskingEmbeddingModel(adapter, masker(properties.getMasking())) : adapter);
+        });
+        return new EmbeddingModels(models, resources);
+    }
+
+    static PromptRepository prompts(ChaosAiProperties.Prompts config) {
+        List<PromptTemplate> templates = new ArrayList<>();
+        Map<String, PromptRelease> releases = new LinkedHashMap<>();
+        config.getTemplates().forEach((name, prompt) -> {
+            String property = "chaos.ai.prompts.templates." + name;
+            try {
+                prompt.getVersions().forEach((version, value) ->
+                        templates.add(new PromptTemplate(name, version, content(property, version, value))));
+                String active = prompt.getActive();
+                if (active == null && prompt.getVersions().size() == 1) {
+                    active = prompt.getVersions().keySet().iterator().next();
+                }
+                releases.put(name, new PromptRelease(active, prompt.getCandidate(), prompt.getCandidatePercent()));
+            } catch (IllegalArgumentException | NullPointerException e) {
+                throw invalid(property + " 配置无效", String.valueOf(e.getMessage()),
+                        "检查 active、candidate 与 versions；有多个版本时必须指定 active");
+            }
+        });
+        try {
+            return new InMemoryPromptRepository(templates, releases);
+        } catch (IllegalArgumentException e) {
+            throw invalid("chaos.ai.prompts.templates 配置无效", e.getMessage(),
+                    "active 与 candidate 必须是 versions 下的版本号");
+        }
+    }
+
+    private static String content(String property, String version, ChaosAiProperties.PromptVersion value) {
+        if ((value.getContent() == null) == (value.getLocation() == null)) {
+            throw invalid(property + ".versions." + version + " 需要且只能配置 content 或 location 之一",
+                    "两者都为空或同时配置", "保留其中一个");
+        }
+        if (value.getContent() != null) {
+            return value.getContent();
+        }
+        try {
+            return value.getLocation().getContentAsString(StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw invalid(property + ".versions." + version + " 的模板文件无法读取", e.getMessage(),
+                    "检查 location=" + value.getLocation().getDescription());
+        }
+    }
+
     private static TextMasker masker(ChaosAiProperties.Masking masking) {
         List<RegexTextMasker.Rule> rules = new ArrayList<>();
         for (ChaosAiProperties.Rule rule : masking.getRules()) {
@@ -135,7 +222,7 @@ final class ChaosChatModelsFactory {
                     "设置 chaos.ai.models." + name + ".model");
         }
         ModelCapabilities capabilities = new ModelCapabilities(model.isTools(), model.isStreaming(), model.isVision(),
-                model.getContextWindow());
+                model.getContextWindow(), model.getStructuredOutput());
         return switch (provider.getType()) {
             case OPENAI_COMPATIBLE -> openAiCompatible(providerName, provider, name, model, capabilities);
             case ANTHROPIC -> anthropic(providerName, provider, name, model, capabilities);

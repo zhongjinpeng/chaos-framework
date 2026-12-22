@@ -7,6 +7,8 @@ import io.netty.buffer.Unpooled;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -20,6 +22,8 @@ import org.redisson.client.codec.ByteArrayCodec;
 import org.redisson.client.codec.Codec;
 import org.redisson.client.handler.State;
 import org.redisson.config.Config;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 
 /**
@@ -37,6 +41,11 @@ import org.springframework.beans.factory.DisposableBean;
  *     （至少一次，业务需要幂等）。需要稍后重试可调用 {@link #retry(DelayedMessage, Duration)}。</li>
  *     <li>{@link #take(String)}：兼容旧 API，取出即删除（至多一次），崩溃会丢失正在处理的元素。</li>
  * </ul>
+ *
+ * <p>内容无法解码的消息（类被删除、编解码器变更）移入死信（{@code ...:dead}、{@code ...:dead-payloads}、
+ * {@code ...:dead-reasons}）并记录 ERROR 日志，不影响后续消息；业务也可调用
+ * {@link #deadLetter(DelayedMessage, String)} 主动移入。死信不会自动过期，用 {@link #deadLetters(String, int, int)} 查询、
+ * {@link #replayDeadLetter(String, String, Duration)} 重放。</p>
  *
  * <p>阻塞式 {@code take} 通过轮询实现：队列为空或下一个元素未到期时，最多休眠 {@code pollInterval}
  * 后重试。</p>
@@ -124,6 +133,61 @@ public class DelayQueueTemplate implements DisposableBean {
             redis.call('ZADD', KEYS[1], now + tonumber(ARGV[3]), ARGV[1])
             return 1
             """;
+
+    static final String DEAD_LETTER_SCRIPT = """
+            if redis.replicate_commands then pcall(redis.replicate_commands) end
+            if ARGV[5] == '1' and redis.call('HGET', KEYS[4], ARGV[1]) ~= ARGV[2] then
+                return 0
+            end
+            local t = redis.call('TIME')
+            local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+            redis.call('ZREM', KEYS[2], ARGV[1])
+            redis.call('ZREM', KEYS[1], ARGV[1])
+            redis.call('HDEL', KEYS[3], ARGV[1])
+            redis.call('HDEL', KEYS[4], ARGV[1])
+            redis.call('ZADD', KEYS[5], now, ARGV[1])
+            redis.call('HSET', KEYS[6], ARGV[1], ARGV[3])
+            redis.call('HSET', KEYS[7], ARGV[1], ARGV[4])
+            return 1
+            """;
+
+    static final String DEAD_LETTER_LIST_SCRIPT = """
+            local ids = redis.call('ZRANGE', KEYS[5], ARGV[1], ARGV[2], 'WITHSCORES')
+            local result = {}
+            for i = 1, #ids, 2 do
+                result[#result + 1] = ids[i]
+                result[#result + 1] = ids[i + 1]
+                result[#result + 1] = redis.call('HGET', KEYS[7], ids[i]) or ''
+            end
+            return result
+            """;
+
+    static final String DEAD_LETTER_REPLAY_SCRIPT = """
+            if redis.replicate_commands then pcall(redis.replicate_commands) end
+            local payload = redis.call('HGET', KEYS[6], ARGV[1])
+            if not payload then
+                return 0
+            end
+            local t = redis.call('TIME')
+            local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+            redis.call('HSET', KEYS[3], ARGV[1], payload)
+            redis.call('ZADD', KEYS[1], now + tonumber(ARGV[2]), ARGV[1])
+            redis.call('ZREM', KEYS[5], ARGV[1])
+            redis.call('HDEL', KEYS[6], ARGV[1])
+            redis.call('HDEL', KEYS[7], ARGV[1])
+            return 1
+            """;
+
+    static final String DEAD_LETTER_DELETE_SCRIPT = """
+            local removed = redis.call('ZREM', KEYS[5], ARGV[1])
+            redis.call('HDEL', KEYS[6], ARGV[1])
+            redis.call('HDEL', KEYS[7], ARGV[1])
+            return removed
+            """;
+
+    private static final Logger log = LoggerFactory.getLogger(DelayQueueTemplate.class);
+
+    private static final int MAX_REASON_LENGTH = 1024;
 
     private final RedissonClient redissonClient;
 
@@ -271,6 +335,89 @@ public class DelayQueueTemplate implements DisposableBean {
         return result != null && result == 1L;
     }
 
+    /**
+     * 把无法处理的消息移入死信，不再重新投递；用于业务判断消息永远不可能成功，或投递次数超过上限。
+     *
+     * @param message 取出的消息
+     * @param reason 原因，超过 1024 字符会截断
+     * @return {@code false} 表示消息已被其他消费者重新取出或已确认，本次操作无效
+     * @throws IllegalArgumentException 消息来自升级前的旧队列（取出即删除，没有消息 ID）
+     * @since 4.4.0
+     */
+    public boolean deadLetter(DelayedMessage<?> message, String reason) {
+        Objects.requireNonNull(message, "message must not be null");
+        if (message.legacy()) {
+            throw new IllegalArgumentException("legacy delay queue message cannot be dead-lettered");
+        }
+        return moveToDeadLetter(keys(message.queueName()), message.id(), message.deliveryCount(),
+                encode(message.value()), reason, true);
+    }
+
+    /**
+     * 按进入死信的时间升序查询死信。
+     *
+     * @param queueName 队列名
+     * @param offset 跳过条数
+     * @param limit 最大返回条数
+     * @return 死信列表，不含消息内容（可能无法解码）
+     * @since 4.4.0
+     */
+    public List<DelayQueueDeadLetter> deadLetters(String queueName, int offset, int limit) {
+        if (offset < 0 || limit < 1) {
+            throw new IllegalArgumentException("offset must not be negative and limit must be positive");
+        }
+        QueueKeys keys = keys(queueName);
+        List<Object> rows = script().eval(keys.due(), RScript.Mode.READ_ONLY, DEAD_LETTER_LIST_SCRIPT,
+                RScript.ReturnType.LIST, keys.withDeadLetters(), utf8(Integer.toString(offset)),
+                utf8(Long.toString((long) offset + limit - 1)));
+        List<DelayQueueDeadLetter> result = new ArrayList<>();
+        for (int i = 0; rows != null && i + 2 < rows.size(); i += 3) {
+            result.add(new DelayQueueDeadLetter(queueName, text(rows.get(i)),
+                    Instant.ofEpochMilli((long) Double.parseDouble(text(rows.get(i + 1)))), text(rows.get(i + 2))));
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * 把死信放回队列，投递次数重新计算；通常在修复消费代码或补齐消息类之后调用。
+     *
+     * @param queueName 队列名
+     * @param id 死信消息 ID
+     * @param delay 重新投递前的延迟
+     * @return 死信不存在时返回 {@code false}
+     * @since 4.4.0
+     */
+    public boolean replayDeadLetter(String queueName, String id, Duration delay) {
+        requireId(id);
+        if (delay == null || delay.isNegative()) {
+            throw new IllegalArgumentException("delay must not be null or negative");
+        }
+        QueueKeys keys = keys(queueName);
+        Long result = script().eval(keys.due(), RScript.Mode.READ_WRITE, DEAD_LETTER_REPLAY_SCRIPT,
+                RScript.ReturnType.LONG, keys.withDeadLetters(), utf8(id), utf8(Long.toString(delay.toMillis())));
+        return result != null && result == 1L;
+    }
+
+    /**
+     * 永久删除一条死信。
+     *
+     * @return 死信不存在时返回 {@code false}
+     * @since 4.4.0
+     */
+    public boolean deleteDeadLetter(String queueName, String id) {
+        requireId(id);
+        QueueKeys keys = keys(queueName);
+        Long result = script().eval(keys.due(), RScript.Mode.READ_WRITE, DEAD_LETTER_DELETE_SCRIPT,
+                RScript.ReturnType.LONG, keys.withDeadLetters(), utf8(id));
+        return result != null && result == 1L;
+    }
+
+    private static void requireId(String id) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("id must not be blank");
+        }
+    }
+
     @Override
     public void destroy() {
         legacyQueues.values().forEach(RDelayedQueue::destroy);
@@ -287,6 +434,8 @@ public class DelayQueueTemplate implements DisposableBean {
             return new Reservation<>(legacy.get(), 0L);
         }
         QueueKeys keys = keys(queueName);
+        // 先确认编解码器可用再取消息：配置错误不应把正常消息送进死信。
+        Codec codec = codec();
         List<Object> result = script().eval(keys.due(), RScript.Mode.READ_WRITE, RESERVE_SCRIPT,
                 RScript.ReturnType.LIST, keys.all(), utf8(Long.toString(visibilityTimeout.toMillis())));
         if (result == null || result.isEmpty()) {
@@ -297,7 +446,18 @@ public class DelayQueueTemplate implements DisposableBean {
         if (id.isEmpty()) {
             return new Reservation<>(null, Math.max(0L, third));
         }
-        T value = decode(bytes(result.get(1)));
+        byte[] payload = bytes(result.get(1));
+        T value;
+        try {
+            value = decode(codec, payload);
+        } catch (IOException | RuntimeException ex) {
+            // 不隔离的话：取出即删除模式会丢消息，至少一次模式会每次可见性超时后重复失败。
+            String reason = "undecodable payload: " + ex;
+            moveToDeadLetter(keys, id, (int) third, payload, reason, !visibilityTimeout.isZero());
+            log.error("Delay queue payload cannot be decoded, moved to dead letters, queue={}, id={}, attempt={}",
+                    queueName, id, third, ex);
+            return new Reservation<>(null, 0L);
+        }
         return new Reservation<>(new DelayedMessage<>(queueName, id, value, (int) third), 0L);
     }
 
@@ -377,13 +537,21 @@ public class DelayQueueTemplate implements DisposableBean {
         }
     }
 
+    private boolean moveToDeadLetter(QueueKeys keys, String id, int attempt, byte[] payload, String reason,
+            boolean verifyAttempt) {
+        String text = reason == null ? "" : reason;
+        Long result = script().eval(keys.due(), RScript.Mode.READ_WRITE, DEAD_LETTER_SCRIPT, RScript.ReturnType.LONG,
+                keys.withDeadLetters(), utf8(id), utf8(Integer.toString(attempt)), payload,
+                utf8(text.length() <= MAX_REASON_LENGTH ? text : text.substring(0, MAX_REASON_LENGTH)),
+                utf8(verifyAttempt ? "1" : "0"));
+        return result != null && result == 1L;
+    }
+
     @SuppressWarnings("unchecked")
-    private <T> T decode(byte[] payload) {
+    private static <T> T decode(Codec codec, byte[] payload) throws IOException {
         ByteBuf buf = Unpooled.wrappedBuffer(payload);
         try {
-            return (T) codec().getValueDecoder().decode(buf, new State());
-        } catch (IOException ex) {
-            throw new IllegalStateException("delay queue value cannot be decoded", ex);
+            return (T) codec.getValueDecoder().decode(buf, new State());
         } finally {
             buf.release();
         }
@@ -411,6 +579,12 @@ public class DelayQueueTemplate implements DisposableBean {
 
         List<Object> all() {
             return List.of(due, processing, payloads, attempts);
+        }
+
+        List<Object> withDeadLetters() {
+            String base = due.substring(0, due.length() - "due".length());
+            return List.of(due, processing, payloads, attempts,
+                    base + "dead", base + "dead-payloads", base + "dead-reasons");
         }
     }
 

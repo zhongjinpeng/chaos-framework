@@ -8,9 +8,11 @@ import com.anthropic.errors.SseException;
 import com.anthropic.models.messages.Base64ImageSource;
 import com.anthropic.models.messages.ContentBlock;
 import com.anthropic.models.messages.ContentBlockParam;
+import com.anthropic.models.messages.JsonOutputFormat;
 import com.anthropic.models.messages.Message;
 import com.anthropic.models.messages.MessageCreateParams;
 import com.anthropic.models.messages.MessageParam;
+import com.anthropic.models.messages.OutputConfig;
 import com.anthropic.models.messages.StopReason;
 import com.anthropic.models.messages.Tool;
 import com.anthropic.models.messages.ToolResultBlockParam;
@@ -25,6 +27,8 @@ import com.chaos.ai.ChatResponse;
 import com.chaos.ai.ContentPart;
 import com.chaos.ai.FinishReason;
 import com.chaos.ai.ProviderPayload;
+import com.chaos.ai.ResponseFormat;
+import com.chaos.ai.StructuredOutputMode;
 import com.chaos.ai.TokenUsage;
 import com.chaos.ai.ToolCall;
 import com.chaos.ai.ToolSpec;
@@ -64,8 +68,19 @@ final class AnthropicCodec {
         MessageCreateParams.Builder builder = MessageCreateParams.builder()
                 .model(options.modelId())
                 .maxTokens(request.maxTokens() != null ? request.maxTokens() : options.defaultMaxTokens());
-        if (request.system() != null && !request.system().isBlank()) {
-            builder.system(request.system());
+        ResponseFormat format = request.responseFormat();
+        boolean nativeSchema = format != null && format.strict()
+                && options.capabilities().structuredOutput() == StructuredOutputMode.JSON_SCHEMA;
+        String system = format == null || nativeSchema ? request.system() : format.appendTo(request.system());
+        if (system != null && !system.isBlank()) {
+            builder.system(system);
+        }
+        if (nativeSchema) {
+            builder.outputConfig(OutputConfig.builder()
+                    .format(JsonOutputFormat.builder()
+                            .schema(read(format.jsonSchema(), JsonOutputFormat.Schema.class, "response schema"))
+                            .build())
+                    .build());
         }
         for (ToolSpec tool : request.tools()) {
             Tool.Builder spec = Tool.builder()
@@ -80,6 +95,10 @@ final class AnthropicCodec {
         for (Map.Entry<String, Object> option : request.providerOptions().entrySet()) {
             if (RESERVED_KEYS.contains(option.getKey())) {
                 throw new IllegalArgumentException("providerOptions must not override '" + option.getKey() + "'");
+            }
+            if (nativeSchema && "output_config".equals(option.getKey())) {
+                throw new IllegalArgumentException("providerOptions must not override 'output_config' "
+                        + "when the request already has a response format");
             }
             builder.putAdditionalBodyProperty(option.getKey(), JsonValue.from(option.getValue()));
         }

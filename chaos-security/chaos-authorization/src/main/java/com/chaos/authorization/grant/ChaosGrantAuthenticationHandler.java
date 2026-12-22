@@ -27,4 +27,16 @@ public interface ChaosGrantAuthenticationHandler {
      * @return 将作为 token principal 的已认证用户
      */
     LoginUser authenticate(Map<String, Object> parameters);
+
+    /**
+     * 认证 token 端点请求，需要核对客户端的登录方式覆盖该方法。
+     *
+     * @param parameters 不包含客户端认证信息的 token 请求参数
+     * @param clientId   已通过认证的客户端
+     * @return 将作为 token principal 的已认证用户
+     * @since 4.4.0
+     */
+    default LoginUser authenticate(Map<String, Object> parameters, String clientId) {
+        return authenticate(parameters);
+    }
 }

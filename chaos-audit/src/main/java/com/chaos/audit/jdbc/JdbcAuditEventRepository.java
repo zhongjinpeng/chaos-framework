@@ -9,6 +9,7 @@ import com.chaos.core.context.RequestContext;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.result.PageResult;
+import com.chaos.core.sql.SqlIdentifiers;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -53,7 +54,7 @@ public class JdbcAuditEventRepository {
     public JdbcAuditEventRepository(JdbcOperations jdbcOperations, ObjectMapper objectMapper, String tableName) {
         this.jdbcOperations = Objects.requireNonNull(jdbcOperations, "jdbcOperations must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
-        this.tableName = JdbcAuditEventPublisher.normalizeTableName(tableName);
+        this.tableName = SqlIdentifiers.tableName(tableName, "audit tableName");
     }
 
     /**

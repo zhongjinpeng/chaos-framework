@@ -135,6 +135,7 @@ chaos:
         initial-delay: 10s
         interval: 1s             # 两轮派发间隔；上一轮抢到消息时会立即继续下一轮
         batch-size: 100
+        concurrency: 1           # 单实例并行发送数；同一顺序键的消息仍按顺序发送
         max-retry-times: 10      # 超过后进入死信
         retry-backoff: 30s
       cleanup:
@@ -144,6 +145,12 @@ chaos:
         batch-size: 500
     consumer:
       group: ""                  # 参与幂等键；为空时取 spring.application.name
+      inbox:
+        enabled: false           # 开启后去重记录与业务数据在同一事务提交，见“消费端 Inbox”
+        table-name: chaos_mq_inbox
+        retention: 30d           # 去重记录保留时长，应大于消息最长重投与人工重放的间隔
+        cleanup-interval: 1h
+        cleanup-batch-size: 500
       idempotent-enabled: true   # 开启时必须有 IdempotentRepository（chaos-redis-starter 提供）
       idempotent-ttl: 1d         # DONE 标记保留时长（幂等窗口），应大于 MQ 最长重投间隔
       processing-ttl: 5m         # PROCESSING 标记 TTL，应大于单条消息最长处理耗时
@@ -237,6 +244,32 @@ chaos:
   外部系统可直接投递的 topic 不要列入 `trusted-topics`，由业务从可信数据（如按业务单号查库）中自行设置租户。
 - 开启幂等但没有 `IdempotentRepository` 时，`wrap` 抛出 `ChaosDiagnosticException`（通常在启动阶段）；只发送不消费的服务不受影响。
 - `scripts/chaos create project <name> --template mq-consumer` 生成的工程包含一个可运行的 Kafka 消费者示例。
+
+### 消费端 Inbox（4.4.0+）
+
+Redis 幂等标记与业务事务不是原子的：业务已提交、标记还没写入时实例崩溃，消息会再执行一次。Inbox 把“这条消息处理过”
+写进业务库，与业务数据在同一个事务提交或回滚，对本库数据做到只生效一次。
+
+1. 执行建表脚本 `db/chaos-mq-inbox-schema-{mysql,postgresql,h2}.sql`。
+2. 设置 `chaos.mq.consumer.inbox.enabled=true`，需要 `JdbcTemplate` 与 `PlatformTransactionManager`，缺少时启动失败。
+3. 用 `ReliableMessageConsumerFactory.wrap(...)` 包装的消费者自动生效；直接写在 `@KafkaListener` 方法里的逻辑需要自己调用：
+
+```java
+@KafkaListener(topics = "order-paid", groupId = "points")
+public void onMessage(ConsumerRecord<String, OrderPaidEvent> record) {
+    inboxTemplate.executeOnce("points", record.topic(), messageId(record),
+            () -> pointsService.grant(record.value()));
+}
+```
+
+- 重复消息直接跳过并确认；处理失败时去重记录一起回滚，重投后会再次执行。
+- 只覆盖同一数据源内的写入。HTTP 调用、Redis 写入、发送消息不在事务内：对外发消息请写 Outbox，外部调用请使用幂等键。
+- 业务方法不能用 `REQUIRES_NEW` 另开事务，否则两者不再同时提交。
+
+### 并行派发（4.4.0+）
+
+`chaos.mq.outbox.dispatcher.concurrency` 大于 1 时，一批消息用虚拟线程并行发送，适合 broker 确认延迟较高的场景。
+相同顺序键的消息在同一组内依次发送；没有顺序键的消息不保证先后。认领超时过半仍未开始发送的消息会放回队列，避免被其它实例重复发送。
 
 ## 扩展点
 

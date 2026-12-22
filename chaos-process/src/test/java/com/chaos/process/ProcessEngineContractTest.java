@@ -297,6 +297,40 @@ abstract class ProcessEngineContractTest {
         assertRejected(() -> complete(claimed, "bob", "approve", Map.of()), ProcessErrorCode.PROCESS_TASK_CONFLICT, 409);
     }
 
+    /**
+     * 存储按 ID 读取时不带租户条件，由引擎核对：知道其它租户的实例或任务 ID 也不能读取或操作，且与“不存在”无法区分。
+     */
+    @Test
+    void operationsByIdShouldNotCrossTenants() {
+        ProcessInstance instance = start("leave", "L-tenant", Map.of(), "alice");
+        ProcessTask task = claimFirst(instance, "bob");
+        String other = "tenant-b";
+        ProcessInstanceOperation operation = new ProcessInstanceOperation(other, instance.id(), "alice", null);
+        ProcessTaskTransferCommand transfer = new ProcessTaskTransferCommand(other, task.id(), "bob", "frank", null,
+                task.version());
+
+        List<Runnable> byInstance = List.of(
+                () -> engine.instance(other, instance.id()),
+                () -> engine.activeTasks(other, instance.id()),
+                () -> engine.history(other, instance.id()),
+                () -> engine.withdraw(operation), () -> engine.cancel(operation),
+                () -> engine.suspend(operation), () -> engine.resume(operation));
+        byInstance.forEach(action -> assertRejected(action, ProcessErrorCode.PROCESS_INSTANCE_NOT_FOUND, 404));
+        List<Runnable> byTask = List.of(
+                () -> engine.claim(new ProcessTaskClaimCommand(other, task.id(), "bob", Set.of("manager"),
+                        task.version())),
+                () -> engine.complete(new ProcessTaskCompletionCommand(other, task.id(), "approve", "bob", null,
+                        task.version(), "cross-tenant", Map.of())),
+                () -> engine.transfer(transfer), () -> engine.delegate(transfer));
+        byTask.forEach(action -> assertRejected(action, ProcessErrorCode.PROCESS_TASK_NOT_FOUND, 404));
+
+        assertThat(engine.todoTasks(new ProcessTaskQuery(other, "bob", Set.of("manager"), null)).records()).isEmpty();
+        assertThat(engine.startedInstances(other, "alice", null).records()).isEmpty();
+        assertThat(engine.instance(TENANT, instance.id()).status()).isEqualTo(ProcessInstanceStatus.RUNNING);
+        complete(task, "bob", "approve", Map.of());
+        assertThat(engine.doneTasks(other, "bob", null).records()).isEmpty();
+    }
+
     @Test
     void completionShouldBeIdempotentAndValidateEvent() {
         ProcessInstance instance = start("leave", "L-9", Map.of(), "alice");

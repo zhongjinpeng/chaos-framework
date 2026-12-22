@@ -1,5 +1,6 @@
 package com.chaos.authorization.core;
 
+import com.chaos.authorization.external.ExternalIdentity;
 import com.chaos.security.api.auth.LoginUser;
 import java.util.Optional;
 import org.springframework.security.authentication.AuthenticationServiceException;
@@ -74,6 +75,23 @@ public interface ChaosAuthorizationUserService {
     default LoginUser loadByEmail(String tenant, String email) {
         throw new AuthenticationServiceException(
                 "ChaosAuthorizationUserService does not support email login; override loadByEmail");
+    }
+
+    /**
+     * 按外部身份（LDAP、企业微信、钉钉等）加载用户，身份已由身份源确认。
+     *
+     * <p>应按“租户 + 身份源名称 + {@link ExternalIdentity#subject()}”查找绑定关系。手机号、邮箱、用户名可能被重新分配，
+     * 不要用它们自动关联已有账号。没有绑定或账号不可用时抛出
+     * {@link org.springframework.security.core.AuthenticationException} 的子类。</p>
+     *
+     * @param tenant   租户标识，可为空字符串
+     * @param identity 外部身份
+     * @return 登录用户
+     * @since 4.4.0
+     */
+    default LoginUser loadByExternalIdentity(String tenant, ExternalIdentity identity) {
+        throw new AuthenticationServiceException(
+                "ChaosAuthorizationUserService does not support external login; override loadByExternalIdentity");
     }
 
     /**

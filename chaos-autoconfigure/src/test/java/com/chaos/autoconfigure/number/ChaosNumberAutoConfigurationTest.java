@@ -13,6 +13,8 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * 业务单号自动装配测试。
@@ -69,5 +71,17 @@ class ChaosNumberAutoConfigurationTest {
                 .withPropertyValues("chaos.production-safety.production-mode=true")
                 .run(context -> assertThat(context).hasFailed().getFailure()
                         .hasStackTraceContaining("inMemorySequenceStore"));
+    }
+
+    @Test
+    void shouldRegisterRetentionTaskOnlyWhenConfigured() {
+        ApplicationContextRunner jdbc = contextRunner.withPropertyValues("chaos.number.store=jdbc")
+                .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
+                .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class));
+        jdbc.run(context -> assertThat(context).hasNotFailed().doesNotHaveBean("chaosNumberRetentionTask"));
+        jdbc.withPropertyValues("chaos.number.jdbc.retention=90d")
+                .run(context -> assertThat(context).hasNotFailed().hasBean("chaosNumberRetentionTask"));
+        jdbc.withPropertyValues("chaos.number.jdbc.retention=1h")
+                .run(context -> assertThat(context).hasFailed());
     }
 }

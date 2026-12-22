@@ -1,5 +1,6 @@
 package com.chaos.mq.jdbc;
 
+import com.chaos.core.sql.SqlIdentifiers;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -31,7 +32,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -80,8 +80,6 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
      * ordering_key 列长度，超长的顺序键会被截断（只会让更多消息串行，不会破坏顺序）。
      */
     static final int ORDERING_KEY_MAX_LENGTH = 255;
-
-    private static final Pattern TABLE_NAME_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?");
 
     private final JdbcOperations jdbcOperations;
 
@@ -728,11 +726,7 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
      * 表名会直接拼进 SQL，只允许普通标识符（可带 schema 前缀），防止配置项变成注入入口。
      */
     static String safeTableName(String tableName) {
-        String value = tableName == null || tableName.isBlank() ? "chaos_mq_outbox" : tableName.trim();
-        if (!TABLE_NAME_PATTERN.matcher(value).matches()) {
-            throw new IllegalArgumentException("Illegal outbox table name: " + value);
-        }
-        return value;
+        return SqlIdentifiers.tableName(tableName, "chaos_mq_outbox", "outbox tableName");
     }
 
     private RowMapper<ReliableMessage> mapper() {

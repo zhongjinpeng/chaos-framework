@@ -102,31 +102,22 @@ public class AuthResponseEnvelopeGatewayFilterFactory
         }
 
         @Override
-        public HttpHeaders getHeaders() {
-            HttpHeaders headers = new HttpHeaders();
-            headers.putAll(super.getHeaders());
-            headers.remove(HttpHeaders.CONTENT_LENGTH);
-            headers.remove(HttpHeaders.TRANSFER_ENCODING);
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            if (traceId != null && !traceId.isBlank()) {
-                headers.set(ChaosHeaders.TRACE_ID, traceId);
-            }
-            return headers;
-        }
-
-        @Override
         public Mono<Void> writeWith(Publisher<? extends DataBuffer> body) {
             if (getStatusCode() != null && !getStatusCode().is2xxSuccessful()) {
                 return super.writeWith(body);
             }
+            // 响应体会被改写，上游的长度与分块头不再成立；其余响应头（Set-Cookie、Cache-Control 等）原样保留。
+            getHeaders().remove(HttpHeaders.CONTENT_LENGTH);
+            getHeaders().remove(HttpHeaders.TRANSFER_ENCODING);
             return DataBufferUtils.join(body, maxBodyBytes)
-                    .flatMap(buffer -> {
+                    .map(buffer -> {
                         byte[] bytes = new byte[buffer.readableByteCount()];
                         buffer.read(bytes);
                         DataBufferUtils.release(buffer);
-                        return writeEnvelope(bytes);
+                        return bytes;
                     })
-                    .switchIfEmpty(Mono.defer(() -> writeEnvelope(null)));
+                    .defaultIfEmpty(new byte[0])
+                    .flatMap(this::writeEnvelope);
         }
 
         @Override
@@ -141,7 +132,7 @@ public class AuthResponseEnvelopeGatewayFilterFactory
                 envelope.put("message", "success");
                 envelope.set(
                         "data",
-                        responseBody == null || responseBody.length == 0
+                        responseBody.length == 0
                                 ? objectMapper.nullNode()
                                 : objectMapper.readTree(responseBody));
                 if (traceId != null && !traceId.isBlank()) {
@@ -149,6 +140,12 @@ public class AuthResponseEnvelopeGatewayFilterFactory
                 }
                 envelope.put("timestamp", System.currentTimeMillis());
                 byte[] output = objectMapper.writeValueAsBytes(envelope);
+                HttpHeaders headers = getHeaders();
+                headers.setContentType(MediaType.APPLICATION_JSON);
+                headers.setContentLength(output.length);
+                if (traceId != null && !traceId.isBlank()) {
+                    headers.set(ChaosHeaders.TRACE_ID, traceId);
+                }
                 DataBuffer wrapped = bufferFactory().wrap(output);
                 return super.writeWith(Mono.just(wrapped));
             } catch (Exception exception) {

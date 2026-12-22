@@ -69,6 +69,10 @@ public final class ChaosFeatureCatalog {
                     "issuer", endpoint(context, "chaos.authorization.issuer"),
                     "token.type", value(context, "chaos.authorization.token.type", "JWT"),
                     "client.store-type", value(context, "chaos.authorization.client.store-type", "MEMORY"))),
+            entry("authorization-identity", "authorization.ChaosAuthorizationIdentityAutoConfiguration",
+                    context -> settings(
+                            "mfa-enabled", value(context, "chaos.authorization.mfa.enabled", "false"),
+                            "mfa-store", beanTypes(context, "com.chaos.authorization.mfa.MfaChallengeStore"))),
             entry("gateway", "gateway.ChaosGatewayAutoConfiguration", context -> settings(
                     "auth-enabled", value(context, "chaos.security.enabled", "true"),
                     "token.type", value(context, "chaos.security.token.type", "JWT"),
@@ -118,6 +122,13 @@ public final class ChaosFeatureCatalog {
                     "quota-store", beanTypes(context, "com.chaos.ai.support.TokenUsageStore"),
                     "listeners", beanTypes(context, "com.chaos.ai.support.AiCallListener"),
                     "chat-memory", beanTypes(context, "com.chaos.ai.memory.ChatMemory"))),
+            entry("ai-rag", "ai.ChaosAiRagAutoConfiguration", context -> settings(
+                    "store", beanTypes(context, "com.chaos.ai.rag.VectorStore"),
+                    "access-resolver", beanTypes(context, "com.chaos.ai.rag.KnowledgeAccessResolver"))),
+            entry("ai-mcp", "ai.ChaosAiMcpAutoConfiguration", context -> settings(
+                    "server-enabled", value(context, "chaos.ai.mcp.server.enabled", "false"),
+                    "server-tools", value(context, "chaos.ai.mcp.server.tools", "（未配置）"),
+                    "confirmation-store", beanTypes(context, "com.chaos.ai.support.ToolConfirmationStore"))),
             entry("feature", "feature.ChaosFeatureAutoConfiguration", context -> settings(
                     "implementation", beanTypes(context, "com.chaos.core.feature.FeatureFlags"))),
             entry("number", "number.ChaosNumberAutoConfiguration", context -> settings(

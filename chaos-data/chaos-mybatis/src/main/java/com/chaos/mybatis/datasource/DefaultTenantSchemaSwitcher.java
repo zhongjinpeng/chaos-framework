@@ -1,5 +1,6 @@
 package com.chaos.mybatis.datasource;
 
+import com.chaos.core.sql.DatabaseType;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -239,23 +240,15 @@ public class DefaultTenantSchemaSwitcher implements TenantSchemaSwitcher {
                     return Dialect.MYSQL;
                 }
             }
-            String product = metaData.getDatabaseProductName();
-            if (product != null) {
-                String lowerProduct = product.toLowerCase(Locale.ROOT);
-                if (lowerProduct.contains("postgresql")) {
-                    return Dialect.POSTGRESQL;
-                }
-                if (lowerProduct.contains("h2")) {
-                    return Dialect.H2;
-                }
-                if (lowerProduct.contains("mysql") || lowerProduct.contains("mariadb")) {
-                    return Dialect.MYSQL;
-                }
-            }
+            return switch (DatabaseType.of(metaData.getDatabaseProductName())) {
+                case POSTGRESQL -> Dialect.POSTGRESQL;
+                case H2 -> Dialect.H2;
+                case MYSQL, MARIADB -> Dialect.MYSQL;
+                case UNKNOWN -> Dialect.GENERIC;
+            };
         } catch (SQLException ignored) {
             return Dialect.GENERIC;
         }
-        return Dialect.GENERIC;
     }
 
     private static Connection wrapRestoringConnection(Connection delegate, Dialect dialect, RestoreTarget restoreTarget) {

@@ -3,6 +3,7 @@ package com.chaos.ai.redis;
 import com.chaos.ai.ChatMessage;
 import com.chaos.ai.memory.ChatMemory;
 import com.chaos.ai.memory.ChatMessageJson;
+import org.redisson.api.RBucket;
 import org.redisson.api.RList;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
@@ -51,6 +52,20 @@ public final class RedisChatMemory implements ChatMemory {
     @Override
     public void clear(String key) {
         list(key).delete();
+    }
+
+    @Override
+    public boolean claimToolCall(String key, String toolCallId) {
+        return claim(key, toolCallId).setIfAbsent("1", ttl);
+    }
+
+    @Override
+    public void releaseToolCall(String key, String toolCallId) {
+        claim(key, toolCallId).delete();
+    }
+
+    private RBucket<String> claim(String key, String toolCallId) {
+        return redissonClient.getBucket(key + ":claim:" + toolCallId, StringCodec.INSTANCE);
     }
 
     private RList<String> list(String key) {

@@ -24,6 +24,11 @@
 | `assistant.ChatAssistant` / `ChatAssistants` | 对话助手：会话历史、工具调用循环、敏感操作确认、流式输出 |
 | `tool.AiTool` / `AiToolParam` / `ToolCallback` / `ToolRegistry` | 把 Bean 方法暴露为工具，参数 JSON Schema 由方法签名生成 |
 | `memory.ChatMemory` | 会话历史存储；`InMemoryChatMemory`（开发）与 `redis.RedisChatMemory`（多实例） |
+| `structured.StructuredChat` | 让模型按 Java 类型返回结果，本地校验并自动重试（4.4.0+） |
+| `prompt.Prompts` / `PromptRepository` | 提示词版本与灰度发布（4.4.0+） |
+| `support.ModelPrice` / `evaluation.Evaluation` | 调用费用统计；提示词与模型的离线评测（4.4.0+） |
+| `embedding.EmbeddingModels` / `rag.KnowledgeBases` | 向量模型与带租户、权限过滤的知识库（4.4.0+） |
+| `mcp.McpToolServer` / `McpRemoteTools` | 向外部 AI 客户端开放工具，或引入外部 MCP 服务的工具（4.4.0+） |
 
 ## 支持的厂商
 
@@ -222,7 +227,7 @@ chaos:
 ```
 
 - 调用前检查当天已用量（输入加输出 token），达到上限抛出 `AI_QUOTA_RATE_LIMITED`（HTTP 429，不可重试）；调用成功后按实际用量累加，
-  因此最后一次调用可能略超上限。
+  因此最后一次调用可能略超上限。流式调用被取消，或输出一部分后失败时，按请求与已收到的内容估算用量后计入。
 - 租户、用户取自发起调用时的请求上下文；后台任务等没有上下文的调用不受对应维度限制。
 - 存在 `RedissonClient`（`chaos-redis-starter`）时使用 Redis 计数，多实例共享；否则为进程内计数，生产模式下拒绝启动
   （放行名称 `in-memory-token-usage-store`）。计数存储故障时放行并记录告警。
@@ -249,7 +254,7 @@ chaos:
 每次实际发往厂商的调用（回退时每次尝试各算一次）都会通知 `AiCallListener`：
 
 - 存在 `MeterRegistry` 时记录 `chaos.ai.calls`（标签 `model`、`provider`、`outcome`、`error`）、`chaos.ai.call.duration`、
-  `chaos.ai.tokens`（标签 `type`：input / output / cache_read）。`deploy/observability` 中的 `ChaosAiCallsFailing` 告警基于前者。
+  `chaos.ai.tokens`（标签 `type`：input / output / cache_read），配置单价后还有 `chaos.ai.cost`。`deploy/observability` 中的 `ChaosAiCallsFailing` 告警基于前者。
 - `chaos.ai.audit.enabled=true` 且引入了 chaos-audit 时写入审计，动作为 `ai.chat`，记录用户、租户、模型、用量、耗时与结果，不记录提示词与回复。
 - 自定义计费、日志等：注册 `AiCallListener` Bean 即可，回调同步执行，不要阻塞。
 
@@ -313,7 +318,10 @@ if (reply.awaitingConfirmation()) {
   用户没有确认而是直接发新消息时，待确认的调用视为取消，模型会收到“未执行”的结果。
 - 一轮内工具调用超过 `max-tool-rounds` 时停止并回复提示，防止模型陷入循环。
 - 模型调用失败时：本轮还没执行过工具则不写历史（用户可直接重试）；已执行过工具则把已发生的部分写入历史，避免重试时重复执行。
-- 同一会话的并发请求不加锁，界面上应在一轮结束前禁止再次发送。
+- 等待确认的工具执行前会原子认领，并发确认只执行一次，其余请求抛出 `IllegalStateException`。工具已执行但结果没能写入历史时
+  认领保留到会话过期，不能再次确认；用户直接追问时模型会收到“结果未知”。自定义 `ChatMemory` 需覆盖 `claimToolCall` /
+  `releaseToolCall` 才有这层保护。
+- 除上述认领外，同一会话的并发请求不加锁，界面上应在一轮结束前禁止再次发送。
 
 会话历史默认存储在进程内（单实例开发用）；存在 `RedissonClient` 时自动改用 Redis。生产模式下配置了助手却仍是进程内存储会拒绝启动
 （豁免名 `in-memory-chat-memory`）。
@@ -351,6 +359,137 @@ public SseEmitter confirm(@PathVariable String id, @RequestBody ConfirmRequest r
 - `RedisAiStoresIT`：真实 Redis 上的会话历史与配额计数，`-Pchaos-integration-test verify` 时运行。
 - `OllamaChatModelIT`：对接真实 Ollama 的同步、流式与助手工具循环冒烟测试，需要下载模型，默认跳过；
   `CHAOS_IT_OLLAMA=true` 启用，`CHAOS_IT_OLLAMA_MODEL` / `CHAOS_IT_OLLAMA_IMAGE` 覆盖模型与镜像。
+
+## 结构化输出（4.4.0+）
+
+```java
+record Ticket(@AiField(description = "问题分类") Category category, @AiField(description = "一句话摘要") String summary) { }
+
+Ticket ticket = StructuredChat.of(chatModels.getDefault())
+        .call(ChatRequest.of("提取工单信息：" + userText), Ticket.class).value();
+```
+
+- 结果先按 JSON Schema 约束，再在本地反序列化并校验；不合格时把错误告诉模型重试，仍不合格抛出 `AI_OUTPUT_INVALID`。
+- `chaos.ai.models.<名称>.structured-output` 声明模型的支持方式：`json-schema`、`json-object`（默认）或 `prompt`。
+- 格式正确不代表内容正确：金额、单号等关键字段仍要用业务数据核对。
+
+## 提示词版本与灰度（4.4.0+）
+
+```yaml
+chaos:
+  ai:
+    prompts:
+      templates:
+        service:
+          active: v1
+          candidate: v2
+          candidate-percent: 10          # 同一会话始终使用同一版本
+          versions:
+            v1: { location: classpath:prompts/service-v1.md }
+            v2: { location: classpath:prompts/service-v2.md }
+    assistants:
+      support:
+        prompt: service                  # 与 system-prompt 二选一
+        prompt-variables: { company: 某公司 }
+```
+
+- 版本号会写入调用审计，可以按版本比较费用与失败率。已经使用过的版本不要改内容，应新增版本。
+- `store: jdbc` 时提示词保存在数据库，通过 `JdbcPromptRepository.add` 与 `publish` 在线发布，表结构见
+  `db/chaos-ai-prompt-schema-*.sql`；新版本最迟在 `release-cache-ttl`（默认 30 秒）后生效。
+- 不要把终端用户的输入作为变量填进系统提示词，否则用户可以改写系统指令。
+
+## 费用与评测（4.4.0+）
+
+配置单价后，每次调用的费用写入指标 `chaos.ai.cost`（标签 `model`、`provider`、`currency`）与审计：
+
+```yaml
+chaos:
+  ai:
+    models:
+      assistant:
+        price: { currency: CNY, input-per-million: 2.4, output-per-million: 9.6, cached-input-per-million: 0.6 }
+```
+
+费用按配置单价估算，不等于厂商账单，不同币种不换算；向量模型的费用目前不统计。
+
+`Evaluation` 用一组固定用例比较不同提示词或模型，建议放在单独的测试任务中运行，因为会真实调用模型并产生费用。
+
+## 知识库（RAG，4.4.0+）
+
+```yaml
+chaos:
+  ai:
+    embeddings:
+      default: { provider: qwen, model: text-embedding-v4, dimensions: 1024 }
+    rag:
+      enabled: true
+      store: pgvector                    # 默认 memory 只用于开发，生产环境拒绝启动
+      knowledge-bases:
+        handbook:
+          embedding: default
+          description: 员工手册与报销制度   # 填写后注册为工具 search_handbook
+    assistants:
+      support:
+        tools: [search_handbook]
+```
+
+```java
+knowledgeBases.get("handbook").index(new KnowledgeDocument("doc-1", "差旅制度", text, url,
+        Set.of(KnowledgeReaders.dept("9"), KnowledgeReaders.role("finance")), Map.of()));
+```
+
+- **权限在数据库里过滤**：先按租户隔离，再按文档的 `readers` 与当前用户的用户、部门、角色标识匹配。模型无法扩大范围。
+  没有登录用户或没有租户时拒绝检索；单租户系统设置 `tenant-required: false`。
+- 文档必须声明 `readers`，全员可见需要显式写 `KnowledgeReaders.EVERYONE`。原文档权限变化后要重新索引，框架不会自动同步。
+- 部门标识取自 `SubjectAttributeResolver` 提供的 `deptId`、`deptIds`，下级部门不自动展开。需要其它规则时注册
+  `KnowledgeAccessResolver` Bean。
+- 建表脚本为 `db/chaos-ai-knowledge-schema-postgresql.sql`，需要 pgvector 0.8 及以上；`vector(1024)` 必须与
+  `dimensions` 一致。更换向量模型后旧向量不再参与检索，需要重新索引全部文档。
+- 只接收纯文本或 Markdown，PDF、Word 需要先提取文本。检索到的内容会发送给模型厂商，也可能包含诱导模型的文字，
+  因此能修改数据的工具应设置 `confirm = true`。
+
+## MCP（4.4.0+）
+
+需要在业务应用中引入 `io.modelcontextprotocol.sdk:mcp`（版本由 `chaos-dependencies` 管理）。
+
+### 向外部 AI 客户端开放工具
+
+```yaml
+chaos:
+  ai:
+    mcp:
+      server:
+        enabled: true
+        tools: [orderStatus, cancelOrder]   # 必须逐个列出，不支持 *
+```
+
+- 地址为 `POST /mcp`（Streamable HTTP，无状态）。请求必须携带本系统签发的访问令牌，工具以该用户的身份执行，
+  `@Permission`、租户与数据权限照常生效；未登录返回 401。目前不提供 MCP 规范中的 OAuth 自动发现，令牌需要在客户端手工配置。
+- 带 `Origin` 头的浏览器请求默认拒绝，用 `allowed-origins` 放行。
+- `confirm = true` 的工具不会直接执行，而是返回确认编号。由业务在已登录的接口中调用 `ToolConfirmations.find` 展示参数，
+  再调用 `approve` 或 `reject`；只有发起人本人可以确认，且只执行一次。**不要把确认做成工具**，否则模型可以批准自己。
+- 开启 `chaos.ai.audit.enabled` 后，每次调用写入审计动作 `ai.tool`，不含参数与结果。
+
+### 使用外部 MCP 服务
+
+```yaml
+chaos:
+  ai:
+    mcp:
+      clients:
+        crm:
+          url: https://mcp.example.com/mcp
+          headers: { Authorization: "Bearer ${CRM_TOKEN}" }
+          tools: [query_customer, create_lead]
+          trusted-tools: [query_customer]     # 免确认，只应包含只读工具
+    assistants:
+      support:
+        tools: [crm_query_customer]           # 名称为 <连接名>_<工具名>
+```
+
+- 只引入列出的工具；没有列入 `trusted-tools` 的每次执行都需要用户确认。当前用户的令牌不会转发给外部服务。
+- 应用启动时连接并读取工具，连接失败或缺少工具会启动失败；外部服务长期不可用时先移除该连接。
+- 调用失败不自动重试，因为请求可能已经在外部执行。
 
 ## 错误处理
 

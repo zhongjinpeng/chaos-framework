@@ -25,6 +25,8 @@ public enum AiErrorCode implements ErrorCode {
     AI_CAPABILITY_UNSUPPORTED("the configured model does not support this capability"),
     /** 超出本系统为租户或用户设置的 token 配额（不是厂商限流），配额周期结束前重试没有意义。 */
     AI_QUOTA_RATE_LIMITED("AI usage quota exceeded"),
+    /** 模型输出无法解析为要求的结构，修复重试后仍不符合。 */
+    AI_OUTPUT_INVALID("model output does not match the required structure"),
     /** 鉴权失败、请求被拒绝或响应无法解析等其它错误，通常是配置问题。 */
     AI_PROVIDER_ERROR("model service call failed");
 

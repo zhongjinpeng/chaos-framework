@@ -4,6 +4,8 @@ import com.chaos.audit.AuditAction;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.AuditOutcome;
 import com.chaos.audit.AuditSupport;
+import com.chaos.authorization.mfa.MfaLoginGate;
+import com.chaos.authorization.mfa.MfaRequiredException;
 import com.chaos.authorization.kickout.AuthorizationKickoutService;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.ratelimit.AuthorizationRateLimiter;
@@ -68,6 +70,8 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
 
     private final AuthorizationRateLimiter rateLimiter;
 
+    private final MfaLoginGate mfaLoginGate;
+
     /**
      * 创建自定义 grant_type 认证提供者。
      */
@@ -112,6 +116,26 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
             AuthorizationSessionRegistry sessionRegistry,
             AuditEventPublisher auditEventPublisher,
             AuthorizationRateLimiter rateLimiter) {
+        this(handlers, authorizationService, tokenGenerator, kickoutService, sessionRegistry, auditEventPublisher,
+                rateLimiter, null);
+    }
+
+    /**
+     * 创建带两步验证的自定义 grant_type 认证提供者。
+     *
+     * @param mfaLoginGate 两步验证，可为 {@code null}（不启用）
+     * @since 4.4.0
+     */
+    public ChaosGrantAuthenticationProvider(
+            List<ChaosGrantAuthenticationHandler> handlers,
+            OAuth2AuthorizationService authorizationService,
+            OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator,
+            AuthorizationKickoutService kickoutService,
+            AuthorizationSessionRegistry sessionRegistry,
+            AuditEventPublisher auditEventPublisher,
+            AuthorizationRateLimiter rateLimiter,
+            MfaLoginGate mfaLoginGate) {
+        this.mfaLoginGate = mfaLoginGate;
         this.rateLimiter = rateLimiter;
         this.handlers = new LinkedHashMap<>();
         handlers.forEach(handler -> this.handlers.put(handler.grantType().getValue(), handler));
@@ -130,7 +154,10 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
         ChaosGrantAuthenticationToken grantAuthentication = (ChaosGrantAuthenticationToken) authentication;
         OAuth2ClientAuthenticationToken clientPrincipal = authenticatedClient(grantAuthentication);
         RegisteredClient registeredClient = clientPrincipal.getRegisteredClient();
-        if (!registeredClient.getAuthorizationGrantTypes().contains(grantAuthentication.getGrantType())) {
+        // 第二步只能延续同一客户端已获准的第一步登录，不需要单独授权
+        boolean secondFactor = ChaosAuthorizationGrantTypes.MFA.equals(grantAuthentication.getGrantType());
+        if (!secondFactor
+                && !registeredClient.getAuthorizationGrantTypes().contains(grantAuthentication.getGrantType())) {
             throw oauth2(OAuth2ErrorCodes.UNAUTHORIZED_CLIENT,
                     "client is not authorized for grant_type: " + grantAuthentication.getGrantType().getValue());
         }
@@ -146,7 +173,14 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
         LoginUser loginUser;
         try {
             enforceRateLimit(grantAuthentication, loginContext);
-            loginUser = handler.authenticate(loginParameters);
+            loginUser = handler.authenticate(loginParameters, registeredClient.getClientId());
+            if (mfaLoginGate != null && !secondFactor) {
+                mfaLoginGate.check(loginUser, grantAuthentication.getGrantType().getValue(),
+                        registeredClient.getClientId());
+            }
+        } catch (MfaRequiredException ex) {
+            publishMfaRequired(registeredClient, ex.challenge().user(), loginContext);
+            throw ex;
         } catch (AuthenticationException ex) {
             publishLoginFailure(registeredClient, loginParameters, loginContext, ex);
             throw ex;
@@ -243,6 +277,22 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
             return cause.getMessage();
         }
         return exception.getMessage();
+    }
+
+    /**
+     * 第一步通过、等待第二步验证：单独记录，密码已泄露时可以从这里发现。
+     */
+    private void publishMfaRequired(
+            RegisteredClient registeredClient,
+            LoginUser loginUser,
+            AuthorizationLoginContext loginContext) {
+        auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_LOGIN_MFA_REQUIRED, AuditOutcome.SUCCESS)
+                .principalId(loginUser.userId())
+                .tenantId(loginUser.tenantId())
+                .clientId(registeredClient.getClientId())
+                .ip(loginContext.ip())
+                .attributes(LoginAuditAttributes.from(loginUser.username(), loginContext))
+                .build());
     }
 
     /**

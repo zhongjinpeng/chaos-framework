@@ -27,6 +27,20 @@ public final class ChaosAuthorizationGrantTypes {
      */
     public static final AuthorizationGrantType EMAIL_CODE = new AuthorizationGrantType("email_code");
 
+    /**
+     * 两步验证的第二步：参数 {@code mfa_token}、{@code code}，可选 {@code mfa_method}。不需要在客户端的 grant-types 中声明。
+     *
+     * @since 4.4.0
+     */
+    public static final AuthorizationGrantType MFA = new AuthorizationGrantType("mfa");
+
+    /**
+     * 外部身份登录：参数 {@code provider} 与身份源要求的凭据。
+     *
+     * @since 4.4.0
+     */
+    public static final AuthorizationGrantType EXTERNAL = new AuthorizationGrantType("external");
+
     private ChaosAuthorizationGrantTypes() {
     }
 }

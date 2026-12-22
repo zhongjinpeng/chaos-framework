@@ -2,6 +2,7 @@ package com.chaos.process.jdbc;
 
 import com.chaos.core.result.PageQuery;
 import com.chaos.core.result.PageResult;
+import com.chaos.core.sql.SqlIdentifiers;
 import com.chaos.process.ProcessActivity;
 import com.chaos.process.ProcessDefinition;
 import com.chaos.process.ProcessErrorCode;
@@ -70,11 +71,8 @@ public class JdbcProcessStore implements ProcessStore {
         // Jackson 3 的 ObjectMapper 不可变且内置 Java 时间类型支持，直接共享即可，不会污染调用方实例。
         this.mapper = Objects.requireNonNull(mapper, "mapper must not be null");
         this.transactionTemplate = Objects.requireNonNull(transactionTemplate, "transactionTemplate must not be null");
-        String value = tablePrefix == null || tablePrefix.isBlank() ? "chaos_process_" : tablePrefix;
-        if (!value.matches("[A-Za-z_][A-Za-z0-9_]*")) {
-            throw new IllegalArgumentException("Invalid process table prefix: " + value);
-        }
-        this.prefix = value;
+        this.prefix = SqlIdentifiers.identifier(
+                tablePrefix == null || tablePrefix.isBlank() ? "chaos_process_" : tablePrefix, "process tablePrefix");
     }
 
     @Override

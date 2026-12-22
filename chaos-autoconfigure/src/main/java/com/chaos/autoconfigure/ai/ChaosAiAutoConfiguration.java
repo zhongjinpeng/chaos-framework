@@ -4,17 +4,25 @@ import com.chaos.ai.ChatModel;
 import com.chaos.ai.ChatModels;
 import com.chaos.ai.assistant.ChatAssistant;
 import com.chaos.ai.assistant.ChatAssistants;
+import com.chaos.ai.audit.AuditAiCallListener;
+import com.chaos.ai.audit.AuditToolCallListener;
+import com.chaos.ai.embedding.EmbeddingModels;
+import com.chaos.ai.jdbc.JdbcPromptRepository;
 import com.chaos.ai.memory.ChatMemory;
 import com.chaos.ai.memory.InMemoryChatMemory;
-import com.chaos.ai.redis.RedisChatMemory;
-import com.chaos.ai.tool.ToolRegistry;
-import com.chaos.ai.audit.AuditAiCallListener;
 import com.chaos.ai.micrometer.MicrometerAiCallListener;
+import com.chaos.ai.prompt.PromptRepository;
+import com.chaos.ai.prompt.PromptTemplate;
+import com.chaos.ai.prompt.Prompts;
+import com.chaos.ai.redis.RedisChatMemory;
 import com.chaos.ai.redis.RedisTokenUsageStore;
 import com.chaos.ai.support.AiCallListener;
 import com.chaos.ai.support.InMemoryTokenUsageStore;
 import com.chaos.ai.support.TokenQuota;
 import com.chaos.ai.support.TokenUsageStore;
+import com.chaos.ai.tool.ToolCallback;
+import com.chaos.ai.tool.ToolRegistry;
+import com.chaos.ai.tool.ToolSource;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.autoconfigure.support.ProductionSafety;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -25,10 +33,12 @@ import java.time.Clock;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.concurrent.Executor;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.concurrent.Executor;
+import java.util.function.Function;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
@@ -42,6 +52,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.util.ClassUtils;
 
 /**
@@ -67,7 +78,8 @@ import org.springframework.util.ClassUtils;
         "org.springframework.boot.micrometer.metrics.autoconfigure.export.simple.SimpleMetricsExportAutoConfiguration",
         "org.redisson.spring.starter.RedissonAutoConfigurationV4",
         "com.chaos.autoconfigure.redis.ChaosRedisAutoConfiguration",
-        "com.chaos.autoconfigure.audit.ChaosAuditAutoConfiguration"
+        "com.chaos.autoconfigure.audit.ChaosAuditAutoConfiguration",
+        "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration"
 })
 @EnableConfigurationProperties(ChaosAiProperties.class)
 @ConditionalOnClass(name = {"com.chaos.ai.ChatModels", "tools.jackson.databind.json.JsonMapper"})
@@ -109,8 +121,46 @@ public class ChaosAiAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    public ToolRegistry chaosAiToolRegistry(ConfigurableListableBeanFactory beanFactory) {
-        return ToolRegistry.lazy(() -> AiToolBeans.collect(beanFactory));
+    public ToolRegistry chaosAiToolRegistry(ConfigurableListableBeanFactory beanFactory,
+                                            ObjectProvider<ToolSource> sources) {
+        return ToolRegistry.lazy(() -> {
+            List<ToolCallback> tools = new ArrayList<>(AiToolBeans.collect(beanFactory));
+            sources.orderedStream().forEach(source -> tools.addAll(source.tools()));
+            return tools;
+        });
+    }
+
+    /**
+     * 向量模型，被知识库引用。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public EmbeddingModels chaosEmbeddingModels(ChaosAiProperties properties) {
+        return ChaosChatModelsFactory.embeddings(properties);
+    }
+
+    /**
+     * 配置文件中的提示词。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "chaos.ai.prompts", name = "store", havingValue = "config", matchIfMissing = true)
+    public PromptRepository chaosAiPromptRepository(ChaosAiProperties properties) {
+        return ChaosChatModelsFactory.prompts(properties.getPrompts());
+    }
+
+    /**
+     * 提示词入口。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public Prompts chaosAiPrompts(ObjectProvider<PromptRepository> repository) {
+        PromptRepository available = repository.getIfAvailable();
+        if (available == null) {
+            throw ChaosChatModelsFactory.invalid("chaos.ai.prompts.store=jdbc 但没有可用的数据库",
+                    "容器中没有 JdbcOperations", "引入 spring-boot-starter-jdbc 并配置数据源，或改用 store=config");
+        }
+        return new Prompts(available);
     }
 
     /**
@@ -119,7 +169,8 @@ public class ChaosAiAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public ChatAssistants chaosChatAssistants(ChaosAiProperties properties, ChatModels chatModels,
-                                              ChatMemory chatMemory, ToolRegistry toolRegistry) {
+                                              ChatMemory chatMemory, ToolRegistry toolRegistry,
+                                              Prompts prompts) {
         Map<String, ChatAssistant> assistants = new LinkedHashMap<>();
         Executor executor = assistantExecutor();
         properties.getAssistants().forEach((name, config) -> {
@@ -133,6 +184,9 @@ public class ChaosAiAutoConfiguration {
                     .maxTokens(config.getMaxTokens())
                     .keyPrefix(properties.getMemory().getKeyPrefix())
                     .executor(executor);
+            if (config.getPrompt() != null && !config.getPrompt().isBlank()) {
+                builder.prompt(assistantPrompt(name, config, properties.getPrompts(), prompts));
+            }
             if (!config.getTools().isEmpty()) {
                 List<String> toolNames = List.copyOf(config.getTools());
                 builder.tools(() -> toolRegistry.select(toolNames));
@@ -158,6 +212,37 @@ public class ChaosAiAutoConfiguration {
                 }
             }
         });
+    }
+
+    /**
+     * 渲染后的提示词沿用原来的名称与版本，指标与审计才能按版本对比效果。
+     */
+    private static Function<String, PromptTemplate> assistantPrompt(String assistant,
+            ChaosAiProperties.Assistant config, ChaosAiProperties.Prompts promptProperties, Prompts prompts) {
+        if (config.getSystemPrompt() != null && !config.getSystemPrompt().isBlank()) {
+            throw ChaosChatModelsFactory.invalid("对话助手 '" + assistant + "' 同时配置了 prompt 与 system-prompt",
+                    "两者都是系统提示词，无法确定使用哪一个",
+                    "只保留 chaos.ai.assistants." + assistant + ".prompt 或 system-prompt");
+        }
+        Map<String, String> variables = Map.copyOf(config.getPromptVariables());
+        Function<PromptTemplate, PromptTemplate> render = template ->
+                new PromptTemplate(template.name(), template.version(), template.render(variables));
+        if (promptProperties.getStore() == ChaosAiProperties.PromptStore.CONFIG) {
+            // 内容随应用发布，启动时逐个版本渲染一遍；数据库中的内容会变化，只能在使用时检查
+            ChaosAiProperties.Prompt configured = promptProperties.getTemplates().get(config.getPrompt());
+            try {
+                if (configured == null) {
+                    render.apply(prompts.get(config.getPrompt()));
+                } else {
+                    configured.getVersions().keySet()
+                            .forEach(version -> render.apply(prompts.version(config.getPrompt(), version)));
+                }
+            } catch (IllegalArgumentException | IllegalStateException | NoSuchElementException e) {
+                throw ChaosChatModelsFactory.invalid("对话助手 '" + assistant + "' 的提示词不可用", e.getMessage(),
+                        "检查 chaos.ai.assistants." + assistant + ".prompt 与 prompt-variables");
+            }
+        }
+        return conversationKey -> render.apply(prompts.get(config.getPrompt(), conversationKey));
     }
 
     private static ChatModel assistantModel(String assistant, String modelName, ChatModels chatModels) {
@@ -235,6 +320,28 @@ public class ChaosAiAutoConfiguration {
     }
 
     /**
+     * 数据库中的提示词。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.jdbc.core.JdbcOperations")
+    @ConditionalOnBean(type = "org.springframework.jdbc.core.JdbcOperations")
+    @ConditionalOnProperty(prefix = "chaos.ai.prompts", name = "store", havingValue = "jdbc")
+    static class JdbcPromptConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(PromptRepository.class)
+        JdbcPromptRepository chaosAiJdbcPromptRepository(JdbcOperations jdbcOperations, ChaosAiProperties properties,
+                                                         ObjectProvider<Clock> clock) {
+            if (!properties.getPrompts().getTemplates().isEmpty()) {
+                throw ChaosChatModelsFactory.invalid("chaos.ai.prompts.store=jdbc 时不能配置 templates",
+                        "数据库存储不会读取配置文件中的提示词", "删除 chaos.ai.prompts.templates，或改用 store=config");
+            }
+            return new JdbcPromptRepository(jdbcOperations, properties.getPrompts().getReleaseCacheTtl(),
+                    clock.getIfAvailable(Clock::systemUTC));
+        }
+    }
+
+    /**
      * 存在 {@code RedissonClient} 时用 Redis 保存会话历史。
      */
     @Configuration(proxyBeanMethods = false)
@@ -293,6 +400,12 @@ public class ChaosAiAutoConfiguration {
         @ConditionalOnMissingBean
         AuditAiCallListener chaosAiAuditListener(AuditEventPublisher publisher) {
             return new AuditAiCallListener(publisher);
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        AuditToolCallListener chaosAiToolAuditListener(AuditEventPublisher publisher) {
+            return new AuditToolCallListener(publisher);
         }
     }
 

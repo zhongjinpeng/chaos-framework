@@ -180,6 +180,11 @@ public final class ChaosMeterNames {
     public static final String AI_TOKENS = "chaos.ai.tokens";
 
     /**
+     * AI 模型调用估算费用，标签 model、provider、currency、prompt；只有配置了模型单价时才有。
+     */
+    public static final String AI_COST = "chaos.ai.cost";
+
+    /**
      * HTTP 服务端请求指标名（Spring Boot 内置，列在这里便于统一引用）。
      */
     public static final String HTTP_SERVER_REQUESTS = "http.server.requests";

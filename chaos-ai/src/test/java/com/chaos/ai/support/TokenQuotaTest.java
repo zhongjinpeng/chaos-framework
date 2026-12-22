@@ -171,4 +171,28 @@ class TokenQuotaTest {
             return now.get();
         }
     }
+
+    @Test
+    void cancelledStreamShouldBeRecordedByEstimate() {
+        RequestContext.setTenantId("t1");
+        QuotaChatModel model = new QuotaChatModel(new StubChatModel("m").thenHang(), quota(100L, null));
+
+        model.stream(ChatRequest.of("你好abcd"), new RecordingListener()).cancel();
+
+        assertThat(store.get("chaos:ai:quota:tenant:t1:20261210")).isEqualTo(3);
+    }
+
+    @Test
+    void failedStreamShouldOnlyBeRecordedWhenOutputWasReceived() {
+        RequestContext.setTenantId("t1");
+        AiException error = new AiException(AiErrorCode.AI_UNAVAILABLE, "p", 0, "down", null);
+        StubChatModel stub = new StubChatModel("m").thenFail(error, null).thenFail(error, "部分");
+        QuotaChatModel model = new QuotaChatModel(stub, quota(100L, null));
+
+        model.stream(ChatRequest.of("你好"), new RecordingListener());
+        assertThat(store.get("chaos:ai:quota:tenant:t1:20261210")).isZero();
+
+        model.stream(ChatRequest.of("你好"), new RecordingListener());
+        assertThat(store.get("chaos:ai:quota:tenant:t1:20261210")).isEqualTo(4);
+    }
 }

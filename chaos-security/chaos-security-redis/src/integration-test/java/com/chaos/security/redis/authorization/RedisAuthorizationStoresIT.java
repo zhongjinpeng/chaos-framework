@@ -2,6 +2,7 @@ package com.chaos.security.redis.authorization;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.chaos.authorization.mfa.MfaChallenge;
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
 import com.chaos.authorization.grant.ChaosAuthorizationGrantTypes;
 import com.chaos.authorization.grant.LoginUserAuthenticationToken;
@@ -240,5 +241,25 @@ class RedisAuthorizationStoresIT {
                 .privateKey((RSAPrivateKey) pair.getPrivate())
                 .keyID(keyId)
                 .build();
+    }
+
+    /**
+     * 两步验证：尝试次数原子计数、过期、只能删除一次，口令时间步只能占用一次。
+     */
+    @Test
+    void mfaChallengeShouldLimitAttemptsAndBeConsumedOnce() {
+        RedisMfaChallengeStore store = new RedisMfaChallengeStore(stringRedisTemplate, "it:mfa:");
+        MfaChallenge challenge = new MfaChallenge("token", new LoginUser("1", "alice", "t1", Set.of("r"), Set.of("p")),
+                "web", "password", Instant.parse("2026-12-21T00:00:00Z"));
+        store.save(challenge, Duration.ofMinutes(5));
+        assertThat(stringRedisTemplate.getExpire("it:mfa:challenge:token")).isPositive();
+        assertThat(store.attempt("token", 2)).contains(challenge);
+        assertThat(store.attempt("token", 2)).contains(challenge);
+        assertThat(store.attempt("token", 2)).isEmpty();
+        assertThat(store.remove("token")).isTrue();
+        assertThat(store.remove("token")).isFalse();
+        assertThat(store.attempt("token", 9)).isEmpty();
+        assertThat(store.claimOnce("totp:t1:1:5", Duration.ofMinutes(2))).isTrue();
+        assertThat(store.claimOnce("totp:t1:1:5", Duration.ofMinutes(2))).isFalse();
     }
 }

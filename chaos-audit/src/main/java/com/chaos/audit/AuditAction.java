@@ -31,6 +31,13 @@ public final class AuditAction {
     public static final String AUTH_LOGIN_FAILURE = "auth.login.failure";
 
     /**
+     * 第一步验证通过，等待第二步验证。
+     *
+     * @since 4.4.0
+     */
+    public static final String AUTH_LOGIN_MFA_REQUIRED = "auth.login.mfa_required";
+
+    /**
      * Token 主动撤销。
      */
     public static final String AUTH_TOKEN_REVOKE = "auth.token.revoke";

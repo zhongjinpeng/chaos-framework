@@ -16,6 +16,7 @@ import com.chaos.ai.ToolSpec;
 import com.chaos.ai.memory.ChatMemory;
 import com.chaos.ai.memory.ConversationWindow;
 import com.chaos.ai.memory.InMemoryChatMemory;
+import com.chaos.ai.prompt.PromptTemplate;
 import com.chaos.ai.tool.ToolArgumentException;
 import com.chaos.ai.tool.ToolCallback;
 import com.chaos.core.context.ContextPropagation;
@@ -36,6 +37,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -49,7 +51,8 @@ import java.util.regex.Pattern;
  *     待确认的调用视为取消。</li>
  *     <li>工具出错时把错误信息返回给模型，由模型决定如何回复；参数错误（{@link ToolArgumentException}）
  *     与业务异常（{@code BizException}）的消息会告诉模型，其它异常只返回通用错误并记录日志。</li>
- *     <li>同一会话的并发请求不加锁，界面上应在一轮结束前禁止再次发送。</li>
+ *     <li>等待确认的工具调用执行前先通过 {@link ChatMemory#claimToolCall} 原子认领，并发确认只有一个请求会执行，
+ *     其余抛出 {@link IllegalStateException}。除此之外同一会话的并发请求不加锁，界面上应在一轮结束前禁止再次发送。</li>
  * </ul>
  *
  * @author Michael
@@ -61,6 +64,9 @@ public final class ChatAssistant {
     public static final String DECLINED = "{\"error\":\"the user declined to run this tool\"}";
     /** 用户没有确认就继续对话时返回给模型的结果。 */
     public static final String NOT_CONFIRMED = "{\"error\":\"the user did not confirm this tool call, it was not run\"}";
+    /** 调用已被另一个请求认领、结果未知时返回给模型的结果。 */
+    static final String OUTCOME_UNKNOWN =
+            "{\"error\":\"this tool call may already have run, its outcome is unknown; check before trying again\"}";
     /** 工具调用轮数达到上限时追加的说明。 */
     public static final String ROUND_LIMIT_NOTICE = "（本轮工具调用次数已达上限，请换个方式提问或缩小范围。）";
 
@@ -69,6 +75,7 @@ public final class ChatAssistant {
 
     private final String name;
     private final ChatModel model;
+    private final Function<String, PromptTemplate> prompt;
     private final String system;
     private final ChatMemory memory;
     private final List<Supplier<? extends Collection<? extends ToolCallback>>> toolSources;
@@ -85,6 +92,7 @@ public final class ChatAssistant {
         this.name = builder.name;
         this.model = Objects.requireNonNull(builder.model, "model");
         this.system = builder.system;
+        this.prompt = builder.prompt;
         this.memory = builder.memory != null ? builder.memory : new InMemoryChatMemory();
         this.toolSources = List.copyOf(builder.toolSources);
         this.maxToolRounds = positive(builder.maxToolRounds, "maxToolRounds");
@@ -166,7 +174,7 @@ public final class ChatAssistant {
     /**
      * 确认等待中的工具调用并继续：{@code approvedToolCallIds} 中的执行，其余视为用户拒绝。
      *
-     * @throws IllegalStateException 没有等待确认的工具调用
+     * @throws IllegalStateException 没有等待确认的工具调用，或该调用正由另一个请求执行
      */
     public AssistantReply confirm(String conversationId, Collection<String> approvedToolCallIds) {
         return run(key(conversationId), null, Set.copyOf(approvedToolCallIds), this::callSync,
@@ -257,11 +265,33 @@ public final class ChatAssistant {
         List<ChatMessage> history = ConversationWindow.recent(memory.load(key), maxHistoryMessages);
         List<ToolCall> waiting = unanswered(history);
         List<ChatMessage> added = new ArrayList<>();
+        List<String> claimed = new ArrayList<>();
+        Set<String> claimedElsewhere = new HashSet<>();
         boolean executedTools = false;
+        // 已确认的工具执行后、结果写入历史前为 false：此时不能释放认领，否则重试会重复执行
+        boolean releasable = true;
         try {
+            for (ToolCall call : waiting) {
+                if (userMessage == null && !approved.contains(call.id())) {
+                    continue;
+                }
+                if (memory.claimToolCall(key, call.id())) {
+                    claimed.add(call.id());
+                } else if (userMessage == null) {
+                    throw new IllegalStateException("tool call " + call.id() + " is already being executed");
+                } else {
+                    claimedElsewhere.add(call.id());
+                }
+            }
+            if (!claimed.isEmpty()) {
+                // 认领之前另一个请求可能刚执行完并释放认领，必须以认领之后的历史为准
+                history = ConversationWindow.recent(memory.load(key), maxHistoryMessages);
+                waiting = unanswered(history);
+            }
             if (userMessage != null) {
                 for (ToolCall call : waiting) {
-                    added.add(ChatMessage.toolResult(call.id(), NOT_CONFIRMED));
+                    added.add(ChatMessage.toolResult(call.id(),
+                            claimedElsewhere.contains(call.id()) ? OUTCOME_UNKNOWN : NOT_CONFIRMED));
                 }
                 added.add(userMessage);
             } else {
@@ -269,7 +299,8 @@ public final class ChatAssistant {
                     throw new IllegalStateException("no tool call is waiting for confirmation");
                 }
                 for (ToolCall call : waiting) {
-                    if (approved.contains(call.id())) {
+                    if (claimed.contains(call.id())) {
+                        releasable = false;
                         added.add(execute(call, listener));
                         executedTools = true;
                     } else {
@@ -277,6 +308,9 @@ public final class ChatAssistant {
                     }
                 }
             }
+            PromptTemplate template = prompt == null ? null : prompt.apply(key);
+            String systemPrompt = template == null ? system : template.content();
+            String promptRef = template == null ? null : template.ref();
             TokenUsage usage = TokenUsage.EMPTY;
             ChatResponse last = null;
             List<PendingToolCall> pending = List.of();
@@ -286,7 +320,8 @@ public final class ChatAssistant {
                 }
                 List<ChatMessage> messages = new ArrayList<>(history);
                 messages.addAll(added);
-                last = caller.call(new ChatRequest(system, messages, toolSpecs(), maxTokens, Map.of()));
+                last = caller.call(new ChatRequest(systemPrompt, messages, toolSpecs(), maxTokens, Map.of(),
+                        null, promptRef));
                 usage = usage.plus(last.usage());
                 if (!last.text().isEmpty() || last.hasToolCalls()) {
                     added.add(last.toMessage());
@@ -314,21 +349,38 @@ public final class ChatAssistant {
                     added.add(ChatMessage.assistant(ROUND_LIMIT_NOTICE));
                     listener.onText(ROUND_LIMIT_NOTICE);
                     memory.append(key, withoutMedia(added));
+                    releasable = true;
                     return new AssistantReply(ROUND_LIMIT_NOTICE, FinishReason.OTHER, usage, List.of());
                 }
             }
             memory.append(key, withoutMedia(added));
+            releasable = true;
             return new AssistantReply(last.text(), last.finishReason(), usage, pending);
         } catch (RuntimeException e) {
             // 已经执行过的工具有副作用，必须记入历史，避免模型重试时重复执行；没有副作用时丢弃本轮
             if (executedTools) {
                 try {
                     memory.append(key, withoutMedia(added));
+                    releasable = true;
                 } catch (RuntimeException saveFailure) {
                     e.addSuppressed(saveFailure);
                 }
             }
             throw e;
+        } finally {
+            if (releasable) {
+                releaseClaims(key, claimed);
+            }
+        }
+    }
+
+    private void releaseClaims(String key, List<String> toolCallIds) {
+        for (String id : toolCallIds) {
+            try {
+                memory.releaseToolCall(key, id);
+            } catch (RuntimeException e) {
+                LOGGER.log(System.Logger.Level.WARNING, "failed to release AI tool call claim, it will expire", e);
+            }
         }
     }
 
@@ -602,6 +654,7 @@ public final class ChatAssistant {
         private final ChatModel model;
         private String name = "assistant";
         private String system;
+        private Function<String, PromptTemplate> prompt;
         private ChatMemory memory;
         private final List<Supplier<? extends Collection<? extends ToolCallback>>> toolSources = new ArrayList<>();
         private int maxToolRounds = 8;
@@ -631,6 +684,18 @@ public final class ChatAssistant {
          */
         public Builder system(String system) {
             this.system = system;
+            return this;
+        }
+
+        /**
+         * 按会话选择系统提示词的版本，优先于 {@link #system(String)}。每轮对话开始时调用一次，参数是会话的存储 key，
+         * 可直接用作 {@code Prompts.get(name, rolloutKey)} 的分流键，使同一会话始终使用同一版本。
+         * 返回的内容原样作为系统提示词，变量需事先填充。
+         *
+         * @since 4.4.0
+         */
+        public Builder prompt(Function<String, PromptTemplate> prompt) {
+            this.prompt = prompt;
             return this;
         }
 

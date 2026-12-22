@@ -2,9 +2,11 @@ package com.chaos.autoconfigure.number;
 
 import com.chaos.core.number.BusinessNumberRule;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -191,6 +193,54 @@ public class ChaosNumberProperties {
          */
         @Min(value = 1, message = "chaos.number.jdbc.step must be >= 1")
         private int step = 100;
+
+        /**
+         * 历史周期计数记录的保留时长，配置后定时清理已结束周期（按日、按月、按年重置）的记录；不配置则不清理。
+         * 至少 2 天，避免时钟偏差或跨时区实例仍在使用的周期被删除后重新从 1 计数。永不重置的规则不受影响。
+         */
+        private Duration retention;
+
+        /**
+         * 清理间隔，仅在配置 retention 后生效。
+         */
+        @NotNull(message = "chaos.number.jdbc.cleanup-interval must not be null")
+        private Duration cleanupInterval = Duration.ofDays(1);
+
+        /**
+         * 每次清理最多删除的记录数。
+         */
+        @Min(value = 1, message = "chaos.number.jdbc.cleanup-batch-size must be >= 1")
+        private int cleanupBatchSize = 1000;
+
+        @AssertTrue(message = "chaos.number.jdbc.retention must be at least 2 days and cleanup-interval must be positive")
+        boolean isCleanupValid() {
+            return (retention == null || retention.compareTo(Duration.ofDays(2)) >= 0)
+                    && (cleanupInterval == null || cleanupInterval.isPositive());
+        }
+
+        public Duration getRetention() {
+            return retention;
+        }
+
+        public void setRetention(Duration retention) {
+            this.retention = retention;
+        }
+
+        public Duration getCleanupInterval() {
+            return cleanupInterval;
+        }
+
+        public void setCleanupInterval(Duration cleanupInterval) {
+            this.cleanupInterval = cleanupInterval;
+        }
+
+        public int getCleanupBatchSize() {
+            return cleanupBatchSize;
+        }
+
+        public void setCleanupBatchSize(int cleanupBatchSize) {
+            this.cleanupBatchSize = cleanupBatchSize;
+        }
 
         public String getTableName() {
             return tableName;
