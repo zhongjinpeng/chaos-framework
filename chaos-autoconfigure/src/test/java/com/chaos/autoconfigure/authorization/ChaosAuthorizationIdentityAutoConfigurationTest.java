@@ -12,7 +12,9 @@ import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.security.api.auth.LoginUser;
 import jakarta.servlet.Filter;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
@@ -21,6 +23,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -102,6 +105,36 @@ class ChaosAuthorizationIdentityAutoConfigurationTest {
     }
 
     @Test
+    void disabledUserShouldNotRefresh() {
+        AtomicBoolean disabled = new AtomicBoolean();
+        new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ChaosAuthorizationAutoConfiguration.class))
+                .withUserConfiguration(WebSecurity.class)
+                .withBean(ChaosAuthorizationUserService.class, () -> new Users() {
+                    @Override
+                    public Optional<LoginUser> loadByUserId(String tenantId, String userId) {
+                        if (disabled.get()) {
+                            throw new BadCredentialsException("disabled");
+                        }
+                        return Optional.empty();
+                    }
+                })
+                .withPropertyValues("chaos.authorization.client.registrations.web.secret={noop}s-web",
+                        "chaos.authorization.client.registrations.web.grant-types=password,refresh_token")
+                .run(context -> {
+                    JsonNode login = token(context, "web", "grant_type", "password", "username", "bob",
+                            "password", "p");
+                    JsonNode refreshed = token(context, "web", "grant_type", "refresh_token", "refresh_token",
+                            login.path("refresh_token").asString());
+                    assertThat(refreshed.path("access_token").asString()).isNotEmpty();
+                    disabled.set(true);
+                    assertThat(token(context, "web", "grant_type", "refresh_token", "refresh_token",
+                            refreshed.path("refresh_token").asString()).path("error").asString())
+                            .isEqualTo("invalid_grant");
+                });
+    }
+
+    @Test
     void misconfigurationShouldFailAtStartup() {
         contextRunner.withPropertyValues("chaos.authorization.mfa.enabled=true")
                 .run(context -> assertDiagnostic(context.getStartupFailure(), "TotpSecretSource"));
@@ -165,7 +198,7 @@ class ChaosAuthorizationIdentityAutoConfigurationTest {
         }
     }
 
-    private static final class Users extends PasswordOnlyUsers {
+    private static class Users extends PasswordOnlyUsers {
 
         @Override
         public LoginUser loadByExternalIdentity(String tenant, ExternalIdentity identity) {

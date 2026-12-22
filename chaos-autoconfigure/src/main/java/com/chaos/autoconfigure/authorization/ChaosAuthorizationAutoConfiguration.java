@@ -116,6 +116,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationConsentService;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2RefreshTokenAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.client.InMemoryRegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.config.annotation.web.configuration.OAuth2AuthorizationServerConfiguration;
@@ -248,6 +249,9 @@ public class ChaosAuthorizationAutoConfiguration {
                                         auditEventPublisher,
                                         properties
                                 ))
+                                // 某个 Provider 拒绝后 Spring 会继续尝试下一个；保留默认实现会让已停用用户与重放的令牌刷新成功
+                                .authenticationProviders(providers -> providers.removeIf(
+                                        OAuth2RefreshTokenAuthenticationProvider.class::isInstance))
                         )
                         .tokenRevocationEndpoint(revocationEndpoint -> revocationEndpoint
                                 .authenticationProvider(new ChaosTokenRevocationAuthenticationProvider(

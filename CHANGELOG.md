@@ -50,6 +50,8 @@
 - `chaos-autoconfigure`：outbox 消息、JDBC 流程变量与 `RedisJsonOperations` 保存原值，不再写入 `@Sensitive` 掩码、大 `Long` 字符串
   和 `@Dict` Label；HTTP 响应不变。此前已写入的掩码值无法恢复；带 `@Sensitive` 的字段今后会以明文落库。
 - `chaos-excel`：超过 15 位有效数字的 `Long`、`BigInteger`、`BigDecimal` 导出为文本单元格，不再丢失末尾几位。
+- `chaos-authorization`：`loadByUserId` 拒绝刷新（用户停用、租户到期等）后不再由 Spring 默认实现继续处理并签发令牌；
+  refresh token 的并发占用检查同样不再被绕过。
 - `chaos-authorization`：客户端只撤销 access token 时，仍可刷新的会话保留在会话注册表中，按用户或租户强制下线不再漏掉它。
 - `chaos-security-redis`：Redis 互踢同步移除会话注册表中的会话，在线列表不再显示已被踢的会话。
 - `chaos-security-redis`：会话注册表索引改用带过期时间的 ZSET，活跃租户的索引不再只增不减，带 `limit` 的查询不再读取全部成员。
