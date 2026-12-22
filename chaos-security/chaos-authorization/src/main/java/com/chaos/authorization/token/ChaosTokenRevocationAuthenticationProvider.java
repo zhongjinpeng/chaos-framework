@@ -54,6 +54,8 @@ public class ChaosTokenRevocationAuthenticationProvider implements Authenticatio
 
     /**
      * 先执行官方撤销逻辑，成功后同步 JWT 黑名单和互踢索引。
+     *
+     * <p>只撤销 access token 时 refresh token 仍然有效，会话并未结束：必须保留索引，否则强制下线会漏掉它。</p>
      */
     @Override
     public Authentication authenticate(Authentication authentication) throws AuthenticationException {
@@ -63,7 +65,9 @@ public class ChaosTokenRevocationAuthenticationProvider implements Authenticatio
         Authentication result = delegate.authenticate(authentication);
         if (result.isAuthenticated() && authorization != null) {
             tokenRevoker.revokeAccessToken(AuthorizationSession.from(authorization));
-            sessionRegistry.remove(authorization);
+            if (!canStillRefresh(authorization.getId())) {
+                sessionRegistry.remove(authorization);
+            }
             auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_TOKEN_REVOKE, AuditOutcome.SUCCESS)
                     .principalId(authorization.getPrincipalName())
                     .clientId(authorization.getRegisteredClientId())
@@ -71,6 +75,11 @@ public class ChaosTokenRevocationAuthenticationProvider implements Authenticatio
                     .build());
         }
         return result;
+    }
+
+    private boolean canStillRefresh(String authorizationId) {
+        OAuth2Authorization current = authorizationService.findById(authorizationId);
+        return current != null && current.getRefreshToken() != null && current.getRefreshToken().isActive();
     }
 
     /**

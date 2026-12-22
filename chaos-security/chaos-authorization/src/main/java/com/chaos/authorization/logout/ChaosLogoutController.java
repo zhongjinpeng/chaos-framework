@@ -11,12 +11,14 @@ import com.chaos.core.context.RequestContext;
 import com.chaos.security.api.auth.ChaosJwtClaims;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
+import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -67,21 +69,26 @@ public class ChaosLogoutController {
     /**
      * 退出登录：撤销当前 access token，使其立即失效。
      *
+     * <p>access token 过期后授权存储可能已查不到它，但 refresh token 往往仍然有效。客户端应同时以表单参数
+     * {@code refresh_token} 提交 refresh token，否则闲置后退出不会真正结束会话。持有 refresh token 即可结束其自身会话，
+     * 无需额外的客户端认证。</p>
+     *
      * <p>路径由 {@code chaos.authorization.logout.path} 配置，默认 {@code /api/v1/auth/logout}。</p>
      */
     @PostMapping("${chaos.authorization.logout.path:/api/v1/auth/logout}")
     public Map<String, Object> logout(
-            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        boolean revoked = revoke(extractBearer(authorization));
-        return Map.of("revoked", revoked);
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestParam(value = OAuth2ParameterNames.REFRESH_TOKEN, required = false) String refreshToken) {
+        boolean accessRevoked = revoke(extractBearer(authorization), OAuth2TokenType.ACCESS_TOKEN);
+        boolean refreshRevoked = revoke(refreshToken, OAuth2TokenType.REFRESH_TOKEN);
+        return Map.of("revoked", accessRevoked || refreshRevoked);
     }
 
-    private boolean revoke(String bearerToken) {
-        if (!StringUtils.hasText(bearerToken)) {
+    private boolean revoke(String token, OAuth2TokenType tokenType) {
+        if (!StringUtils.hasText(token)) {
             return false;
         }
-        OAuth2Authorization authorization =
-                authorizationService.findByToken(bearerToken, OAuth2TokenType.ACCESS_TOKEN);
+        OAuth2Authorization authorization = authorizationService.findByToken(token.trim(), tokenType);
         if (authorization == null) {
             return false;
         }

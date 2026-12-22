@@ -12,6 +12,7 @@ import com.chaos.audit.AuditAction;
 import com.chaos.audit.AuditEvent;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
+import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.session.AuthorizationLoginContext;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.security.api.token.JwtRevocationService;
@@ -101,6 +102,7 @@ class RedisAuthorizationKickoutServiceTest {
     void shouldIsolateTenantIndexedKickoutAndProtectCrossTenantSessions() {
         RedisOAuth2AuthorizationService authService = mock(RedisOAuth2AuthorizationService.class);
         when(authService.isTenantIndexed()).thenReturn(true);
+        AuthorizationSessionRegistry sessionRegistry = mock(AuthorizationSessionRegistry.class);
         JwtRevocationService revocationService = mock(JwtRevocationService.class);
         List<AuditEvent> events = new ArrayList<>();
 
@@ -132,11 +134,14 @@ class RedisAuthorizationKickoutServiceTest {
         when(authService.findById("stale-t")).thenReturn(null);
 
         RedisAuthorizationKickoutService service = new RedisAuthorizationKickoutService(
-                authService, properties, revocationService, events::add);
+                authService, properties, revocationService, events::add, sessionRegistry);
         service.kickout(user, client, null);
 
         verify(authService).remove(sameTenantAuth);
         verify(authService, never()).remove(otherTenantAuth);
+        verify(sessionRegistry).remove(sameTenantAuth);
+        verify(sessionRegistry, never()).remove(otherTenantAuth);
+        verify(sessionRegistry).remove("tenant-a", "1001", null, "stale-t");
         verify(authService).removePrincipalIndex("tenant-a", "1001", null, "stale-t");
 
         properties.getKickout().setScope(ChaosAuthorizationProperties.Scope.DEVICE);

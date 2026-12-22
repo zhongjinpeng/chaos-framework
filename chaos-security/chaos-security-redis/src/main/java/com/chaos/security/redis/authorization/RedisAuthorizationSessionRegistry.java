@@ -3,11 +3,15 @@ package com.chaos.security.redis.authorization;
 import com.chaos.authorization.core.ChaosAuthorizationProperties;
 import com.chaos.authorization.kickout.AuthorizationSession;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 
@@ -16,6 +20,8 @@ import org.springframework.security.oauth2.server.authorization.OAuth2Authorizat
  *
  * <p>JWT token 模式下，授权对象可能存储在 JDBC 或内存中，Redis 索引用于跨实例定位旧授权 ID，
  * 从而实现多授权服务器实例下的登录互踢以及按用户/租户批量强制下线。</p>
+ *
+ * <p>各维度索引使用 {@link ExpiringRedisIndex}，已过期会话在写入与读取时清除；4.4.0 之前写入的 SET 索引读取时仍会合并。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -28,14 +34,27 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
 
     private final String prefix;
 
+    private final Clock clock;
+
+    private final ExpiringRedisIndex index;
+
     /**
      * 创建 Redis 授权会话索引。
      */
     public RedisAuthorizationSessionRegistry(
             RedisTemplate<Object, Object> redisTemplate,
             ChaosAuthorizationProperties properties) {
+        this(redisTemplate, properties, Clock.systemUTC());
+    }
+
+    RedisAuthorizationSessionRegistry(
+            RedisTemplate<Object, Object> redisTemplate,
+            ChaosAuthorizationProperties properties,
+            Clock clock) {
         this.redisTemplate = redisTemplate;
         this.prefix = RedisKeyPrefixes.normalize(properties.getKickout().getRedisKeyPrefix(), "chaos:authorization:kickout");
+        this.clock = clock;
+        this.index = new ExpiringRedisIndex(redisTemplate, prefix, clock);
     }
 
     @Override
@@ -52,59 +71,39 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
             return;
         }
         AuthorizationSession session = AuthorizationSession.from(authorization);
-        String clientKey = principalClientKey(session.principalName(), session.registeredClientId());
-        String globalKey = principalGlobalKey(session.principalName());
         Duration ttl = authorizationTtl(authorization);
         redisTemplate.opsForValue().set(sessionKey(session.authorizationId()), session, ttl);
-        redisTemplate.opsForSet().add(clientKey, session.authorizationId());
-        redisTemplate.opsForSet().add(globalKey, session.authorizationId());
-        if (session.deviceId() != null && !session.deviceId().isBlank()) {
-            String deviceKey = principalClientDeviceKey(
-                    session.principalName(),
-                    session.registeredClientId(),
-                    session.deviceId()
-            );
-            redisTemplate.opsForSet().add(deviceKey, session.authorizationId());
-            extendExpire(deviceKey, ttl);
-        }
-        extendExpire(clientKey, ttl);
-        extendExpire(globalKey, ttl);
-
-        String tenantId = session.tenantId();
-        if (!tenantId.isEmpty()) {
-            String tKey = tenantKey(tenantId);
-            String tpGlobalKey = tenantPrincipalGlobalKey(tenantId, session.principalName());
-            String tpClientKey = tenantPrincipalClientKey(tenantId, session.principalName(), session.registeredClientId());
-            redisTemplate.opsForSet().add(tKey, session.authorizationId());
-            redisTemplate.opsForSet().add(tpGlobalKey, session.authorizationId());
-            redisTemplate.opsForSet().add(tpClientKey, session.authorizationId());
-            extendExpire(tKey, ttl);
-            extendExpire(tpGlobalKey, ttl);
-            extendExpire(tpClientKey, ttl);
-            if (session.deviceId() != null && !session.deviceId().isBlank()) {
-                String tpDeviceKey = tenantPrincipalClientDeviceKey(
-                        tenantId,
-                        session.principalName(),
-                        session.registeredClientId(),
-                        session.deviceId()
-                );
-                redisTemplate.opsForSet().add(tpDeviceKey, session.authorizationId());
-                extendExpire(tpDeviceKey, ttl);
-            }
+        for (String indexKey : indexKeys(session.tenantId(), session.principalName(),
+                session.registeredClientId(), session.deviceId())) {
+            index.add(indexKey, session.authorizationId(), ttl);
         }
     }
 
-    private void extendExpire(String key, Duration ttl) {
-        long targetSeconds = Math.max(1L, ttl.toSeconds());
-        try {
-            Long currentSeconds = redisTemplate.getExpire(key, TimeUnit.SECONDS);
-            if (currentSeconds != null && currentSeconds >= targetSeconds) {
-                return;
-            }
-        } catch (RuntimeException ignored) {
-            // 测试替身未实现 getExpire 时退化为直接设置 TTL
+    /**
+     * 会话所属的全部维度索引键；客户端或设备未知时只包含已知维度。
+     */
+    private List<String> indexKeys(String tenantId, String principalName, String clientId, String deviceId) {
+        boolean hasClient = clientId != null && !clientId.isBlank();
+        boolean hasDevice = hasClient && deviceId != null && !deviceId.isBlank();
+        List<String> keys = new ArrayList<>();
+        keys.add(principalGlobalKey(principalName));
+        if (hasClient) {
+            keys.add(principalClientKey(principalName, clientId));
         }
-        redisTemplate.expire(key, ttl);
+        if (hasDevice) {
+            keys.add(principalClientDeviceKey(principalName, clientId, deviceId));
+        }
+        if (!tenantId.isEmpty()) {
+            keys.add(tenantKey(tenantId));
+            keys.add(tenantPrincipalGlobalKey(tenantId, principalName));
+            if (hasClient) {
+                keys.add(tenantPrincipalClientKey(tenantId, principalName, clientId));
+            }
+            if (hasDevice) {
+                keys.add(tenantPrincipalClientDeviceKey(tenantId, principalName, clientId, deviceId));
+            }
+        }
+        return keys;
     }
 
     @Override
@@ -225,39 +224,20 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
         }
         Object session = StaleValueReader.read(redisTemplate, sessionKey(authorizationId));
         redisTemplate.delete(sessionKey(authorizationId));
-        redisTemplate.opsForSet().remove(principalGlobalKey(principalName), authorizationId);
-        if (registeredClientId != null && !registeredClientId.isBlank()) {
-            redisTemplate.opsForSet().remove(principalClientKey(principalName, registeredClientId), authorizationId);
-        }
-        String deviceId = "";
         String effectiveTenant = tenantId == null ? "" : tenantId.trim();
-        if (session instanceof AuthorizationSession authorizationSession) {
-            if (authorizationSession.deviceId() != null && !authorizationSession.deviceId().isBlank()) {
-                deviceId = authorizationSession.deviceId();
-                redisTemplate.opsForSet().remove(
-                        principalClientDeviceKey(principalName, registeredClientId, deviceId),
-                        authorizationId
-                );
+        String effectiveClient = registeredClientId;
+        String deviceId = "";
+        if (session instanceof AuthorizationSession stored) {
+            deviceId = stored.deviceId();
+            if (effectiveTenant.isEmpty()) {
+                effectiveTenant = stored.tenantId();
             }
-            if (effectiveTenant.isEmpty() && !authorizationSession.tenantId().isEmpty()) {
-                effectiveTenant = authorizationSession.tenantId();
+            if (effectiveClient == null || effectiveClient.isBlank()) {
+                effectiveClient = stored.registeredClientId();
             }
         }
-        if (!effectiveTenant.isEmpty()) {
-            redisTemplate.opsForSet().remove(tenantKey(effectiveTenant), authorizationId);
-            redisTemplate.opsForSet().remove(tenantPrincipalGlobalKey(effectiveTenant, principalName), authorizationId);
-            if (registeredClientId != null && !registeredClientId.isBlank()) {
-                redisTemplate.opsForSet().remove(
-                        tenantPrincipalClientKey(effectiveTenant, principalName, registeredClientId),
-                        authorizationId
-                );
-                if (!deviceId.isEmpty()) {
-                    redisTemplate.opsForSet().remove(
-                            tenantPrincipalClientDeviceKey(effectiveTenant, principalName, registeredClientId, deviceId),
-                            authorizationId
-                    );
-                }
-            }
+        for (String indexKey : indexKeys(effectiveTenant, principalName, effectiveClient, deviceId)) {
+            index.remove(indexKey, authorizationId);
         }
     }
 
@@ -277,27 +257,40 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
         if (maxResults <= 0) {
             return Set.of();
         }
-        Set<Object> values = redisTemplate.opsForSet().members(key);
-        if (values == null || values.isEmpty()) {
-            return Set.of();
+        Map<String, AuthorizationSession> result = new LinkedHashMap<>();
+        boolean removedStale;
+        do {
+            // 限量读取时，剔除正文已不存在的成员后要补读，否则会少返回
+            removedStale = false;
+            for (String authorizationId : index.members(key, maxResults)) {
+                if (!collect(authorizationId, maxResults, result)) {
+                    index.remove(key, authorizationId);
+                    removedStale = true;
+                }
+            }
+        } while (removedStale && maxResults != Integer.MAX_VALUE && result.size() < maxResults);
+        if (result.size() < maxResults) {
+            for (String authorizationId : index.legacyMembers(key)) {
+                if (!collect(authorizationId, maxResults, result)) {
+                    index.removeLegacy(key, authorizationId);
+                }
+            }
         }
-        Set<AuthorizationSession> result = new LinkedHashSet<>();
-        for (Object value : values) {
-            if (result.size() >= maxResults) {
-                break;
-            }
-            if (value == null) {
-                continue;
-            }
-            String authorizationId = value.toString();
-            Object session = StaleValueReader.read(redisTemplate, sessionKey(authorizationId));
-            if (session instanceof AuthorizationSession authorizationSession) {
-                result.add(authorizationSession);
-            } else {
-                redisTemplate.opsForSet().remove(key, authorizationId);
-            }
+        return new LinkedHashSet<>(result.values());
+    }
+
+    /**
+     * 读取会话正文并加入结果；正文已不存在时返回 {@code false}。
+     */
+    private boolean collect(String authorizationId, int maxResults, Map<String, AuthorizationSession> result) {
+        if (result.containsKey(authorizationId) || result.size() >= maxResults) {
+            return true;
         }
-        return result;
+        if (StaleValueReader.read(redisTemplate, sessionKey(authorizationId)) instanceof AuthorizationSession session) {
+            result.put(authorizationId, session);
+            return true;
+        }
+        return false;
     }
 
     private Duration authorizationTtl(OAuth2Authorization authorization) {
@@ -311,7 +304,7 @@ public class RedisAuthorizationSessionRegistry implements AuthorizationSessionRe
         if (expiresAt == null) {
             return MIN_TTL;
         }
-        Duration ttl = Duration.between(Instant.now(), expiresAt);
+        Duration ttl = Duration.between(clock.instant(), expiresAt);
         return ttl.compareTo(MIN_TTL) < 0 ? MIN_TTL : ttl.plus(MIN_TTL);
     }
 

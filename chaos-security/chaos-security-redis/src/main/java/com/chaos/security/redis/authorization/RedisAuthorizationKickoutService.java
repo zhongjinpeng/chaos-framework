@@ -9,7 +9,9 @@ import com.chaos.authorization.core.ChaosAuthorizationProperties;
 import com.chaos.authorization.kickout.AuthorizationKickoutService;
 import com.chaos.authorization.kickout.AuthorizationRecency;
 import com.chaos.authorization.kickout.AuthorizationSession;
+import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.AuthorizationTokenRevoker;
+import com.chaos.authorization.kickout.InMemoryAuthorizationSessionRegistry;
 import com.chaos.authorization.session.AuthorizationLoginContext;
 import com.chaos.security.api.auth.LoginUser;
 import com.chaos.security.api.token.JwtRevocationService;
@@ -35,6 +37,8 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
 
     private final AuditEventPublisher auditEventPublisher;
 
+    private final AuthorizationSessionRegistry sessionRegistry;
+
     /**
      * 创建 Redis 互踢服务。
      */
@@ -52,10 +56,27 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
             ChaosAuthorizationProperties properties,
             JwtRevocationService revocationService,
             AuditEventPublisher auditEventPublisher) {
+        this(authorizationService, properties, revocationService, auditEventPublisher,
+                new InMemoryAuthorizationSessionRegistry());
+    }
+
+    /**
+     * 创建 Redis 互踢服务，被踢的授权同时从会话注册表移除。
+     *
+     * @param sessionRegistry 在线会话查询与强制下线使用的会话注册表
+     * @since 4.4.0
+     */
+    public RedisAuthorizationKickoutService(
+            RedisOAuth2AuthorizationService authorizationService,
+            ChaosAuthorizationProperties properties,
+            JwtRevocationService revocationService,
+            AuditEventPublisher auditEventPublisher,
+            AuthorizationSessionRegistry sessionRegistry) {
         this.authorizationService = authorizationService;
         this.properties = properties;
         this.tokenRevoker = new AuthorizationTokenRevoker(revocationService);
         this.auditEventPublisher = auditEventPublisher;
+        this.sessionRegistry = sessionRegistry;
     }
 
     /**
@@ -153,6 +174,7 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
         }
         tokenRevoker.revokeAccessToken(authorization);
         authorizationService.remove(authorization);
+        sessionRegistry.remove(authorization);
         AuthorizationSession session = AuthorizationSession.from(authorization);
         auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_SESSION_KICKOUT, AuditOutcome.SUCCESS)
                 .principalId(user.userId())
@@ -168,6 +190,7 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
                 ? registeredClient.getId()
                 : null;
         String tenantId = user.tenantId() == null ? "" : user.tenantId().trim();
+        sessionRegistry.remove(tenantId, user.userId(), clientId, authorizationId);
         if (authorizationService.isTenantIndexed() && !tenantId.isEmpty()) {
             authorizationService.removePrincipalIndex(tenantId, user.userId(), clientId, authorizationId);
             return;

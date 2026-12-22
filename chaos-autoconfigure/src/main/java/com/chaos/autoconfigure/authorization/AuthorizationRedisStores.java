@@ -227,13 +227,15 @@ final class AuthorizationRedisStores {
             OAuth2AuthorizationService authorizationService,
             ChaosAuthorizationProperties properties,
             JwtRevocationService jwtRevocationService,
-            AuditEventPublisher auditEventPublisher) {
+            AuditEventPublisher auditEventPublisher,
+            AuthorizationSessionRegistry sessionRegistry) {
         if (authorizationService instanceof RedisOAuth2AuthorizationService redisAuthorizationService) {
             return new RedisAuthorizationKickoutService(
                     redisAuthorizationService,
                     properties,
                     jwtRevocationService,
-                    auditEventPublisher
+                    auditEventPublisher,
+                    sessionRegistry
             );
         }
         return null;

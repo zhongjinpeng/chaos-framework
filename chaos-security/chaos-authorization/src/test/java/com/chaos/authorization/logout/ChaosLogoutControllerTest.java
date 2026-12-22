@@ -34,9 +34,9 @@ class ChaosLogoutControllerTest {
         OAuth2AuthorizationService authzService = mock(OAuth2AuthorizationService.class);
         ChaosLogoutController controller = new ChaosLogoutController(authzService, null, null, new NoopAuditEventPublisher());
 
-        assertThat(controller.logout(null)).containsEntry("revoked", false);
-        assertThat(controller.logout("")).containsEntry("revoked", false);
-        assertThat(controller.logout("token-without-bearer-prefix")).containsEntry("revoked", false);
+        assertThat(controller.logout(null, null)).containsEntry("revoked", false);
+        assertThat(controller.logout("", null)).containsEntry("revoked", false);
+        assertThat(controller.logout("token-without-bearer-prefix", null)).containsEntry("revoked", false);
         verify(authzService, never()).findByToken(any(), any());
     }
 
@@ -49,7 +49,7 @@ class ChaosLogoutControllerTest {
         when(authzService.findByToken("missing-token", OAuth2TokenType.ACCESS_TOKEN)).thenReturn(null);
         ChaosLogoutController controller = new ChaosLogoutController(authzService, null, null, new NoopAuditEventPublisher());
 
-        Map<String, Object> result = controller.logout("Bearer missing-token");
+        Map<String, Object> result = controller.logout("Bearer missing-token", null);
 
         assertThat(result).containsEntry("revoked", false);
         verify(authzService, never()).remove(any());
@@ -65,7 +65,7 @@ class ChaosLogoutControllerTest {
         when(authzService.findByToken("good-token", OAuth2TokenType.ACCESS_TOKEN)).thenReturn(authz);
         ChaosLogoutController controller = new ChaosLogoutController(authzService, null, null, new NoopAuditEventPublisher());
 
-        Map<String, Object> result = controller.logout("Bearer good-token");
+        Map<String, Object> result = controller.logout("Bearer good-token", null);
 
         assertThat(result).containsEntry("revoked", true);
         verify(authzService, times(1)).remove(authz);
@@ -91,11 +91,30 @@ class ChaosLogoutControllerTest {
                 authzService, sessionRegistry, new AuthorizationTokenRevoker(revocationService),
                 new NoopAuditEventPublisher());
 
-        Map<String, Object> result = controller.logout("Bearer good-token");
+        Map<String, Object> result = controller.logout("Bearer good-token", null);
 
         assertThat(result).containsEntry("revoked", true);
         verify(revocationService).revoke(org.mockito.ArgumentMatchers.eq("jti-1"), any(Duration.class));
         verify(sessionRegistry).remove(authz);
         verify(authzService).remove(authz);
+    }
+
+    /**
+     * 闲置到 access token 过期后退出：凭 refresh token 仍要真正结束会话。
+     */
+    @Test
+    void revokesSessionByRefreshTokenWhenAccessTokenExpired() {
+        OAuth2AuthorizationService authzService = mock(OAuth2AuthorizationService.class);
+        AuthorizationSessionRegistry sessionRegistry = mock(AuthorizationSessionRegistry.class);
+        OAuth2Authorization authz = mock(OAuth2Authorization.class);
+        when(authzService.findByToken("refresh-1", OAuth2TokenType.REFRESH_TOKEN)).thenReturn(authz);
+        ChaosLogoutController controller = new ChaosLogoutController(
+                authzService, sessionRegistry, null, new NoopAuditEventPublisher());
+
+        assertThat(controller.logout("Bearer expired-token", "refresh-1")).containsEntry("revoked", true);
+        verify(sessionRegistry).remove(authz);
+        verify(authzService).remove(authz);
+
+        assertThat(controller.logout("Bearer expired-token", "unknown")).containsEntry("revoked", false);
     }
 }

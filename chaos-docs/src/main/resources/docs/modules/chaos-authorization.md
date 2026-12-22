@@ -531,7 +531,16 @@ chaos:
 ## 退出登录
 
 `POST /api/v1/auth/logout`（路径由 `chaos.authorization.logout.path` 配置）携带 `Authorization: Bearer <access_token>`，
-框架依次执行：
+并以表单参数 `refresh_token` 提交 refresh token（`application/x-www-form-urlencoded`，不要放在 URL 上）：
+
+```bash
+curl -X POST http://auth-server:9000/api/v1/auth/logout \
+  -H "Authorization: Bearer ${access_token}" \
+  -d refresh_token="${refresh_token}"
+```
+
+只提交 access token 时，如果它已经过期，授权存储可能查不到对应会话，接口返回 `{"revoked": false}`，refresh token 仍然有效。
+两个 token 任一有效即可结束会话。框架依次执行：
 
 1. 通过 `JwtRevocationService` 把 access token 写入撤销黑名单（TTL 为 token 剩余有效期）；
 2. 从互踢会话索引中移除该授权；
@@ -691,6 +700,7 @@ curl -X POST http://auth-server:9000/oauth2/revoke \
 ```
 
 `/oauth2/revoke` 会保留 Spring Authorization Server 官方客户端校验和授权失效逻辑，并额外把 access token 写入 `JwtRevocationService` 黑名单。
+只撤销 access token 时 refresh token 仍然有效，会话继续出现在在线列表中，也能被强制下线；要结束会话请撤销 refresh token。
 
 Refresh token 重放嫌疑会记录审计事件：
 

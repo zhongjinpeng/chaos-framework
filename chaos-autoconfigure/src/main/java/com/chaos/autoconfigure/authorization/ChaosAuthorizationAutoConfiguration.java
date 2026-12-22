@@ -1087,7 +1087,7 @@ public class ChaosAuthorizationAutoConfiguration {
         }
         if (REDIS_PRESENT) {
             AuthorizationKickoutService redisKickoutService = AuthorizationRedisStores.kickoutService(
-                    authorizationService, properties, jwtRevocationService, auditEventPublisher);
+                    authorizationService, properties, jwtRevocationService, auditEventPublisher, sessionRegistry);
             if (redisKickoutService != null) {
                 return redisKickoutService;
             }

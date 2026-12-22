@@ -11,11 +11,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.oauth2.core.OAuth2DeviceCode;
 import org.springframework.security.oauth2.core.OAuth2Token;
@@ -53,6 +51,8 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
 
     private final Clock clock;
 
+    private final ExpiringRedisIndex index;
+
     /**
      * 创建 Redis 授权存储服务。
      */
@@ -72,6 +72,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         this.redisTemplate = redisTemplate;
         this.prefix = RedisKeyPrefixes.normalize(properties.getToken().getRedisKeyPrefix(), "chaos:authorization");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.index = new ExpiringRedisIndex(redisTemplate, prefix, clock);
     }
 
     /**
@@ -107,7 +108,7 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         redisTemplate.delete(authorizationKey(authorization.getId()));
         deleteAllTokenIndices(authorization);
         for (String indexKey : principalIndexKeys(authorization)) {
-            removeIndexMember(indexKey, authorization.getId());
+            index.remove(indexKey, authorization.getId());
         }
     }
 
@@ -237,16 +238,16 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
                 || authorizationId == null || authorizationId.isBlank()) {
             return;
         }
-        removeIndexMember(principalGlobalKey(principalName), authorizationId);
+        index.remove(principalGlobalKey(principalName), authorizationId);
         if (registeredClientId != null && !registeredClientId.isBlank()) {
-            removeIndexMember(principalClientKey(principalName, registeredClientId), authorizationId);
+            index.remove(principalClientKey(principalName, registeredClientId), authorizationId);
         }
         if (tenantId != null && !tenantId.isBlank()) {
             String normalizedTenant = tenantId.trim();
-            removeIndexMember(tenantKey(normalizedTenant), authorizationId);
-            removeIndexMember(tenantPrincipalGlobalKey(normalizedTenant, principalName), authorizationId);
+            index.remove(tenantKey(normalizedTenant), authorizationId);
+            index.remove(tenantPrincipalGlobalKey(normalizedTenant, principalName), authorizationId);
             if (registeredClientId != null && !registeredClientId.isBlank()) {
-                removeIndexMember(
+                index.remove(
                         tenantPrincipalClientKey(normalizedTenant, principalName, registeredClientId), authorizationId);
             }
         }
@@ -341,18 +342,13 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
     }
 
     private void indexPrincipal(OAuth2Authorization authorization, Duration ttl) {
-        Instant now = clock.instant();
-        double expiresAtScore = now.plus(ttl).toEpochMilli();
         for (String indexKey : principalIndexKeys(authorization)) {
-            String zsetKey = zsetIndexKey(indexKey);
-            pruneExpired(zsetKey, now);
-            redisTemplate.opsForZSet().add(zsetKey, authorization.getId(), expiresAtScore);
-            extendExpire(zsetKey, ttl);
+            index.add(indexKey, authorization.getId(), ttl);
         }
     }
 
     /**
-     * 计算授权对象所属的全部维度索引键（旧版 SET 键名，ZSET 键由 {@link #zsetIndexKey} 派生）。
+     * 计算授权对象所属的全部维度索引键（旧版 SET 键名，ZSET 键由 {@link ExpiringRedisIndex} 派生）。
      */
     private List<String> principalIndexKeys(OAuth2Authorization authorization) {
         String principalName = authorization.getPrincipalName();
@@ -377,56 +373,15 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
     }
 
     /**
-     * 单调延长共享索引的过期时间，防止短生命期会话覆盖并缩短同用户/同租户长生命期会话的索引 TTL。
-     *
-     * <p>续期不会让已过期成员滞留：成员按分值（授权过期时间）在每次读写时被剔除。</p>
-     */
-    private void extendExpire(String key, Duration ttl) {
-        long targetSeconds = Math.max(1L, ttl.toSeconds());
-        try {
-            Long currentSeconds = redisTemplate.getExpire(key, TimeUnit.SECONDS);
-            if (currentSeconds != null && currentSeconds >= targetSeconds) {
-                return;
-            }
-        } catch (RuntimeException ignored) {
-            // 测试替身未实现 getExpire 时退化为直接设置 TTL
-        }
-        redisTemplate.expire(key, ttl);
-    }
-
-    private void pruneExpired(String zsetKey, Instant now) {
-        redisTemplate.opsForZSet().removeRangeByScore(zsetKey, Double.NEGATIVE_INFINITY, now.toEpochMilli());
-    }
-
-    private void removeIndexMember(String indexKey, String authorizationId) {
-        redisTemplate.opsForZSet().remove(zsetIndexKey(indexKey), authorizationId);
-        redisTemplate.opsForSet().remove(indexKey, authorizationId);
-    }
-
-    /**
      * 读取维度索引：ZSET 中未过期成员，合并旧版 SET 中授权正文仍存在的成员（不存在的顺手剔除）。
      */
     private Set<String> readIndex(String indexKey) {
-        Instant now = clock.instant();
-        String zsetKey = zsetIndexKey(indexKey);
-        pruneExpired(zsetKey, now);
-        Set<String> result = new LinkedHashSet<>();
-        Set<Object> live = redisTemplate.opsForZSet().rangeByScore(zsetKey, now.toEpochMilli(), Double.POSITIVE_INFINITY);
-        if (live != null) {
-            live.stream().filter(Objects::nonNull).map(Object::toString).forEach(result::add);
-        }
-        Set<Object> legacyMembers = redisTemplate.opsForSet().members(indexKey);
-        if (legacyMembers != null) {
-            for (Object member : legacyMembers) {
-                if (member == null) {
-                    continue;
-                }
-                String authorizationId = member.toString();
-                if (Boolean.TRUE.equals(redisTemplate.hasKey(authorizationKey(authorizationId)))) {
-                    result.add(authorizationId);
-                } else {
-                    redisTemplate.opsForSet().remove(indexKey, authorizationId);
-                }
+        Set<String> result = index.members(indexKey, Integer.MAX_VALUE);
+        for (String authorizationId : index.legacyMembers(indexKey)) {
+            if (Boolean.TRUE.equals(redisTemplate.hasKey(authorizationKey(authorizationId)))) {
+                result.add(authorizationId);
+            } else {
+                index.removeLegacy(indexKey, authorizationId);
             }
         }
         return result.isEmpty() ? Set.of() : result;
@@ -489,14 +444,6 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 algorithm not available", ex);
         }
-    }
-
-    /**
-     * 由旧版 SET 索引键派生 ZSET 索引键：{@code <prefix>:principal:...} 对应 {@code <prefix>:zidx:principal:...}。
-     * 独立的 {@code zidx} 段保证与旧 SET 键永不同名（同名不同类型会触发 WRONGTYPE）。
-     */
-    private String zsetIndexKey(String legacyIndexKey) {
-        return prefix + ":zidx" + legacyIndexKey.substring(prefix.length());
     }
 
     private String principalClientKey(String principalName, String registeredClientId) {
