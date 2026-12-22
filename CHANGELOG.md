@@ -45,6 +45,19 @@
   自定义实现需要覆盖才有并发保护。
 - `chaos-ai`：流式调用被取消，或输出一部分后失败时，按估算用量计入 token 配额，此前完全不计。
 - `chaos-redis`：`RedissonDistributedLock` 查询持有状态失败时仍会释放锁；`execute` 的释放失败只记录日志，不再掩盖业务结果。
+- `chaos-redis`：在 `@TransactionalEventListener(AFTER_COMMIT)`、`TransactionalSideEffects` 等提交后回调中写入或淘汰两级缓存时，
+  L2 操作与失效广播不再丢失。
+- `chaos-autoconfigure`：outbox 消息、JDBC 流程变量与 `RedisJsonOperations` 保存原值，不再写入 `@Sensitive` 掩码、大 `Long` 字符串
+  和 `@Dict` Label；HTTP 响应不变。此前已写入的掩码值无法恢复；带 `@Sensitive` 的字段今后会以明文落库。
+- `chaos-excel`：超过 15 位有效数字的 `Long`、`BigInteger`、`BigDecimal` 导出为文本单元格，不再丢失末尾几位。
+- `chaos-authorization`：客户端只撤销 access token 时，仍可刷新的会话保留在会话注册表中，按用户或租户强制下线不再漏掉它。
+- `chaos-security-redis`：Redis 互踢同步移除会话注册表中的会话，在线列表不再显示已被踢的会话。
+- `chaos-security-redis`：会话注册表索引改用带过期时间的 ZSET，活跃租户的索引不再只增不减，带 `limit` 的查询不再读取全部成员。
+  升级前的 SET 索引读取时自动合并并随原 TTL 过期，无需迁移；滚动升级期间，旧版本实例查不到新实例登记的会话，
+  按用户或租户强制下线请在全部实例升级后执行。
+- `chaos-authorization`：退出登录端点支持表单参数 `refresh_token`，access token 过期后退出也能真正结束会话。前端需要同时提交两个 token。
+- `chaos-http-client` / `chaos-web-reactive` / `chaos-autoconfigure`：获取服务令牌与 introspection 时按 RFC 6749 编码 Basic 凭据，
+  含 `+`、`%` 的客户端密钥不再报 `invalid_client`。
 
 ## 4.3.0 — 2026-12-11
 

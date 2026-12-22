@@ -2,6 +2,22 @@
 
 本文集中列出升级时需要动手的地方。行为变化的完整列表见仓库根目录 `CHANGELOG.md`。
 
+## 4.3.x → 4.4.0
+
+平台版本不变（Spring Boot 4.2、Spring Cloud 2026.0）。以下几项需要检查或配合修改：
+
+- **退出登录要同时提交 refresh token**：前端调用 `POST /api/v1/auth/logout` 时，除 `Authorization` 头外，以表单参数 `refresh_token`
+  提交 refresh token（不要放在 URL 上）。只提交 access token 的旧调用仍可用，但 access token 过期后退出不会结束会话。
+- **会话注册表索引格式变化**：Redis 索引由 SET 改为带过期时间的 ZSET，旧索引自动合并，无需迁移。
+  滚动升级期间旧版本实例查不到新实例登记的会话，按用户或租户强制下线请在全部实例升级后执行。
+- **outbox 消息、JDBC 流程变量与 `RedisJsonOperations` 改为保存原值**：此前 `@Sensitive` 字段写入的是掩码，且无法恢复；升级后以明文保存，
+  需要密文的字段请自行加密。大 `Long` 改为以数字写入，直接读取这些 JSON 的非 Java 消费方请确认能处理超过 2^53 的整数。
+- **Excel 导出超过 15 位有效数字的数值改为文本单元格**：依赖这些列求和或按数字读取的模板、脚本需要调整。
+- **客户端密钥按 RFC 6749 编码后发送**：影响服务令牌申请与 introspection。chaos 授权服务器无需改动；对接第三方授权服务器且密钥含特殊字符时，
+  请确认对方会按规范解码。
+- 自行配置过 `chaos.authorization.rate-limit.login.grant-types` 的项目，使用两步验证或外部身份登录时需手工加入 `mfa`、`external`。
+- 自定义 `ChatMemory` 实现需要覆盖 `claimToolCall` / `releaseToolCall`，才能防止同一工具调用被并发确认多次。
+
 ## 4.2.x → 4.3.0
 
 平台版本不变（Spring Boot 4.2、Spring Cloud 2026.0）。DDD 架构断言的命名规则有不兼容变化，使用 `DddArchitectureAssertions` 的项目需要重命名：
