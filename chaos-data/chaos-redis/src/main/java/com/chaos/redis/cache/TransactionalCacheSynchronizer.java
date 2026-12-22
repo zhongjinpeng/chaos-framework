@@ -10,6 +10,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * {@code afterCommit} 阶段执行，并在事务回滚（{@code afterCompletion != STATUS_COMMITTED}）时执行本地脏数据清理回调，
  * 避免事务未提交前删除 L2 引发并发旧值回填或事务回滚后残留未提交脏缓存。</p>
  *
+ * <p>在其他组件的 {@code afterCommit} 回调中登记时，Spring 不会再触发新回调的 {@code afterCommit}，
+ * 此时改在 {@code afterCompletion(STATUS_COMMITTED)} 中补执行，避免缓存淘汰静默丢失。</p>
+ *
  * <p>{@code spring-tx} 为可选依赖；当类路径不存在事务模块时自动降级为立即执行，保持无事务场景零行为变化。</p>
  *
  * @author Michael
@@ -76,33 +79,37 @@ final class TransactionalCacheSynchronizer {
                 return false;
             }
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+
+                private boolean committedActionInvoked;
+
                 @Override
                 public void afterCommit() {
-                    if (afterCommit == null) {
-                        return;
-                    }
-                    IN_SYNCHRONIZATION_CALLBACK.set(Boolean.TRUE);
-                    try {
-                        afterCommit.run();
-                    } finally {
-                        IN_SYNCHRONIZATION_CALLBACK.remove();
-                    }
+                    committedActionInvoked = true;
+                    runInCallback(afterCommit);
                 }
 
                 @Override
                 public void afterCompletion(int status) {
-                    if (status == STATUS_COMMITTED || onRollback == null) {
-                        return;
-                    }
-                    IN_SYNCHRONIZATION_CALLBACK.set(Boolean.TRUE);
-                    try {
-                        onRollback.run();
-                    } finally {
-                        IN_SYNCHRONIZATION_CALLBACK.remove();
+                    if (status != STATUS_COMMITTED) {
+                        runInCallback(onRollback);
+                    } else if (!committedActionInvoked) {
+                        afterCommit();
                     }
                 }
             });
             return true;
+        }
+
+        private static void runInCallback(Runnable action) {
+            if (action == null) {
+                return;
+            }
+            IN_SYNCHRONIZATION_CALLBACK.set(Boolean.TRUE);
+            try {
+                action.run();
+            } finally {
+                IN_SYNCHRONIZATION_CALLBACK.remove();
+            }
         }
     }
 }
