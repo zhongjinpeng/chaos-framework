@@ -1,5 +1,7 @@
 package com.chaos.web.reactive.client;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -74,7 +76,7 @@ public final class ReactiveClientCredentialsTokenProvider implements ReactiveSer
         }
         this.cached = webClient.post()
                 .uri(tokenUri)
-                .headers(headers -> headers.setBasicAuth(clientId, clientSecret))
+                .headers(headers -> headers.setBasicAuth(formEncode(clientId), formEncode(clientSecret)))
                 .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(BodyInserters.fromFormData(form))
@@ -89,6 +91,11 @@ public final class ReactiveClientCredentialsTokenProvider implements ReactiveSer
                 })
                 .doOnError(this::recordFailure)
                 .cacheInvalidateIf(this::isStale);
+    }
+
+    /** RFC 6749 §2.3.1：client_id 与 client_secret 先做 form-urlencoded 编码再组装 Basic 头，授权服务器会对应解码。 */
+    private static String formEncode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     @Override

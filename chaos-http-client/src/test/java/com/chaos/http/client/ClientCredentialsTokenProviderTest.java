@@ -63,6 +63,24 @@ class ClientCredentialsTokenProviderTest {
         server.verify();
     }
 
+    /**
+     * 授权服务器会对 Basic 凭据做 URL 解码，含 {@code +}、{@code %} 的密钥必须先编码才能还原。
+     */
+    @Test
+    void shouldFormEncodeClientCredentialsInBasicHeader() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ServiceHttpClients clients = ServiceHttpClients.usingBuilderRequestFactory(builder);
+        server.expect(requestTo("https://auth.internal/oauth2/token"))
+                .andExpect(header(HttpHeaders.AUTHORIZATION,
+                        "Basic " + HttpHeaders.encodeBasicAuth("order-svc", "a%2Bb%25c%2Fd%3D", null)))
+                .andRespond(withSuccess("{\"access_token\":\"tok-1\",\"expires_in\":300}", MediaType.APPLICATION_JSON));
+
+        assertThat(new ClientCredentialsTokenProvider(
+                "https://auth.internal", "order-svc", "a+b%c/d=", "internal.read", clients).token()).isEqualTo("tok-1");
+        server.verify();
+    }
+
     @Test
     void shouldFailWhenTokenResponseInvalid() {
         RestClient.Builder builder = RestClient.builder();

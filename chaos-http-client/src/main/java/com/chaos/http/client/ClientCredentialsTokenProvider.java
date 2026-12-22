@@ -1,6 +1,8 @@
 package com.chaos.http.client;
 
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -164,7 +166,7 @@ public final class ClientCredentialsTokenProvider implements ServiceTokenProvide
         }
         Map<?, ?> response = http.post()
                 .uri(tokenUri)
-                .headers(headers -> headers.setBasicAuth(clientId, secret))
+                .headers(headers -> headers.setBasicAuth(formEncode(clientId), formEncode(secret)))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(form)
                 .retrieve()
@@ -179,6 +181,11 @@ public final class ClientCredentialsTokenProvider implements ServiceTokenProvide
         Instant nextExpiry = clock.instant().plusSeconds(Math.max(1, duration.longValue() - REFRESH_AHEAD_SECONDS));
         this.cached.set(new CachedToken(value, nextExpiry));
         return value;
+    }
+
+    /** RFC 6749 §2.3.1：client_id 与 client_secret 先做 form-urlencoded 编码再组装 Basic 头，授权服务器会对应解码。 */
+    private static String formEncode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     @Override

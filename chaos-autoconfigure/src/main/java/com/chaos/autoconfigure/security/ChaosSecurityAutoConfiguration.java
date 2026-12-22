@@ -1,5 +1,7 @@
 package com.chaos.autoconfigure.security;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.NoopAuditEventPublisher;
 import com.chaos.autoconfigure.support.ProductionSafety;
@@ -330,8 +332,10 @@ public class ChaosSecurityAutoConfiguration {
                 requestFactory.setReadTimeout(opaqueToken.getReadTimeout());
             }
             RestTemplate restTemplate = new RestTemplate(requestFactory);
-            restTemplate.getInterceptors().add(
-                    new BasicAuthenticationInterceptor(standard.getClientId(), standard.getClientSecret()));
+            // RFC 6749 §2.3.1：凭据先做 form-urlencoded 编码，否则含 + 或 % 的密钥会被授权服务器解码成别的值
+            restTemplate.getInterceptors().add(new BasicAuthenticationInterceptor(
+                    URLEncoder.encode(standard.getClientId(), StandardCharsets.UTF_8),
+                    URLEncoder.encode(standard.getClientSecret(), StandardCharsets.UTF_8)));
             OpaqueTokenIntrospector remote = new SpringOpaqueTokenIntrospector(
                     standard.getIntrospectionUri(),
                     restTemplate

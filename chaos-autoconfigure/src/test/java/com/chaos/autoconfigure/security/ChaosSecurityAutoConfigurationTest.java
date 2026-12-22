@@ -2,6 +2,9 @@ package com.chaos.autoconfigure.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import com.chaos.autoconfigure.audit.ChaosAuditAutoConfiguration;
 import com.chaos.autoconfigure.diagnostics.ChaosDiagnosticsAutoConfiguration;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
@@ -30,12 +33,16 @@ import com.chaos.security.api.signature.NonceStore;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.config.ChaosSecurityProperties;
 import com.chaos.security.permission.PermissionCheckService;
+import com.sun.net.httpserver.HttpServer;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.http.HttpHeaders;
+import org.springframework.security.oauth2.server.resource.introspection.OpaqueTokenIntrospector;
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
@@ -136,6 +143,37 @@ class ChaosSecurityAutoConfigurationTest {
                         .isInstanceOf(ChaosDiagnosticException.class)
                         .hasMessageStartingWith("问题：资源服务 opaque token introspection 缺少客户端凭据")
                         .hasMessageContaining("spring.security.oauth2.resourceserver.opaquetoken.client-secret"));
+    }
+
+    /**
+     * introspection 的 Basic 凭据必须先编码，否则含 {@code +}、{@code %} 的密钥认证失败。
+     */
+    @Test
+    void shouldFormEncodeIntrospectionClientCredentials() throws Exception {
+        AtomicReference<String> authorization = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/oauth2/introspect", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+            byte[] body = "{\"active\":true,\"sub\":\"1001\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set(HttpHeaders.CONTENT_TYPE, "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String prefix = "spring.security.oauth2.resourceserver.opaquetoken.";
+            contextRunner.withPropertyValues(
+                            prefix + "introspection-uri=http://127.0.0.1:" + server.getAddress().getPort()
+                                    + "/oauth2/introspect",
+                            prefix + "client-id=svc",
+                            prefix + "client-secret=a+b%c/d=")
+                    .run(context -> context.getBean(OpaqueTokenIntrospector.class).introspect("token-1"));
+        } finally {
+            server.stop(0);
+        }
+        assertThat(authorization.get())
+                .isEqualTo("Basic " + HttpHeaders.encodeBasicAuth("svc", "a%2Bb%25c%2Fd%3D", null));
     }
 
     /**

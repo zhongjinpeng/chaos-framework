@@ -60,7 +60,9 @@ class ReactiveServiceTokenTest {
     void shouldCacheClientCredentialsTokenUntilExpiryOrRejection() {
         AtomicInteger issued = new AtomicInteger();
         ReactiveClientCredentialsTokenProvider provider = provider(request -> Mono.fromSupplier(() -> {
-            assertThat(request.headers().getFirst(HttpHeaders.AUTHORIZATION)).startsWith("Basic ");
+            // 密钥含 + 与 %，必须先编码，授权服务器才能还原
+            assertThat(request.headers().getFirst(HttpHeaders.AUTHORIZATION)).isEqualTo(
+                    "Basic " + HttpHeaders.encodeBasicAuth("svc", "a%2Bb%25c%2Fd%3D", null));
             return json("{\"access_token\":\"t" + issued.incrementAndGet() + "\",\"expires_in\":300}");
         }));
 
@@ -108,7 +110,7 @@ class ReactiveServiceTokenTest {
             }
         };
         return new ReactiveClientCredentialsTokenProvider(WebClient.builder().exchangeFunction(authServer).build(),
-                "http://auth/oauth2/token", "svc", "secret", "", clock);
+                "http://auth/oauth2/token", "svc", "a+b%c/d=", "", clock);
     }
 
     private WebClient client(ReactiveServiceTokenProvider provider) {
