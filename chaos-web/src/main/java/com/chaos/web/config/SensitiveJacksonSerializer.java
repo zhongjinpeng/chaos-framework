@@ -1,5 +1,6 @@
 package com.chaos.web.config;
 
+import com.chaos.core.constant.ChaosJsonAttributes;
 import com.chaos.core.sensitive.Sensitive;
 import com.chaos.core.sensitive.SensitiveStrategy;
 import tools.jackson.core.JsonGenerator;
@@ -56,6 +57,10 @@ public final class SensitiveJacksonSerializer extends ValueSerializer<String> {
     public void serialize(String value, JsonGenerator gen, SerializationContext serializers) {
         if (value == null) {
             gen.writeNull();
+            return;
+        }
+        if (Boolean.TRUE.equals(serializers.getAttribute(ChaosJsonAttributes.RAW_VALUES))) {
+            gen.writeString(value);
             return;
         }
         gen.writeString(strategy.mask(value, prefixKeep, suffixKeep, maskChar));

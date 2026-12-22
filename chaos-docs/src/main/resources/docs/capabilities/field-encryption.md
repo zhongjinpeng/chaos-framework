@@ -13,6 +13,7 @@
 
 > **与响应脱敏、变更审计的协同**：
 > - 返回前端时的掩码展示（如 `138****1234`）在出参 VO/Response 字段上标注 `@Sensitive`（`com.chaos.core.sensitive`），由 `chaos-web` / `chaos-web-reactive` Jackson 序列化处理；
+>   outbox 消息、流程变量与 `RedisJsonOperations` 保存原值，不受该注解影响，需要密文存储时请自行加密；
 > - 实体同时开启 `@TrackChanges` 记录字段级数据变更时，`DataChangeInterceptor` 会**自动识别 `EncryptedStringTypeHandler`、`@BlindIndex` 与 `@Sensitive` 字段并统一掩码脱敏**，绝不把解密后的明文写入审计表。
 
 ## 配置

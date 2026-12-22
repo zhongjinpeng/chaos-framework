@@ -1,6 +1,7 @@
 package com.chaos.autoconfigure.mq;
 
 import com.chaos.autoconfigure.support.PeriodicTaskLifecycle;
+import com.chaos.autoconfigure.support.StorageJson;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.lock.DistributedLock;
@@ -376,7 +377,7 @@ public class ChaosMqAutoConfiguration {
             }
             return new JdbcOutboxMessageRepository(
                     jdbcOperations,
-                    objectMapper.getIfAvailable(ObjectMapper::new),
+                    StorageJson.mapper(objectMapper),
                     outbox.getTableName(),
                     claimTransactions,
                     strategy,

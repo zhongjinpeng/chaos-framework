@@ -3,6 +3,7 @@ package com.chaos.autoconfigure.process;
 import com.chaos.autoconfigure.support.PeriodicTaskLifecycle;
 import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
+import com.chaos.autoconfigure.support.StorageJson;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
@@ -324,7 +325,7 @@ public class ChaosProcessAutoConfiguration {
         @ConditionalOnMissingBean(ProcessStore.class)
         JdbcProcessStore jdbcProcessStore(JdbcOperations jdbc, ObjectProvider<ObjectMapper> mapper,
                 PlatformTransactionManager transactionManager, ChaosProcessProperties properties) {
-            return new JdbcProcessStore(jdbc, mapper.getIfAvailable(ObjectMapper::new),
+            return new JdbcProcessStore(jdbc, StorageJson.mapper(mapper),
                     new TransactionTemplate(transactionManager), properties.getTablePrefix());
         }
     }

@@ -1,6 +1,7 @@
 package com.chaos.autoconfigure.redis;
 
 import com.chaos.autoconfigure.security.redis.ChaosSecurityRedisAutoConfiguration;
+import com.chaos.autoconfigure.support.StorageJson;
 import com.chaos.core.idempotent.IdempotentRecordStore;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.core.lock.DistributedLock;
@@ -421,17 +422,13 @@ public class ChaosRedisAutoConfiguration {
     }
 
     /**
-     * 以 JSON 存取对象的 Redis 键值操作 {@link RedisJsonOperations}：使用应用的 {@link JsonMapper}，默认不加 key 前缀
+     * 以 JSON 存取对象的 Redis 键值操作 {@link RedisJsonOperations}：使用应用的 {@link JsonMapper} 配置并按原值写入，默认不加 key 前缀
      * （跨服务约定的 key 必须原样写入），服务内部 key 用 {@code withKeyPrefix(redisKeyPrefix)} 加前缀。
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass({RedisConnectionFactory.class, StringRedisTemplate.class, JsonMapper.class,
             RedisJsonOperations.class})
     static class JsonOperationsConfiguration {
-
-        private static JsonMapper jsonMapper(ObjectProvider<JsonMapper> jsonMapperProvider) {
-            return jsonMapperProvider.getIfAvailable(() -> JsonMapper.builder().build());
-        }
 
         /**
          * 容器中已有 {@link StringRedisTemplate}（包括测试里替换的 Mock）时直接使用它。
@@ -444,7 +441,7 @@ public class ChaosRedisAutoConfiguration {
             @ConditionalOnMissingBean
             RedisJsonOperations redisJsonOperationsFromTemplate(
                     StringRedisTemplate stringRedisTemplate, ObjectProvider<JsonMapper> jsonMapperProvider) {
-                return new RedisJsonOperations(stringRedisTemplate, jsonMapper(jsonMapperProvider));
+                return new RedisJsonOperations(stringRedisTemplate, StorageJson.mapper(jsonMapperProvider));
             }
         }
 
@@ -461,7 +458,7 @@ public class ChaosRedisAutoConfiguration {
                     RedisConnectionFactory connectionFactory, ObjectProvider<JsonMapper> jsonMapperProvider) {
                 StringRedisTemplate template = new StringRedisTemplate(connectionFactory);
                 template.afterPropertiesSet();
-                return new RedisJsonOperations(template, jsonMapper(jsonMapperProvider));
+                return new RedisJsonOperations(template, StorageJson.mapper(jsonMapperProvider));
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.chaos.web.dict;
 
+import com.chaos.core.constant.ChaosJsonAttributes;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.dict.Dict;
 import com.chaos.core.dict.DictionaryProvider;
@@ -96,6 +97,9 @@ public class DictJacksonModule extends SimpleModule {
         @Override
         public void serializeAsProperty(Object bean, JsonGenerator generator, SerializationContext provider) throws Exception {
             super.serializeAsProperty(bean, generator, provider);
+            if (Boolean.TRUE.equals(provider.getAttribute(ChaosJsonAttributes.RAW_VALUES))) {
+                return;
+            }
             Object value = get(bean);
             String label = value == null
                     ? null

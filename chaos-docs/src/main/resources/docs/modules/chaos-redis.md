@@ -140,7 +140,8 @@ try {
 
 ### RedisJsonOperations（4.3.0+）
 
-把"对象转 JSON 存 Redis、读出来再反序列化"这段重复代码收拢到一处，使用应用容器中的 `JsonMapper`（与 Web 层同一套 Jackson 配置）。
+把"对象转 JSON 存 Redis、读出来再反序列化"这段重复代码收拢到一处，使用应用容器中的 `JsonMapper`（与 Web 层同一套 Jackson 配置，
+但按原值写入：不做 `@Sensitive` 脱敏、不把大 `Long` 转成字符串、不输出 `@Dict` Label）。
 容器中有 `StringRedisTemplate` 或 `RedisConnectionFactory` 时自动注册（测试排除了 Redis 自动装配时请用 `@MockitoBean RedisJsonOperations`）；它不是 `StringRedisTemplate` 的全量封装，Hash、List、计数等请直接用 `StringRedisTemplate`，
 缓存回源、锁、限流、批量读写用上面对应的组件。
 

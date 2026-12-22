@@ -1,5 +1,6 @@
 package com.chaos.web.config;
 
+import com.chaos.core.constant.ChaosJsonAttributes;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.SerializationContext;
@@ -14,7 +15,8 @@ import java.io.IOException;
 public final class SafeLongSerializer extends ValueSerializer<Long> {
     @Override
     public void serialize(Long value, JsonGenerator generator, SerializationContext provider) {
-        if (value > 9007199254740991L || value < -9007199254740991L) {
+        if ((value > 9007199254740991L || value < -9007199254740991L)
+                && !Boolean.TRUE.equals(provider.getAttribute(ChaosJsonAttributes.RAW_VALUES))) {
             generator.writeString(value.toString());
         } else {
             generator.writeNumber(value);

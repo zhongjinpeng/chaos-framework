@@ -1,5 +1,6 @@
 package com.chaos.web.reactive.jackson;
 
+import com.chaos.core.constant.ChaosJsonAttributes;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.SerializationContext;
@@ -23,7 +24,8 @@ public final class ReactiveSafeLongSerializer extends ValueSerializer<Long> {
             generator.writeNull();
             return;
         }
-        if (value > MAX_SAFE_INTEGER || value < MIN_SAFE_INTEGER) {
+        if ((value > MAX_SAFE_INTEGER || value < MIN_SAFE_INTEGER)
+                && !Boolean.TRUE.equals(provider.getAttribute(ChaosJsonAttributes.RAW_VALUES))) {
             generator.writeString(value.toString());
         } else {
             generator.writeNumber(value);
