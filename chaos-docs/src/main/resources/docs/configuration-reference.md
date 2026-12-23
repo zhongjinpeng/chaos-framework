@@ -35,7 +35,7 @@ python3 scripts/generate-configuration-reference.py
 - [`chaos.security`](#chaossecurity)（35 项）
 - [`chaos.service`](#chaosservice)（24 项）
 - [`chaos.storage`](#chaosstorage)（11 项）
-- [`chaos.tenant`](#chaostenant)（10 项）
+- [`chaos.tenant`](#chaostenant)（14 项）
 - [`chaos.time`](#chaostime)（1 项）
 - [`chaos.web`](#chaosweb)（50 项）
 
@@ -597,6 +597,10 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.tenant.policy.enforce` | `Boolean` |  | 是否强制拒绝不满足策略的请求；未配置（`null`）时沿用 `chaos.tenant.fail-closed`。 关闭时仅记录拒绝告警日志并放行，用于灰度迁移期观察。 |  | `chaos-autoconfigure` |
 | `chaos.tenant.policy.interceptor-order` | `Integer` |  | MVC 策略拦截器顺序，默认为 `Ordered#HIGHEST_PRECEDENCE` 以尽量早于业务拦截器执行。 |  | `chaos-autoconfigure` |
 | `chaos.tenant.policy.mappings` | `Map<String,PolicyKind>` |  | 策略名到 `ConfigurableTenantAccessAuthorizer.PolicyKind` 的映射表； 仅在配置了 `chaos.tenant.platform-tenant-id` 时生效。留空时默认提供 `PLATFORM`/`ORGANIZATION`/`SHARED`/`PUBLIC` 四项标准映射。 YAML 中包含大写与下划线的键名建议使用方括号包裹（如 `"[PUBLIC_READ]": SHARED`）以保持原样。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.redis-status.cache-max-size` | `Integer` | `10000` | 每个实例最多缓存的租户数。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.redis-status.cache-ttl` | `Duration` | `30s` | 本地缓存时长，决定租户停用后最多多久生效。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.redis-status.enabled` | `Boolean` | `false` | 是否从 Redis 读取租户状态，替代默认的空实现。 |  | `chaos-autoconfigure` |
+| `chaos.tenant.redis-status.key-prefix` | `String` | `""` | 租户状态的 key 前缀，后接租户 ID；启用时必填，须与租户中心写入的一致，不受 `chaos.redis.key-prefix` 影响。 |  | `chaos-autoconfigure` |
 
 ## chaos.time
 

@@ -3,6 +3,8 @@ package com.chaos.autoconfigure.tenant;
 import com.chaos.tenant.access.ConfigurableTenantAccessAuthorizer;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,6 +53,13 @@ public class ChaosTenantProperties {
     @NotNull(message = "chaos.tenant.policy must not be null")
     private Policy policy = new Policy();
 
+    /**
+     * 从 Redis 读取租户状态的配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.tenant.redis-status must not be null")
+    private RedisStatus redisStatus = new RedisStatus();
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -89,6 +98,74 @@ public class ChaosTenantProperties {
 
     public void setPolicy(Policy policy) {
         this.policy = policy == null ? new Policy() : policy;
+    }
+
+    public RedisStatus getRedisStatus() {
+        return redisStatus;
+    }
+
+    public void setRedisStatus(RedisStatus redisStatus) {
+        this.redisStatus = redisStatus == null ? new RedisStatus() : redisStatus;
+    }
+
+    /**
+     * 从 Redis 读取租户状态的配置，状态由租户中心写入。
+     */
+    public static class RedisStatus {
+
+        /**
+         * 是否从 Redis 读取租户状态，替代默认的空实现。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 租户状态的 key 前缀，后接租户 ID；启用时必填，须与租户中心写入的一致，不受 {@code chaos.redis.key-prefix} 影响。
+         */
+        private String keyPrefix = "";
+
+        /**
+         * 本地缓存时长，决定租户停用后最多多久生效。
+         */
+        @NotNull(message = "chaos.tenant.redis-status.cache-ttl must not be null")
+        private Duration cacheTtl = Duration.ofSeconds(30);
+
+        /**
+         * 每个实例最多缓存的租户数。
+         */
+        @Positive(message = "chaos.tenant.redis-status.cache-max-size must be positive")
+        private int cacheMaxSize = 10_000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getKeyPrefix() {
+            return keyPrefix;
+        }
+
+        public void setKeyPrefix(String keyPrefix) {
+            this.keyPrefix = keyPrefix;
+        }
+
+        public Duration getCacheTtl() {
+            return cacheTtl;
+        }
+
+        public void setCacheTtl(Duration cacheTtl) {
+            this.cacheTtl = cacheTtl;
+        }
+
+        public int getCacheMaxSize() {
+            return cacheMaxSize;
+        }
+
+        public void setCacheMaxSize(int cacheMaxSize) {
+            this.cacheMaxSize = cacheMaxSize;
+        }
     }
 
     /**

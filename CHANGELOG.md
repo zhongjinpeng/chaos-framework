@@ -40,6 +40,8 @@
   - `PasswordGrantAuthenticationHandler.lockKey` / `accountLockKey` 公开，管理员解锁账号时用它们定位登录失败计数，不再自行拼接 key。
 - `chaos-security-api` 新增 `com.chaos.security.api.mfa.Totp`（动态口令的生成与校验），资源服务器无需引入 `chaos-authorization` 即可使用。
 - `chaos-security-api` 新增 `com.chaos.security.api.mfa.MfaSecretCipher`：动态口令密钥的 AES-256-GCM 加解密，供多个服务共用同一密文格式。
+- `chaos-tenant` 新增 `RedisTenantStatusProvider`：`chaos.tenant.redis-status.enabled=true` 并设置 `key-prefix` 后，从 Redis 读取租户中心写入的状态。
+- `DistributedJobRunner` 新增 `runQuietly`：失败只记录日志，供定时任务与启动校准使用。
 - `chaos-tenant` 新增 `TenantContext.callAs` / `runAs`：在指定租户上下文中执行，结束后恢复。
 - `chaos-audit` 的 `@OperationLog` 新增 `targetType`、`targetId`，写入同名审计属性，用于按操作对象查询。
 - `chaos-test-support` 新增三个按需断言：`DddArchitectureAssertions.assertRootPackagesDoNotCoupleModules`（根包 `shared` 不依赖业务包、

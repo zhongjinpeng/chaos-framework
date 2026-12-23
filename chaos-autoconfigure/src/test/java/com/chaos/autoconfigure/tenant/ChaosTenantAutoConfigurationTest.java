@@ -2,6 +2,7 @@ package com.chaos.autoconfigure.tenant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.exception.BizException;
@@ -20,6 +21,7 @@ import com.chaos.tenant.access.RequireTenantAccess;
 import com.chaos.tenant.access.TenantAccessAuthorizer;
 import com.chaos.tenant.reactive.ReactiveTenantAccessWebFilter;
 import com.chaos.tenant.reactive.ReactiveTenantPolicyWebFilter;
+import com.chaos.tenant.redis.RedisTenantStatusProvider;
 import com.chaos.tenant.servlet.TenantAccessServletFilter;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +35,7 @@ import org.springframework.boot.test.context.runner.ReactiveWebApplicationContex
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.method.HandlerMethod;
@@ -84,6 +87,26 @@ class ChaosTenantAutoConfigurationTest {
         contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure().hasStackTraceContaining("NoopTenantStatusProvider"));
+    }
+
+    /** 启用后不再使用空实现，生产环境可以启动。 */
+    @Test
+    void shouldReadTenantStatusFromRedisInProduction() {
+        contextRunner.withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+                .withPropertyValues("chaos.production-safety.production-mode=true",
+                        "chaos.tenant.redis-status.enabled=true",
+                        "chaos.tenant.redis-status.key-prefix=test:tenant:")
+                .run(context -> assertThat(context).hasNotFailed()
+                        .getBean(TenantStatusProvider.class).isInstanceOf(RedisTenantStatusProvider.class));
+    }
+
+    /** 前缀写错会让全部租户变成未知状态，因此不提供默认值。 */
+    @Test
+    void shouldRequireKeyPrefixForRedisTenantStatus() {
+        contextRunner.withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+                .withPropertyValues("chaos.tenant.redis-status.enabled=true")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure().hasStackTraceContaining("chaos.tenant.redis-status.key-prefix"));
     }
 
     @Test

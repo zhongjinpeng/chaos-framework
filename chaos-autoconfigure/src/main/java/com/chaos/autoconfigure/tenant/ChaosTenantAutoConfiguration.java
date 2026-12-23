@@ -16,6 +16,7 @@ import com.chaos.tenant.access.TenantAccessAuthorizer;
 import com.chaos.tenant.access.TenantAccessDeniedHandler;
 import com.chaos.tenant.reactive.ReactiveTenantAccessWebFilter;
 import com.chaos.tenant.reactive.ReactiveTenantPolicyWebFilter;
+import com.chaos.tenant.redis.RedisTenantStatusProvider;
 import com.chaos.tenant.servlet.TenantAccessServletFilter;
 import com.chaos.tenant.servlet.TenantPolicyAccessInterceptor;
 import java.util.Map;
@@ -38,6 +39,7 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotatedTypeMetadata;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -113,6 +115,24 @@ public class ChaosTenantAutoConfiguration {
             return new ConfigurableTenantAccessAuthorizer(
                     platformTenantContext::isPlatformTenant,
                     properties.getPolicy().effectiveMappings());
+        }
+    }
+
+    /**
+     * 从 Redis 读取租户状态（{@code chaos.tenant.redis-status.enabled=true} 时生效，嵌套配置先于外层默认提供者处理）。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(StringRedisTemplate.class)
+    @ConditionalOnProperty(prefix = "chaos.tenant.redis-status", name = "enabled", havingValue = "true")
+    static class RedisTenantStatusConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(TenantStatusProvider.class)
+        TenantStatusProvider redisTenantStatusProvider(
+                StringRedisTemplate redisTemplate, ChaosTenantProperties properties) {
+            ChaosTenantProperties.RedisStatus settings = properties.getRedisStatus();
+            return new RedisTenantStatusProvider(redisTemplate, settings.getKeyPrefix(), settings.getCacheTtl(),
+                    settings.getCacheMaxSize());
         }
     }
 

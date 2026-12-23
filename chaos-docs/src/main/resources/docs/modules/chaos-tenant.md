@@ -126,7 +126,7 @@ TenantStatusProvider tenantStatusProvider(TenantRepository repository) {
 
 ## 注意事项
 
-- 默认 `NoopTenantStatusProvider` 只适合开发和单体样例；生产环境应替换为真实租户中心。
+- 默认 `NoopTenantStatusProvider` 只适合开发和单体样例；生产环境应替换为真实租户中心。租户中心把状态写入 Redis 时，配置 `chaos.tenant.redis-status.enabled=true` 与 `key-prefix` 即可，不用自己实现；Redis 不可用时租户状态为 `UNKNOWN`。
 - 租户状态未知时建议 fail-closed，避免租户中心异常导致越权访问。
 - 不要把租户持久化实体放进 `chaos-tenant`，数据库适配应放在业务系统或独立 adapter 模块。
 - 生产模式下使用 `NoopTenantStatusProvider` 默认阻断启动，迁移期可配置 `chaos.production-safety.allow-unsafe-defaults=true`。

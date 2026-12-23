@@ -64,6 +64,8 @@ class LayerBoundaryArchitectureTest {
             "chaos-audit/src/main/java/com/chaos/audit/tx",
             "chaos-tenant/src/main/java/com/chaos/tenant/servlet",
             "chaos-tenant/src/main/java/com/chaos/tenant/reactive",
+            // 从 Redis 读取租户状态，依赖可选的 spring-data-redis
+            "chaos-tenant/src/main/java/com/chaos/tenant/redis",
             "chaos-mq/src/main/java/com/chaos/mq/reliable/actuate",
             "chaos-mq/src/main/java/com/chaos/mq/jdbc",
             "chaos-mq/src/main/java/com/chaos/mq/kafka",

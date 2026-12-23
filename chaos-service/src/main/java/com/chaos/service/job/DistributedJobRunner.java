@@ -121,6 +121,24 @@ public class DistributedJobRunner {
     }
 
     /**
+     * 执行任务，失败时只记录错误日志，不向调用方抛出异常，等待下一次触发。
+     *
+     * <p>适合 {@code @Scheduled} 方法与启动时的校准：数据库或 Redis 暂时不可用时不影响应用启动与其他任务。</p>
+     *
+     * @param jobName 任务名称，多个服务共用 Redis 时须带服务前缀
+     * @param task 任务执行逻辑
+     * @return 本实例执行成功返回 {@code true}；因其他实例持锁而跳过，或执行失败返回 {@code false}
+     */
+    public boolean runQuietly(String jobName, Runnable task) {
+        try {
+            return run(jobName, context -> task.run());
+        } catch (RuntimeException ex) {
+            log.error("Scheduled job failed: {}", jobName, ex);
+            return false;
+        }
+    }
+
+    /**
      * 执行带参数任务。
      *
      * @param jobName 任务名称

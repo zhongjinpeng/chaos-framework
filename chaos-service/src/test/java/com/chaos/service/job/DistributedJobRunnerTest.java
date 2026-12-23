@@ -66,6 +66,24 @@ class DistributedJobRunnerTest {
     }
 
     /**
+     * 安静执行：锁服务或任务失败都不抛出，返回值能区分是否执行成功。
+     */
+    @Test
+    void shouldNotPropagateFailureWhenRunningQuietly() {
+        when(lock.tryLock(any(), any(), any())).thenThrow(new IllegalStateException("redis down"));
+        List<String> executed = new ArrayList<>();
+
+        assertThat(new DistributedJobRunner(lock, "chaos:job:", null, "order")
+                .runQuietly("close", () -> executed.add("x"))).isFalse();
+        DistributedJobRunner local = new DistributedJobRunner(null, "chaos:job:", null, "order");
+        assertThat(local.runQuietly("close", () -> {
+            throw new IllegalStateException("task failed");
+        })).isFalse();
+        assertThat(executed).isEmpty();
+        assertThat(local.runQuietly("close", () -> executed.add("x"))).isTrue();
+    }
+
+    /**
      * 任务异常时同样释放锁。
      */
     @Test
