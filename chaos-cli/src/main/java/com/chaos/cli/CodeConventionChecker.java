@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
  *     <li>第 5.3 节：只允许 {@code GET} 与 {@code POST}；</li>
  *     <li>第 5.4 节：{@code GET} 请求的 {@code @RequestParam} 不超过 3 个；</li>
  *     <li>第 16.1 节：Mapper 接口上不写注解 SQL；</li>
+ *     <li>第 16.1 节：不使用 {@code JdbcTemplate} 等 Spring JDBC 类型，标注 {@code @SuppressWarnings("chaos-jdbc")} 的类除外；</li>
  *     <li>第 16.2 节：Java 代码中不向 {@code last/apply/inSql} 等方法传入 SQL 字符串。</li>
  * </ul>
  *
@@ -43,6 +44,11 @@ public final class CodeConventionChecker {
 
     private static final Pattern ANNOTATION_SQL = Pattern.compile(
             "@(Select|Insert|Update|Delete)(Provider)?\\s*\\(");
+
+    private static final Pattern JDBC_ACCESS = Pattern.compile("\\borg\\.springframework\\.jdbc\\.(?:core|object)\\.");
+
+    private static final Pattern JDBC_EXEMPTION = Pattern.compile(
+            "@SuppressWarnings\\s*\\([^)]*\"chaos-jdbc\"[^)]*\\)");
 
     private static final Pattern SQL_FRAGMENT = Pattern.compile(
             "\\.(last|apply|inSql|notInSql|exists|notExists)\\s*\\(\\s*\"");
@@ -92,6 +98,12 @@ public final class CodeConventionChecker {
                         "SQL 只写在 Mapper XML 中，Mapper 接口上不使用 @" + sql.group(1)
                                 + (sql.group(2) == null ? "" : sql.group(2)) + "（开发规范 16.1）"));
             }
+        }
+        Matcher jdbc = JDBC_ACCESS.matcher(code);
+        if (jdbc.find() && !JDBC_EXEMPTION.matcher(code).find()) {
+            issues.add(at(displayPath, code, jdbc.start(),
+                    "业务代码不使用 JdbcTemplate / JdbcClient，请改用 MyBatis Mapper；确需使用时标注 "
+                            + "@SuppressWarnings(\"chaos-jdbc\") 并写明原因（开发规范 16.1）"));
         }
         Matcher fragment = SQL_FRAGMENT.matcher(code);
         while (fragment.find()) {

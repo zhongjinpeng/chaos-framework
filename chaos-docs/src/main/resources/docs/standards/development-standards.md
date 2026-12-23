@@ -49,7 +49,8 @@
    `*Response` / `*Result` 字段 / `*PO`。
 4. **必须** Controller 不直接访问 Mapper，不接收或返回 PO / Entity。
 5. **必须** 业务包之间只经对方的 `facade`（DDD）或 `service` 接口（分层）调用，不 import 对方的内部包；禁止循环依赖。
-6. **必须** `@Configuration` 放在业务包的 `infrastructure/config`（分层：`config`），服务级装配才放服务根 `config`。
+6. **必须** `@Configuration` 放在业务包的 `infrastructure/config`（分层：`config`），服务级装配才放服务根 `config`；
+   多个业务包共用的代码放根包 `shared`，业务包不依赖根 `config`。
 7. **必须** 编写架构测试（见第 13 节），让以上规则在构建时被检查。
 
 ## 4. 命名规范
@@ -235,6 +236,7 @@
 1. **必须** SQL 只写在 Mapper XML 中：Mapper 接口上禁止 `@Select`、`@Insert`、`@Update`、`@Delete` 及 `@*Provider` 注解。
    XML 放在 `src/main/resources/mapper/{业务包}/{Mapper 名}.xml`，`namespace` 为 Mapper 接口全限定名（MyBatis-Plus 默认扫描 `classpath*:/mapper/**/*.xml`）。守护：`chaos doctor`。
    业务代码不使用 `JdbcTemplate` / `JdbcClient` 访问业务表：它们不经过 MyBatis 插件，会绕过租户隔离、数据权限与字段加密。
+   确需使用时，在类上标注 `@SuppressWarnings("chaos-jdbc")` 并写明原因。守护：`chaos doctor`、opt-in `MapperSqlConventions.assertNoJdbcAccess`。
 2. **必须** Java 代码中不拼接 SQL 片段：不使用 `QueryWrapper` 的 `last(...)`、`apply(...)`、`inSql(...)` 等接收 SQL 字符串的方法。守护：`chaos doctor`。
 3. **可以** 单表按条件查询使用 `BaseMapper` 与 `LambdaQueryWrapper`（不含 SQL 字符串）；多表关联、聚合、批量更新一律写在 XML 中。
 4. **必须** XML 中使用 `#{}` 绑定参数；确需 `${}`（如动态排序列）时，取值必须来自代码中的白名单常量。

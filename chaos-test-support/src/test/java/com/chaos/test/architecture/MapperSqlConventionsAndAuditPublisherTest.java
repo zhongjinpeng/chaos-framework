@@ -48,6 +48,25 @@ class MapperSqlConventionsAndAuditPublisherTest {
     }
 
     @Test
+    void shouldRejectSpringJdbcUnlessExempted(@TempDir Path tempDir) throws Exception {
+        Path file = tempDir.resolve("ReportRepository.java");
+        String jdbcImport = "import org.springframework.jdbc.core.JdbcTemplate;\n";
+
+        Files.writeString(file, "// " + jdbcImport + "class ReportRepository {}");
+        assertThatCode(() -> MapperSqlConventions.assertNoJdbcAccess(tempDir)).doesNotThrowAnyException();
+
+        Files.writeString(file, jdbcImport + "class ReportRepository {}");
+        assertThatThrownBy(() -> MapperSqlConventions.assertNoJdbcAccess(tempDir))
+                .isInstanceOf(AssertionError.class).hasMessageContaining("ReportRepository.java");
+
+        Files.writeString(file, jdbcImport + "// @SuppressWarnings(\"chaos-jdbc\")\nclass ReportRepository {}");
+        assertThatThrownBy(() -> MapperSqlConventions.assertNoJdbcAccess(tempDir)).isInstanceOf(AssertionError.class);
+
+        Files.writeString(file, jdbcImport + "@SuppressWarnings(\"chaos-jdbc\")\nclass ReportRepository {}");
+        assertThatCode(() -> MapperSqlConventions.assertNoJdbcAccess(tempDir)).doesNotThrowAnyException();
+    }
+
+    @Test
     void shouldCaptureFilterAndClearAuditEvents() {
         CapturingAuditEventPublisher publisher = new CapturingAuditEventPublisher();
         assertThat(publisher.isEmpty()).isTrue();

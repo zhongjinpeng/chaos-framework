@@ -35,6 +35,8 @@ import java.util.stream.Stream;
  *
  * <p>{@link #assertLayeredArchitecture(Path, String)} 与 {@link #assertModularBoundaries(Path, String, List)}
  * 为默认门禁；{@link #assertCrossModuleAccessOnlyViaFacade(Path, String, List)}、
+ * {@link #assertRootPackagesDoNotCoupleModules(Path, String, List)}、
+ * {@link #assertModulesHaveFourLayers(Path, String, List)}、
  * {@link #assertExternalApiConfinedToAdapters(Path, String, List)}、
  * {@link #assertRemoteAdaptersSelectedByProperty(Path, String)}、
  * {@link #assertStrictPackageConventions(Path, String)}、
@@ -327,6 +329,73 @@ public final class DddArchitectureAssertions {
     }
 
     /**
+     * 按需规则：多业务包服务的根包 {@code shared} 与 {@code config} 不得成为业务包之间的隐性耦合点。
+     *
+     * <ul>
+     *     <li>{@code shared} 放各业务包共用的代码，不得依赖任何业务包，也不得依赖根 {@code config}；</li>
+     *     <li>根 {@code config} 只做服务级装配与跨业务包桥接，业务包不得依赖它。</li>
+     * </ul>
+     *
+     * <p>服务没有 {@code shared} 或根 {@code config} 时，对应规则不产生违规。</p>
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程根包，例如 {@code com.example.mall}
+     * @param moduleNames 业务包名列表，例如 {@code List.of("inventory", "checkout")}
+     * @since 4.4.0
+     */
+    public static void assertRootPackagesDoNotCoupleModules(
+            Path javaSourceRoot, String basePackage, List<String> moduleNames) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            violations.add("工程根包不存在: " + root);
+        } else {
+            String configPrefix = basePackage + ".config.";
+            List<String> forbiddenInShared = new ArrayList<>(moduleNames.stream()
+                    .map(module -> basePackage + "." + module + ".").toList());
+            forbiddenInShared.add(configPrefix);
+            forbidImports(root.resolve("shared"), forbiddenInShared, "shared 不得依赖业务包或根 config", violations);
+            for (String module : moduleNames) {
+                forbidImports(requireModule(root, module, violations), List.of(configPrefix),
+                        "业务包不得依赖根 config（公共代码放 shared）", violations);
+            }
+        }
+        assertTrue(violations.isEmpty(), () -> "根包 shared / config 边界约束不满足:\n" + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：每个业务包都具备 {@code interfaces}、{@code application}、{@code domain}、{@code infrastructure} 四层，
+     * 且每层至少有一个源码文件。
+     *
+     * @param javaSourceRoot Maven 主源码目录
+     * @param basePackage 工程根包，例如 {@code com.example.mall}
+     * @param moduleNames 业务包名列表，例如 {@code List.of("inventory", "checkout")}
+     * @since 4.4.0
+     */
+    public static void assertModulesHaveFourLayers(Path javaSourceRoot, String basePackage, List<String> moduleNames) {
+        Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
+        List<String> violations = new ArrayList<>();
+        for (String module : moduleNames) {
+            Path moduleDir = requireModule(root, module, violations);
+            for (String layer : List.of("interfaces", "application", "domain", "infrastructure")) {
+                if (Files.isDirectory(moduleDir) && javaFiles(moduleDir.resolve(layer), violations).isEmpty()) {
+                    violations.add(moduleDir + " 缺少 " + layer + " 层");
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(), () -> "业务包四层结构不完整:\n" + String.join("\n", violations));
+    }
+
+    /** 业务包名写错时必须报错，否则规则会因为扫不到文件而静默通过。 */
+    private static Path requireModule(Path root, String module, List<String> violations) {
+        Path moduleDir = root.resolve(module);
+        if (!Files.isDirectory(moduleDir)) {
+            violations.add("业务包不存在: " + moduleDir);
+        }
+        return moduleDir;
+    }
+
+    /**
      * 按需规则：外部服务 {@code *-api} 契约类型（DTO、Request、客户端接口、集成事件）只允许出现在适配器中（防腐层）。
      *
      * <p>允许位置：{@code infrastructure/client/**}（远程调用适配器与 HTTP 接口）、{@code infrastructure/config/**}
@@ -577,7 +646,8 @@ public final class DddArchitectureAssertions {
      * MyBatis Mapper 不得直接继承或实现应用层端口（须经 {@code persistence/store/*Impl} 或
      * {@code persistence/query/*QueriesImpl} 适配）。
      *
-     * <p>服务级跨模块端口（例如 {@code common/port/*}）不在本断言拦截范围内。</p>
+     * <p>服务级跨模块端口（例如 {@code common/port/*}）不在本断言拦截范围内。多业务包服务的根 {@code config}
+     * 可以实现某个业务包的端口，用于桥接会造成反向依赖的跨包调用；单业务包服务没有这项例外。</p>
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
@@ -605,7 +675,9 @@ public final class DddArchitectureAssertions {
                     continue;
                 }
                 for (Map.Entry<Class<?>, String> port : ports.entrySet()) {
-                    if (isPortImplementation(candidate, port.getKey())) {
+                    boolean rootConfigBridge = relativePath(root, file).startsWith("config/")
+                            && !port.getKey().getName().startsWith(basePackage + ".application.");
+                    if (!rootConfigBridge && isPortImplementation(candidate, port.getKey())) {
                         violations.add(relativePath(root, file) + " -> " + port.getValue());
                     }
                 }

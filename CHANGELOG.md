@@ -42,6 +42,10 @@
 - `chaos-security-api` 新增 `com.chaos.security.api.mfa.MfaSecretCipher`：动态口令密钥的 AES-256-GCM 加解密，供多个服务共用同一密文格式。
 - `chaos-tenant` 新增 `TenantContext.callAs` / `runAs`：在指定租户上下文中执行，结束后恢复。
 - `chaos-audit` 的 `@OperationLog` 新增 `targetType`、`targetId`，写入同名审计属性，用于按操作对象查询。
+- `chaos-test-support` 新增三个按需断言：`DddArchitectureAssertions.assertRootPackagesDoNotCoupleModules`（根包 `shared` 不依赖业务包、
+  业务包不依赖根 `config`）、`assertModulesHaveFourLayers`（业务包四层完整）与 `MapperSqlConventions.assertNoJdbcAccess`。
+  `assertApplicationPortsImplementedOnlyInInfrastructure` 允许多业务包服务的根 `config` 桥接实现端口。
+- `chaos doctor` 检查 Spring JDBC 的使用（开发规范 16.1），确需使用的类标注 `@SuppressWarnings("chaos-jdbc")`。
 
 ### 修复
 

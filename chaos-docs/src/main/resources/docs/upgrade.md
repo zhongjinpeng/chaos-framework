@@ -16,6 +16,8 @@
 - **客户端密钥按 RFC 6749 编码后发送**：影响服务令牌申请与 introspection。chaos 授权服务器无需改动；对接第三方授权服务器且密钥含特殊字符时，
   请确认对方会按规范解码。
 - 自行配置过 `chaos.authorization.rate-limit.login.grant-types` 的项目，使用两步验证或外部身份登录时需手工加入 `mfa`、`external`。
+- **`chaos doctor` 新增 Spring JDBC 检查**：在 CI 中运行 `chaos doctor` 且业务代码使用 `JdbcTemplate` / `JdbcClient` 的项目会失败，
+  请改用 MyBatis Mapper，或在类上标注 `@SuppressWarnings("chaos-jdbc")` 并写明原因。
 - 自定义 `ChatMemory` 实现需要覆盖 `claimToolCall` / `releaseToolCall`，才能防止同一工具调用被并发确认多次。
 
 ## 4.2.x → 4.3.0

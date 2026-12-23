@@ -151,6 +151,10 @@ class ServiceArchitectureTest {
 ```java
 // DDD：业务包之间只经 facade；facade 不暴露内部类型；*FacadeImpl 在 interfaces/facade
 DddArchitectureAssertions.assertCrossModuleAccessOnlyViaFacade(mainJava, "com.acme.mall", List.of("inventory", "checkout"));
+// DDD（4.4.0+）：shared 不依赖业务包、业务包不依赖根 config；每个业务包四层完整；不使用 Spring JDBC
+DddArchitectureAssertions.assertRootPackagesDoNotCoupleModules(mainJava, "com.acme.mall", List.of("inventory", "checkout"));
+DddArchitectureAssertions.assertModulesHaveFourLayers(mainJava, "com.acme.mall", List.of("inventory", "checkout"));
+MapperSqlConventions.assertNoJdbcAccess(mainJava);
 // DDD：外部 *-api 类型只出现在 infrastructure/client、infrastructure/config、interfaces/messaging
 DddArchitectureAssertions.assertExternalApiConfinedToAdapters(mainJava, "com.acme.mall.checkout", List.of("com.acme.order.api"));
 // DDD：infrastructure/client 下禁止 @Primary，按配置属性 + @ConditionalOnProperty 选择实现

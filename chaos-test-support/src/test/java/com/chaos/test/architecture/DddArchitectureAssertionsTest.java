@@ -524,6 +524,58 @@ class DddArchitectureAssertionsTest {
                         + "@ConfigurationProperties(prefix = \"order\")\npublic class OrderProperties {}");
     }
 
+    @Test
+    void rootPackagesShouldNotCoupleModules() throws IOException {
+        List<String> modules = List.of("org", "user");
+        write("com/example/app/org/domain/Org.java", "package com.example.app.org.domain; public class Org {}");
+        write("com/example/app/user/application/UserService.java",
+                "package com.example.app.user.application;\nimport com.example.app.shared.Guard;\nclass UserService {}");
+        write("com/example/app/shared/Guard.java", "package com.example.app.shared; public class Guard {}");
+        write("com/example/app/config/Bridge.java",
+                "package com.example.app.config;\nimport com.example.app.user.facade.UserFacade;\nclass Bridge {}");
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertRootPackagesDoNotCoupleModules(
+                sourceRoot, "com.example.app", modules));
+
+        write("com/example/app/shared/Guard.java",
+                "package com.example.app.shared;\nimport com.example.app.org.facade.OrgFacade;\npublic class Guard {}");
+        write("com/example/app/user/application/UserService.java",
+                "package com.example.app.user.application;\nimport com.example.app.config.Bridge;\nclass UserService {}");
+        AssertionFailedError error = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertRootPackagesDoNotCoupleModules(
+                        sourceRoot, "com.example.app", List.of("org", "user", "typo")));
+        assertContains(error, "shared 不得依赖业务包或根 config: com.example.app.org.facade.OrgFacade");
+        assertContains(error, "业务包不得依赖根 config（公共代码放 shared）: com.example.app.config.Bridge");
+        assertContains(error, "业务包不存在");
+    }
+
+    @Test
+    void modulesShouldHaveFourLayers() throws IOException {
+        for (String layer : List.of("interfaces", "application", "domain", "infrastructure")) {
+            write("com/example/app/org/" + layer + "/Sample.java", "class Sample {}");
+        }
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertModulesHaveFourLayers(
+                sourceRoot, "com.example.app", List.of("org")));
+
+        write("com/example/app/user/application/Sample.java", "class Sample {}");
+        AssertionFailedError error = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertModulesHaveFourLayers(
+                        sourceRoot, "com.example.app", List.of("org", "user")));
+        assertContains(error, "缺少 domain 层");
+        assertTrue(!error.getMessage().contains("缺少 application 层"), error::getMessage);
+    }
+
+    @Test
+    void rootConfigMayBridgeModulePortsOnlyInModularServices() {
+        Path testSourceRoot = Path.of("src/test/java");
+        assertDoesNotThrow(() -> DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(
+                testSourceRoot, "com.chaos.test.architecture.fixture.modular"));
+
+        AssertionFailedError error = assertThrows(AssertionFailedError.class,
+                () -> DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(
+                        testSourceRoot, "com.chaos.test.architecture.fixture.bad"));
+        assertContains(error, "config/MisplacedConfigStore.java -> BadSampleStore");
+    }
+
     private static void assertContains(AssertionFailedError error, String expected) {
         assertTrue(error.getMessage().contains(expected), () -> "缺少违规信息 [" + expected + "]:\n" + error.getMessage());
     }

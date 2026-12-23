@@ -144,6 +144,6 @@ cd ./mall-platform
   - 未开启 `allow-unsafe-defaults=true` 或关闭 `chaos.production-safety.fail-fast=false`；
   - 开启 `trust-identity-headers` 时必须同时配置 `trusted-proxies`；
   - 未残留明文 `{noop}` 密钥、占位 BCrypt 摘要（`replaceWithRealBcryptDigest`）或 `localhost` / `127.0.0.1` 的 `issuer` / `jwk-set-uri` / `introspection-uri`；
-- **Java 源码开发规范（`CodeConventionChecker`）**：`src/main/java` 去除注释后满足 [开发规范](../standards/development-standards.md) 可机械判断的条款——禁止路径传参（`@PathVariable`、映射路径中的 `{...}`，5.2）、只允许 `GET` 与 `POST`（5.3）、`GET` 的 `@RequestParam` 不超过 3 个（5.4）、Mapper 接口不写 `@Select`/`@Insert`/`@Update`/`@Delete` 注解 SQL（16.1）、不向 `last`/`apply`/`inSql` 等方法拼接 SQL 字符串（16.2）。问题精确定位到文件与行号。
+- **Java 源码开发规范（`CodeConventionChecker`）**：`src/main/java` 去除注释后满足 [开发规范](../standards/development-standards.md) 可机械判断的条款——禁止路径传参（`@PathVariable`、映射路径中的 `{...}`，5.2）、只允许 `GET` 与 `POST`（5.3）、`GET` 的 `@RequestParam` 不超过 3 个（5.4）、Mapper 接口不写 `@Select`/`@Insert`/`@Update`/`@Delete` 注解 SQL（16.1）、不使用 `JdbcTemplate` / `JdbcClient`（标注 `@SuppressWarnings("chaos-jdbc")` 的类除外，16.1）、不向 `last`/`apply`/`inSql` 等方法拼接 SQL 字符串（16.2）。问题精确定位到文件与行号。
 
 发现问题时逐条输出并以非 0 退出码结束，可直接用于 CI。

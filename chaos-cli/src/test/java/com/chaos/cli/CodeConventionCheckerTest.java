@@ -89,6 +89,24 @@ class CodeConventionCheckerTest {
     }
 
     @Test
+    void shouldRejectSpringJdbcUnlessExempted() {
+        String source = """
+                import org.springframework.jdbc.core.JdbcTemplate;
+                %s
+                class ReportRepository { JdbcTemplate jdbcTemplate; }
+                """;
+
+        assertThat(CodeConventionChecker.check("Report.java", source.formatted("")))
+                .singleElement().asString().contains("Report.java:1").contains("16.1");
+        assertThat(CodeConventionChecker.check("Report.java",
+                source.formatted("// @SuppressWarnings(\"chaos-jdbc\")"))).hasSize(1);
+        assertThat(CodeConventionChecker.check("Report.java",
+                source.formatted("@SuppressWarnings(\"chaos-jdbc\")"))).isEmpty();
+        assertThat(CodeConventionChecker.check("Tx.java",
+                "import org.springframework.jdbc.datasource.DataSourceTransactionManager; class Tx {}")).isEmpty();
+    }
+
+    @Test
     void shouldAcceptCompliantCodeAndIgnoreComments() {
         List<String> issues = CodeConventionChecker.check("OrderController.java", """
                 /**

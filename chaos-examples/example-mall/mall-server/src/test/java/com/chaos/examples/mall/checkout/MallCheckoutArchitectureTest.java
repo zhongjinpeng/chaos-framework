@@ -3,6 +3,7 @@ package com.chaos.examples.mall.checkout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.chaos.test.architecture.DddArchitectureAssertions;
+import com.chaos.test.architecture.MapperSqlConventions;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -48,6 +49,10 @@ class MallCheckoutArchitectureTest {
                 mainJava,
                 "com.chaos.examples.mall",
                 List.of("inventory", "promotion", "checkout"));
+
+        DddArchitectureAssertions.assertRootPackagesDoNotCoupleModules(
+                mainJava, "com.chaos.examples.mall", List.of("inventory", "promotion", "checkout"));
+        MapperSqlConventions.assertNoJdbcAccess(mainJava);
 
         // 2. 单向无环约束：底层 inventory 不得反向依赖 promotion/checkout；promotion 不得反向依赖 checkout
         List<String> cycleViolations = new ArrayList<>();

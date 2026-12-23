@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Mapper SQL 约定断言：SQL 只写在 XML，Mapper 接口按全限定名绑定同名 XML。
+ * Mapper SQL 约定断言：SQL 只写在 XML，Mapper 接口按全限定名绑定同名 XML，业务代码不直接使用 Spring JDBC。
  *
  * <p>业务项目在测试中传入 {@code src/main/java} 与 {@code src/main/resources/mapper} 即可。</p>
  *
@@ -25,6 +25,10 @@ public final class MapperSqlConventions {
     private static final Pattern SQL_ANNOTATION = Pattern.compile(
             "@(Select|Insert|Update|Delete|SelectProvider|InsertProvider|UpdateProvider|DeleteProvider)\\b");
     private static final Pattern NAMESPACE = Pattern.compile("<mapper\\s+namespace=\"([^\"]+)\"");
+
+    private static final Pattern JDBC_ACCESS = Pattern.compile("\\borg\\.springframework\\.jdbc\\.(?:core|object)\\.");
+    private static final Pattern JDBC_EXEMPTION = Pattern.compile(
+            "(?m)^\\s*@SuppressWarnings\\s*\\([^)]*\"chaos-jdbc\"[^)]*\\)");
 
     private MapperSqlConventions() {
     }
@@ -74,6 +78,29 @@ public final class MapperSqlConventions {
         }
         assertTrue(violations.isEmpty(),
                 () -> "Mapper XML 约定不满足:\n" + String.join("\n", violations));
+    }
+
+    /**
+     * 按需规则：业务代码不使用 {@code JdbcTemplate}、{@code JdbcClient} 等 Spring JDBC 类型。它们不经过 MyBatis 插件，
+     * 会绕过租户隔离、数据权限与字段加密。
+     *
+     * <p>确需使用时，在类上标注 {@code @SuppressWarnings("chaos-jdbc")} 并用注释写明原因；{@code chaos doctor}
+     * 识别同一标记。</p>
+     *
+     * @param javaSourceRoot Maven 主源码目录，例如 {@code src/main/java}
+     * @since 4.4.0
+     */
+    public static void assertNoJdbcAccess(Path javaSourceRoot) {
+        List<String> violations = new ArrayList<>();
+        for (Path file : sourceFiles(javaSourceRoot, violations, path -> path.toString().endsWith(".java"))) {
+            String source = read(file, violations);
+            if (JDBC_ACCESS.matcher(DddArchitectureAssertions.stripCommentsAndStrings(source)).find()
+                    && !JDBC_EXEMPTION.matcher(source).find()) {
+                violations.add(file.toString());
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                () -> "业务代码不得使用 Spring JDBC 访问数据库，请改用 MyBatis Mapper:\n" + String.join("\n", violations));
     }
 
     private static List<Path> mapperFiles(Path root, List<String> violations) {

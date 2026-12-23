@@ -22,6 +22,7 @@
 
 1. **必须** 根包为 `com.<公司>.<服务>`；同一服务内按业务能力划分顶层业务包（如 `mall.inventory`、`mall.checkout`），
    每个业务包内部再分层。只有一个业务能力的服务，根包本身就是业务包。
+   DDD 多业务包服务的根包下，除业务包和启动类外只允许 `shared`（第 7 节）与 `config`（第 5 节）。
 2. **必须** 同一服务只使用一种风格（DDD 或 LAYERED），并在服务设计文档写明理由。
 3. **必须** 每个服务最多两个 Maven 模块：`<域>-api`（对外契约，可选）与 `<域>-server`；业务包之间的隔离靠包与架构测试，不拆 Maven 子模块。
 
@@ -74,7 +75,7 @@
 7. **必须** 出站端口按职责命名，说明它做什么，而不是它在架构里的角色：读端口 `*Queries`（`OrderQueries`），非聚合持久化写端口按具体语义命名（`*Store`、`*Log`、`*Ledger`、`*Counter` 等），其他外部能力用
    “对象 + 动作”的名词（`OrderPlacement`、`SessionRevoker`、`TenantStatusPublisher`）；**禁止** 使用 `*Port`、`*Repository`、`*Impl` 后缀。
    守护：`DDD`。理由：端口已经在 `port` 包里，`Port` 后缀不提供新信息；`Repository` 专指聚合的集合（§3），读投影与非聚合台账/审计表不是聚合。
-8. **必须** `application/port` 下的端口只能由 `infrastructure` 层实现（非聚合持久化实现位于 `infrastructure/persistence/store/*Impl`，标注 `@Repository`），**禁止** 在 `application/service` 实现端口或由 `infrastructure/persistence/mapper/*Mapper` 直接继承端口接口。守护：opt-in `assertApplicationPortsImplementedOnlyInInfrastructure`、`assertStrictPackageConventions`。
+8. **必须** `application/port` 下的端口只能由 `infrastructure` 层实现（非聚合持久化实现位于 `infrastructure/persistence/store/*Impl`，标注 `@Repository`），**禁止** 在 `application/service` 实现端口或由 `infrastructure/persistence/mapper/*Mapper` 直接继承端口接口。唯一例外是多业务包服务根 `config` 的跨包桥接（§5.4）。守护：opt-in `assertApplicationPortsImplementedOnlyInInfrastructure`、`assertStrictPackageConventions`。
 9. **必须** `application/port` 下非查询端口（非 `*Queries`）**禁止** 接收 `application/result/*Result` 读模型作为写入入参，须使用 `*Command` 或显式标量参数（读/返回路径允许返回 `*Result`；`application/importexport/port/*ExportWriter` 导出写出端口豁免）。守护：opt-in `assertWritePortsDoNotAcceptApplicationResults`。
 10. **必须** `application/service` 仅将 `*ApplicationService` 暴露为 `public` 入口；禁止另建 `application/support` 杂物包，仅限单个服务使用的临时载体可内联为类内 `private record`，跨两个及以上同包服务复用的内部协作类与载体须声明为**包私有**；`application/{command,query,result}` **禁止** 反向依赖 `application/service`（枚举解析归位领域枚举 `fromCode(...)`，映射归位 `Command.toDomain()` / `Result.from(...)`）。守护：opt-in `assertStrictPackageConventions`、`assertApplicationServiceHelpersArePackagePrivate`、`assertApplicationContractsDoNotDependOnServices`。
 11. **建议** 属于领域概念的协作接口（如密码哈希 `PasswordHasher`）定义在使用它的聚合子包 `domain/model/<聚合>/`，由基础设施实现，
@@ -131,6 +132,11 @@ public record OrderResponse(Long id, OrderStatus status) { }
 2. **必须** 只有多业务包服务中真正服务级的装配（如 `TenantStatusProvider`、服务间令牌、全局拦截器）才放在服务根包 `config`，
    并在类 Javadoc 说明为什么不属于任何业务包。单业务包服务不建根 `config`。
 3. **建议** 配置类命名 `*Configuration`，配置属性 `*Properties` 与使用它的配置类放在一起。
+4. **可以** 由根 `config` 实现某个业务包的端口，用来桥接其他业务包的门面，**仅限**直接依赖会造成反向依赖或循环的情况
+   （如底层 `org` 需要知道上层 `user` 计算出的数据范围），并在类 Javadoc 写明桥接了哪些业务包。能放进业务包
+   `infrastructure` 的实现**禁止**放到这里。
+5. **禁止** 业务包依赖根 `config`：装配层知道所有业务包，反过来依赖它会让业务包之间隐性耦合。公共代码放 `shared`（§7.9）。
+   守护：opt-in `assertRootPackagesDoNotCoupleModules`。
 
 ## 6. 依赖方向
 
@@ -164,6 +170,11 @@ interfaces ──▶ application ──▶ domain ◀── infrastructure
 7. **必须** 业务包之间单向依赖、无环；在架构测试中按层级写出禁止的反向依赖。
 8. **建议** 一个事务只改一个业务包的聚合；跨业务包的同步写（如开通租户时同时创建管理员角色和账号）要在服务设计文档写明理由，
    并说明将来拆分服务时改成事件驱动 + 补偿的代价。
+9. **必须** 多个业务包共用、又不属于其中任何一个的代码（平台权限检查、指标、定时任务执行方式、共用校验规则等）放在根包 `shared`；
+   **禁止** `shared` 依赖任何业务包或根 `config`，**禁止** 放入只有一个业务包使用的代码和业务规则。
+   守护：opt-in `assertRootPackagesDoNotCoupleModules`。不同于 `domain/model/shared`：后者是一个业务包内多个聚合共用的值对象。
+10. **必须** 每个业务包都具备 `interfaces`、`application`、`domain`、`infrastructure` 四层，简单的业务包也不省略领域层。
+    守护：opt-in `assertModulesHaveFourLayers`。没有持久化或入站接口的业务包（如纯计算的演示模块）不启用该断言，并在设计文档说明。
 
 ```java
 // 正确：checkout 只认识 inventory 的门面
@@ -267,6 +278,11 @@ class ArchitectureTest {
     void dddOptIn() {
         DddArchitectureAssertions.assertCrossModuleAccessOnlyViaFacade(
                 MAIN, "com.acme.mall", List.of("inventory", "promotion", "checkout"));
+        DddArchitectureAssertions.assertRootPackagesDoNotCoupleModules(
+                MAIN, "com.acme.mall", List.of("inventory", "promotion", "checkout"));
+        DddArchitectureAssertions.assertModulesHaveFourLayers(
+                MAIN, "com.acme.mall", List.of("inventory", "promotion", "checkout"));
+        MapperSqlConventions.assertNoJdbcAccess(MAIN);
         DddArchitectureAssertions.assertExternalApiConfinedToAdapters(
                 MAIN, "com.acme.mall.checkout", List.of("com.acme.order.api"));
         DddArchitectureAssertions.assertRemoteAdaptersSelectedByProperty(MAIN, "com.acme.mall.checkout");
@@ -289,11 +305,14 @@ class ArchitectureTest {
 | 读写分离（§3）、领域枚举不外泄（§4）、DDD 装配位置（§5） | `assertLayeredArchitecture` | — |
 | 跨业务包不穿透内部层（§7.2） | `assertModularBoundaries` | — |
 | 只经 facade、facade 自包含、`*FacadeImpl` 位置、内部层禁反向依赖本模块 facade（§7.2–7.4） | — | `assertCrossModuleAccessOnlyViaFacade` |
+| `shared` 不依赖业务包、业务包不依赖根 `config`（§5.5、§7.9） | — | `assertRootPackagesDoNotCoupleModules` |
+| 业务包四层完整（§7.10） | — | `assertModulesHaveFourLayers` |
+| 不使用 Spring JDBC（开发规范 16.1） | — | `MapperSqlConventions.assertNoJdbcAccess` |
 | 外部 `*-api` 类型只在适配器（§8.6） | — | `assertExternalApiConfinedToAdapters`、`assertExternalApiConfinedToClientImplementations` |
 | 远程实现按属性选择、禁止 `@Primary`（§8.7） | — | `assertRemoteAdaptersSelectedByProperty`、`assertRemoteClientsSelectedByProperty` |
 | 严格包收口与 `persistence/store/*Impl` 校验（§2.8、§2.10） | — | `assertStrictPackageConventions` |
 | 应用服务单构造器、不返回领域模型、协作者字段与类型同名 | — | `assertApplicationServicesHaveSingleConstructor`、`assertApplicationServicesDoNotReturnDomainModels`、`assertCollaboratorFieldsMatchTypeName` |
-| 端口仅在 `infrastructure`（非 Mapper）实现（§2.8） | — | `assertApplicationPortsImplementedOnlyInInfrastructure` |
+| 端口仅在 `infrastructure`（非 Mapper）实现，根 `config` 桥接除外（§2.8、§5.4） | — | `assertApplicationPortsImplementedOnlyInInfrastructure` |
 | 写端口禁收 `*Result` 读模型入参（§2.9） | — | `assertWritePortsDoNotAcceptApplicationResults` |
 | `application/{command,query,result}` 禁反依赖 `application/service`（§2.10） | — | `assertApplicationContractsDoNotDependOnServices` |
 | `application/service` 非 `*ApplicationService` 协作类须包私有（§2.10） | — | `assertApplicationServiceHelpersArePackagePrivate` |
