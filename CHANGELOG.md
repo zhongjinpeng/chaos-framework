@@ -37,6 +37,11 @@
   - 两步验证 `chaos.authorization.mfa`：第一步返回 `mfa_required` 与 `mfa_token`，第二步使用 `grant_type=mfa`；内置动态口令，业务实现 `TotpSecretSource`。
   - 外部身份登录 `grant_type=external`：LDAP / AD、企业微信、钉钉，业务实现 `loadByExternalIdentity`。
   - 登录配额 `chaos.authorization.rate-limit.login.grant-types` 的默认值加入 `external` 与 `mfa`；自行配置过该项的应用需要手工加入。
+  - `PasswordGrantAuthenticationHandler.lockKey` / `accountLockKey` 公开，管理员解锁账号时用它们定位登录失败计数，不再自行拼接 key。
+- `chaos-security-api` 新增 `com.chaos.security.api.mfa.Totp`（动态口令的生成与校验），资源服务器无需引入 `chaos-authorization` 即可使用。
+- `chaos-security-api` 新增 `com.chaos.security.api.mfa.MfaSecretCipher`：动态口令密钥的 AES-256-GCM 加解密，供多个服务共用同一密文格式。
+- `chaos-tenant` 新增 `TenantContext.callAs` / `runAs`：在指定租户上下文中执行，结束后恢复。
+- `chaos-audit` 的 `@OperationLog` 新增 `targetType`、`targetId`，写入同名审计属性，用于按操作对象查询。
 
 ### 修复
 

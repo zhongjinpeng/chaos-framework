@@ -49,6 +49,23 @@ public @interface OperationLog {
     String description() default "";
 
     /**
+     * 操作对象类型，如 {@code order}，用于按对象查询日志。
+     *
+     * @return 对象类型
+     * @since 4.4.0
+     */
+    String targetType() default "";
+
+    /**
+     * 操作对象标识模板，写法与 {@link #description()} 相同，如 {@code #{#command.orderNo()}}；新建操作可引用 {@code #result}。
+     * 求值失败或结果为空时不记录。原样写入、不脱敏，不要引用手机号等敏感信息。
+     *
+     * @return 对象标识模板
+     * @since 4.4.0
+     */
+    String targetId() default "";
+
+    /**
      * 是否记录方法内的数据变更（需要实体标注 {@code @TrackChanges}）。
      *
      * @return 记录时返回 {@code true}

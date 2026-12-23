@@ -1,6 +1,7 @@
 package com.chaos.authorization.mfa;
 
 import com.chaos.security.api.auth.LoginUser;
+import com.chaos.security.api.mfa.Totp;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Objects;

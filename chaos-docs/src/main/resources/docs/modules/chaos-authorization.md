@@ -288,8 +288,8 @@ chaos:
       max-attempts: 5       # 一次登录最多尝试次数；另外按用户计入登录失败锁定
 ```
 
-业务实现 `TotpSecretSource` 返回用户的动态口令密钥；绑定时用 `Totp.generateSecret()` 与 `Totp.provisioningUri(...)`
-生成密钥和二维码内容，用 `Totp.match(...)` 确认用户输入正确后再保存。密钥等同于密码，必须加密保存。
+业务实现 `TotpSecretSource` 返回用户的动态口令密钥；绑定时用 `com.chaos.security.api.mfa.Totp`（`chaos-security-api`）的 `Totp.generateSecret()` 与 `Totp.provisioningUri(...)`
+生成密钥和二维码内容，用 `Totp.match(...)` 确认用户输入正确后再保存。密钥等同于密码，必须加密保存，可使用同一包下的 `MfaSecretCipher`。
 
 ```text
 1. grant_type=password&username=...&password=...

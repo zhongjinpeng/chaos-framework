@@ -57,6 +57,8 @@ class OperationLogInterceptorTest {
         assertThat(event.attributes())
                 .containsEntry(AuditAttributeKeys.DESCRIPTION, "取消订单 A-1，原因：买错了")
                 .containsEntry(AuditAttributeKeys.MODULE, "order")
+                .containsEntry(AuditAttributeKeys.TARGET_TYPE, "order")
+                .containsEntry(AuditAttributeKeys.TARGET_ID, "A-1")
                 .containsKey(AuditAttributeKeys.DURATION_MS);
         assertThat(event.attributes().get(AuditAttributeKeys.CHANGES)).contains("status").contains("CANCELED");
         assertThat(DataChangeRecorder.active()).isFalse();
@@ -91,6 +93,9 @@ class OperationLogInterceptorTest {
         // 与代码生成器生成的 "新增xx #{#result?.id()}" 同一写法：失败时 result 为 null，不应导致求值失败
         assertThat(events.get(0).attributes()).containsEntry(AuditAttributeKeys.DESCRIPTION, "新增订单 A-9");
         assertThat(events.get(1).attributes()).containsEntry(AuditAttributeKeys.DESCRIPTION, "新增订单");
+        // 失败时没有返回值，不能把模板原文当成对象标识
+        assertThat(events.get(0).attributes()).containsEntry(AuditAttributeKeys.TARGET_ID, "A-9");
+        assertThat(events.get(1).attributes()).doesNotContainKey(AuditAttributeKeys.TARGET_ID);
     }
 
     @Test
@@ -123,7 +128,8 @@ class OperationLogInterceptorTest {
     static class OrderOperations {
 
         @OperationLog(module = "order", action = "cancel",
-                description = "取消订单 #{#command.orderNo()}，原因：#{#command.reason()}")
+                description = "取消订单 #{#command.orderNo()}，原因：#{#command.reason()}",
+                targetType = "order", targetId = "#{#command.orderNo()}")
         public void cancel(CancelCommand command) {
             DataChangeRecorder.record(new DataChange("订单", command.orderNo(), DataChange.Type.UPDATE,
                     List.of(new DataChange.FieldChange("status", "CREATED", "CANCELED"))));
@@ -137,7 +143,8 @@ class OperationLogInterceptorTest {
             throw new IllegalStateException("connection refused 10.0.0.8");
         }
 
-        @OperationLog(module = "order", action = "create", description = "新增订单 #{#result?.orderNo()}")
+        @OperationLog(module = "order", action = "create", description = "新增订单 #{#result?.orderNo()}",
+                targetType = "order", targetId = "#{#result.orderNo()}")
         public OrderView create(String orderNo, boolean rejected) {
             if (rejected) {
                 throw new BizException(CommonErrorCode.BAD_REQUEST, "重复下单");

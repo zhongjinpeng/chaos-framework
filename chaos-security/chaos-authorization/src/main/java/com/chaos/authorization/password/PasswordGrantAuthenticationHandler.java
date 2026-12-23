@@ -155,8 +155,14 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
      *
      * <p>两类 key 使用不同前缀：否则客户端传 {@code tenant_id=*} 时租户 key 与账号 key 相同，
      * 一次失败被计两次，锁定阈值减半。</p>
+     *
+     * <p>管理员解锁账号时用它定位要清零的计数，不要自行拼接。</p>
+     *
+     * @param tenant 登录时提交的租户标识，未提交时为空串
+     * @param username 登录名
+     * @return 传给 {@link LoginFailureLimiter} 的 key
      */
-    static String lockKey(String tenant, String username) {
+    public static String lockKey(String tenant, String username) {
         return "t:" + tenant + ":" + username.trim().toLowerCase(Locale.ROOT);
     }
 
@@ -166,8 +172,11 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
      * <p>租户取自客户端参数（{@code tenant_id}/{@code tenantCode} 等任意一个），攻击者每次换一个租户值就能得到全新的
      * "租户 + 用户名"计数器，单租户部署或业务身份服务宽松处理租户时锁定完全失效。同时累计用户名维度的失败次数，
      * 任一维度达到阈值都会锁定。</p>
+     *
+     * @param username 登录名
+     * @return 传给 {@link LoginFailureLimiter} 的 key
      */
-    static String accountLockKey(String username) {
+    public static String accountLockKey(String username) {
         return "a:" + username.trim().toLowerCase(Locale.ROOT);
     }
 

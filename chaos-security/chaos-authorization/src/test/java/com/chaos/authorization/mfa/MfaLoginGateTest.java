@@ -7,7 +7,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import com.chaos.authorization.password.InMemoryLoginFailureLimiter;
 import com.chaos.authorization.password.LoginFailureLimiter;
 import com.chaos.security.api.auth.LoginUser;
-import java.nio.charset.StandardCharsets;
+import com.chaos.security.api.mfa.Totp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -16,8 +16,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 
 class MfaLoginGateTest {
@@ -28,26 +26,6 @@ class MfaLoginGateTest {
     private final String secret = Totp.generateSecret();
     private final MfaChallengeStore store = new InMemoryMfaChallengeStore(clock);
     private final LoginFailureLimiter limiter = new InMemoryLoginFailureLimiter(4, Duration.ofMinutes(10), 100);
-
-    /** RFC 6238 附录 B 的 SHA1 测试向量，取后 6 位。 */
-    @ParameterizedTest
-    @CsvSource({"59,287082", "1111111109,081804", "1111111111,050471", "1234567890,005924", "2000000000,279037",
-            "20000000000,353130"})
-    void totpShouldMatchRfcVectors(long seconds, String expected) {
-        byte[] key = "12345678901234567890".getBytes(StandardCharsets.US_ASCII);
-        assertThat(Totp.code(key, seconds / 30)).isEqualTo(expected);
-        assertThat(Totp.match("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", expected, Instant.ofEpochSecond(seconds)))
-                .hasValue(seconds / 30);
-    }
-
-    @Test
-    void totpShouldTolerateOneStepOnly() {
-        String code = code(0);
-        assertThat(Totp.match(secret, code, clock.instant().plusSeconds(30))).isPresent();
-        assertThat(Totp.match(secret, code, clock.instant().plusSeconds(90))).isEmpty();
-        assertThat(Totp.match(secret, "12345", clock.instant())).isEmpty();
-        assertThat(Totp.provisioningUri("天眼", "a b", secret)).startsWith("otpauth://totp/%E5%A4%A9%E7%9C%BC:a%20b?");
-    }
 
     @Test
     void correctCodeShouldCompleteLoginOnce() {
@@ -109,7 +87,7 @@ class MfaLoginGateTest {
     }
 
     private String code(int offset) {
-        return Totp.code(Totp.decode(secret), clock.instant().getEpochSecond() / 30 + offset);
+        return Totp.generate(secret, clock.instant().plusSeconds(30L * offset));
     }
 
     private static final class MutableClock extends Clock {

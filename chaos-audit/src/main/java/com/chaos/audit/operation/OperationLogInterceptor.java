@@ -186,6 +186,8 @@ public class OperationLogInterceptor implements MethodInterceptor {
             AuditAttributes attributes = AuditAttributes.create()
                     .putIfNotBlank(AuditAttributeKeys.MODULE, operationLog.module())
                     .putIfNotBlank(AuditAttributeKeys.DESCRIPTION, describe(operationLog, method, arguments, result, error))
+                    .putIfNotBlank(AuditAttributeKeys.TARGET_TYPE, operationLog.targetType())
+                    .putIfNotBlank(AuditAttributeKeys.TARGET_ID, targetId(operationLog, method, arguments, result, error))
                     .putIfNotBlank(AuditAttributeKeys.DURATION_MS, String.valueOf(durationMs));
             if (error != null) {
                 attributes.putIfNotBlank(AuditAttributeKeys.ERROR_TYPE, error.getClass().getName());
@@ -221,20 +223,41 @@ public class OperationLogInterceptor implements MethodInterceptor {
             return "";
         }
         try {
-            Expression expression = resolveTemplate(template);
-            SimpleEvaluationContext evaluation = SimpleEvaluationContext.forReadOnlyDataBinding()
-                    .withInstanceMethods().build();
-            String[] names = resolveParameterNames(method);
-            for (int i = 0; i < arguments.length; i++) {
-                evaluation.setVariable(names != null && i < names.length ? names[i] : "p" + i, arguments[i]);
-            }
-            evaluation.setVariable("result", result);
-            evaluation.setVariable("error", error);
-            return truncate(SensitiveMasker.maskLogText(String.valueOf(expression.getValue(evaluation))));
+            return truncate(SensitiveMasker.maskLogText(
+                    String.valueOf(evaluate(template, method, arguments, result, error))));
         } catch (RuntimeException ex) {
             LOGGER.debug("Operation log description '{}' could not be evaluated", template, ex);
             return truncate(SensitiveMasker.maskLogText(template));
         }
+    }
+
+    private String targetId(OperationLog operationLog, Method method, Object[] arguments, Object result,
+            Throwable error) {
+        String template = operationLog.targetId();
+        if (template.isBlank()) {
+            return "";
+        }
+        try {
+            Object value = evaluate(template, method, arguments, result, error);
+            // 不脱敏：18 位数字 ID 会被当作身份证号打码，之后就无法按对象查询
+            return value == null ? "" : truncate(value.toString());
+        } catch (RuntimeException ex) {
+            // 新建操作失败时没有返回值，属于正常情况；不能像描述那样回退为模板原文，否则会被当成对象标识。
+            LOGGER.debug("Operation log targetId '{}' could not be evaluated", template, ex);
+            return "";
+        }
+    }
+
+    private Object evaluate(String template, Method method, Object[] arguments, Object result, Throwable error) {
+        SimpleEvaluationContext evaluation = SimpleEvaluationContext.forReadOnlyDataBinding()
+                .withInstanceMethods().build();
+        String[] names = resolveParameterNames(method);
+        for (int i = 0; i < arguments.length; i++) {
+            evaluation.setVariable(names != null && i < names.length ? names[i] : "p" + i, arguments[i]);
+        }
+        evaluation.setVariable("result", result);
+        evaluation.setVariable("error", error);
+        return resolveTemplate(template).getValue(evaluation);
     }
 
     private final java.util.concurrent.ConcurrentMap<Method, String[]> parameterNamesCache =

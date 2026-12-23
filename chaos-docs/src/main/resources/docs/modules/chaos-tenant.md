@@ -73,6 +73,16 @@ WebFlux 注解控制器由 `ReactiveTenantPolicyWebFilter` 执行同样的规则
 `TenantContext` 已接入 `ContextPropagation.clearAll()`，chaos-web 的 `TraceFilter` 在请求结束时兜底清理；
 即使业务代码 `TenantContext.set` 后忘记清理，也不会串到下一个复用该线程的请求。
 
+### 临时进入某个租户
+
+平台任务、匿名接口等需要在指定租户下执行一段逻辑时，用 `TenantContext.callAs` / `runAs`，结束或抛出异常后自动恢复原来的租户：
+
+```java
+User user = TenantContext.callAs(tenantId, () -> userRepository.findById(userId));
+```
+
+它只切换上下文，不校验租户状态，也不校验调用方能否访问该租户，由调用方先行检查。
+
 ## 核心模型
 
 | 类型 | 说明 |

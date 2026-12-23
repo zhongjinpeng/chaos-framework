@@ -3,7 +3,9 @@ package com.chaos.tenant;
 import com.chaos.core.context.ContextAccessor;
 import com.chaos.core.context.ContextPropagation;
 import com.chaos.core.context.RequestContext;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * 当前线程租户上下文。
@@ -99,6 +101,42 @@ public final class TenantContext {
      */
     public static TenantStatus status() {
         return current().map(TenantDescriptor::status).orElse(TenantStatus.UNKNOWN);
+    }
+
+    /**
+     * 在指定租户的上下文中执行，结束后恢复原来的租户，异常时同样恢复。
+     *
+     * <p>用于平台任务、匿名接口等需要临时进入某个租户的场景。这里只切换上下文，不校验租户状态与调用方权限。</p>
+     *
+     * @param tenantId 目标租户 ID，不能为空
+     * @param action 执行逻辑
+     * @param <T> 返回值类型
+     * @return 执行结果
+     * @since 4.4.0
+     */
+    public static <T> T callAs(String tenantId, Supplier<T> action) {
+        Objects.requireNonNull(action, "action must not be null");
+        if (tenantId == null || tenantId.isBlank()) {
+            throw new IllegalArgumentException("tenantId must not be blank");
+        }
+        try (ContextAccessor.Scope ignored = ACCESSOR.restore(TenantDescriptor.active(tenantId))) {
+            return action.get();
+        }
+    }
+
+    /**
+     * 在指定租户的上下文中执行，无返回值，见 {@link #callAs(String, Supplier)}。
+     *
+     * @param tenantId 目标租户 ID，不能为空
+     * @param action 执行逻辑
+     * @since 4.4.0
+     */
+    public static void runAs(String tenantId, Runnable action) {
+        Objects.requireNonNull(action, "action must not be null");
+        callAs(tenantId, () -> {
+            action.run();
+            return null;
+        });
     }
 
     /**

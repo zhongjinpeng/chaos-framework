@@ -26,6 +26,12 @@ public final class AuditAttributeKeys {
     /** 操作日志：操作描述（由注解模板渲染）。 */
     public static final String DESCRIPTION = "description";
 
+    /** 操作日志：操作对象类型，如 {@code user}。 */
+    public static final String TARGET_TYPE = "targetType";
+
+    /** 操作日志：操作对象标识。 */
+    public static final String TARGET_ID = "targetId";
+
     /** 操作日志：耗时（毫秒）。 */
     public static final String DURATION_MS = "durationMs";
 

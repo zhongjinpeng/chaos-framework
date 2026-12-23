@@ -57,12 +57,14 @@ auditEventRepository.find(new AuditEventQuery(tenantId, null, AuditAction.OPERAT
 
 ```java
 @OperationLog(module = "order", action = "cancel",
-        description = "取消订单 #{#command.orderNo()}，原因：#{#command.reason()}")
+        description = "取消订单 #{#command.orderNo()}，原因：#{#command.reason()}",
+        targetType = "order", targetId = "#{#command.orderNo()}")
 @Transactional
 public void cancel(CancelOrderCommand command) { ... }
 ```
 
 - 记录：用户、租户、traceId、IP、URI、耗时、结果；描述模板中 `#{...}` 可引用方法参数名、`#result`、`#error`。
+- 操作对象：`targetType`、`targetId` 写入同名属性，用于按对象查询；`targetId` 与描述用同样的模板，新建操作引用 `#result`，求值失败或为空时不记录。`targetId` 原样写入、不脱敏，不要引用手机号等敏感信息。
 - 模板只能读数据和调用实例方法，不能引用类型（`T(...)`）或创建对象；求值失败时记录原始模板，不影响业务。
 - 失败时：业务拒绝（`BizException`）记录其提示，其他异常只记录类型（`errorType`），不把内部信息写进可查询的日志。
 - 拦截器在事务之外：事务提交失败也记为失败。日志发布失败只记 WARN，不影响业务结果。

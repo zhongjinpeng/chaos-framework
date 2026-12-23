@@ -1,4 +1,4 @@
-package com.chaos.authorization.mfa;
+package com.chaos.security.api.mfa;
 
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
@@ -74,7 +74,18 @@ public final class Totp {
         return matched;
     }
 
-    static String code(byte[] key, long step) {
+    /**
+     * 计算指定时刻的口令，供测试与命令行工具使用；校验请用 {@link #match}。
+     *
+     * @param secret Base32 密钥
+     * @param now 时刻
+     * @return 6 位口令
+     */
+    public static String generate(String secret, Instant now) {
+        return code(decode(secret), Math.floorDiv(now.getEpochSecond(), PERIOD_SECONDS));
+    }
+
+    private static String code(byte[] key, long step) {
         try {
             Mac mac = Mac.getInstance("HmacSHA1");
             mac.init(new SecretKeySpec(key, "HmacSHA1"));
@@ -105,7 +116,7 @@ public final class Totp {
         return result.toString();
     }
 
-    static byte[] decode(String secret) {
+    private static byte[] decode(String secret) {
         String text = secret.replaceAll("[\\s=-]", "").toUpperCase(Locale.ROOT);
         ByteBuffer result = ByteBuffer.allocate(text.length() * 5 / 8);
         int buffer = 0;
