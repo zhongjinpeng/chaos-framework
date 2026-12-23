@@ -8,6 +8,7 @@ import com.chaos.core.metrics.NoopChaosMetrics;
 import com.chaos.core.push.PushMessage;
 import com.chaos.core.push.PushRelay;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -191,6 +192,7 @@ public class SseConnectionRegistry implements AutoCloseable {
             throw new ChaosException(CommonErrorCode.TOO_MANY_REQUESTS, "SSE connection limit exceeded");
         }
         SseEmitter emitter = new SseEmitter(connectionTimeout.toMillis());
+        sendConnected(emitter);
         ManagedConnection entry = new ManagedConnection(key, emitter);
         byEmitter.put(emitter, entry);
         List<ManagedConnection> evicted = new ArrayList<>();
@@ -380,6 +382,18 @@ public class SseConnectionRegistry implements AutoCloseable {
         connections.clear();
         byEmitter.clear();
         activeConnections.set(0);
+    }
+
+    /**
+     * 首个注释事件让响应头立即发出，否则浏览器在第一条消息或心跳前一直处于连接中。
+     * 此时连接尚未交给 Spring MVC，内容只是缓存，不会阻塞。
+     */
+    private static void sendConnected(SseEmitter emitter) {
+        try {
+            emitter.send(SseEmitter.event().comment("connected"));
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
     }
 
     private void enqueueAll(Deque<ManagedConnection> userConnections, PushMessage message) {

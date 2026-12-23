@@ -96,6 +96,12 @@ class SsePushTest {
                 .contains("event:tenant-broadcast");
     }
 
+    /** 没有内容写出时响应头不会发送，浏览器要等到第一条消息或心跳才收到 open 事件。 */
+    @Test
+    void shouldRespondImmediatelyAfterConnecting() throws Exception {
+        assertThat(connect("tenant-a", "alice").getResponse().getContentAsString()).startsWith(":connected");
+    }
+
     @Test
     void shouldIssueOneTimeTicketConnectAndRejectUnauthenticatedOrReplayedTicketsWith401() throws Exception {
         mockMvc.perform(post("/api/push/tickets"))

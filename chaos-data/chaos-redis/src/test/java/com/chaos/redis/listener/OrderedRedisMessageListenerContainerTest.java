@@ -2,6 +2,10 @@ package com.chaos.redis.listener;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -10,6 +14,11 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.connection.DefaultMessage;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.SubscriptionListener;
+import org.springframework.data.redis.listener.ChannelTopic;
 
 /**
  * 有序 Redis 监听容器测试。
@@ -42,6 +51,38 @@ class OrderedRedisMessageListenerContainerTest {
 
         container.destroy();
         assertThat(executor.isShutdown()).isTrue();
+    }
+
+    /**
+     * Redisson 的订阅调用在取消订阅前不返回，不能占用唯一的投递线程。
+     */
+    @Test
+    void shouldDeliverWhileSubscribeCallIsBlocking() throws Exception {
+        byte[] channel = "relay".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        CountDownLatch unsubscribed = new CountDownLatch(1);
+        RedisConnection connection = mock(RedisConnection.class);
+        doAnswer(call -> {
+            org.springframework.data.redis.connection.MessageListener listener = call.getArgument(0);
+            ((SubscriptionListener) listener).onChannelSubscribed(channel, 1);
+            listener.onMessage(new DefaultMessage(channel, new byte[] {1}), null);
+            unsubscribed.await(10, TimeUnit.SECONDS);
+            return null;
+        }).when(connection).subscribe(any(), any(byte[][].class));
+        RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);
+        when(connectionFactory.getConnection()).thenReturn(connection);
+
+        OrderedRedisMessageListenerContainer container = new OrderedRedisMessageListenerContainer("test-blocking-");
+        CountDownLatch received = new CountDownLatch(1);
+        container.setConnectionFactory(connectionFactory);
+        container.addMessageListener((message, pattern) -> received.countDown(), ChannelTopic.of("relay"));
+        container.afterPropertiesSet();
+        container.start();
+        try {
+            assertThat(received.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            unsubscribed.countDown();
+            container.destroy();
+        }
     }
 
     /**

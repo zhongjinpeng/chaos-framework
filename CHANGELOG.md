@@ -54,6 +54,8 @@
 
 ### 修复
 
+- `chaos-redis`：使用 Redisson 时，SSE 推送与两级缓存的失效广播不再停在队列中。`OrderedRedisMessageListenerContainer` 的订阅调用此前占用了唯一的投递线程。
+- `chaos-web`：SSE 建立连接后立即返回响应头，此前要等到第一条消息或心跳（默认 25 秒），与 `chaos-web-reactive` 一致。
 - `chaos-gateway`：`AuthResponseEnvelope` 不再丢失上游响应头（`Set-Cookie`、`Cache-Control`、`Content-Type` 等），非 2xx 响应真正原样透传。
 - `chaos-ai`：并发确认同一个 `@AiTool(confirm = true)` 调用时只执行一次；`ChatMemory` 新增默认方法 `claimToolCall` / `releaseToolCall`，
   自定义实现需要覆盖才有并发保护。

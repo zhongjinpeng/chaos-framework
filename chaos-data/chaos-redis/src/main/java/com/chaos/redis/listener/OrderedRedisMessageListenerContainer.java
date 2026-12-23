@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.util.Assert;
 
@@ -17,6 +18,9 @@ import org.springframework.util.Assert;
  * 每条消息新建一个线程：线程数无上限，且同一频道的消息可能乱序投递。本容器自带一个单线程、有界队列的执行器，
  * 保证同一容器内消息按到达顺序处理；队列满时阻塞订阅线程形成背压（最多等待 {@link #ENQUEUE_TIMEOUT_MILLIS}
  * 毫秒，超时丢弃并告警），执行器随容器 {@link #destroy()} 一起关闭。</p>
+ *
+ * <p>订阅使用另外的线程：除 Lettuce 外，其他客户端（包括 Redisson）的订阅调用在取消订阅前不会返回，
+ * 若与投递共用唯一的线程，所有消息都会停在队列中。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -59,6 +63,9 @@ public class OrderedRedisMessageListenerContainer extends RedisMessageListenerCo
                 new ArrayBlockingQueue<>(queueCapacity), daemonThreadFactory(threadNamePrefix),
                 this::blockUntilQueued);
         setTaskExecutor(this.dispatchExecutor);
+        SimpleAsyncTaskExecutor subscriptionExecutor = new SimpleAsyncTaskExecutor(threadNamePrefix + "subscription-");
+        subscriptionExecutor.setDaemon(true);
+        setSubscriptionExecutor(subscriptionExecutor);
     }
 
     /**
