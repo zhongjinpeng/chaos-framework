@@ -14,7 +14,6 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ForkJoinPool;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -22,7 +21,7 @@ import java.util.stream.Collectors;
  * 按渠道发送通知，支持可选重试与异步上下文传播发送。
  *
  * <p>同步发送：调用方在事务提交后发送（{@code TransactionalSideEffects}），避免事务回滚后通知已经发出；
- * 必须送达的通知可通过 outbox 消息触发，或配置 {@link RetryExecutor} 对瞬时网络抖动做有界重试。
+ * 必须送达的通知使用 {@link #sendReliably(Notification)}；也可配置 {@link RetryExecutor} 对瞬时网络抖动做有界重试。
  * 异步发送（{@link #sendAsync(Notification)}）会自动捕获并传播当前 trace、租户与用户上下文。</p>
  *
  * @author Michael
@@ -38,6 +37,8 @@ public class NotificationService {
     private final RetryExecutor retryExecutor;
 
     private final Executor asyncExecutor;
+
+    private final NotificationOutbox outbox;
 
     private final TraceContextTaskDecorator taskDecorator = new TraceContextTaskDecorator();
 
@@ -66,19 +67,41 @@ public class NotificationService {
      * @param channels 渠道，名称不能重复
      * @param metrics 治理指标，可为 {@code null}
      * @param retryExecutor 可选重试执行器；为 {@code null} 时单次直发
-     * @param asyncExecutor 异步发送执行器；为 {@code null} 时使用默认公共线程池并装饰上下文
+     * @param asyncExecutor 异步发送执行器；为 {@code null} 时每次发送使用一个虚拟线程
      */
     public NotificationService(
             List<NotificationChannel> channels,
             ChaosMetrics metrics,
             RetryExecutor retryExecutor,
             Executor asyncExecutor) {
+        this(channels, metrics, retryExecutor, asyncExecutor, null);
+    }
+
+    /**
+     * 创建支持可靠发送的通知服务。
+     *
+     * @param channels 渠道，名称不能重复
+     * @param metrics 治理指标，可为 {@code null}
+     * @param retryExecutor 可选重试执行器；为 {@code null} 时单次直发
+     * @param asyncExecutor 异步发送执行器；为 {@code null} 时每次发送使用一个虚拟线程
+     * @param outbox 可靠通知的保存端口；为 {@code null} 时不能调用 {@link #sendReliably(Notification)}
+     * @since 4.4.0
+     */
+    public NotificationService(
+            List<NotificationChannel> channels,
+            ChaosMetrics metrics,
+            RetryExecutor retryExecutor,
+            Executor asyncExecutor,
+            NotificationOutbox outbox) {
         Objects.requireNonNull(channels, "channels must not be null");
         this.channels = channels.stream().collect(Collectors.toUnmodifiableMap(NotificationChannel::name,
                 Function.identity()));
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
         this.retryExecutor = retryExecutor;
-        this.asyncExecutor = asyncExecutor == null ? ForkJoinPool.commonPool() : asyncExecutor;
+        this.asyncExecutor = asyncExecutor == null
+                ? command -> Thread.ofVirtual().name("chaos-notify").start(command)
+                : asyncExecutor;
+        this.outbox = outbox;
     }
 
     /**
@@ -136,6 +159,31 @@ public class NotificationService {
     }
 
     /**
+     * 可靠发送：在当前事务中保存通知，事务提交后由后台发送，失败按 outbox 的策略重试，超过次数进入死信。
+     *
+     * <p>应在业务事务内调用，业务回滚时通知不会发出。每个接收方单独保存和重试。投递语义是至少一次，
+     * 接收方可能收到重复通知，可用幂等键（属性 {@code idempotencyKey}，未传时自动生成）去重。
+     * 通知内容和接收方会明文保存到 outbox 表，不要用它发送验证码等敏感内容。</p>
+     *
+     * @param notification 通知
+     * @throws IllegalArgumentException 渠道未注册
+     * @throws IllegalStateException 没有启用可靠发送
+     * @since 4.4.0
+     */
+    public void sendReliably(Notification notification) {
+        resolveChannel(notification);
+        if (outbox == null) {
+            throw new IllegalStateException("reliable notification is not enabled: add chaos-mq with a JDBC outbox"
+                    + " and set chaos.service.notify.outbox-enabled=true");
+        }
+        Notification prepared = withIdempotencyKey(notification);
+        for (String recipient : prepared.recipients()) {
+            outbox.save(new Notification(prepared.channel(), List.of(recipient), prepared.subject(),
+                    prepared.content(), prepared.attributes()));
+        }
+    }
+
+    /**
      * 是否注册了指定渠道。
      *
      * @param channel 渠道名
@@ -156,9 +204,10 @@ public class NotificationService {
     }
 
     private Notification ensureIdempotencyKeyForRetry(Notification notification) {
-        if (retryExecutor == null) {
-            return notification;
-        }
+        return retryExecutor == null ? notification : withIdempotencyKey(notification);
+    }
+
+    private static Notification withIdempotencyKey(Notification notification) {
         Map<String, String> attrs = notification.attributes();
         if (attrs.containsKey(WebhookNotificationChannel.ATTR_IDEMPOTENCY_KEY)
                 || attrs.containsKey(ChaosHeaders.IDEMPOTENCY_KEY)) {

@@ -19,6 +19,8 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -137,8 +139,8 @@ class NotificationServiceTest {
         List<MimeMessage> sent = new ArrayList<>();
         JavaMailSenderImpl mailSender = new JavaMailSenderImpl() {
             @Override
-            public void send(MimeMessage mimeMessage) {
-                sent.add(mimeMessage);
+            public void send(MimeMessage... mimeMessages) {
+                sent.addAll(List.of(mimeMessages));
             }
         };
         mailSender.setSession(Session.getInstance(new Properties()));
@@ -149,19 +151,90 @@ class NotificationServiceTest {
 
         MimeMessage message = sent.get(0);
         assertThat(message.getSubject()).isEqualTo("账单");
-        assertThat(message.getRecipients(Message.RecipientType.TO)).hasSize(2);
+        assertThat(sent).as("每个接收方单独一封，彼此看不到地址").hasSize(2);
+        assertThat(sent).extracting(item -> item.getAllRecipients()[0].toString())
+                .containsExactly("a@example.com", "b@example.com");
+        assertThat(message.getRecipients(Message.RecipientType.TO)).hasSize(1);
         assertThat(message.getFrom()[0].toString()).isEqualTo("noreply@example.com");
 
         JavaMailSenderImpl failing = new JavaMailSenderImpl() {
             @Override
-            public void send(MimeMessage mimeMessage) {
-                throw new MailSendException("smtp down");
+            public void send(MimeMessage... mimeMessages) {
+                throw new MailSendException("550 rejected: a@example.com");
             }
         };
         failing.setSession(Session.getInstance(new Properties()));
         assertThatThrownBy(() -> new MailNotificationChannel(failing, null)
                 .send(new Notification("mail", List.of("a@example.com"), "s", "c", null)))
-                .isInstanceOf(NotificationException.class).hasMessageContaining("smtp down");
+                .isInstanceOf(NotificationException.class)
+                .hasMessageContaining("MailSendException")
+                .hasMessageNotContaining("a@example.com")
+                .hasRootCauseMessage("550 rejected: a@example.com");
+    }
+
+    @Test
+    void pushWithoutEventIdShouldGetOneSoClientsCanResume() {
+        LocalPushRelay relay = new LocalPushRelay();
+        List<PushMessage> pushed = new ArrayList<>();
+        relay.subscribe(pushed::add);
+
+        new PushNotificationChannel(relay).send(new Notification("push", List.of("u1"), "t", "c",
+                Map.of("tenantId", "t1")));
+
+        assertThat(pushed).singleElement().satisfies(message -> assertThat(message.id()).isNotBlank());
+    }
+
+    @Test
+    void asyncWithoutExecutorShouldNotUseCommonPool() throws Exception {
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        NotificationService service = new NotificationService(List.of(new NotificationChannel() {
+            @Override
+            public String name() {
+                return "sms";
+            }
+
+            @Override
+            public void send(Notification notification) {
+                worker.set(Thread.currentThread());
+            }
+        }));
+
+        service.sendAsync(new Notification("sms", List.of("138"), null, "c", null)).get(5, TimeUnit.SECONDS);
+
+        assertThat(worker.get().isVirtual()).isTrue();
+    }
+
+    @Test
+    void reliableSendShouldSaveOneMessagePerRecipient() {
+        List<Notification> saved = new ArrayList<>();
+        NotificationService service = new NotificationService(List.of(new FixedChannel("sms", true)), null, null, null,
+                saved::add);
+
+        service.sendReliably(new Notification("sms", List.of("138", "139"), "s", "c", Map.of("k", "v")));
+
+        assertThat(saved).extracting(Notification::recipients).containsExactly(List.of("138"), List.of("139"));
+        assertThat(saved).allSatisfy(item -> assertThat(item.attributes()).containsEntry("k", "v")
+                .containsKey(WebhookNotificationChannel.ATTR_IDEMPOTENCY_KEY));
+        assertThatThrownBy(() -> service.sendReliably(new Notification("mail", List.of("a"), "s", "c", null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new NotificationService(List.of(new FixedChannel("sms", false)))
+                .sendReliably(new Notification("sms", List.of("138"), "s", "c", null)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("outbox-enabled");
+    }
+
+    @Test
+    void webhookSignatureShouldRejectTamperedOrExpiredRequests() {
+        Clock clock = Clock.fixed(Instant.ofEpochMilli(1_000_000), ZoneOffset.UTC);
+        Duration tolerance = Duration.ofSeconds(300);
+        String signature = WebhookSignature.sign("secret", "1000000", "{}");
+
+        assertThat(WebhookSignature.verify("secret", "1000000", signature, "{}", tolerance, clock)).isTrue();
+        assertThat(WebhookSignature.verify("secret", "1000000", signature, "{ }", tolerance, clock)).isFalse();
+        assertThat(WebhookSignature.verify("other", "1000000", signature, "{}", tolerance, clock)).isFalse();
+        assertThat(WebhookSignature.verify("secret", "abc", signature, "{}", tolerance, clock)).isFalse();
+        assertThat(WebhookSignature.verify("secret", null, null, "{}", tolerance, clock)).isFalse();
+        String expired = WebhookSignature.sign("secret", "600000", "{}");
+        assertThat(WebhookSignature.verify("secret", "600000", expired, "{}", tolerance, clock)).isFalse();
     }
 
     @Test

@@ -16,8 +16,10 @@ import com.chaos.mq.reliable.OutboxHealth;
 import com.chaos.mq.reliable.actuate.OutboxHealthIndicator;
 import com.chaos.mq.reliable.actuate.OutboxOpsEndpoint;
 import com.chaos.mq.reliable.OutboxMessageRepository;
+import com.chaos.mq.reliable.OutboxMessageRoute;
 import com.chaos.mq.reliable.OutboxPublisher;
 import com.chaos.mq.reliable.ReliableMessageDispatcher;
+import com.chaos.mq.reliable.RoutingMessagePublisher;
 import com.chaos.mq.reliable.ReliableMessagePublisher;
 import com.chaos.mq.reliable.ReliableMessageStatus;
 import com.chaos.mq.reliable.RetryBackoffStrategy;
@@ -25,11 +27,13 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AnyNestedCondition;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -37,13 +41,14 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 
 /**
  * outbox 写入端与派发器自动装配。
  *
  * <p>装配链路：{@link OutboxPublisher}（业务事务内写 outbox）→ {@link ReliableMessageDispatcher}
- * → {@link OutboxDispatchLifecycle} 定时派发与清理。派发器需要同时存在 outbox 仓储和真实 {@link MessagePublisher}；
+ * → {@link OutboxDispatchLifecycle} 定时派发与清理。派发器需要同时存在 outbox 仓储，以及真实 {@link MessagePublisher} 或本地路由 {@link OutboxMessageRoute}；
  * 只有 outbox 仓储时仍可写入，消息会等到接入 MQ 后再发送。</p>
  *
  * @author Michael
@@ -140,24 +145,28 @@ public class ChaosMqOutboxAutoConfiguration {
     }
 
     /**
-     * 同时存在 outbox 仓储和真实发布器时注册派发器。
+     * 存在 outbox 仓储，且有真实发布器或本地投递路由时注册派发器。
      */
     @Bean
-    @ConditionalOnBean({OutboxMessageRepository.class, MessagePublisher.class})
+    @ConditionalOnBean(OutboxMessageRepository.class)
+    @Conditional(OutboxTargetCondition.class)
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "chaos.mq.outbox.dispatcher", name = "enabled", havingValue = "true",
             matchIfMissing = true)
     public ReliableMessageDispatcher reliableMessageDispatcher(
             OutboxMessageRepository repository,
-            MessagePublisher messagePublisher,
+            ObjectProvider<MessagePublisher> messagePublisher,
+            ObjectProvider<OutboxMessageRoute> routes,
             DeadLetterMessageHandler deadLetterMessageHandler,
             RetryBackoffStrategy retryBackoffStrategy,
             ChaosMqProperties properties,
             ObjectProvider<ChaosMetrics> metricsProvider) {
         ChaosMqProperties.Outbox outbox = properties.getOutbox();
+        List<OutboxMessageRoute> localRoutes = routes.orderedStream().toList();
+        MessagePublisher transport = messagePublisher.getIfAvailable();
         return new ReliableMessageDispatcher(
                 repository,
-                messagePublisher,
+                localRoutes.isEmpty() ? transport : new RoutingMessagePublisher(localRoutes, transport),
                 deadLetterMessageHandler,
                 retryBackoffStrategy,
                 Clock.systemUTC(),
@@ -165,6 +174,24 @@ public class ChaosMqOutboxAutoConfiguration {
                 outbox.getClaimTimeout(),
                 metricsProvider.getIfAvailable(),
                 outbox.getDispatcher().getConcurrency());
+    }
+
+    /**
+     * 有可投递的目标：真实发布器或本地路由。都没有时不派发，消息留在表中等待接入。
+     */
+    static class OutboxTargetCondition extends AnyNestedCondition {
+
+        OutboxTargetCondition() {
+            super(ConfigurationPhase.REGISTER_BEAN);
+        }
+
+        @ConditionalOnBean(MessagePublisher.class)
+        static class HasMessagePublisher {
+        }
+
+        @ConditionalOnBean(OutboxMessageRoute.class)
+        static class HasLocalRoute {
+        }
     }
 
     /**
@@ -300,7 +327,8 @@ public class ChaosMqOutboxAutoConfiguration {
      * 注册派发调度器，随 Spring 容器启动和关闭。
      */
     @Bean
-    @ConditionalOnBean({OutboxMessageRepository.class, MessagePublisher.class})
+    @ConditionalOnBean(OutboxMessageRepository.class)
+    @Conditional(OutboxTargetCondition.class)
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "chaos.mq.outbox.dispatcher", name = "enabled", havingValue = "true",
             matchIfMissing = true)

@@ -33,7 +33,7 @@ python3 scripts/generate-configuration-reference.py
 - [`chaos.redis`](#chaosredis)（14 项）
 - [`chaos.resilience`](#chaosresilience)（9 项）
 - [`chaos.security`](#chaossecurity)（35 项）
-- [`chaos.service`](#chaosservice)（23 项）
+- [`chaos.service`](#chaosservice)（24 项）
 - [`chaos.storage`](#chaosstorage)（11 项）
 - [`chaos.tenant`](#chaostenant)（10 项）
 - [`chaos.time`](#chaostime)（1 项）
@@ -559,6 +559,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.service.notify.backoff-ms` | `Long` | `200` | 开启通知重试时的固定退避间隔（毫秒）。 |  | `chaos-autoconfigure` |
 | `chaos.service.notify.mail-from` | `String` |  | 邮件发件人地址；SMTP 连接由 spring.mail.* 配置。 |  | `chaos-autoconfigure` |
 | `chaos.service.notify.max-attempts` | `Integer` | `3` | 开启通知重试时的最大尝试次数（含首次发送）。 |  | `chaos-autoconfigure` |
+| `chaos.service.notify.outbox-enabled` | `Boolean` | `false` | 是否启用可靠发送（`NotificationService.sendReliably`）：通知随业务事务写入 outbox，提交后发送并重试。 需要 chaos-mq 与 JDBC outbox 表。 |  | `chaos-autoconfigure` |
 | `chaos.service.notify.push-enabled` | `Boolean` | `true` | 是否在存在 `PushRelay` Bean 时自动注册站内实时推送渠道（`push`）。 |  | `chaos-autoconfigure` |
 | `chaos.service.notify.retry-enabled` | `Boolean` | `false` | 是否开启通知发送失败自动重试。 |  | `chaos-autoconfigure` |
 | `chaos.service.notify.webhook-endpoints` | `Map<String,WebhookEndpoint>` |  | Webhook 端点：端点名 → 地址与签名密钥。发送时 recipients 填端点名。 |  | `chaos-autoconfigure` |

@@ -23,6 +23,7 @@ com.chaos.autoconfigure.security.ChaosSecurityAutoConfiguration
 com.chaos.autoconfigure.security.redis.ChaosSecurityRedisAutoConfiguration
 com.chaos.autoconfigure.service.ChaosFileTaskAutoConfiguration
 com.chaos.autoconfigure.service.ChaosNotificationAutoConfiguration
+com.chaos.autoconfigure.service.ChaosNotificationOutboxAutoConfiguration
 com.chaos.autoconfigure.service.ChaosServiceAutoConfiguration
 com.chaos.autoconfigure.storage.ChaosStorageAutoConfiguration
 com.chaos.autoconfigure.ai.ChaosAiAutoConfiguration

@@ -39,6 +39,8 @@ chaos:
 pushService.pushToUser(order.buyerId(), "order-paid", new OrderPaidPush(order.orderNo(), order.paidAt()));
 ```
 
+> 需要断线补发的消息，应先保存再推送，并把保存的 ID 作为 `eventId`。`push` 渠道在没有传入时会自动生成 ID，但业务侧查不到它。
+
 > 当容器同时启用 `NotificationService` 与 `PushRelay` 时（`chaos.service.notify.push-enabled=true` 默认开启），还会自动注册名为 `push` 的站内通知渠道，详见 [消息通知](notification.md)。
 
 ### 2. 前端一次性票据建连（避免把长期 Bearer Token 暴露在 URL 查询串与访问日志中）

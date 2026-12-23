@@ -135,6 +135,8 @@ public final class ChaosFeatureCatalog {
                     "store", value(context, "chaos.number.store", "MEMORY"))),
             entry("notify", "service.ChaosNotificationAutoConfiguration", context -> settings(
                     "channels", beanTypes(context, "com.chaos.service.notify.NotificationChannel"))),
+            entry("notify-outbox", "service.ChaosNotificationOutboxAutoConfiguration", context -> settings(
+                    "outbox", beanTypes(context, "com.chaos.service.notify.NotificationOutbox"))),
             entry("file-task", "service.ChaosFileTaskAutoConfiguration", context -> settings(
                     "bucket", value(context, "chaos.service.file-task.bucket", "（未配置）"),
                     "store", value(context, "chaos.service.file-task.store", "memory")))

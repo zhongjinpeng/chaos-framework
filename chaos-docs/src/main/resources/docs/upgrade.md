@@ -18,6 +18,9 @@
 - 自行配置过 `chaos.authorization.rate-limit.login.grant-types` 的项目，使用两步验证或外部身份登录时需手工加入 `mfa`、`external`。
 - **`chaos doctor` 新增 Spring JDBC 检查**：在 CI 中运行 `chaos doctor` 且业务代码使用 `JdbcTemplate` / `JdbcClient` 的项目会失败，
   请改用 MyBatis Mapper，或在类上标注 `@SuppressWarnings("chaos-jdbc")` 并写明原因。
+- **`mail` 通知渠道改为每个接收方单独一封**：此前多个接收方放在同一封的“收件人”里，彼此能看到地址。依赖多人同一封邮件的场景需要自行发送。
+  邮件失败的 `NotificationException` 消息不再包含 SMTP 原文，需要时查看 `getCause()`。
+- **`NotificationService.sendAsync` 的默认线程**：容器中有多个执行器且没有主执行器时，不再使用 JVM 公共线程池，改用 `applicationTaskExecutor` 或虚拟线程。
 - 自定义 `ChatMemory` 实现需要覆盖 `claimToolCall` / `releaseToolCall`，才能防止同一工具调用被并发确认多次。
 
 ## 4.2.x → 4.3.0

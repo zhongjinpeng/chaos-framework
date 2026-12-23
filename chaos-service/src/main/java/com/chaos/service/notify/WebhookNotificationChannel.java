@@ -3,22 +3,13 @@ package com.chaos.service.notify;
 import com.chaos.core.constant.ChaosHeaders;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
-import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Webhook 渠道（{@code webhook}）：向配置的端点 POST JSON，并用 HMAC-SHA256 签名，接收方据此校验来源。
@@ -45,11 +36,9 @@ public class WebhookNotificationChannel implements NotificationChannel, AutoClos
 
     private final Map<String, Endpoint> endpoints;
 
-    private final HttpClient httpClient;
+    private final SignedWebhookClient client;
 
     private final ObjectMapper objectMapper;
-
-    private final Duration timeout;
 
     private final Clock clock;
 
@@ -65,9 +54,8 @@ public class WebhookNotificationChannel implements NotificationChannel, AutoClos
             Clock clock) {
         this.endpoints = Map.copyOf(endpoints);
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
-        this.timeout = Objects.requireNonNull(timeout, "timeout must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
-        this.httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
+        this.client = new SignedWebhookClient(timeout, clock);
     }
 
     @Override
@@ -76,11 +64,11 @@ public class WebhookNotificationChannel implements NotificationChannel, AutoClos
     }
 
     /**
-     * 释放底层 JDK 21 {@link HttpClient} 连接池与 {@code SelectorManager} 平台线程。
+     * 释放底层 HTTP 客户端的连接池与线程。
      */
     @Override
     public void close() {
-        httpClient.close();
+        client.close();
     }
 
     @Override
@@ -93,7 +81,7 @@ public class WebhookNotificationChannel implements NotificationChannel, AutoClos
             if (endpoint == null) {
                 throw new NotificationException("webhook endpoint " + recipient + " is not configured", null);
             }
-            post(recipient, endpoint, body, timestamp, idempotencyKey);
+            client.post(recipient, endpoint.url(), endpoint.secret(), body, idempotencyKey, timestamp, Map.of());
         }
     }
 
@@ -103,28 +91,6 @@ public class WebhookNotificationChannel implements NotificationChannel, AutoClos
             explicit = notification.attributes().get(ChaosHeaders.IDEMPOTENCY_KEY);
         }
         return (explicit == null || explicit.isBlank()) ? UUID.randomUUID().toString() : explicit.trim();
-    }
-
-    private void post(String name, Endpoint endpoint, String body, long timestamp, String idempotencyKey) {
-        HttpRequest request = HttpRequest.newBuilder(endpoint.url())
-                .timeout(timeout)
-                .header("Content-Type", "application/json")
-                .header(ChaosHeaders.IDEMPOTENCY_KEY, idempotencyKey)
-                .header("X-Timestamp", String.valueOf(timestamp))
-                .header("X-Signature", sign(endpoint.secret(), timestamp + "\n" + body))
-                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-                .build();
-        try {
-            HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
-            if (response.statusCode() / 100 != 2) {
-                throw new NotificationException("webhook " + name + " responded " + response.statusCode(), null);
-            }
-        } catch (IOException ex) {
-            throw new NotificationException("webhook " + name + " request failed: " + ex.getMessage(), ex);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new NotificationException("webhook " + name + " request interrupted", ex);
-        }
     }
 
     private String body(Notification notification, long timestamp) {
@@ -148,13 +114,7 @@ public class WebhookNotificationChannel implements NotificationChannel, AutoClos
      * @return Base64 编码的 HMAC-SHA256
      */
     public static String sign(String secret, String content) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            return Base64.getEncoder().encodeToString(mac.doFinal(content.getBytes(StandardCharsets.UTF_8)));
-        } catch (GeneralSecurityException ex) {
-            throw new IllegalStateException("HmacSHA256 is not available", ex);
-        }
+        return WebhookSignature.hmac(secret, content);
     }
 
     /**

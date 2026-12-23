@@ -47,6 +47,11 @@
   `assertApplicationPortsImplementedOnlyInInfrastructure` 允许多业务包服务的根 `config` 桥接实现端口。
 - `chaos doctor` 检查 Spring JDBC 的使用（开发规范 16.1），确需使用的类标注 `@SuppressWarnings("chaos-jdbc")`。
 
+- 可靠通知：`NotificationService.sendReliably` 随业务事务写入 outbox，提交后发送并重试，每个接收方互不影响；通过
+  `chaos.service.notify.outbox-enabled=true` 开启，不需要 Kafka / RocketMQ。
+- `chaos-mq` 新增 `OutboxMessageRoute`，让指定主题的 outbox 消息在本进程内处理。
+- `chaos-service` 新增 `SignedWebhookClient` 与 `WebhookSignature`，统一签名 Webhook 的发送与校验。
+
 ### 修复
 
 - `chaos-gateway`：`AuthResponseEnvelope` 不再丢失上游响应头（`Set-Cookie`、`Cache-Control`、`Content-Type` 等），非 2xx 响应真正原样透传。
@@ -69,6 +74,9 @@
 - `chaos-authorization`：退出登录端点支持表单参数 `refresh_token`，access token 过期后退出也能真正结束会话。前端需要同时提交两个 token。
 - `chaos-http-client` / `chaos-web-reactive` / `chaos-autoconfigure`：获取服务令牌与 introspection 时按 RFC 6749 编码 Basic 凭据，
   含 `+`、`%` 的客户端密钥不再报 `invalid_client`。
+- `mail` 通知渠道多个接收方共用一封邮件，彼此能看到地址；现在每人单独一封。异常消息不再包含可能带有收件地址的 SMTP 原文。
+- `NotificationService.sendAsync` 在存在多个执行器时占用 JVM 公共线程池。
+- `push` 通知渠道在没有事件 ID 时，客户端断线重连无法携带 `Last-Event-ID`。
 
 ## 4.3.0 — 2026-12-11
 

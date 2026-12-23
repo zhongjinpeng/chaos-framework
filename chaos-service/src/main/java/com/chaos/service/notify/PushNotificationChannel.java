@@ -8,6 +8,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * 站内实时推送渠道（{@code push}）：对接 {@link PushRelay}（单实例本地转发或多实例 Redis Pub/Sub）向在线连接推送消息。
@@ -17,7 +18,8 @@ import java.util.Objects;
  * <ul>
  *     <li>{@code tenantId}：目标租户（缺省取当前 {@link RequestContext#tenantId()}）；</li>
  *     <li>{@code event}：SSE 事件名（缺省为 {@code "notification"}）；</li>
- *     <li>{@code eventId} 或 {@code idempotencyKey}：SSE 事件 ID（供断线重连 {@code Last-Event-ID} 识别）。</li>
+ *     <li>{@code eventId} 或 {@code idempotencyKey}：SSE 事件 ID（供断线重连 {@code Last-Event-ID} 识别），
+ *     都没有时自动生成；需要补发的消息应传入自己保存的 ID。</li>
  * </ul>
  *
  * @author Michael
@@ -78,6 +80,10 @@ public class PushNotificationChannel implements NotificationChannel {
         String eventId = attrs.get("eventId");
         if (eventId == null || eventId.isBlank()) {
             eventId = attrs.get(WebhookNotificationChannel.ATTR_IDEMPOTENCY_KEY);
+        }
+        if (eventId == null || eventId.isBlank()) {
+            // 没有事件 ID 时浏览器重连不会带 Last-Event-ID，断线期间的消息无法定位
+            eventId = UUID.randomUUID().toString();
         }
         String data = serializePayload(notification);
         try {

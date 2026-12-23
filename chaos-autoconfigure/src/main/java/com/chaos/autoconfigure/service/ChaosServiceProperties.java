@@ -89,6 +89,20 @@ public class ChaosServiceProperties {
          */
         private long backoffMs = 200;
 
+        /**
+         * 是否启用可靠发送（{@code NotificationService.sendReliably}）：通知随业务事务写入 outbox，提交后发送并重试。
+         * 需要 chaos-mq 与 JDBC outbox 表。
+         */
+        private boolean outboxEnabled = false;
+
+        public boolean isOutboxEnabled() {
+            return outboxEnabled;
+        }
+
+        public void setOutboxEnabled(boolean outboxEnabled) {
+            this.outboxEnabled = outboxEnabled;
+        }
+
         public String getMailFrom() {
             return mailFrom;
         }

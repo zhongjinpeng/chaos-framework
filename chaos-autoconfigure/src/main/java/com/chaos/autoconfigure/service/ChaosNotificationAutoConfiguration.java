@@ -7,11 +7,13 @@ import com.chaos.core.metrics.ChaosMetrics;
 import com.chaos.core.push.PushRelay;
 import com.chaos.service.notify.MailNotificationChannel;
 import com.chaos.service.notify.NotificationChannel;
+import com.chaos.service.notify.NotificationOutbox;
 import com.chaos.service.notify.NotificationService;
 import com.chaos.service.notify.PushNotificationChannel;
 import com.chaos.service.notify.WebhookNotificationChannel;
 import com.chaos.service.retry.RetryExecutor;
 import com.chaos.service.retry.SpringRetryExecutor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.util.LinkedHashMap;
@@ -79,7 +81,10 @@ public class ChaosNotificationAutoConfiguration {
     }
 
     /**
-     * 注册通知服务，汇总全部渠道，并按配置接入可选重试与异步执行器。
+     * 注册通知服务，汇总全部渠道，并按配置接入可选重试、异步执行器与可靠发送。
+     *
+     * <p>异步发送优先使用 {@code applicationTaskExecutor}，其次是唯一（或 {@code @Primary}）的执行器；
+     * 都没有时使用虚拟线程，不会占用 JVM 公共线程池。</p>
      */
     @Bean
     @ConditionalOnMissingBean
@@ -88,7 +93,9 @@ public class ChaosNotificationAutoConfiguration {
             ObjectProvider<ChaosMetrics> metrics,
             ChaosServiceProperties properties,
             ObjectProvider<RetryExecutor> fallbackRetryExecutor,
-            ObjectProvider<TaskExecutor> taskExecutor) {
+            ObjectProvider<TaskExecutor> taskExecutor,
+            @Qualifier("applicationTaskExecutor") ObjectProvider<TaskExecutor> applicationTaskExecutor,
+            ObjectProvider<NotificationOutbox> outbox) {
         ChaosServiceProperties.Notify notify = properties.getNotify();
         RetryExecutor retryExecutor = null;
         if (notify.isRetryEnabled()) {
@@ -102,7 +109,8 @@ public class ChaosNotificationAutoConfiguration {
                 channels.orderedStream().toList(),
                 metrics.getIfAvailable(),
                 retryExecutor,
-                taskExecutor.getIfUnique());
+                applicationTaskExecutor.getIfAvailable(taskExecutor::getIfUnique),
+                outbox.getIfAvailable());
     }
 
     /**

@@ -12,6 +12,7 @@
 | `OutboxPublisher` | 业务事务内写 outbox 的端口（`ReliableMessagePublisher` 实现） |
 | `OutboxMessageRepository` | outbox 仓储端口：claim、`completeClaim`、`deleteSentMessagesBefore` |
 | `ReliableMessageDispatcher` | 到期消息派发器（单条隔离、owner 校验、死信） |
+| `OutboxMessageRoute` | 本地投递路由：命中的主题在本进程处理，不发往 MQ；[可靠通知](../capabilities/notification.md) 用它发送 |
 | `OutboxDispatchScheduler` | 独立线程的定时派发与清理调度器 |
 | `ReliableMessage` / `ReliableMessageStatus` | 可靠消息及状态：PENDING、SENDING、SENT、RETRYING、DEAD_LETTER、CANCELED |
 | `RetryBackoffStrategy` / `DeadLetterMessageHandler` | 重试退避、死信处理扩展点；默认 `LoggingDeadLetterMessageHandler` |
@@ -109,7 +110,7 @@ transactionExecutor.execute(() -> {
 | `ChaosMqAutoConfiguration` | 存在 `JdbcOperations`，`chaos.mq.outbox.enabled=true` | `OutboxMessageRepository`（JDBC） |
 | `ChaosMqAutoConfiguration` | 始终 | `ReliableMessageConsumerFactory` |
 | `ChaosMqOutboxAutoConfiguration` | 存在 `OutboxMessageRepository` | `OutboxPublisher`、`DeadLetterMessageHandler`（日志）、`RetryBackoffStrategy` |
-| `ChaosMqOutboxAutoConfiguration` | 同时存在仓储与 `MessagePublisher`，`chaos.mq.outbox.dispatcher.enabled=true` | `ReliableMessageDispatcher`、`OutboxDispatchLifecycle`（随容器启停的调度器） |
+| `ChaosMqOutboxAutoConfiguration` | 存在仓储，且有 `MessagePublisher` 或 `OutboxMessageRoute`，`chaos.mq.outbox.dispatcher.enabled=true` | `ReliableMessageDispatcher`、`OutboxDispatchLifecycle`（随容器启停的调度器） |
 | `ChaosMqOutboxAutoConfiguration` | 存在 `OutboxMessageRepository`，`chaos.mq.outbox.health.enabled=true` | `OutboxHealth`、`OutboxHealthIndicator`（有 Actuator 时）、待派发 gauge（有 Micrometer 时） |
 
 拆成两个自动装配类，是为了让 outbox 的 `@ConditionalOnBean` 能稳定看到基础设施 Bean。
