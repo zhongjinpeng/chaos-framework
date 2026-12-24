@@ -4,6 +4,7 @@ import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.core.lock.DistributedLock;
 import com.chaos.mq.MessagePublisher;
+import com.chaos.mq.context.ContextHeaderSigner;
 import com.chaos.mq.reliable.DeadLetterMessageHandler;
 import com.chaos.mq.reliable.FixedRetryBackoffStrategy;
 import com.chaos.mq.reliable.LoggingDeadLetterMessageHandler;
@@ -69,8 +70,9 @@ public class ChaosMqOutboxAutoConfiguration {
     @Bean
     @ConditionalOnBean(OutboxMessageRepository.class)
     @ConditionalOnMissingBean
-    public OutboxPublisher outboxPublisher(OutboxMessageRepository repository) {
-        return new ReliableMessagePublisher(repository);
+    public OutboxPublisher outboxPublisher(OutboxMessageRepository repository,
+            ObjectProvider<ContextHeaderSigner> contextHeaderSigner) {
+        return new ReliableMessagePublisher(repository).setContextHeaderSigner(contextHeaderSigner.getIfAvailable());
     }
 
     /**
@@ -235,8 +237,12 @@ public class ChaosMqOutboxAutoConfiguration {
         @ConditionalOnMissingBean
         OutboxOpsEndpoint chaosMqOutboxOpsEndpoint(
                 OutboxMessageRepository repository,
-                ObjectProvider<Clock> clockProvider) {
-            return new OutboxOpsEndpoint(repository, clockProvider.getIfAvailable(Clock::systemUTC));
+                ObjectProvider<Clock> clockProvider,
+                ChaosMqProperties properties,
+                ObjectProvider<com.chaos.core.ops.OpsAuditRecorder> opsAuditRecorder) {
+            return new OutboxOpsEndpoint(repository, clockProvider.getIfAvailable(Clock::systemUTC),
+                    properties.getOutbox().getOpsEndpoint().getMinRetention())
+                    .setOpsAuditRecorder(opsAuditRecorder.getIfAvailable());
         }
     }
 

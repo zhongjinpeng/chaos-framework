@@ -14,7 +14,6 @@ import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.NoopJwtRevocationService;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -234,15 +233,12 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
     }
 
     private boolean isProductionProfile(Safety safety) {
-        List<String> productionProfiles = safety.profiles().stream()
-                .filter(profile -> profile != null && !profile.isBlank())
-                .map(String::trim)
-                .toList();
-        if (productionProfiles.isEmpty()) {
-            return false;
-        }
-        return Arrays.stream(environment.getActiveProfiles())
-                .anyMatch(activeProfile -> productionProfiles.stream().anyMatch(activeProfile::equalsIgnoreCase));
+        // 与全局 ProductionSafety 使用同一套判定：无法识别的 profile（online、release、live）按生产对待。
+        return ProductionProfiles.isProduction(
+                environment.getActiveProfiles(),
+                safety.profiles(),
+                safety.nonProductionProfiles(),
+                safety.requireExplicitEnvironment());
     }
 
     private List<String> violations(Safety safety) {
@@ -260,6 +256,15 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
                 && !safety.allowed("generated-jwk")
                 && usesGeneratedJwk(properties.getJwk())) {
             violations.add("chaos.authorization.jwk.public-key-location/private-key-location 必须配置固定密钥（放行名称：generated-jwk）");
+        }
+        if (properties.usesRedisJwkStore()
+                && !safety.allowed("plaintext-redis-jwk")
+                && isBlank(properties.getJwk().getRedisEncryptionKey())) {
+            // 签名私钥明文放在 Redis：能读 Redis 的人（备份、只读账号、运维脚本）可以伪造任意租户任意用户的 token。
+            violations.add("chaos.authorization.jwk.store-type=redis 时必须配置 chaos.authorization.jwk.redis-encryption-key"
+                    + "（openssl rand -base64 32，所有实例相同），否则 JWT 签名私钥以明文保存在 Redis；"
+                    + "Redis 中已有明文 JWKSet 时，全部实例配好密钥后再开启 chaos.authorization.jwk.redis-encryption-migrate=true"
+                    + " 迁移为密文（放行名称：plaintext-redis-jwk）");
         }
         return violations;
     }
@@ -329,6 +334,10 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
                 || normalized.contains("://[::1]");
     }
 
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
     private boolean isNoopSecret(String secret) {
         return secret == null || secret.isBlank() || secret.trim().startsWith("{noop}");
     }
@@ -359,6 +368,8 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
             boolean enabled,
             Boolean productionMode,
             List<String> profiles,
+            List<String> nonProductionProfiles,
+            boolean requireExplicitEnvironment,
             boolean failFast,
             boolean allowAll,
             Set<String> allowedNames) {
@@ -377,6 +388,9 @@ public class AuthorizationProductionSafetyChecker implements ApplicationRunner {
                     binder.bind(PREFIX + ".production-mode", Boolean.class).orElse(null),
                     binder.bind(PREFIX + ".profiles", Bindable.listOf(String.class))
                             .orElse(ProductionProfiles.DEFAULTS),
+                    binder.bind(PREFIX + ".non-production-profiles", Bindable.listOf(String.class))
+                            .orElse(ProductionProfiles.NON_PRODUCTION_DEFAULTS),
+                    binder.bind(PREFIX + ".require-explicit-environment", Boolean.class).orElse(Boolean.FALSE),
                     binder.bind(PREFIX + ".fail-fast", Boolean.class).orElse(Boolean.TRUE),
                     binder.bind(PREFIX + ".allow-unsafe-defaults", Boolean.class).orElse(Boolean.FALSE),
                     allowed);

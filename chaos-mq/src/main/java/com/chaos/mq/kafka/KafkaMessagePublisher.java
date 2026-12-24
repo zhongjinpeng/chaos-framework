@@ -5,6 +5,7 @@ import com.chaos.mq.MessageHeaders;
 import com.chaos.mq.MessagePublishException;
 import com.chaos.mq.MessagePublisher;
 import com.chaos.mq.RawJsonPayload;
+import com.chaos.mq.context.ContextHeaderSigner;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
@@ -58,6 +59,8 @@ public class KafkaMessagePublisher implements MessagePublisher {
 
     private final Duration sendTimeout;
 
+    private volatile ContextHeaderSigner contextHeaderSigner;
+
     private volatile RawJsonMode rawJsonMode;
 
     /**
@@ -81,6 +84,20 @@ public class KafkaMessagePublisher implements MessagePublisher {
     }
 
     /**
+     * 设置上下文消息头签名器：发布时给消息头里的租户 / 用户签名，消费端验签通过才还原。
+     *
+     * <p>消息已带签名（outbox 写入时已签）时保持原签名。</p>
+     *
+     * @param contextHeaderSigner 签名器；为 {@code null} 时不签名
+     * @return 当前发布器
+     * @since 4.4.0
+     */
+    public KafkaMessagePublisher setContextHeaderSigner(ContextHeaderSigner contextHeaderSigner) {
+        this.contextHeaderSigner = contextHeaderSigner;
+        return this;
+    }
+
+    /**
      * 发布消息到 Kafka topic，并等待 broker 确认。
      *
      * <p>record key 为顺序键（{@link MessageHeaders#ORDERING_KEY}），未设置时为 messageId。</p>
@@ -94,7 +111,10 @@ public class KafkaMessagePublisher implements MessagePublisher {
      */
     @Override
     public void publish(MessageEnvelope<?> message) {
-        MessageEnvelope<?> tracedMessage = message.withTraceHeaders();
+        ContextHeaderSigner signer = contextHeaderSigner;
+        MessageEnvelope<?> tracedMessage = signer == null
+                ? message.withTraceHeaders()
+                : signer.sign(message.withTraceHeaders());
         String orderingKey = tracedMessage.orderingKey();
         ProducerRecord<String, Object> record = new ProducerRecord<>(
                 tracedMessage.topic(),

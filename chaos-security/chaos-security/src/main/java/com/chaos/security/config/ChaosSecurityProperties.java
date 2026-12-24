@@ -1,5 +1,6 @@
 package com.chaos.security.config;
 
+import com.chaos.security.api.access.RbacAuthorizationPolicy;
 import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
@@ -312,9 +313,16 @@ public class ChaosSecurityProperties {
     public static class Access {
 
         /**
-         * 具备这些角色时 RBAC 默认放行。
+         * 具备这些角色时 RBAC 直接放行（超级管理员）。默认 platform:super-admin；4.4.0 之前默认 admin，
+         * 容易和业务自建角色撞名，仍要使用时请显式配置。
          */
-        private List<String> adminRoles = List.of("admin");
+        private List<String> adminRoles = List.of(RbacAuthorizationPolicy.DEFAULT_SUPER_ADMIN_ROLE);
+
+        /**
+         * 超级管理员角色只对这些租户的用户生效（通常是平台租户）。为空时取 chaos.tenant.platform-tenant-id；
+         * 两者都没配置则不限制租户。
+         */
+        private List<String> adminTenantIds = List.of();
 
         /**
          * 是否允许主体权限编码使用通配符，例如 order:* 覆盖 order:read。
@@ -361,6 +369,14 @@ public class ChaosSecurityProperties {
 
         public List<String> getAdminRoles() {
             return List.copyOf(adminRoles);
+        }
+
+        public List<String> getAdminTenantIds() {
+            return List.copyOf(adminTenantIds);
+        }
+
+        public void setAdminTenantIds(List<String> adminTenantIds) {
+            this.adminTenantIds = adminTenantIds == null ? List.of() : List.copyOf(adminTenantIds);
         }
 
         public void setAdminRoles(List<String> adminRoles) {

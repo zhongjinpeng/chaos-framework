@@ -53,6 +53,32 @@ class RocketMqMessagePublisherTest {
     }
 
     /**
+     * FLUSH_SLAVE_TIMEOUT / SLAVE_NOT_AVAILABLE 时消息已写入主节点，按已发送处理；重试只会造成重复投递。
+     */
+    @Test
+    void shouldAcceptStatusesWhereMasterAlreadyStoredTheMessage() {
+        for (SendStatus status : new SendStatus[] {SendStatus.FLUSH_SLAVE_TIMEOUT, SendStatus.SLAVE_NOT_AVAILABLE}) {
+            when(template.syncSend(any(String.class), any(Message.class), anyLong())).thenReturn(result(status));
+
+            assertThatCode(() -> new RocketMqMessagePublisher(template).publish(envelope()))
+                    .as(status.name())
+                    .doesNotThrowAnyException();
+        }
+    }
+
+    /**
+     * 没有返回发送结果时视为失败。
+     */
+    @Test
+    void shouldRejectMissingSendResult() {
+        when(template.syncSend(any(String.class), any(Message.class), anyLong())).thenReturn(null);
+
+        assertThatThrownBy(() -> new RocketMqMessagePublisher(template).publish(envelope()))
+                .isInstanceOf(MessagePublishException.class)
+                .hasMessageContaining("status=null");
+    }
+
+    /**
      * 发送异常应包装为 MessagePublishException。
      */
     @Test

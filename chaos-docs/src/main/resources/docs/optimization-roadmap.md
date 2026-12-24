@@ -14,7 +14,7 @@
 - 优先做可配置、可替换、可测试的基础能力。
 - 每完成一项同步更新模块文档、架构测试和示例。
 - 不引入巨型 common，不新增无边界 util。
-- 不使用 `spring.factories`，只使用 Spring Boot 3 `AutoConfiguration.imports`。
+- 不使用 `spring.factories`，只使用 Spring Boot 4 `AutoConfiguration.imports`。
 
 ## 未决事项
 
@@ -57,7 +57,7 @@ RabbitMQ 适配、TCC / Seata 分布式事务、短信云服务商通道（框�
 ### 已知设计边界
 
 - 分布式定时任务（`com.chaos.service.job`）只做分布式锁互斥与上下文传播，没有分片、失败重试、执行记录与手动触发；需要完整调度台时接入 XXL-Job / PowerJob，并关闭 `chaos.job.scheduling-enabled`。
-- 网关限流 `chaos.gateway.rate-limit.fail-open` 默认 `true`：Redis 不可用时放行请求，需在监控中对 `chaos.ratelimit.errors{outcome="fail-open"}` 告警（规则示例见 [chaos-gateway](modules/chaos-gateway.md)）。
+- 网关限流 `chaos.gateway.rate-limit.fail-open` 默认 `false`（4.4.0 起）：Redis 不可用时被限流的接口返回 429；更看重可用性而设回 `true` 时，需在监控中对 `chaos.ratelimit.errors{outcome="fail-open"}` 告警（规则示例见 [chaos-gateway](modules/chaos-gateway.md)）。
 - 熔断、舱壁与超时使用 `chaos-core` 自带的弹性内核，没有接入 Resilience4j。
 - 开放 API 签名只在业务服务内校验，网关不校验（避免 nonce 被网关与服务重复消费）；网关把签名路径加入白名单直接转发。
 - 异步导入导出任务在进程内执行，不跨实例调度、不自动重试；进程重启会中断任务。

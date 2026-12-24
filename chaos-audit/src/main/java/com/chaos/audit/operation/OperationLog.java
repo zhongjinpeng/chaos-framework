@@ -1,6 +1,5 @@
 package com.chaos.audit.operation;
 
-import com.chaos.core.annotation.Beta;
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -21,7 +20,6 @@ import java.lang.annotation.Target;
  * @author Michael
  * @since 1.0.0
  */
-@Beta
 @Documented
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)

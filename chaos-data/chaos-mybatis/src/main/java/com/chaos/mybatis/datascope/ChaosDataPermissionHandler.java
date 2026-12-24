@@ -51,6 +51,13 @@ public class ChaosDataPermissionHandler implements MultiDataPermissionHandler {
      */
     static final char LIKE_ESCAPE = '!';
 
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger(ChaosDataPermissionHandler.class);
+
+    private static final int MAX_REPORTED_MISSING_SCOPES = 1024;
+
+    private final java.util.Set<String> reportedMissingScopes = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private final DataScopeProvider dataScopeProvider;
 
     private final ChaosMybatisProperties properties;
@@ -90,7 +97,7 @@ public class ChaosDataPermissionHandler implements MultiDataPermissionHandler {
         }
         Optional<DataScopeRequest> currentRequest = DataScopeContext.currentRequest();
         if (currentRequest.isEmpty() || currentRequest.get().scope().isBlank()) {
-            return null;
+            return missingScope(table, mappedStatementId);
         }
         DataScopeRequest request = currentRequest.get().withSql(mappedStatementId, normalizeTableName(table.getName()));
         Optional<DataScopeCondition> optionalCondition = dataScopeProvider.condition(request);
@@ -290,6 +297,33 @@ public class ChaosDataPermissionHandler implements MultiDataPermissionHandler {
     /**
      * 数据权限条件为空时按配置选择忽略（返回 {@code null}）或拒绝（返回永假表达式 {@code 1 = 0}）。
      */
+    /**
+     * 没有声明数据权限的 SQL：访问"必须带数据权限"的表时告警或拒绝，其余表保持原 SQL。
+     */
+    private Expression missingScope(Table table, String mappedStatementId) {
+        List<String> requiredTables = properties.getDataScope().getRequiredTables();
+        if (requiredTables == null || requiredTables.isEmpty()) {
+            return null;
+        }
+        String normalized = normalizeTableName(table.getName()).toLowerCase(Locale.ROOT);
+        boolean required = requiredTables.stream()
+                .anyMatch(name -> name != null && normalized.equals(normalizeTableName(name).toLowerCase(Locale.ROOT)));
+        if (!required) {
+            return null;
+        }
+        boolean deny = properties.getDataScope().getMissingScopeBehavior()
+                == ChaosMybatisProperties.MissingScopeBehavior.DENY;
+        String key = mappedStatementId + "|" + normalized;
+        if (deny || (reportedMissingScopes.size() < MAX_REPORTED_MISSING_SCOPES && reportedMissingScopes.add(key))) {
+            LOGGER.warn("SQL {} accesses table {} which requires a data scope, but no @DataScope is active; {}. "
+                            + "Declare @DataScope on the calling method, or remove the table from "
+                            + "chaos.mybatis.data-scope.required-tables",
+                    mappedStatementId, normalized,
+                    deny ? "the statement is restricted to no rows" : "the statement runs without data scope");
+        }
+        return deny ? new EqualsTo(new LongValue(1), new LongValue(0)) : null;
+    }
+
     private Expression emptyCondition() {
         if (properties.getDataScope().getEmptyConditionBehavior()
                 == ChaosMybatisProperties.EmptyConditionBehavior.IGNORE) {

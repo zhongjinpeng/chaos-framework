@@ -39,4 +39,17 @@ public interface ChaosGrantAuthenticationHandler {
     default LoginUser authenticate(Map<String, Object> parameters, String clientId) {
         return authenticate(parameters);
     }
+
+    /**
+     * 这种登录方式是否代表用户开启了一个新会话。
+     *
+     * <p>默认是。返回 {@code false} 的登录方式（例如用个人访问令牌换访问令牌）签发令牌时不触发互踢，
+     * 不会把用户在其他地方的登录踢下线；签发的令牌仍登记到会话索引，按用户强制下线时一并撤销。</p>
+     *
+     * @return 开启新会话时返回 {@code true}
+     * @since 4.4.0
+     */
+    default boolean createsSession() {
+        return true;
+    }
 }

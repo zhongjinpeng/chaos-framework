@@ -336,7 +336,7 @@ class ChaosGatewayAutoConfigurationTest {
                         "chaos.gateway.access.rules[0].path=/api/orders/**",
                         "chaos.gateway.access.rules[0].methods[0]=GET",
                         "chaos.gateway.access.rules[0].action=order:read",
-                        "chaos.gateway.access.role-hierarchy.root[0]=admin",
+                        "chaos.gateway.access.role-hierarchy.root[0]=platform:super-admin",
                         "chaos.gateway.access.policies[0].id=deny-external",
                         "chaos.gateway.access.policies[0].effect=DENY",
                         "chaos.gateway.access.policies[0].actions[0]=order:read",

@@ -1,5 +1,7 @@
 package com.chaos.web.reactive.idempotent;
 
+import java.util.function.Function;
+import org.springframework.web.method.HandlerMethod;
 import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.metrics.ChaosMeterNames;
@@ -92,6 +94,8 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
     private final MessageSource messageSource;
     private final IdempotentRecordStore recordStore;
 
+    private volatile Function<ServerWebExchange, Mono<HandlerMethod>> handlerMethodResolver;
+
     /**
      * 创建响应式幂等过滤器。
      */
@@ -164,12 +168,52 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
         if (!config.isEnabled()) {
             return chain.filter(exchange);
         }
+        Function<ServerWebExchange, Mono<HandlerMethod>> resolver = handlerMethodResolver;
+        if (resolver == null) {
+            return filter(exchange, chain, config, null);
+        }
+        return resolver.apply(exchange)
+                .onErrorResume(ex -> Mono.empty())
+                .map(handlerMethod -> Optional.ofNullable(handlerMethod.getMethodAnnotation(Idempotent.class)))
+                .defaultIfEmpty(Optional.empty())
+                .flatMap(annotation -> filter(exchange, chain, config, annotation.orElse(null)));
+    }
+
+    /**
+     * 设置控制器方法解析器，使 {@link Idempotent} 注解在运行时生效。
+     *
+     * <p>未设置时过滤器只认请求头：客户端不带 {@code Idempotency-Key} 就完全跳过，
+     * {@code @Idempotent(requireKey = true)} 只出现在接口文档里。设置后，标注了 {@link Idempotent} 的方法：
+     * 固定 {@code key} 直接作为幂等 key；否则缺少请求头且 {@code requireKey = true} 时返回 400；
+     * 并且不再受 {@code chaos.web.idempotent.methods} 限制。</p>
+     *
+     * @param handlerMethodResolver 控制器方法解析器，可为 {@code null}
+     * @since 4.4.0
+     */
+    public void setHandlerMethodResolver(Function<ServerWebExchange, Mono<HandlerMethod>> handlerMethodResolver) {
+        this.handlerMethodResolver = handlerMethodResolver;
+    }
+
+    private Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain,
+            ChaosWebReactiveProperties.Idempotent config, Idempotent annotation) {
         HttpMethod method = exchange.getRequest().getMethod();
-        if (method == null || config.getMethods().stream().noneMatch(m -> m.equalsIgnoreCase(method.name()))) {
+        if (method == null) {
             return chain.filter(exchange);
         }
-        String key = exchange.getRequest().getHeaders().getFirst(config.getHeaderName());
+        // 未标注的方法保持原有约定：只对配置的 HTTP 方法、且客户端带了请求头时生效。
+        if (annotation == null
+                && config.getMethods().stream().noneMatch(m -> m.equalsIgnoreCase(method.name()))) {
+            return chain.filter(exchange);
+        }
+        String key = annotation != null && !annotation.key().isBlank()
+                ? annotation.key()
+                : exchange.getRequest().getHeaders().getFirst(config.getHeaderName());
         if (key == null || key.isBlank()) {
+            if (annotation != null && annotation.requireKey()) {
+                metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web-reactive");
+                return ReactiveErrorResponseWriter.write(
+                        exchange, HttpStatus.BAD_REQUEST, CommonErrorCode.BAD_REQUEST, messageSource);
+            }
             return chain.filter(exchange);
         }
         key = key.trim();

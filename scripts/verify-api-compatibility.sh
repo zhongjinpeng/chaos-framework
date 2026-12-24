@@ -10,15 +10,34 @@
 #   ./mvnw -B -Pchaos-release -Dchaos.api.check.skip=false \
 #          -Dchaos.release.compareVersion=<上一个已发布版本> -Dgpg.skip=true verify
 #   scripts/verify-api-compatibility.sh <上一个已发布版本>
+#
+# 基线制品从哪里来：japicmp 通过 Maven 解析 com.chaos:<模块>:<基线版本>，先查本地仓库，再查 settings 里配置的远程仓库。
+# 基线没有发布到任何可访问的仓库时（当前 4.2.0 就不在 Maven Central 上），先执行
+#   scripts/install-api-baseline.sh <基线版本>
+# 它会从 git 标签 v<基线版本> 构建并安装到本地仓库。
+#
+# 判定"被静默跳过"：仓库里存在标签 v<基线版本> 时，脚本读取该标签下的模块列表；
+# 基线里本就存在、这次却没有产出报告的模块视为检查被跳过，直接失败。
+# 没有该标签（浅克隆、未打标签）时无法判定，只能列出缺报告的模块并告警；加 --strict 时同样失败。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 readonly REPORT_NAME="api-compatibility-check.xml"
-readonly BASELINE="${1:-}"
+
+strict=false
+baseline=""
+for arg in "$@"; do
+    case "${arg}" in
+        --strict) strict=true ;;
+        -*) echo "未知参数: ${arg}" >&2; exit 2 ;;
+        *) baseline="${arg}" ;;
+    esac
+done
+readonly BASELINE="${baseline}"
 
 if [[ -z "${BASELINE}" ]]; then
-    echo "用法: $0 <基线版本>   例如: $0 1.0.0" >&2
+    echo "用法: $0 [--strict] <基线版本>   例如: $0 1.0.0" >&2
     exit 2
 fi
 
@@ -41,6 +60,10 @@ while IFS= read -r jar; do
     module_target="$(dirname "${jar}")"
     module_dir="$(dirname "${module_target}")"
     if grep -q '<chaos.api.check.skip>true</chaos.api.check.skip>' "${module_dir}/pom.xml" 2>/dev/null; then
+        continue
+    fi
+    # archetype 也产出 jar，但里面只有模板资源，没有 Java API。
+    if grep -q '<packaging>maven-archetype</packaging>' "${module_dir}/pom.xml" 2>/dev/null; then
         continue
     fi
     # 父目录声明跳过的（如 chaos-examples 下的子模块）一并排除。
@@ -70,10 +93,49 @@ EOF
     exit 1
 fi
 
-if [[ ${#missing[@]} -gt 0 ]]; then
+if [[ ${#missing[@]} -eq 0 ]]; then
+    exit 0
+fi
+
+# 用基线标签下的模块列表区分"新模块（基线里没有，跳过是对的）"和"基线里有却没比（检查被静默跳过）"。
+baseline_modules=""
+if git rev-parse -q --verify "refs/tags/v${BASELINE}" >/dev/null 2>&1; then
+    baseline_modules="$(git ls-tree -r --name-only "v${BASELINE}" | grep -E '(^|/)pom\.xml$' || true)"
+fi
+
+skipped=()
+new_modules=()
+for module in "${missing[@]}"; do
+    if [[ -z "${baseline_modules}" ]]; then
+        skipped+=("${module}")
+    elif grep -Eq "(^|/)${module}/pom\.xml$" <<<"${baseline_modules}"; then
+        skipped+=("${module}")
+    else
+        new_modules+=("${module}")
+    fi
+done
+
+if [[ ${#new_modules[@]} -gt 0 ]]; then
     echo ""
-    echo "以下 ${#missing[@]} 个模块没有产出报告，基线 ${BASELINE} 中大概率不存在该模块："
-    printf '  %s\n' "${missing[@]}"
-    echo ""
-    echo "如果其中有本就该存在于 ${BASELINE} 的模块，说明它的基线制品没解析到，检查被静默跳过了 —— 需要人工确认。"
+    echo "以下 ${#new_modules[@]} 个模块在基线 ${BASELINE} 中不存在（新模块），没有可比基线："
+    printf '  %s\n' "${new_modules[@]}"
+fi
+
+if [[ ${#skipped[@]} -eq 0 ]]; then
+    exit 0
+fi
+
+echo "" >&2
+if [[ -n "${baseline_modules}" ]]; then
+    echo "::error::以下 ${#skipped[@]} 个模块在基线 v${BASELINE} 中存在，却没有产出兼容性报告：基线制品没有解析到，检查被静默跳过了。" >&2
+    printf '  %s\n' "${skipped[@]}" >&2
+    echo "先执行 scripts/install-api-baseline.sh ${BASELINE}，或确认远程仓库里有 com.chaos:<模块>:${BASELINE}。" >&2
+    exit 1
+fi
+
+echo "::warning::以下 ${#skipped[@]} 个模块没有产出报告，且仓库里没有标签 v${BASELINE}，无法判断它们是新模块还是基线没解析到：" >&2
+printf '  %s\n' "${skipped[@]}" >&2
+echo "CI 中 checkout 需要 fetch-depth: 0 才有标签；确认后再发布。" >&2
+if [[ "${strict}" == "true" ]]; then
+    exit 1
 fi

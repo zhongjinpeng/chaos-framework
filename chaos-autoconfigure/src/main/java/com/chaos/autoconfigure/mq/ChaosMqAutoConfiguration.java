@@ -1,6 +1,9 @@
 package com.chaos.autoconfigure.mq;
 
+import com.chaos.autoconfigure.diagnostics.ChaosDiagnosticRule;
+import com.chaos.autoconfigure.diagnostics.ChaosFeatureReport;
 import com.chaos.autoconfigure.support.PeriodicTaskLifecycle;
+import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.StorageJson;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
@@ -8,6 +11,7 @@ import com.chaos.core.lock.DistributedLock;
 import com.chaos.core.schedule.PeriodicTask;
 import com.chaos.core.idempotent.IdempotentRepository;
 import com.chaos.mq.consumer.ContextHeaderTrustPolicy;
+import com.chaos.mq.context.ContextHeaderSigner;
 import com.chaos.mq.consumer.ReliableMessageConsumerFactory;
 import tools.jackson.databind.ObjectMapper;
 import com.chaos.mq.MessagePublisher;
@@ -25,12 +29,16 @@ import com.chaos.mq.kafka.KafkaDeadLetterEndpoint;
 import com.chaos.mq.kafka.KafkaDeadLetterReplayer;
 import com.chaos.mq.kafka.KafkaMessagePublisher;
 import com.chaos.mq.reliable.OutboxMessageRepository;
+import com.chaos.mq.rocketmq.ClientRocketMqDeadLetterQueue;
+import com.chaos.mq.rocketmq.RocketMqDeadLetterEndpoint;
+import com.chaos.mq.rocketmq.RocketMqDeadLetterReplayer;
 import com.chaos.mq.rocketmq.RocketMqListenerContainerPostProcessor;
 import com.chaos.mq.rocketmq.RocketMqMessagePublisher;
 import java.lang.reflect.Method;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import javax.sql.DataSource;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -40,6 +48,7 @@ import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
+import org.apache.rocketmq.spring.support.RocketMQUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -52,8 +61,12 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Condition;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
@@ -98,6 +111,19 @@ public class ChaosMqAutoConfiguration {
 
     private static final int MAX_CLEANUP_ROUNDS = 100;
 
+    static final String TRUST_ALL_TOPICS_PROBLEM = "chaos-mq: 生产环境的消费端信任全部 topic 无签名消息头里的租户和用户"
+            + "（chaos.mq.consumer.trusted-topics 含 *），任何能向 topic 投递消息的一方都能冒充其他租户。";
+
+    static final String TRUST_ALL_TOPICS_FIX = "配置 chaos.mq.context-signature.secret 改用签名校验，"
+            + "或用 chaos.mq.consumer.trusted-topics 只列出仅内部服务写入的 topic（支持 order.* 前缀）。";
+
+    static final String NO_TRUSTED_SOURCE_PROBLEM = "chaos-mq: 消费端不会还原消息头里的租户和用户："
+            + "没有配置签名密钥，chaos.mq.consumer.trusted-topics 也为空（4.4.0 起为空表示不信任任何 topic）。";
+
+    static final String NO_TRUSTED_SOURCE_FIX = "收发双方配置同一个 chaos.mq.context-signature.secret（推荐），"
+            + "或用 chaos.mq.consumer.trusted-topics 列出仅内部服务写入的 topic；"
+            + "确实不需要还原时设置 chaos.mq.consumer.trust-context-headers=false 关闭本提示。";
+
     /**
      * 注册可靠消费者工厂：Kafka / RocketMQ 监听适配器和业务消费者通过它获得上下文还原与幂等去重。
      *
@@ -110,6 +136,7 @@ public class ChaosMqAutoConfiguration {
             ChaosMqProperties properties,
             ObjectProvider<IdempotentRepository> idempotentRepository,
             ObjectProvider<InboxTemplate> inbox,
+            ObjectProvider<ContextHeaderSigner> contextHeaderSigner,
             Environment environment) {
         ChaosMqProperties.Consumer consumer = properties.getConsumer();
         String appName = environment.getProperty("spring.application.name", "");
@@ -118,7 +145,12 @@ public class ChaosMqAutoConfiguration {
         ReliableMessageConsumerFactory factory = new ReliableMessageConsumerFactory(
                 repository, consumer.isIdempotentEnabled(), group, appName,
                 consumer.getIdempotentTtl(), consumer.getProcessingTtl(),
-                ContextHeaderTrustPolicy.of(consumer.isTrustContextHeaders(), consumer.getTrustedTopics()));
+                trustPolicy(consumer, contextHeaderSigner.getIfAvailable()));
+        if (trustsEveryTopicInProduction(consumer, environment)) {
+            LOGGER.warn(TRUST_ALL_TOPICS_PROBLEM + " " + TRUST_ALL_TOPICS_FIX);
+        } else if (neverRestoresContext(consumer, contextHeaderSigner.getIfAvailable() != null)) {
+            LOGGER.info(NO_TRUSTED_SOURCE_PROBLEM + " " + NO_TRUSTED_SOURCE_FIX);
+        }
         if (!consumer.getInbox().isEnabled()) {
             return factory;
         }
@@ -130,6 +162,125 @@ public class ChaosMqAutoConfiguration {
                     "引入 spring-boot-starter-jdbc 或 MyBatis starter 并配置数据源；不使用时设置 chaos.mq.consumer.inbox.enabled=false"));
         }
         return factory.withInbox(template);
+    }
+
+    /**
+     * 配置了签名密钥时注册上下文消息头签名器：发布端签名、消费端验签共用同一个 Bean。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @Conditional(ContextSignatureSecretCondition.class)
+    public ContextHeaderSigner chaosMqContextHeaderSigner(ChaosMqProperties properties) {
+        ChaosMqProperties.ContextSignature signature = properties.getContextSignature();
+        try {
+            return new ContextHeaderSigner(signature.getSecret(), signature.getPreviousSecrets());
+        } catch (IllegalArgumentException ex) {
+            throw new ChaosDiagnosticException(ChaosDiagnostic.of(
+                    "MQ 上下文消息头签名密钥不合法：" + ex.getMessage(),
+                    "chaos.mq.context-signature.secret / previous-secrets 的每个密钥至少需要 "
+                            + ContextHeaderSigner.MIN_SECRET_BYTES + " 字节",
+                    "用 openssl rand -base64 48 生成密钥，通过环境变量或密钥管理服务注入，所有收发该消息的服务使用同一密钥"));
+        }
+    }
+
+    /**
+     * 启动诊断：生产模式下消费端信任全部 topic 的无签名消息时告警；既没有签名密钥也没有受信 topic 时提示
+     * 租户 / 用户不会被还原（4.4.0 起的安全默认）。
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "chaosMqContextHeaderTrustDiagnosticRule")
+    public ChaosDiagnosticRule chaosMqContextHeaderTrustDiagnosticRule(
+            ChaosMqProperties properties,
+            ObjectProvider<ContextHeaderSigner> contextHeaderSigner,
+            Environment environment) {
+        return context -> {
+            if (trustsEveryTopicInProduction(properties.getConsumer(), environment)) {
+                return List.of(new ChaosFeatureReport.Finding(ChaosFeatureReport.Severity.WARN, "mq",
+                        TRUST_ALL_TOPICS_PROBLEM, TRUST_ALL_TOPICS_FIX));
+            }
+            if (neverRestoresContext(properties.getConsumer(), contextHeaderSigner.getIfAvailable() != null)) {
+                return List.of(new ChaosFeatureReport.Finding(ChaosFeatureReport.Severity.INFO, "mq",
+                        NO_TRUSTED_SOURCE_PROBLEM, NO_TRUSTED_SOURCE_FIX));
+            }
+            return List.of();
+        };
+    }
+
+    /**
+     * RocketMQ 死信查看与重放端点。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = {
+            "org.apache.rocketmq.spring.core.RocketMQTemplate",
+            "org.apache.rocketmq.client.consumer.DefaultMQPullConsumer",
+            "org.springframework.boot.actuate.endpoint.annotation.Endpoint",
+            "com.chaos.mq.rocketmq.RocketMqDeadLetterEndpoint"
+    })
+    @ConditionalOnProperty(prefix = "chaos.mq.consumer.rocketmq-dead-letter", name = "replay-endpoint-enabled",
+            havingValue = "true")
+    static class RocketMqDeadLetterReplayConfiguration {
+
+        /**
+         * 复用应用生产者的连接配置，改用独立消费组保存重放进度，避免影响业务消费位点。
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        @ConditionalOnBean(RocketMQTemplate.class)
+        RocketMqDeadLetterReplayer rocketMqDeadLetterReplayer(
+                RocketMQTemplate rocketMQTemplate,
+                ChaosMqProperties properties,
+                Environment environment) {
+            String configured = properties.getConsumer().getRocketmqDeadLetter().getReplayGroup();
+            String replayGroup = configured.isBlank()
+                    ? environment.getProperty("spring.application.name", "chaos") + "-dlq-replay"
+                    : configured.trim();
+            String accessKey = com.chaos.core.text.TextValues.firstNonBlank(environment.getProperty("rocketmq.consumer.access-key"),
+                    environment.getProperty("rocketmq.producer.access-key"));
+            String secretKey = com.chaos.core.text.TextValues.firstNonBlank(environment.getProperty("rocketmq.consumer.secret-key"),
+                    environment.getProperty("rocketmq.producer.secret-key"));
+            return new RocketMqDeadLetterReplayer(() -> ClientRocketMqDeadLetterQueue.open(
+                    rocketMQTemplate.getProducer(),
+                    replayGroup,
+                    accessKey.isEmpty() || secretKey.isEmpty()
+                            ? null
+                            : RocketMQUtil.getRPCHookByAkSk(environment, accessKey, secretKey),
+                    properties.getPublisher().getSendTimeout()));
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        @ConditionalOnBean(RocketMqDeadLetterReplayer.class)
+        RocketMqDeadLetterEndpoint rocketMqDeadLetterEndpoint(
+                RocketMqDeadLetterReplayer replayer, ObjectProvider<com.chaos.core.ops.OpsAuditRecorder> opsAuditRecorder) {
+            return new RocketMqDeadLetterEndpoint(replayer).setOpsAuditRecorder(opsAuditRecorder.getIfAvailable());
+        }
+    }
+
+    /**
+     * 签名密钥非空白时才注册签名器：{@code secret: ${ENV:}} 这类占位符在环境变量缺失时解析为空串，应视为未配置。
+     */
+    static final class ContextSignatureSecretCondition implements Condition {
+
+        @Override
+        public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            String secret = context.getEnvironment().getProperty("chaos.mq.context-signature.secret");
+            return secret != null && !secret.isBlank();
+        }
+    }
+
+    static ContextHeaderTrustPolicy trustPolicy(ChaosMqProperties.Consumer consumer, ContextHeaderSigner signer) {
+        return ContextHeaderTrustPolicy.of(consumer.isTrustContextHeaders(), consumer.getTrustedTopics(), signer);
+    }
+
+    static boolean trustsEveryTopicInProduction(ChaosMqProperties.Consumer consumer, Environment environment) {
+        return trustPolicy(consumer, null).trustsEveryTopic()
+                && ProductionSafety.isProductionEnvironment(environment);
+    }
+
+    static boolean neverRestoresContext(ChaosMqProperties.Consumer consumer, boolean signerConfigured) {
+        return consumer.isTrustContextHeaders() && !signerConfigured
+                && (consumer.getTrustedTopics() == null
+                        || consumer.getTrustedTopics().stream().allMatch(topic -> topic == null || topic.isBlank()));
     }
 
     /**
@@ -145,8 +296,10 @@ public class ChaosMqAutoConfiguration {
         @Bean
         @ConditionalOnBean(KafkaTemplate.class)
         @ConditionalOnMissingBean(MessagePublisher.class)
-        public MessagePublisher kafkaMessagePublisher(KafkaTemplate<String, Object> kafkaTemplate, ChaosMqProperties properties) {
-            return new KafkaMessagePublisher(kafkaTemplate, properties.getPublisher().getSendTimeout());
+        public MessagePublisher kafkaMessagePublisher(KafkaTemplate<String, Object> kafkaTemplate,
+                ChaosMqProperties properties, ObjectProvider<ContextHeaderSigner> contextHeaderSigner) {
+            return new KafkaMessagePublisher(kafkaTemplate, properties.getPublisher().getSendTimeout())
+                    .setContextHeaderSigner(contextHeaderSigner.getIfAvailable());
         }
     }
 
@@ -169,6 +322,7 @@ public class ChaosMqAutoConfiguration {
         public ChaosKafkaRecordInterceptor<Object, Object> chaosKafkaRecordInterceptor(
                 ChaosMqProperties properties,
                 ObjectProvider<IdempotentRepository> idempotentRepository,
+                ObjectProvider<ContextHeaderSigner> contextHeaderSigner,
                 Environment environment) {
             ChaosMqProperties.Consumer consumer = properties.getConsumer();
             String appName = environment.getProperty("spring.application.name", "");
@@ -182,7 +336,7 @@ public class ChaosMqAutoConfiguration {
                     appName,
                     consumer.getIdempotentTtl(),
                     consumer.getProcessingTtl(),
-                    ContextHeaderTrustPolicy.of(consumer.isTrustContextHeaders(), consumer.getTrustedTopics()));
+                    trustPolicy(consumer, contextHeaderSigner.getIfAvailable()));
         }
 
         @Bean
@@ -280,8 +434,9 @@ public class ChaosMqAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean
         @ConditionalOnBean(KafkaDeadLetterReplayer.class)
-        KafkaDeadLetterEndpoint kafkaDeadLetterEndpoint(KafkaDeadLetterReplayer replayer) {
-            return new KafkaDeadLetterEndpoint(replayer);
+        KafkaDeadLetterEndpoint kafkaDeadLetterEndpoint(
+                KafkaDeadLetterReplayer replayer, ObjectProvider<com.chaos.core.ops.OpsAuditRecorder> opsAuditRecorder) {
+            return new KafkaDeadLetterEndpoint(replayer).setOpsAuditRecorder(opsAuditRecorder.getIfAvailable());
         }
     }
 
@@ -324,8 +479,10 @@ public class ChaosMqAutoConfiguration {
         @Bean
         @ConditionalOnBean(RocketMQTemplate.class)
         @ConditionalOnMissingBean(MessagePublisher.class)
-        public MessagePublisher rocketMqMessagePublisher(RocketMQTemplate rocketMQTemplate, ChaosMqProperties properties) {
-            return new RocketMqMessagePublisher(rocketMQTemplate, properties.getPublisher().getSendTimeout());
+        public MessagePublisher rocketMqMessagePublisher(RocketMQTemplate rocketMQTemplate,
+                ChaosMqProperties properties, ObjectProvider<ContextHeaderSigner> contextHeaderSigner) {
+            return new RocketMqMessagePublisher(rocketMQTemplate, properties.getPublisher().getSendTimeout())
+                    .setContextHeaderSigner(contextHeaderSigner.getIfAvailable());
         }
     }
 
@@ -381,7 +538,8 @@ public class ChaosMqAutoConfiguration {
                     outbox.getTableName(),
                     claimTransactions,
                     strategy,
-                    outbox.isStrictOrdering());
+                    outbox.isStrictOrdering())
+                    .setTrustedPayloadPackages(outbox.getTrustedPayloadPackages());
         }
 
         /**

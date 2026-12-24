@@ -307,6 +307,78 @@ class ChaosGrantAuthenticationProviderTest {
         assertThat(authService.findByToken("access-1", OAuth2TokenType.ACCESS_TOKEN)).isNull();
     }
 
+    /**
+     * 不开启会话的登录方式（如个人访问令牌）不踢掉用户的其他会话，但仍登记到会话索引。
+     */
+    @Test
+    void shouldSkipKickoutWhenHandlerDoesNotCreateSession() {
+        AuthorizationKickoutService kickoutService = mock(AuthorizationKickoutService.class);
+        InMemoryAuthorizationSessionRegistry sessionRegistry = new InMemoryAuthorizationSessionRegistry();
+        ChaosGrantAuthenticationHandler handler = new ChaosGrantAuthenticationHandler() {
+            @Override
+            public AuthorizationGrantType grantType() {
+                return ChaosAuthorizationGrantTypes.PASSWORD;
+            }
+
+            @Override
+            public LoginUser authenticate(Map<String, Object> parameters) {
+                return alice();
+            }
+
+            @Override
+            public boolean createsSession() {
+                return false;
+            }
+        };
+        ChaosGrantAuthenticationProvider provider = new ChaosGrantAuthenticationProvider(
+                List.of(handler), new InMemoryOAuth2AuthorizationService(), accessTokenGenerator(),
+                kickoutService, sessionRegistry, event -> { });
+        useAuthorizationServerContext();
+
+        provider.authenticate(passwordRequest());
+
+        verify(kickoutService, never()).kickout(any(), any(), any(), any());
+        assertThat(sessionRegistry.findByPrincipal("1001")).hasSize(1);
+    }
+
+    /**
+     * 可信客户端上报的 user_ip 作为登录 IP，其他客户端上报的忽略。
+     */
+    @Test
+    void shouldUseUserIpOnlyFromTrustedClients() {
+        List<Map<String, Object>> seen = new ArrayList<>();
+        ChaosGrantAuthenticationHandler handler = new ChaosGrantAuthenticationHandler() {
+            @Override
+            public AuthorizationGrantType grantType() {
+                return ChaosAuthorizationGrantTypes.PASSWORD;
+            }
+
+            @Override
+            public LoginUser authenticate(Map<String, Object> parameters) {
+                seen.add(parameters);
+                return alice();
+            }
+        };
+        List<AuditEvent> events = new ArrayList<>();
+        ChaosGrantAuthenticationProvider provider = new ChaosGrantAuthenticationProvider(
+                List.of(handler), new InMemoryOAuth2AuthorizationService(), accessTokenGenerator(),
+                new NoopAuthorizationKickoutService(), events::add);
+        useAuthorizationServerContext();
+        ChaosGrantAuthenticationToken request = new ChaosGrantAuthenticationToken(
+                ChaosAuthorizationGrantTypes.PASSWORD,
+                (org.springframework.security.core.Authentication) passwordRequest().getPrincipal(),
+                Map.of("scope", "read", "ip", "10.0.0.5", "user_ip", "203.0.113.9"));
+
+        provider.authenticate(request);
+        assertThat(seen.get(0)).containsEntry("ip", "10.0.0.5");
+        assertThat(events.get(0).ip()).isEqualTo("10.0.0.5");
+
+        provider.setUserIpTrustedClients(List.of("chaos-client"));
+        provider.authenticate(request);
+        assertThat(seen.get(1)).containsEntry("ip", "203.0.113.9");
+        assertThat(events.get(1).ip()).isEqualTo("203.0.113.9");
+    }
+
     private static LoginUser alice() {
         return new LoginUser("1001", "alice", "tenant-a", Set.of("user"), Set.of());
     }

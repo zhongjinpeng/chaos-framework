@@ -2,11 +2,15 @@ package com.chaos.autoconfigure.storage;
 
 import com.aliyun.oss.OSS;
 import com.aliyun.oss.OSSClientBuilder;
+import com.chaos.autoconfigure.diagnostics.ChaosDiagnosticRule;
+import com.chaos.autoconfigure.diagnostics.ChaosFeatureReport;
+import com.chaos.autoconfigure.support.PeriodicTaskLifecycle;
 import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.ProductionSafetyEnforcer;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
+import com.chaos.core.schedule.PeriodicTask;
 import com.chaos.storage.ObjectStorageClient;
 import com.chaos.storage.PolicyEnforcingObjectStorageClient;
 import com.chaos.storage.StoragePolicy;
@@ -15,9 +19,12 @@ import com.chaos.storage.minio.MinioObjectStorageClient;
 import com.chaos.storage.oss.ChaosOssProperties;
 import com.chaos.storage.oss.OssObjectStorageClient;
 import io.minio.MinioClient;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -34,7 +41,8 @@ import org.springframework.util.ClassUtils;
  * 对象存储 adapter 自动装配。
  *
  * <p>注册的 {@link ObjectStorageClient} 会包装 {@link PolicyEnforcingObjectStorageClient}，
- * 按 {@code chaos.storage.max-object-size}、{@code chaos.storage.allowed-content-types} 校验上传。</p>
+ * 按 {@code chaos.storage.max-object-size}、{@code chaos.storage.allowed-content-types}、
+ * {@code chaos.storage.sniff-content-type}、{@code chaos.storage.presigned-put-enabled} 校验上传。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -44,12 +52,36 @@ import org.springframework.util.ClassUtils;
 @ConditionalOnClass(name = "com.chaos.storage.ObjectStorageClient")
 public class ChaosStorageAutoConfiguration {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ChaosStorageAutoConfiguration.class);
+
+    /**
+     * 启动诊断：生产模式下关闭了上传内容嗅探时告警。
+     *
+     * <p>关闭后只按调用方声明的内容类型做白名单校验，改个扩展名就能把 HTML、SVG 或可执行文件存进来。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "chaosStorageContentSniffDiagnosticRule")
+    public ChaosDiagnosticRule chaosStorageContentSniffDiagnosticRule(
+            ChaosStorageProperties properties, Environment environment) {
+        return context -> {
+            if (properties.isSniffContentType() || !ProductionSafety.isProductionEnvironment(environment)) {
+                return List.of();
+            }
+            return List.of(new ChaosFeatureReport.Finding(ChaosFeatureReport.Severity.WARN, "storage",
+                    "生产环境设置了 chaos.storage.sniff-content-type=false，上传只按声明的内容类型校验，"
+                            + "伪造类型即可存入 HTML / SVG / 可执行文件",
+                    "删除该配置恢复默认的内容嗅探；确有以标记语言开头的文本要按其他类型保存时，"
+                            + "把对应类型加入 chaos.storage.allowed-content-types"));
+        };
+    }
+
     /**
      * 根据配置构造上传策略。
      */
     static ObjectStorageClient withPolicy(ObjectStorageClient client, ChaosStorageProperties properties) {
         long maxSize = properties.getMaxObjectSize() == null ? 0 : properties.getMaxObjectSize().toBytes();
-        StoragePolicy policy = new StoragePolicy(maxSize, new HashSet<>(properties.getAllowedContentTypes()));
+        StoragePolicy policy = new StoragePolicy(maxSize, new HashSet<>(properties.getAllowedContentTypes()),
+                properties.isSniffContentType(), properties.isPresignedPutEnabled());
         return new PolicyEnforcingObjectStorageClient(client, policy);
     }
 
@@ -169,6 +201,33 @@ public class ChaosStorageAutoConfiguration {
             }
             return withPolicy(new com.chaos.storage.local.LocalObjectStorageClient(java.nio.file.Path.of(root)),
                     storageProperties);
+        }
+
+        /**
+         * 定期清理本地对象存储的崩溃残留（暂存文件、超时未完成的分片上传）。
+         *
+         * <p>本地卷是实例私有的，每个实例各自清理，不需要分布式锁。</p>
+         */
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosLocalStorageCleanupTask")
+        @ConditionalOnProperty(prefix = "chaos.storage.local-cleanup", name = "enabled", havingValue = "true",
+                matchIfMissing = true)
+        public PeriodicTaskLifecycle chaosLocalStorageCleanupTask(ObjectStorageClient objectStorageClient,
+                ChaosStorageProperties storageProperties) {
+            ChaosStorageProperties.LocalCleanup cleanup = storageProperties.getLocalCleanup();
+            Duration interval = cleanup.getInterval();
+            Duration initialDelay = interval.compareTo(Duration.ofMinutes(1)) < 0 ? interval : Duration.ofMinutes(1);
+            return new PeriodicTaskLifecycle(new PeriodicTask("local-storage-cleanup", initialDelay, interval, () -> {
+                ObjectStorageClient target = objectStorageClient instanceof PolicyEnforcingObjectStorageClient enforcing
+                        ? enforcing.delegate()
+                        : objectStorageClient;
+                if (target instanceof com.chaos.storage.local.LocalObjectStorageClient local) {
+                    int purged = local.purgeStaleUploads(cleanup.getStaleAfter());
+                    if (purged > 0) {
+                        LOGGER.info("Purged {} stale local storage upload file(s)", purged);
+                    }
+                }
+            }, null, interval));
         }
     }
 

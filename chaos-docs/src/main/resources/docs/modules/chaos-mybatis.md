@@ -41,17 +41,18 @@ chaos:
       column: tenant_id
       missing-tenant-behavior: deny
       id-pattern: "[A-Za-z0-9_.:@-]{1,128}"   # 租户 ID 白名单，不匹配时拒绝执行 SQL
-      ignore-table-prefixes:
-        - sys_
+      ignore-table-prefixes: []               # 默认为空（4.4.0 之前默认 sys_）；确实全局的表写进 ignore-tables
       ignore-tables:
         - flyway_schema_history
+      datasource-idle-timeout: 0              # 动态租户数据源空闲淘汰时长，0 表示不淘汰；启用时建议不小于 30m
     data-scope:
       enabled: true
       empty-condition-behavior: deny
-      ignore-table-prefixes:
-        - sys_
+      ignore-table-prefixes: []               # 默认为空（4.4.0 之前默认 sys_）
       ignore-tables:
         - flyway_schema_history
+      required-tables: []                     # 必须带数据权限的表：访问它们却没有 @DataScope 时按下一项处理
+      missing-scope-behavior: warn            # warn（默认，只记日志）/ deny（追加永假条件）
 ```
 
 ## 示例
@@ -347,7 +348,9 @@ chaos:
 - 默认主键策略为雪花 ID，数据库字段应使用 `BIGINT`；如果接口直接返回 64 位数字给前端，应注意 JavaScript 安全整数精度问题。
 - 显式声明了 `@TableId(type = IdType.AUTO)` 的实体仍使用数据库自增，不会被全局雪花策略覆盖。
 - 数据权限字段名和表别名会做白名单校验，权限服务不要返回表达式片段或函数调用。
-- 系统表默认忽略 `sys_` 前缀；业务表不要随意使用该前缀。
+- 4.4.0 起不再默认忽略 `sys_` 前缀的表：`sys_user`、`sys_role` 这类表同样按租户隔离、受数据权限约束。确实全局共享的表逐个写进 `ignore-tables`，或显式配置 `ignore-table-prefixes: [sys_]` 恢复旧行为；带租户列却命中忽略配置的表启动时告警。
+- 数据权限按方法声明（`@DataScope`），漏标的方法看到全量数据。把必须受数据权限约束的表登记到 `chaos.mybatis.data-scope.required-tables` 后，访问这些表而当前没有生效的 `@DataScope` 时：默认（`missing-scope-behavior=warn`）每个"语句 + 表"记录一次 WARN 日志，SQL 照常执行，用于排查漏标；设为 `deny` 则追加永假条件。后台任务等确实需要全量数据的调用，声明一个由 `DataScopeProvider` 返回"不限制"的范围。
+- 动态租户数据源（`TenantDataSourceProvider` 按需创建的连接池）默认一直保留。设置 `chaos.mybatis.tenant.datasource-idle-timeout`（例如 `30m`）后，超过该时长没有被取用的连接池会被关闭，租户再次访问时重新创建；该值应大于最长事务耗时。
 - domain 层不要依赖 MyBatis Plus 注解，持久化实体应放在 infrastructure/persistence。
 - 复杂 SQL、跨库查询或非标准字段建议通过 `ignoreTables` 忽略后在业务 mapper 中显式控制。
 - MySQL 集成测试位于 `src/integration-test/java`，只在 `chaos-integration-test` profile 下运行。

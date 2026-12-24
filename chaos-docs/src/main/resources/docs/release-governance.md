@@ -8,7 +8,7 @@
 
 | chaos-framework | JDK | Spring Boot | Spring Cloud | Spring Cloud Alibaba | Maven | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `4.0.x`–`4.3.x` | `21` | `4.2.x`（当前 `4.2.0`） | `2026.0.x`（当前 `2026.0.0`） | `2025.1.0.0` | `3.9+` | 当前开发线 |
+| `4.0.x`–`4.4.x` | `21` | `4.2.x`（当前 `4.2.0`） | `2026.0.x`（当前 `2026.0.0`） | `2025.1.0.0` | `3.9+` | 当前开发线 |
 | `1.0.x`–`3.0.x` | `21` | `3.5.x`（最终 `3.5.16`） | `2025.0.x`（`2025.0.3`） | `2025.0.0.0` | `3.9+` | Spring Boot 3.5 已于 2026-06-30 结束开源支持，仅做安全修复 |
 
 说明：
@@ -24,7 +24,7 @@
 整个工程使用 Maven CI friendly 版本：
 
 - 所有 POM 的版本（含 `<parent>` 中的版本）写作 `${revision}`。
-- 默认值位于 `.mvn/maven.config`：`-Drevision=4.3.0`。发布新版本只需修改这一处，或临时 `-Drevision=<版本>` 覆盖。
+- 默认值位于 `.mvn/maven.config`：`-Drevision=4.4.0`。发布新版本只需修改这一处，或临时 `-Drevision=<版本>` 覆盖。
 - `flatten-maven-plugin`（`resolveCiFriendliesOnly`）在 `process-resources` 阶段生成 `.flattened-pom.xml`，
   install/deploy 出去的 POM 中 `${revision}` 已被替换为真实版本，下游可以正常解析 parent 和 BOM。
 
@@ -53,18 +53,30 @@ pom.xml (chaos-parent)       parent 为 chaos-dependencies，只维护构建插�
 ./mvnw -B -Pchaos-release -Dgpg.skip=true verify
 ```
 
-真实发布（Maven Central Portal）：
+真实发布分两种目标，制品相同，只是上传方式不同：
 
 ```bash
-./mvnw -B -Pchaos-release -Dgpg.skip=false \
+# Maven Central Portal：叠加 chaos-publish-central profile（必须签名）
+./mvnw -B -Pchaos-release,chaos-publish-central -Dgpg.skip=false \
   -Dchaos.project.url=https://github.com/<owner>/<repo> \
   -Dchaos.scm.connection=scm:git:https://github.com/<owner>/<repo>.git \
   deploy
+
+# 企业私服（Nexus / Artifactory）：只用 chaos-release，由 maven-deploy-plugin 上传
+./mvnw -B -Pchaos-release deploy \
+  -DaltDeploymentRepository=<server id>::https://nexus.example.com/repository/maven-releases
 ```
 
-也可以使用 `mvn -Pchaos-release deploy`，效果相同。发布前提：
+本地手工发布到私服等价于 `mvn -Pchaos-release deploy -DaltDeploymentRepository=...`。
 
-- `~/.m2/settings.xml` 中配置 `<server><id>central</id>` 的 Portal token。
+> **4.4.0 起的变化**：`central-publishing-maven-plugin` 从 `chaos-release` 移到了独立的 `chaos-publish-central` profile。
+> 该插件以 extension 方式接管 `deploy` 阶段并禁用 `maven-deploy-plugin`，留在 `chaos-release` 里就无法把同一批制品发布到私服。
+> 以前用 `-Pchaos-release deploy` 发布到 Central 的命令需要加上 `,chaos-publish-central`。
+> 私服地址统一走 `altDeploymentRepository`：`chaos-dependencies` 没有 parent，继承不到根 POM 的 `distributionManagement`。
+
+发布前提：
+
+- 发布到 Central：`~/.m2/settings.xml` 中配置 `<server><id>central</id>` 的 Portal token；发布到私服：配置与 `altDeploymentRepository` 中 server id 同名的 `<server>`。
 - `chaos-dependencies/pom.xml` 中 `chaos.project.url`、`chaos.scm.connection`、`chaos.scm.developer-connection` 指向真实仓库（enforcer 在 deploy 阶段校验）。
   `chaos-release` profile 在 `deploy` 阶段用 Enforcer `requireProperty` 拦截占位值。
 - `central-publishing-maven-plugin` 配置为 `autoPublish=false`，上传后需要在 Portal 上人工确认发布。
@@ -85,7 +97,8 @@ API 兼容检查使用 `japicmp-maven-plugin`，绑定在 `chaos-release` profil
   （`chaos.api.check.skip=false`），每次发布前把 `chaos.release.compareVersion` 设为上一个已发布版本。
 - 按语义化版本判定是否阻断（`breakBuildBasedOnSemanticVersioning=true`）：插件比较基线版本与当前 `revision`，
   `PATCH` 升级出现任何 API 变化、`MINOR` 升级出现不兼容变更时阻断；`MAJOR` 升级允许不兼容变更。
-- 基线制品在仓库中不存在（新模块、首次发布、私服未同步）时自动跳过（`ignoreMissingOldVersion=true`），不会阻断发布。
+- 基线制品在仓库中不存在（新模块、首次发布、私服未同步）时 japicmp 自动跳过（`ignoreMissingOldVersion=true`），不会阻断构建；
+  但“本该有基线却没解析到”由 `scripts/verify-api-compatibility.sh` 判定为失败，见下文[防止门禁空转](#防止门禁空转)。
 - pom 打包模块（聚合 pom、starter）自动跳过（`skipPomModules=true`）。
 - `-Dchaos.api.check.skip=true` 仍可临时跳过检查，但只应用于排查插件问题，不作为大版本发布的常规手段。
 
@@ -129,8 +142,34 @@ enforcer 管不到第三种：基线制品在仓库中不存在时 `ignoreMissin
 scripts/verify-api-compatibility.sh 1.0.1
 ```
 
-脚本统计有多少个发布模块产出了兼容性报告：一个都没有直接失败并列出常见原因；有模块缺报告时列出来，
-其中本就该存在于基线版本里的模块需要人工确认（说明它的基线没解析到，检查被跳过了）。
+脚本统计有多少个发布模块产出了兼容性报告：
+
+- 一个都没有：直接失败并列出常见原因。
+- 有模块缺报告，且仓库里有标签 `v<基线版本>`：脚本读取该标签下的模块列表。基线里不存在的是新模块，列出后放行；
+  **基线里存在却没有报告的模块视为检查被静默跳过，直接失败**。
+- 有模块缺报告，但没有该标签（浅克隆、未打标签）：无法区分，只告警；加 `--strict` 时失败（发布流水线使用）。
+
+#### 基线制品从哪里来
+
+japicmp 通过 Maven 解析 `com.chaos:<模块>:<基线版本>`：先查本地仓库，再查 settings 中配置的远程仓库。
+框架的历史版本**目前不在 Maven Central 上**（`com.chaos:chaos-core:4.2.0` 返回 404），直接跑只会全部跳过。
+所以 CI 和发布流水线先执行：
+
+```bash
+scripts/install-api-baseline.sh 4.2.0
+```
+
+它在本地仓库没有基线时，从标签 `v4.2.0` 检出一份工作区，不跑测试地 `install` 到本地仓库。
+基线发布到私服或 Central 之后，这一步会因为本地仓库已有制品（或可改为直接解析）而变成空操作。
+
+#### CI 中的执行位置
+
+| 流水线 | 作业 | 做什么 |
+| --- | --- | --- |
+| `ci.yml`（PR / 手动） | `API Compatibility` | 安装基线 → `-Pchaos-release verify`（可发布模块，跳过测试）→ `verify-api-compatibility.sh` |
+| `publish.yml`（`v*` 标签） | `Verify Release Candidate` | 同上，带完整测试，并使用 `--strict` |
+
+`build` 作业里的 `-Pchaos-release ... validate` / `package` 只验证治理规则、Javadoc 与 SBOM，执行不到 `verify` 阶段的 japicmp。
 
 规则：
 
@@ -224,7 +263,8 @@ BOM 不包含：`chaos-architecture-tests`（仓库内部架构测试，不发�
 - `./mvnw -B test` 通过。
 - `./mvnw -B -Pchaos-integration-test verify` 通过。
 - `./mvnw -B -Pchaos-release -Dgpg.skip=true verify` 通过（含 API 兼容检查）。
-- `.mvn/maven.config` 中的 `revision` 与 `CHANGELOG.md` 的版本号一致，`chaos.release.compareVersion` 指向上一个已发布版本。
+- `.mvn/maven.config` 中的 `revision` 与 `CHANGELOG.md` 顶部版本、`chaos-tracing` 版本一致，`chaos.release.compareVersion` 指向上一个已发布版本（`python3 scripts/check-release-versions.py`，CI 的 structure 作业每次执行）。
+- 每个已发布版本都有对应的 `vX.Y.Z` 标签。
 - `chaos-dependencies` 覆盖全部对外 artifact，且不含不存在的 artifact（架构测试保证）。
 - 所有 autoconfigure 都存在 `AutoConfiguration.imports`。
 - 不存在 `spring.factories`。
@@ -232,6 +272,54 @@ BOM 不包含：`chaos-architecture-tests`（仓库内部架构测试，不发�
 - 示例工程不直接依赖 autoconfigure。
 - `CHANGELOG.md` 已更新。
 - 版本兼容矩阵已确认。
+
+## 版本一致性
+
+版本号出现在四处，必须同时改：
+
+| 位置 | 内容 |
+| --- | --- |
+| `.mvn/maven.config` | `-Drevision=<版本>`，所有 POM 的版本来源 |
+| `CHANGELOG.md` | 顶部的 `## <版本> — <日期>` |
+| `chaos-python/chaos-tracing/pyproject.toml` | `version`（`scripts/check-python-version.py --fix` 可同步） |
+| `pom.xml` | `chaos.release.compareVersion`：上一个已发布版本，即早于当前版本的最高 git 标签 |
+
+`scripts/check-release-versions.py` 校验这四处：
+
+- 前三者不一致，或 `compareVersion` 不等于“早于 revision 的最高标签”：失败。
+- CHANGELOG 里有已发布版本却没有对应标签：默认告警，`--strict-tags` 时失败。补打历史标签需要维护者确认对应的提交，脚本不会代劳。
+- `--expect <版本>`：额外要求 revision 等于给定版本，发布流水线用它核对标签。
+
+发布一个版本的顺序：改 `revision`、CHANGELOG、pyproject → 合并 → 在该提交上打 `v<版本>` 标签并推送 →
+下一个开发周期开始时把 `chaos.release.compareVersion` 改为刚发布的版本。
+
+## 发布流水线
+
+推送 `v*` 标签触发 `.github/workflows/publish.yml`（示例服务镜像的构建与部署仍在 `release.yml`，互不依赖）：
+
+1. **Verify Release Candidate**：核对标签与 revision、版本一致性、结构治理 → 安装 API 基线 →
+   `-Pchaos-release verify`（单元测试、enforcer、source/javadoc/SBOM、japicmp）→ `verify-api-compatibility.sh --strict`。
+2. **Publish Maven Artifacts**（环境 `maven-release`）：按 `MAVEN_PUBLISH_TARGET` 发布到 Central 或私服。
+3. **Publish chaos-tracing To PyPI**（环境 `pypi`）：ruff / mypy / pytest / build 后上传。
+
+手动触发（`workflow_dispatch`）默认 `dry-run`，只执行第 1 步；从分支手动触发时不允许发布。
+
+需要在仓库中配置：
+
+| 类型 | 名称 | 说明 |
+| --- | --- | --- |
+| Environment | `maven-release`、`pypi` | 建议都配置人工审批 |
+| Variable | `MAVEN_PUBLISH_TARGET` | `central`（默认）或 `repository` |
+| Variable | `MAVEN_RELEASE_REPOSITORY_URL` | 目标为 `repository` 时必填，必须是 https |
+| Variable | `MAVEN_RELEASE_REPOSITORY_ID` | 可选，默认 `chaos-releases` |
+| Variable | `PYPI_REPOSITORY_URL` | 可选，默认官方 PyPI |
+| Variable | `PUBLISH_PYTHON` | 可选，`false` 时跳过 PyPI |
+| Secret | `MAVEN_USERNAME`、`MAVEN_PASSWORD` | Central Portal user token 或私服账号 |
+| Secret | `MAVEN_GPG_PRIVATE_KEY`、`MAVEN_GPG_PASSPHRASE` | 发布到 Central 必填；私服不填则不签名 |
+| Secret | `PYPI_API_TOKEN` | 可选；不填时使用 PyPI Trusted Publishing |
+
+下游服务应依赖已发布到仓库的版本，而不是本机 `./mvnw install` 的产物：本地仓库里的同版本 jar 不会随框架代码更新，
+很容易解析到过期制品。
 
 ## chaos-python 发布
 
@@ -251,7 +339,7 @@ BOM 不包含：`chaos-architecture-tests`（仓库内部架构测试，不发�
 python3 scripts/check-python-version.py --fix
 ```
 
-构建与发布（手工执行，尚未纳入自动化）：
+发布由 `publish.yml` 的 `Publish chaos-tracing To PyPI` 作业完成（见[发布流水线](#发布流水线)）。需要手工发布时：
 
 ```bash
 cd chaos-python/chaos-tracing
@@ -267,5 +355,12 @@ python3 -m twine upload dist/*
 ## 依赖漏洞门禁
 
 - CodeQL 扫描本仓库源码，**不覆盖依赖的已知漏洞**。
-- PR 上由 `actions/dependency-review-action` 拦截引入 high 及以上漏洞的依赖变更。
+- PR 上由 `actions/dependency-review-action` 拦截引入 high 及以上漏洞的依赖变更（只看增量），失败时把摘要评论到 PR。
+- **存量依赖**由 `dependency-scan.yml` 每天扫描一次：生成聚合 CycloneDX SBOM（只含 compile / runtime 依赖），
+  用 OSV-Scanner 比对 OSV 漏洞库，发现漏洞时作业失败，SBOM 与报告作为产物保留 30 天。
+  修改 `chaos-dependencies/pom.xml` 的 PR 也会触发。确认为误报或暂不可修复的条目写进仓库根目录的 `osv-scanner.toml`
+  （`[[IgnoredVulns]]`，必须带 `reason` 和 `ignoreUntil`）。
+- `renovate.json` 只开启安全更新（`vulnerabilityAlerts` / `osvVulnerabilityAlerts`）并合并成一个 PR；常规版本升级保持关闭，
+  由维护者按版本规划进行。启用需要在仓库上安装 Renovate App。
+- 所有 GitHub Actions 都钉到提交哈希（行尾注释为对应版本），由 Renovate 每周同步。
 - 根 POM enforcer 的 `bannedDependencies` 直接禁止一批已知有严重漏洞或已被取代的坐标。

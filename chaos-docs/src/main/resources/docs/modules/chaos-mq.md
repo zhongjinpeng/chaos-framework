@@ -221,6 +221,7 @@ public class OrderPaidConsumer implements RocketMQListener<MessageExt> {
 ```
 
 - **Spring Kafka 自动可靠拦截器（`chaos.mq.consumer.kafka-auto-wrap=true`）**：默认自动为 Spring `@KafkaListener` 容器工厂挂载记录拦截器，透明还原 W3C Trace / 租户 / 用户 / `X-Gray-Tag` 上下文并执行 `IdempotentRepository#acquire` + `release(key, ownerToken)` 消费幂等；配合 `chaos.mq.consumer.kafka-error-handler.enabled=true` 可进一步启用固定退避重试及重试耗尽后自动投递 `<topic>.DLT` 死信队列。若需手工细粒度包装单条 `ConsumerRecord`，也可继续使用下方显式 `KafkaMessageConsumerAdapter` 写法。
+- **RocketMQ 死信查看与重放**：重试耗尽的消息由 broker 写入 `%DLQ%<消费组>`。设置 `chaos.mq.consumer.rocketmq-dead-letter.replay-endpoint-enabled=true` 后，在内部管理端口提供 `GET /actuator/chaosMqRocketDlq/{消费组}`（各队列待重放条数与消息摘要，`limit` 默认 20、上限 200）与 `POST`（`limit` 默认 100、上限 1000，重发到原 topic）。重发的消息保留消息体、标签、业务键、业务头与消息 ID，并带上目标消费组，其他消费组经自动织入消费时跳过；重放进度保存在独立消费组（`replay-group`，默认 `<应用名>-dlq-replay`），发送失败时停在该消息。RocketMQ 4.x 的死信 topic 默认只有写权限，需先用 `mqadmin updateTopicPerm` 加读权限。
 - **Kafka 死信重放**：设置 `chaos.mq.consumer.kafka-error-handler.replay-endpoint-enabled=true` 后，在内部管理端口提供 `GET /actuator/chaosMqKafkaDlt/{死信主题}`（待重放条数）与 `POST`（`limit` 默认 100、上限 1000，重发到原主题）。
   - 消息 ID 与业务头不变，进度保存在 `<消费组>-dlt-replay` 的位移中，发送失败时停在该消息，下次继续；不要在多个实例上同时重放同一主题。
   - 重发的消息带原失败消费组，使用框架 Kafka 拦截器的其他消费组会跳过；未使用该拦截器的消费方会再次收到，需自行保证幂等。
@@ -230,26 +231,46 @@ public class OrderPaidConsumer implements RocketMQListener<MessageExt> {
 - 消费失败必须抛出异常，由 Kafka 容器错误处理器 / RocketMQ 重投；吞掉异常会提交 offset，消息丢失。
 - `IdempotentMessageConsumer`：通过 `acquire` 先写短 TTL 的 PROCESSING 持有者令牌标记，失败时通过 `release(key, ownerToken)` 安全释放，业务成功后写 DONE。进程崩溃时 PROCESSING 很快过期，重投可以重新处理；并发重复投递抛 `MessageRetryLaterException`，让 MQ 稍后重投，而不是 ack。幂等 key 为 `mq:[{group}:]{topic}:{messageId}:processing|done`。
 - `ContextRestoringMessageConsumer`：从 `X-Trace-Id`、`traceparent`、`X-Tenant-Id`、`X-User-Id`、`X-Gray-Tag` 等消息头还原上下文，消费结束恢复原上下文。MyBatis 租户插件在 `missing-tenant-behavior=deny` 下依赖该上下文。
-- **信任边界**：`X-Tenant-Id` / `X-User-Id` 会驱动 MyBatis 租户改写与数据权限，任何能向 topic 投递消息的一方都可以伪造。Kafka 自动拦截器与 `ReliableMessageConsumerFactory`（含 RocketMQ 自动织入）按以下配置决定是否还原，trace 与灰度标签始终还原：
+- **信任边界**：`X-Tenant-Id` / `X-User-Id` 会驱动 MyBatis 租户改写与数据权限，任何能向 topic 投递消息的一方都可以伪造。Kafka 自动拦截器与 `ReliableMessageConsumerFactory`（含 RocketMQ 自动织入）**默认不还原租户与用户**（4.4.0 起），只有受信的消息才还原，trace 与灰度标签始终还原：
 
 ```yaml
 chaos:
   mq:
+    context-signature:
+      secret: ${CHAOS_MQ_CONTEXT_SIGNATURE_SECRET}   # 至少 32 字节；收发同一消息的服务必须一致
+      previous-secrets: []                           # 密钥轮换期间保留旧密钥，仅用于验签
     consumer:
-      trust-context-headers: true      # 默认 true（兼容旧行为）；false 时一律不还原租户 / 用户
-      trusted-topics:                  # 为空表示全部 topic 受信；以 * 结尾按前缀匹配
+      trust-context-headers: true      # false 时一律不还原租户 / 用户
+      trusted-topics:                  # 无签名消息的白名单；为空表示不信任任何 topic，* 结尾按前缀匹配，单独的 * 表示全部
         - order.*
         - payment-events
 ```
 
-  外部系统可直接投递的 topic 不要列入 `trusted-topics`，由业务从可信数据（如按业务单号查库）中自行设置租户。
+  判定顺序：① 配置了签名密钥且消息签名有效 → 受信；② 签名存在但无效 → 不受信（即使 topic 在白名单内，并打 WARN 日志）；③ 没有签名 → 只在 topic 列入 `trusted-topics` 时受信。
+  - **上下文签名（推荐）**：配置 `chaos.mq.context-signature.secret` 后，`OutboxPublisher`（写 outbox 时，业务线程上下文仍在）与 Kafka / RocketMQ 发布器自动对"消息 ID + topic + 租户 + 用户"做 HMAC-SHA256 签名，写入消息头 `chaos-context-signature`；消费端用同一个密钥验签。签名绑定消息 ID 与 topic，不能挪用到其他消息或其他 topic；它不覆盖消息体，原消息被原样重投属于正常的重复投递，由消费幂等处理。自定义的 `MessagePublisher` 可注入 `ContextHeaderSigner` Bean 自行调用 `sign`。
+  - **topic 白名单**：只列出仅内部服务能写入的 topic。外部系统可直接投递的 topic 不要列入，由业务从可信数据（如按业务单号查库）中自行设置租户。生产模式下配置 `*` 会在启动报告里给出告警。
+  - **从旧版本升级**：此前 `trusted-topics` 为空表示全部受信。升级后既没有密钥也没有白名单的消费者读到的 `RequestContext.tenantId()` 为空（启动日志与启动报告会提示）；MyBatis `missing-tenant-behavior=deny` 下 SQL 会被拒绝。按上面两种方式之一补配置；过渡期可临时配置 `trusted-topics: ["*"]` 恢复旧行为。
 - 开启幂等但没有 `IdempotentRepository` 时，`wrap` 抛出 `ChaosDiagnosticException`（通常在启动阶段）；只发送不消费的服务不受影响。
 - `scripts/chaos create project <name> --template mq-consumer` 生成的工程包含一个可运行的 Kafka 消费者示例。
 
 ### 消费端 Inbox（4.4.0+）
 
-Redis 幂等标记与业务事务不是原子的：业务已提交、标记还没写入时实例崩溃，消息会再执行一次。Inbox 把“这条消息处理过”
+**写数据库的消费者推荐开启 Inbox。** 默认的消费幂等（`chaos.mq.consumer.idempotent-enabled=true`，Redis 标记）
+只是“尽力去重”，不是事务性的，有两个边界：
+
+| 边界 | 发生条件 | 后果 |
+| --- | --- | --- |
+| 标记与业务不原子 | 业务事务已提交，写 DONE 标记失败或实例在两者之间崩溃 | 消息重投后业务**再执行一次** |
+| 处理中标记会过期 | 单条消息处理耗时超过 `processing-ttl`（默认 5 分钟，不续期） | 另一个消费者拿到同一条消息，**并发执行** |
+
+因此扣款、发积分、改库存这类写库逻辑不能只靠默认幂等。Inbox 把“这条消息处理过”
 写进业务库，与业务数据在同一个事务提交或回滚，对本库数据做到只生效一次。
+
+| 消费者做什么 | 推荐配置 |
+| --- | --- |
+| 写本服务数据库 | `chaos.mq.consumer.inbox.enabled=true` |
+| 只调用外部接口 / 写 Redis / 转发消息 | 保持默认幂等，外部调用带幂等键，转发消息写 Outbox |
+| 两者都有 | 开启 Inbox 保护写库部分，其余同上 |
 
 1. 执行建表脚本 `db/chaos-mq-inbox-schema-{mysql,postgresql,h2}.sql`。
 2. 设置 `chaos.mq.consumer.inbox.enabled=true`，需要 `JdbcTemplate` 与 `PlatformTransactionManager`，缺少时启动失败。
@@ -288,7 +309,8 @@ public void onMessage(ConsumerRecord<String, OrderPaidEvent> record) {
 - 语义是 at-least-once：发布成功但回写失败时，claim 超时后会重发，消费端必须幂等。
 - `ReliableMessagePublisher` 只实现 `OutboxPublisher`，不再实现 `MessagePublisher`。旧代码把它注入为 `MessagePublisher` 的地方需要改为注入 `OutboxPublisher`。
 - `ReliableMessage.lastError` 会截断到 1024 字符，与表字段一致。
-- 消息头默认视为可信（来自内部服务）；存在外部系统可直接投递的 topic 时，用 `chaos.mq.consumer.trusted-topics` 收窄受信 topic，或设置 `trust-context-headers=false`（见 [消费端](#消费端) 的信任边界）。
+- 消息头里的租户 / 用户默认不还原；用 `chaos.mq.context-signature.secret`（签名校验）或 `chaos.mq.consumer.trusted-topics`（topic 白名单）声明受信来源（见 [消费端](#消费端) 的信任边界）。
+- outbox 载荷按消息头 `chaos-payload-type` 记录的类名还原。`chaos.mq.outbox.trusted-payload-packages` 可把还原范围限制到指定包前缀（JDK 的集合、字符串、数字、时间类型始终允许），其余类型原样透传 JSON、不实例化类；默认不限制。
 - 顺序：设置顺序键（`MessageEnvelope#withOrderingKey` / 消息头 `chaos-ordering-key`）后，同一顺序键的消息进入同一 Kafka 分区（record key）或 RocketMQ 队列（`syncSendOrderly` hashKey）。outbox 表存在可选列 `ordering_key`（新版建表脚本已包含）且 `chaos.mq.outbox.strict-ordering=true`（默认）时，outbox 按同键严格顺序派发，见 [同键严格顺序](#同键严格顺序)；没有该列时 outbox 不保证严格顺序：某条消息发送失败进入 `RETRYING` 时，同键的后续消息不会等待它，多实例派发也可能交错，需要严格顺序时消费端应按业务版本号丢弃过期消息。
 - 载荷类型：`PAYLOAD_TYPE` 头总是取自真实载荷类型，调用方传入的同名头会被覆盖。派发实例上载荷类不可加载（滚动发布新旧版本混跑）时，载荷以 `RawJsonPayload` 原样透传：RocketMQ 发布器按字符串发送，Kafka 发布器按 value 序列化器选择写出方式（见 [Kafka 与 RocketMQ 适配](#kafka-与-rocketmq-适配)）；载荷类可加载但 JSON 不兼容时按发送失败退避重试，见 [JDBC Outbox 持久化适配](#jdbc-outbox-持久化适配)。
 
@@ -302,7 +324,8 @@ public void onMessage(ConsumerRecord<String, OrderPaidEvent> record) {
 - **死信查询、重放与清理端点（`/actuator/chaosMqOutboxOps`）**：默认关闭，显式配置 `chaos.mq.outbox.ops-endpoint.enabled=true` 后在独立内部管理端口（`management.server.port: 9090`）暴露：
   - `GET /actuator/chaosMqOutboxOps?status=DEAD_LETTER&offset=0&limit=50`：查询各状态计数与死信列表；
   - `POST /actuator/chaosMqOutboxOps`（传 `messageId` 单条重放，或传 `limit` 批量重放）：将死信重置为 `PENDING`（`retryTimes=0`）重新派发，解除健康检查死信告警；
-  - `DELETE /actuator/chaosMqOutboxOps?olderThan=P7D&limit=500`：归档清理超过保留期的历史死信记录。
+  - `DELETE /actuator/chaosMqOutboxOps?olderThan=P7D&limit=500`：归档清理超过保留期的历史死信记录。`olderThan` 不得小于 `chaos.mq.outbox.ops-endpoint.min-retention`（默认 1 小时），否则返回 400。
+  - 重放与清理不区分租户，每次调用都会打一条 WARN 日志（操作、参数、结果、操作人）；该端点应放在独立管理端口并单独授权。
 
 ```yaml
 chaos:
@@ -371,4 +394,4 @@ create index if not exists idx_chaos_mq_outbox_ordering on chaos_mq_outbox (orde
 ## Kafka 与 RocketMQ 适配
 
 - **Kafka（`com.chaos.mq.kafka.KafkaMessagePublisher`）**：引入 `spring-kafka` 并配置 `spring.kafka.*` 后自动注册。同步等待 `KafkaTemplate#send` future 完成，失败抛 `MessagePublishException` 触发 outbox 重试，自动补齐 W3C Trace 与 `message-id` / `message-tag` 请求头。record key 为顺序键 `chaos-ordering-key`，未设置时为 messageId。**行为变化**：设置了顺序键的消息，record key 不再是 messageId——使用 compacted topic 的主题会按顺序键压缩（同键只保留最新一条），以 record key 作为消息 ID / 幂等键的消费者应改读 `message-id` 头。`RawJsonPayload` 载荷按 value 序列化器写出：`StringSerializer`（Spring Boot 默认）发送 JSON 文本，`ByteArraySerializer` 发送 UTF-8 字节，关闭类型头（`spring.json.add.type.headers=false`）的 `JsonSerializer` 原样写出 JSON；开启类型头的 `JsonSerializer` 会把 `__TypeId__` 写成 `com.chaos.mq.RawJsonPayload` 导致消费端无法反序列化，因此该次发送按失败重试，交给能加载载荷类的实例发送。消费端见 [消费端](#消费端)。
-- **RocketMQ（`com.chaos.mq.rocketmq.RocketMqMessagePublisher`）**：引入 `rocketmq-spring-boot-starter` 并配置 `rocketmq.*` 后自动注册。同步调用 `syncSend`（设置了顺序键时为 `syncSendOrderly`，以顺序键为 hashKey），仅 `SendStatus.SEND_OK` 视为成功。消费端见 [消费端](#消费端)。
+- **RocketMQ（`com.chaos.mq.rocketmq.RocketMqMessagePublisher`）**：引入 `rocketmq-spring-boot-starter` 并配置 `rocketmq.*` 后自动注册。同步调用 `syncSend`（设置了顺序键时为 `syncSendOrderly`，以顺序键为 hashKey），`SEND_OK` 视为成功；`FLUSH_SLAVE_TIMEOUT`、`SLAVE_NOT_AVAILABLE` 时消息已写入主节点并会被消费，同样按已发送处理并打 WARN 日志（重试只会产生重复消息）；`FLUSH_DISK_TIMEOUT` 等其余状态按失败重试。消费端见 [消费端](#消费端)。

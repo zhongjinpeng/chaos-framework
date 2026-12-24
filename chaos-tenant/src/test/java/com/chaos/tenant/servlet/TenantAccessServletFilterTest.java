@@ -27,6 +27,25 @@ class TenantAccessServletFilterTest {
                 .contains("\"timestamp\"");
     }
 
+    /** 租户状态来源故障返回 503，调用方可以重试，不与真实的租户拒绝（403）混在一起。 */
+    @Test
+    void unavailableTenantStatusReturns503() throws Exception {
+        RequestContext.clear();
+        RequestContext.setTenantId("tenant-a");
+        try {
+            var filter = new TenantAccessServletFilter(new TenantAccessValidator(tenantId -> {
+                throw new com.chaos.tenant.TenantStatusUnavailableException("down", new IllegalStateException());
+            }, true), List.of());
+            var response = new MockHttpServletResponse();
+            filter.doFilter(new MockHttpServletRequest(), response,
+                    (request, ignored) -> { throw new AssertionError("request reached chain"); });
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.getContentAsString()).contains("\"code\":\"COMMON_SERVICE_UNAVAILABLE\"");
+        } finally {
+            RequestContext.clear();
+        }
+    }
+
     /**
      * 回归：排除路径曾直接匹配原始 URI，路径穿越写法可能命中排除规则而跳过租户校验。
      */

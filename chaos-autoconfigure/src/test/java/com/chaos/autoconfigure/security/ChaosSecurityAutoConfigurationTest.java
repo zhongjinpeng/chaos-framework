@@ -257,7 +257,8 @@ class ChaosSecurityAutoConfigurationTest {
      */
     @Test
     void roleHierarchyAndWildcardPermissionShouldApply() {
-        contextRunner.withPropertyValues("chaos.security.access.role-hierarchy.root[0]=admin")
+        // 默认超级管理员角色是 platform:super-admin，继承它的角色同样放行
+        contextRunner.withPropertyValues("chaos.security.access.role-hierarchy.root[0]=platform:super-admin")
                 .run(context -> {
                     AuthorizationManager manager = context.getBean(AuthorizationManager.class);
 

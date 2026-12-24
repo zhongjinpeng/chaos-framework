@@ -161,7 +161,7 @@ public CaptchaDTO captcha() { ... }
 
 - 幂等 key 格式：`idem:{method}:{path}:t={tenantId}:u={userId}:{key}`，不同用户、租户使用相同 key 不会互相阻塞；开启 `chaos.web.idempotent.include-payload-digest=true` 时，还会校验请求查询参数与请求体的 SHA-256 指纹：同一 `Idempotency-Key` 携带不同请求内容返回 `422`（`COMMON_IDEMPOTENT_PAYLOAD_MISMATCH`）。
 - 不再使用 traceId 兜底（traceId 每个请求都不同，等于没有保护）。
-- 请求头 key 允许 1-128 个非空格可打印 ASCII 字符。
+- 请求头 key 允许 1-128 个非空格可打印 ASCII 字符。带了 key 但格式非法（超长、含空白或非 ASCII）时返回 400（4.4.0 起，与 WebFlux 一致；此前当作没带 key，`requireKey = false` 的接口会悄悄失去幂等保护）。自定义 `IdempotentKeyGenerator` 不受这条约束。
 - 引入 springdoc 时，Chaos 会在 Swagger 中为 `@Idempotent` 接口自动添加 `Idempotency-Key` 请求头输入框；
   `requireKey` 决定是否必填，配置了注解固定 `key` 的接口不要求调用方传入。
 - 每个新的业务操作使用新 key；网络重试或超时重发同一次操作时复用原 key。Swagger 不会自动生成随机值，

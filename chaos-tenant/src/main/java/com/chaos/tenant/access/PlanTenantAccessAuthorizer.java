@@ -1,5 +1,7 @@
 package com.chaos.tenant.access;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.chaos.tenant.TenantDescriptor;
 import com.chaos.tenant.TenantStatusProvider;
 import java.util.Objects;
@@ -11,14 +13,15 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>{@code feature:} 前缀的策略按 {@link TenantStatusProvider} 返回的套餐配额判定：租户可访问且配额大于 0 才允许。
  * 其他策略名的含义只有应用知道，一律拒绝并对每个策略名告警一次，避免接口标注了 {@link RequireTenantAccess}
- * 却因缺少判定器而被静默放行。</p>
+ * 却因缺少判定器而被静默放行。租户状态来源不可用时 {@code TenantStatusUnavailableException} 原样抛出，
+ * 由统一异常处理返回 503，而不是把故障当成“没有开通该功能”。</p>
  *
  * @author Michael
  * @since 1.0.0
  */
 public final class PlanTenantAccessAuthorizer implements TenantAccessAuthorizer {
 
-    private static final System.Logger LOG = System.getLogger(PlanTenantAccessAuthorizer.class.getName());
+    private static final Logger LOG = LoggerFactory.getLogger(PlanTenantAccessAuthorizer.class);
 
     private final TenantStatusProvider tenantStatusProvider;
 
@@ -38,8 +41,7 @@ public final class PlanTenantAccessAuthorizer implements TenantAccessAuthorizer 
     public boolean isAllowed(String policy, String tenantId) {
         if (policy == null || !policy.startsWith(TenantAccessRequirement.FEATURE_POLICY_PREFIX)) {
             if (warnedPolicies.add(String.valueOf(policy))) {
-                LOG.log(System.Logger.Level.WARNING,
-                        "Tenant access policy \"{0}\" is denied because no TenantAccessAuthorizer bean is defined; "
+                LOG.warn("Tenant access policy \"{}\" is denied because no TenantAccessAuthorizer bean is defined; "
                                 + "register one to interpret application-defined policies", policy);
             }
             return false;

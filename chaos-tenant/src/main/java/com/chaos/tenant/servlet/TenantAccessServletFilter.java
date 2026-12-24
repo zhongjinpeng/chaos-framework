@@ -1,5 +1,6 @@
 package com.chaos.tenant.servlet;
 
+import com.chaos.core.net.RequestPaths;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.core.exception.CommonErrorCode;
@@ -80,32 +81,11 @@ public class TenantAccessServletFilter extends OncePerRequestFilter {
         if (excludePaths.isEmpty()) {
             return false;
         }
-        String rawUri = request.getRequestURI();
-        if (rawUri == null || rawUri.indexOf(';') >= 0 || rawUri.indexOf('\\') >= 0) {
-            return false;
-        }
-        String lowerRaw = rawUri.toLowerCase(Locale.ROOT);
-        if (lowerRaw.contains("%2e") || lowerRaw.contains("%2f") || lowerRaw.contains("%5c")
-                || lowerRaw.contains("%25") || lowerRaw.contains("%3b") || lowerRaw.contains("%00")) {
-            return false;
-        }
         String path = PATH_HELPER.getPathWithinApplication(request);
-        if (isAmbiguous(path)) {
+        if (RequestPaths.isAmbiguous(request.getRequestURI(), path)) {
             return false;
         }
         return excludePaths.stream().anyMatch(pattern -> PATH_MATCHER.match(pattern, path));
-    }
-
-    private static boolean isAmbiguous(String path) {
-        if (path == null || path.isEmpty() || path.contains("//")) {
-            return true;
-        }
-        for (String segment : path.split("/", -1)) {
-            if (segment.equals(".") || segment.equals("..")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     @Override
@@ -117,7 +97,17 @@ public class TenantAccessServletFilter extends OncePerRequestFilter {
             metrics.increment(ChaosMeterNames.TENANT_DENIED,
                     ChaosMeterNames.TAG_SOURCE, "servlet",
                     ChaosMeterNames.TAG_REASON, denialReason(decision));
-            writeForbidden(response);
+            if (decision.malformed()) {
+                // 畸形租户 ID 是请求错误，不是租户被拒绝。
+                writeError(response, HttpServletResponse.SC_BAD_REQUEST, CommonErrorCode.BAD_REQUEST,
+                        "tenant id is malformed");
+            } else if (decision.unavailable()) {
+                // 租户状态来源故障：503 让调用方重试，而不是把全平台请求都记成 403。
+                writeError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, CommonErrorCode.SERVICE_UNAVAILABLE,
+                        CommonErrorCode.SERVICE_UNAVAILABLE.message());
+            } else {
+                writeForbidden(response);
+            }
             return;
         }
         try {
@@ -134,6 +124,12 @@ public class TenantAccessServletFilter extends OncePerRequestFilter {
      * 把拒绝原因归一化为低基数标签值。
      */
     private static String denialReason(TenantAccessDecision decision) {
+        if (decision.malformed()) {
+            return "malformed";
+        }
+        if (decision.unavailable()) {
+            return "unavailable";
+        }
         String tenantId = decision.tenant().tenantId();
         if (tenantId == null || tenantId.isBlank()) {
             return "missing";
@@ -147,11 +143,15 @@ public class TenantAccessServletFilter extends OncePerRequestFilter {
      * 返回统一 JSON 结构，拒绝原因不回显给调用方，避免暴露租户状态细节。
      */
     private static void writeForbidden(HttpServletResponse response) throws IOException {
-        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        writeError(response, HttpServletResponse.SC_FORBIDDEN, CommonErrorCode.FORBIDDEN, "tenant access denied");
+    }
+
+    private static void writeError(HttpServletResponse response, int status, CommonErrorCode errorCode, String message)
+            throws IOException {
+        response.setStatus(status);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json");
         String traceId = RequestContext.current().map(RequestContextSnapshot::traceId).orElse("");
-        response.getWriter().write(ApiResultJson.failure(
-                CommonErrorCode.FORBIDDEN, "tenant access denied", traceId));
+        response.getWriter().write(ApiResultJson.failure(errorCode, message, traceId));
     }
 }

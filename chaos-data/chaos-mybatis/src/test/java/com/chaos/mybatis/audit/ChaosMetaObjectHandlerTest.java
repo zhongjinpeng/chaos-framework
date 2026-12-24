@@ -126,6 +126,87 @@ class ChaosMetaObjectHandlerTest {
     }
 
     /**
+     * 新增时创建时间由服务端生成，客户端带来的值（伪造成一年前）被覆盖；需要保留原始时间的导入场景显式开启保留。
+     */
+    @Test
+    void shouldOverwriteClientSuppliedInsertTimeUnlessPreserved() {
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-06-01T10:00:00Z"), ZoneOffset.UTC);
+        LocalDateTime forged = LocalDateTime.of(2020, 1, 1, 0, 0);
+
+        SampleEntity forgedEntity = new SampleEntity();
+        forgedEntity.setCreatedAt(forged);
+        forgedEntity.setUpdatedAt(forged);
+        new ChaosMetaObjectHandler(() -> "10001", fixedClock).insertFill(SystemMetaObject.forObject(forgedEntity));
+        assertThat(forgedEntity.getCreatedAt()).isEqualTo(LocalDateTime.of(2026, 6, 1, 10, 0));
+        assertThat(forgedEntity.getUpdatedAt()).isEqualTo(LocalDateTime.of(2026, 6, 1, 10, 0));
+
+        SampleEntity imported = new SampleEntity();
+        imported.setCreatedAt(forged);
+        ChaosMetaObjectHandler preserving = new ChaosMetaObjectHandler(() -> "10001", fixedClock);
+        preserving.setPreserveInsertTime(true);
+        preserving.insertFill(SystemMetaObject.forObject(imported));
+        assertThat(imported.getCreatedAt()).isEqualTo(forged);
+        assertThat(imported.getUpdatedAt()).isEqualTo(LocalDateTime.of(2026, 6, 1, 10, 0));
+    }
+
+    /**
+     * 创建人字段是 Long 的实体也能填充：字符串操作人转换成数字，而不是因为类型不匹配被静默跳过。
+     */
+    @Test
+    void shouldConvertOperatorToNumericAuditorColumns() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), NumericAuditEntity.class);
+        NumericAuditEntity entity = new NumericAuditEntity();
+
+        new ChaosMetaObjectHandler(() -> "10001", Clock.systemUTC()).insertFill(SystemMetaObject.forObject(entity));
+
+        assertThat(entity.createdBy).isEqualTo(10001L);
+        assertThat(entity.updatedBy).isEqualTo(10001L);
+
+        NumericAuditEntity nonNumeric = new NumericAuditEntity();
+        new ChaosMetaObjectHandler(() -> "svc-order", Clock.systemUTC())
+                .insertFill(SystemMetaObject.forObject(nonNumeric));
+        assertThat(nonNumeric.createdBy).isNull();
+    }
+
+    @com.baomidou.mybatisplus.annotation.TableName("numeric_audit_entity")
+    public static class NumericAuditEntity {
+
+        private Long id;
+
+        @com.baomidou.mybatisplus.annotation.TableField(
+                fill = com.baomidou.mybatisplus.annotation.FieldFill.INSERT)
+        private Long createdBy;
+
+        @com.baomidou.mybatisplus.annotation.TableField(
+                fill = com.baomidou.mybatisplus.annotation.FieldFill.INSERT_UPDATE)
+        private Long updatedBy;
+
+        public Long getId() {
+            return id;
+        }
+
+        public void setId(Long id) {
+            this.id = id;
+        }
+
+        public Long getCreatedBy() {
+            return createdBy;
+        }
+
+        public void setCreatedBy(Long createdBy) {
+            this.createdBy = createdBy;
+        }
+
+        public Long getUpdatedBy() {
+            return updatedBy;
+        }
+
+        public void setUpdatedBy(Long updatedBy) {
+            this.updatedBy = updatedBy;
+        }
+    }
+
+    /**
      * 测试实体。
      */
     public static class SampleEntity extends BaseEntity {

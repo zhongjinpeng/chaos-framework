@@ -1,5 +1,8 @@
 package com.chaos.security.service;
 
+import static com.chaos.core.text.TextValues.firstNonBlank;
+
+import com.chaos.core.net.RequestPaths;
 import com.chaos.core.context.ContextMdcKeys;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.context.RequestContextAttributes;
@@ -301,15 +304,6 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
         return val == null ? "" : String.valueOf(val).trim();
     }
 
-    private static String firstNonBlank(String... values) {
-        for (String v : values) {
-            if (v != null && !v.isBlank()) {
-                return v;
-            }
-        }
-        return "";
-    }
-
     private record VerifiedServiceToken(String clientId, Set<String> scopes, boolean pureServiceCredential) {
     }
 
@@ -438,7 +432,7 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
          * @return 允许访问返回 {@code true}
          */
         boolean allows(String path) {
-            if (path == null || isAmbiguous(path)) {
+            if (RequestPaths.isAmbiguousDecoded(path)) {
                 return false;
             }
             return pathPrefixes.stream().anyMatch(prefix -> matchesSegment(path, prefix));
@@ -450,15 +444,6 @@ public class ServiceDelegationFilter extends OncePerRequestFilter {
             }
             String base = prefix.endsWith("/") ? prefix.substring(0, prefix.length() - 1) : prefix;
             return path.equals(base) || path.startsWith(base + "/");
-        }
-
-        private static boolean isAmbiguous(String path) {
-            for (String segment : path.split("/", -1)) {
-                if (segment.equals(".") || segment.equals("..")) {
-                    return true;
-                }
-            }
-            return path.contains("//") || path.contains("\\") || path.indexOf(';') >= 0;
         }
     }
 }

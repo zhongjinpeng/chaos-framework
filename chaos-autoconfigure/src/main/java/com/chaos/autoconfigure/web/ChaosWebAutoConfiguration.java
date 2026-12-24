@@ -623,13 +623,15 @@ public class ChaosWebAutoConfiguration {
             ObjectProvider<CurrentSpanProvider> currentSpanProvider) {
         CurrentSpanProvider spanProvider = currentSpanProvider.getIfUnique();
         FilterRegistrationBean<TraceFilter> registration = new FilterRegistrationBean<>();
-        registration.setFilter(new TraceFilter(
+        TraceFilter traceFilter = new TraceFilter(
                 appName,
                 clientIpResolver,
                 properties.getForwarding().isTrustIdentityHeaders(),
                 properties.getForwarding().isTrustGrayHeader(),
                 spanProvider
-        ));
+        );
+        traceFilter.setTrustBaggageHeaders(properties.getForwarding().isTrustBaggageHeaders());
+        registration.setFilter(traceFilter);
         registration.setOrder(spanProvider == null ? Ordered.HIGHEST_PRECEDENCE : TRACE_FILTER_ORDER_WITH_TRACING);
         // 异步接口在 ASYNC 再派发阶段写出响应，需要恢复首次派发的上下文
         registration.setDispatcherTypes(jakarta.servlet.DispatcherType.REQUEST, jakarta.servlet.DispatcherType.ASYNC);

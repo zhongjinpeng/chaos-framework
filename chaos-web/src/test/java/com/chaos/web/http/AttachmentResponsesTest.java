@@ -87,4 +87,42 @@ class AttachmentResponsesTest {
         assertThat(output.toString(StandardCharsets.UTF_8)).isEqualTo("content");
     }
 
+
+    /**
+     * HTML、SVG 这类能执行脚本的类型不内嵌展示，降级为附件下载；所有内嵌响应都带 nosniff。
+     */
+    @Test
+    void inlineShouldDowngradeScriptableTypesToAttachmentAndForbidSniffing() {
+        for (String type : java.util.List.of("text/html", "image/svg+xml", "application/xml", "TEXT/HTML;charset=UTF-8")) {
+            var response = AttachmentResponses.inline(file("evil", type));
+
+            assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION)).as(type).startsWith("attachment;");
+            assertThat(response.getHeaders().getContentType()).as(type).isEqualTo(MediaType.APPLICATION_OCTET_STREAM);
+            assertThat(response.getHeaders().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
+        }
+
+        var image = AttachmentResponses.inline(file("a.png", "image/png"));
+        assertThat(image.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION)).startsWith("inline;");
+        assertThat(image.getHeaders().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
+    }
+
+    private static AttachmentFile file(String name, String contentType) {
+        byte[] content = "x".getBytes(StandardCharsets.UTF_8);
+        return new AttachmentFile() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public String contentType() {
+                return contentType;
+            }
+
+            @Override
+            public byte[] content() {
+                return content;
+            }
+        };
+    }
 }

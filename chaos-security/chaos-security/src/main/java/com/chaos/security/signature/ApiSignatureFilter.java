@@ -209,6 +209,12 @@ public class ApiSignatureFilter extends OncePerRequestFilter {
             }
             downstream = new CachedBodyHttpServletRequest(request, body);
         }
+        if (!ApiSignatures.isWellFormedQuery(request.getQueryString())) {
+            // 畸形查询串（如 ?a=%zz）是请求无效，不是校验服务故障：返回 401，不打错误堆栈，避免被用来刷 503 告警。
+            reject(request, response, path, appKey, ApiSignatureErrorCode.API_SIGNATURE_INVALID_UNAUTHORIZED,
+                    "malformed_query");
+            return;
+        }
         ApiSignatureVerifier.Result result;
         try {
             result = verifier.verify(new ApiSignatureVerifier.SignedRequest(

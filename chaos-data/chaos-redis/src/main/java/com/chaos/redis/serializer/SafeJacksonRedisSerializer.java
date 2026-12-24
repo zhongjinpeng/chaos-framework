@@ -129,8 +129,9 @@ public final class SafeJacksonRedisSerializer implements RedisSerializer<Object>
                 .denyForExactBaseType(ClassLoader.class)
                 .denyForExactBaseType(Runnable.class)
                 .denyForExactBaseType(Thread.class)
+                // 只按“实际子类型”放行。根类型是 Object，若再按基类型放行（allowIfBaseType），
+                // Jackson 命中基类型后不再校验 @class，白名单与黑名单会同时失效。
                 .allowIfSubType(allowed)
-                .allowIfBaseType(allowed)
                 .build();
         // NON_FINAL_AND_RECORDS：final 的 Java record 与普通业务对象都写入 @class，基础标量与枚举不写。
         DefaultTypeResolverBuilder resolver = new DefaultTypeResolverBuilder(

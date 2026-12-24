@@ -109,4 +109,45 @@ class DefaultAuditAttributeSanitizerTest {
 
         assertThat(result).contains("\"password\":\"******\"").doesNotContain("\"p\"");
     }
+
+    /**
+     * 一次性口令、恢复码、会话标识等同样是凭证；手机号、证件号保留首尾便于定位。
+     */
+    @Test
+    void shouldMaskOneTimeCodesAndPartiallyMaskPersonalIdentifiers() {
+        Map<String, String> attributes = new LinkedHashMap<>();
+        attributes.put("totpCode", "123456");
+        attributes.put("recovery_code", "abcd-efgh");
+        attributes.put("emailCode", "8888");
+        attributes.put("salt", "x");
+        attributes.put("phone", "13812345678");
+        attributes.put("idCardNo", "110101199003071234");
+        attributes.put("orderCode", "SO-1");
+
+        assertThat(sanitizer.sanitize(attributes)).containsOnly(
+                Map.entry("totpCode", "******"),
+                Map.entry("recovery_code", "******"),
+                Map.entry("emailCode", "******"),
+                Map.entry("salt", "******"),
+                Map.entry("phone", "138****5678"),
+                Map.entry("idCardNo", "110***********1234"),
+                Map.entry("orderCode", "SO-1"));
+    }
+
+    /**
+     * 个人标识打码可以关闭；自由文本里的长数字串按同样规则打码。
+     */
+    @Test
+    void personalIdentifierMaskingCanBeDisabledAndFreeTextDigitsAreMasked() {
+        DefaultAuditAttributeSanitizer plain = new DefaultAuditAttributeSanitizer(
+                DefaultAuditAttributeSanitizer.DEFAULT_SENSITIVE_KEYWORDS,
+                DefaultAuditAttributeSanitizer.DEFAULT_EXACT_SENSITIVE_KEYS,
+                java.util.List.of(),
+                DefaultAuditAttributeSanitizer.DEFAULT_MASK_VALUE);
+
+        assertThat(plain.sanitize(Map.of("phone", "13812345678"))).containsEntry("phone", "13812345678");
+        assertThat(DefaultAuditAttributeSanitizer.maskLongDigitRuns("手机号 13812345678 已注册，订单 A-1024"))
+                .isEqualTo("手机号 138****5678 已注册，订单 A-1024");
+        assertThat(DefaultAuditAttributeSanitizer.maskLongDigitRuns(null)).isNull();
+    }
 }

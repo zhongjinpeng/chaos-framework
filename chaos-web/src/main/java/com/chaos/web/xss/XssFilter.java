@@ -1,5 +1,6 @@
 package com.chaos.web.xss;
 
+import com.chaos.core.net.RequestPaths;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -50,17 +51,8 @@ public class XssFilter extends OncePerRequestFilter {
         if (excludePaths.isEmpty()) {
             return false;
         }
-        String rawUri = request.getRequestURI();
-        if (rawUri == null || rawUri.indexOf(';') >= 0 || rawUri.indexOf('\\') >= 0) {
-            return false;
-        }
-        String lower = rawUri.toLowerCase(Locale.ROOT);
-        if (lower.contains("..") || lower.contains("%2e") || lower.contains("%2f")
-                || lower.contains("%5c") || lower.contains("%25") || lower.contains("%3b") || lower.contains("%00")) {
-            return false;
-        }
         String path = PATH_HELPER.getPathWithinApplication(request);
-        if (path == null || path.isEmpty() || path.contains("//")) {
+        if (RequestPaths.isAmbiguous(request.getRequestURI(), path)) {
             return false;
         }
         for (String pattern : excludePaths) {

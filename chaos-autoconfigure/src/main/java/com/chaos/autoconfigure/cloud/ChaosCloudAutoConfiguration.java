@@ -180,7 +180,9 @@ public class ChaosCloudAutoConfiguration {
                     tokenProvider.getIfAvailable(),
                     objectMapperProvider.getIfAvailable(ObjectMapper::new),
                     errorTranslator,
-                    properties.getFeign().isUnwrapResult());
+                    properties.getFeign().isUnwrapResult())
+                    .setIdentityHeaderTargets(com.chaos.http.client.IdentityHeaderTargets.withHosts(
+                            properties.getFeign().getIdentityHeaderHosts()));
         }
     }
 
@@ -196,8 +198,8 @@ public class ChaosCloudAutoConfiguration {
          */
         @Bean
         @ConditionalOnMissingBean
-        public TraceFeignRequestInterceptor traceFeignRequestInterceptor() {
-            return new TraceFeignRequestInterceptor();
+        public TraceFeignRequestInterceptor traceFeignRequestInterceptor(ChaosCloudProperties properties) {
+            return new TraceFeignRequestInterceptor(properties.getFeign().getIdentityHeaderHosts());
         }
     }
 

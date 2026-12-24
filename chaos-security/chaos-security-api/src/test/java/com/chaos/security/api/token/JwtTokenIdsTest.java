@@ -54,14 +54,19 @@ class JwtTokenIdsTest {
     }
 
     /**
-     * 没有过期时间时使用默认保留时长，否则使用剩余有效期。
+     * 没有过期时间时使用默认保留时长，否则使用剩余有效期加时钟偏差余量：
+     * 资源服务器接受到 exp + clockSkew，黑名单不能在 exp 时刻就消失。
      */
     @Test
     void revocationTtlShouldFollowTokenExpiry() {
         Instant now = Instant.parse("2026-09-15T00:00:00Z");
 
         assertThat(JwtTokenIds.revocationTtl(null, now)).isEqualTo(JwtTokenIds.DEFAULT_REVOCATION_TTL);
-        assertThat(JwtTokenIds.revocationTtl(now.plusSeconds(90), now)).isEqualTo(Duration.ofSeconds(90));
+        assertThat(JwtTokenIds.revocationTtl(now.plusSeconds(90), now))
+                .isEqualTo(Duration.ofSeconds(90).plus(JwtTokenIds.REVOCATION_CLOCK_SKEW_ALLOWANCE));
+        // 刚过期的 token 仍在资源服务器的偏差窗口内，黑名单要继续保留。
+        assertThat(JwtTokenIds.revocationTtl(now.minusSeconds(30), now)).isEqualTo(Duration.ofSeconds(90));
+        assertThat(JwtTokenIds.REVOCATION_CLOCK_SKEW_ALLOWANCE).isGreaterThanOrEqualTo(Duration.ofSeconds(60));
     }
 
     private String sha256(String value) throws Exception {

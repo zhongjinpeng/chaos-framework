@@ -184,6 +184,92 @@ class NotificationServiceTest {
         assertThat(pushed).singleElement().satisfies(message -> assertThat(message.id()).isNotBlank());
     }
 
+    /**
+     * 并发已满时排队，排队也满时拒绝并计入指标；名额释放后排队的通知按顺序发出，全程不超过并发上限。
+     */
+    @Test
+    void asyncShouldBoundConcurrencyQueueAndRejectOverflow() throws Exception {
+        java.util.concurrent.CountDownLatch twoSending = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger sending = new AtomicInteger();
+        AtomicInteger maxSending = new AtomicInteger();
+        List<String> sent = new CopyOnWriteArrayList<>();
+        List<String> recorded = new CopyOnWriteArrayList<>();
+        NotificationChannel channel = new NotificationChannel() {
+            @Override
+            public String name() {
+                return "sms";
+            }
+
+            @Override
+            public void send(Notification notification) {
+                maxSending.accumulateAndGet(sending.incrementAndGet(), Math::max);
+                twoSending.countDown();
+                try {
+                    if (!release.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("release latch timed out");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                } finally {
+                    sending.decrementAndGet();
+                }
+                sent.add(notification.content());
+            }
+        };
+        NotificationService service = new NotificationService(List.of(channel),
+                (name, tags) -> recorded.add(String.join(",", tags)), null, null, null,
+                new NotificationService.AsyncLimits(2, 2));
+
+        List<java.util.concurrent.CompletableFuture<Void>> accepted = new ArrayList<>();
+        for (int i = 1; i <= 4; i++) {
+            accepted.add(service.sendAsync(new Notification("sms", List.of("138"), null, "n" + i, null)));
+        }
+        assertThat(twoSending.await(5, TimeUnit.SECONDS)).isTrue();
+        java.util.concurrent.CompletableFuture<Void> rejected =
+                service.sendAsync(new Notification("sms", List.of("138"), null, "n5", null));
+
+        assertThat(rejected).isCompletedExceptionally();
+        assertThatThrownBy(rejected::join).hasCauseInstanceOf(NotificationRejectedException.class);
+        assertThat(recorded).containsExactly("channel,sms,outcome,rejected");
+        assertThat(accepted).noneMatch(java.util.concurrent.CompletableFuture::isDone);
+
+        release.countDown();
+        for (java.util.concurrent.CompletableFuture<Void> future : accepted) {
+            future.get(5, TimeUnit.SECONDS);
+        }
+        assertThat(sent).containsExactlyInAnyOrder("n1", "n2", "n3", "n4");
+        assertThat(maxSending.get()).isEqualTo(2);
+        // 名额已全部归还：之后的异步发送不再被拒绝
+        service.sendAsync(new Notification("sms", List.of("138"), null, "n6", null)).get(5, TimeUnit.SECONDS);
+        assertThat(sent).contains("n6");
+    }
+
+    /**
+     * 执行器拒绝任务时句柄失败并归还名额，不会让后续发送永久排队。
+     */
+    @Test
+    void asyncShouldReleaseSlotWhenExecutorRejects() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        java.util.concurrent.Executor flaky = command -> {
+            if (calls.getAndIncrement() == 0) {
+                throw new java.util.concurrent.RejectedExecutionException("pool shut down");
+            }
+            command.run();
+        };
+        NotificationService service = new NotificationService(List.of(new FixedChannel("sms", false)), null, null,
+                flaky, null, new NotificationService.AsyncLimits(1, 0));
+
+        assertThat(service.sendAsync(new Notification("sms", List.of("138"), null, "c", null)))
+                .isCompletedExceptionally();
+        service.sendAsync(new Notification("sms", List.of("138"), null, "c", null)).get(5, TimeUnit.SECONDS);
+        assertThatThrownBy(() -> new NotificationService.AsyncLimits(0, 1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new NotificationService.AsyncLimits(1, -1))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test
     void asyncWithoutExecutorShouldNotUseCommonPool() throws Exception {
         AtomicReference<Thread> worker = new AtomicReference<>();

@@ -49,6 +49,7 @@ chaos:
       max-attempts: 5
     ops-endpoint:
       enabled: false          # 按需在内部管理端口 9090 开启 /actuator/chaosProcessOps
+      min-retention: 1d       # 清理操作允许的最短保留期，低于它返回 400
 ```
 
 自动装配注册：`StateMachineEngine`、`SagaCoordinator`、按 `engine` 选择的 `ProcessStore`、`DefaultProcessEngine`

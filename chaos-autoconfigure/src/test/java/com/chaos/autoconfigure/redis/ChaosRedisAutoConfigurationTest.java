@@ -163,6 +163,44 @@ class ChaosRedisAutoConfigurationTest {
     }
 
     /**
+     * 未开启两级缓存的 @Cacheable 同样按租户隔离：key 带租户段，全局缓存名与无租户上下文保持原格式，
+     * 关闭租户隔离后不带租户段。
+     */
+    @Test
+    void shouldScopeSpringCacheKeysByTenant() {
+        contextRunner.withPropertyValues(
+                        "chaos.redis.key-prefix=order-service",
+                        "chaos.redis.global-cache-names=sys_dict")
+                .run(context -> {
+                    RedisCacheManager.RedisCacheManagerBuilder builder = RedisCacheManager.builder(
+                                    mock(RedisConnectionFactory.class))
+                            .cacheDefaults(RedisCacheConfiguration.defaultCacheConfig());
+                    context.getBean(RedisCacheManagerBuilderCustomizer.class).customize(builder);
+                    RedisCacheConfiguration defaults = builder.cacheDefaults();
+
+                    RequestContext.setTenantId("t1");
+                    assertThat(defaults.getKeyPrefixFor("user")).isEqualTo("order-service:t:t1:user::");
+                    assertThat(defaults.getKeyPrefixFor("sys_dict")).isEqualTo("order-service:sys_dict::");
+                    RequestContext.setTenantId("t2");
+                    assertThat(defaults.getKeyPrefixFor("user")).isEqualTo("order-service:t:t2:user::");
+                    RequestContext.clear();
+                    assertThat(defaults.getKeyPrefixFor("user")).isEqualTo("order-service:user::");
+                });
+
+        contextRunner.withPropertyValues(
+                        "chaos.redis.key-prefix=order-service",
+                        "chaos.redis.tenant-isolation-enabled=false")
+                .run(context -> {
+                    RedisCacheManager.RedisCacheManagerBuilder builder = RedisCacheManager.builder(
+                                    mock(RedisConnectionFactory.class))
+                            .cacheDefaults(RedisCacheConfiguration.defaultCacheConfig());
+                    context.getBean(RedisCacheManagerBuilderCustomizer.class).customize(builder);
+                    RequestContext.setTenantId("t1");
+                    assertThat(builder.cacheDefaults().getKeyPrefixFor("user")).isEqualTo("order-service:user::");
+                });
+    }
+
+    /**
      * 启用两级缓存开关后应装配 TwoLevelCacheManager、CacheAsideTemplate、RedisPushTicketStore 与声明式缓存切面。
      */
     @Test

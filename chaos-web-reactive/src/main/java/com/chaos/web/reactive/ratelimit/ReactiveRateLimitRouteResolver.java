@@ -1,5 +1,6 @@
 package com.chaos.web.reactive.ratelimit;
 
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
@@ -24,4 +25,15 @@ public interface ReactiveRateLimitRouteResolver {
      * @return 路由标识；无法解析时为空
      */
     Mono<String> resolve(ServerWebExchange exchange);
+
+    /**
+     * 解析当前请求命中的控制器方法，用于读取 {@link RateLimit} 注解。
+     *
+     * @param exchange 当前请求
+     * @return 控制器方法；函数式路由或无法解析时为空
+     * @since 4.4.0
+     */
+    default Mono<HandlerMethod> resolveHandlerMethod(ServerWebExchange exchange) {
+        return Mono.empty();
+    }
 }

@@ -1,5 +1,8 @@
 package com.chaos.service.task.actuate;
 
+import com.chaos.core.context.RequestContext;
+import com.chaos.core.ops.OpsAuditEvent;
+import com.chaos.core.ops.OpsAuditRecorder;
 import com.chaos.core.result.PageQuery;
 import com.chaos.core.result.PageResult;
 import com.chaos.service.task.FileTask;
@@ -10,6 +13,8 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.actuate.endpoint.annotation.ReadOperation;
 import org.springframework.boot.actuate.endpoint.annotation.WriteOperation;
@@ -21,11 +26,17 @@ import org.jspecify.annotations.Nullable;
  * <p>默认不启用，仅在显式配置 {@code chaos.service.file-task.ops-endpoint.enabled=true} 时注册。
  * 支持按状态或提交人分页检索任务，以及手工触发僵死任务回收（{@code sweep}）或过期终态文件清理（{@code purge}）。</p>
  *
+ * <p>维护动作不区分租户，{@code purge} 会删除任务记录和对象存储里的结果文件：每次调用都会打一条 WARN 日志
+ * （含操作人与结果）。保留期取自配置 {@code chaos.service.file-task.retention}，调用方不能缩短。
+ * 开启该端点时应把它放在独立的管理端口并单独授权。</p>
+ *
  * @author Michael
  * @since 1.0.0
  */
 @Endpoint(id = "chaosFileTasks")
 public class FileTaskOpsEndpoint {
+
+    private static final Logger log = LoggerFactory.getLogger(FileTaskOpsEndpoint.class);
 
     private final FileTaskService fileTaskService;
 
@@ -95,6 +106,8 @@ public class FileTaskOpsEndpoint {
         return response;
     }
 
+    private volatile OpsAuditRecorder auditRecorder = OpsAuditRecorder.noop();
+
     /**
      * 执行运维维护动作。
      *
@@ -116,9 +129,30 @@ public class FileTaskOpsEndpoint {
             default -> throw new IllegalArgumentException(
                     "Unsupported file task ops action: " + action + " (expected 'sweep' or 'purge')");
         }
+        String userId = RequestContext.userId();
+        log.warn("Ops endpoint chaosFileTasks ran maintenance: action={}, limit={}, affected={}, operator={}",
+                normalizedAction, limit, affected, userId == null || userId.isBlank() ? "unknown" : userId);
+        audit(normalizedAction, true, "limit", limit, "affected", affected);
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("action", normalizedAction);
         response.put("affected", affected);
         return response;
+    }
+
+    /**
+     * 设置运维操作审计出口；未设置时只保留 WARN 日志。
+     *
+     * @param auditRecorder 审计出口，为 {@code null} 时恢复为空实现
+     * @return 当前端点
+     * @since 4.4.0
+     */
+    public FileTaskOpsEndpoint setOpsAuditRecorder(OpsAuditRecorder auditRecorder) {
+        this.auditRecorder = auditRecorder == null ? OpsAuditRecorder.noop() : auditRecorder;
+        return this;
+    }
+
+    private void audit(String action, boolean accepted, Object... keyValues) {
+        OpsAuditRecorder.recordQuietly(auditRecorder,
+                OpsAuditEvent.ofCurrentRequest("chaosFileTasks", action, accepted, OpsAuditEvent.details(keyValues)));
     }
 }

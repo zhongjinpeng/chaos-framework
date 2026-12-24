@@ -714,6 +714,119 @@ Refresh token 刷新成功会记录审计事件：
 auth.refresh.success
 ```
 
+## 授权码流程、OIDC 与单点登录（4.4.0+）
+
+标准的 `authorization_code + PKCE`、发现文档、JWKS、`/connect/logout` 由 Spring Authorization Server 提供。框架在此之上补了下面几件事。
+所有开关默认关闭，不配置时过滤器链与之前相同；`password`、`email_code`、`sms_code`、`external`、`mfa`、`refresh_token` 不受影响。
+
+```yaml
+chaos:
+  authorization:
+    login-page: /login                    # 未登录访问 /oauth2/authorize 时带到这里
+    login-page-return-parameter: return_to
+    consent-page: /consent                # 自定义确认页，不配则用自带页面
+    authorization-code:
+      kickout-enabled: false              # 授权码换出令牌后是否参与互踢
+    introspection:
+      required-scope: introspect          # 只有带该作用域的客户端能调用 /oauth2/introspect
+    oidc:
+      user-info-enabled: true             # 让 /userinfo 可用
+      back-channel-logout:
+        enabled: true
+        request-timeout: 5s
+        logout-token-ttl: 2m
+        revoke-authorizations: false
+    rate-limit:
+      user-ip-trusted-clients: [bff]      # 这些客户端可以用 user_ip 代终端用户上报 IP
+```
+
+### 授权码换出的令牌与会话索引
+
+用授权码换出的令牌与其他登录方式一样登记到会话索引并写登录审计（`auth.login.success`，`grantType=authorization_code`；
+授权码无效、已使用时写 `auth.login.failure`），按用户或租户强制下线能撤销到它们。登记失败时本次换令牌失败并撤回刚签发的授权。
+这一项没有开关。默认不参与互踢：单点登录下同一个用户会依次登录多个应用，需要互踢时设置 `authorization-code.kickout-enabled=true`，
+并确认 `kickout.scope` 不会让这些应用互相踢下线。
+
+### 接入统一登录会话：`AuthorizationEndpointPrincipalResolver`
+
+授权端点需要知道浏览器是谁。注册一个 `AuthorizationEndpointPrincipalResolver` Bean，把业务系统自己的登录状态（通常是一个 HttpOnly Cookie
+对应的统一登录会话）交给框架：
+
+```java
+@Component
+class SsoPrincipalResolver implements AuthorizationEndpointPrincipalResolver {
+
+    @Override
+    public Optional<AuthorizationEndpointPrincipal> resolve(HttpServletRequest request, Endpoint endpoint) {
+        return sessions.current(cookies.read(request))
+                .flatMap(session -> endpoint == Endpoint.LOGOUT
+                        ? Optional.of(identityOnly(session))
+                        : reload(session, request.getParameter("client_id")))
+                .map(found -> new AuthorizationEndpointPrincipal(found.user(), found.publicId(), found.loginAt()));
+    }
+
+    @Override
+    public void onLogout(HttpServletRequest request, HttpServletResponse response, OidcLogoutAuthenticationToken logout) {
+        sessions.close(cookies.read(request));
+        response.addHeader(HttpHeaders.SET_COOKIE, cookies.expire());
+    }
+}
+```
+
+- 框架在 `/oauth2/authorize` 与 `/connect/logout` 之前调用 `resolve`。返回登录身份时本次请求按该用户已登录处理，身份只在本次请求内有效，
+  不写入 HTTP 会话，也不依赖过滤器链使用哪种 `SecurityContextRepository`。返回空或抛出异常按未登录处理。
+- 每次授权都应在 `resolve` 里重新加载用户：账号停用、租户到期、不允许访问 `client_id` 指向的应用时返回空。
+- `onLogout` 在登出请求通过校验（`id_token_hint` 等）之后、重定向之前调用，伪造的登出链接走不到这里。
+- `AuthorizationEndpointPrincipal.sessionId` 会写进 `id_token` 的 `sid`，接入的应用看得到，不能是 Cookie 里的会话凭据本身，
+  请使用它的摘要或另行生成的标识；`authenticatedAt` 写进 `auth_time`。两者可以为空。
+
+未登录的浏览器访问授权端点时：配置了 `login-page` 就带到 `<login-page>?return_to=<原授权地址>`，回跳地址只含本服务内的路径与查询串；
+带 `prompt=none` 的请求不跳转，由授权端点按协议返回 `login_required`。登录页是本站路径（以 `/` 开头）时自动加入默认过滤器链的放行名单，
+登录页必须自己检查 `return_to` 只指向授权端点。
+
+### `/userinfo`
+
+`oidc.user-info-enabled=true` 后，`/userinfo` 接受授权服务器自己签发的访问令牌（JWT 与不透明令牌都直接查授权存储，已撤销的令牌立即失效），
+要求令牌带 `openid` 范围。默认返回 `sub`、`tenantId`（与访问令牌的 claim 同名），带 `profile` 范围时加 `preferred_username`。角色、权限、姓名、邮箱等由应用注册
+`OidcUserInfoClaimsCustomizer` Bean 按授权范围补充。Bearer 令牌只在 `/userinfo` 上读取，其余端点仍按客户端凭据认证。
+
+### `id_token` 的 `sid` / `auth_time` 与后端通道登出
+
+经统一登录会话签发的 `id_token` 带 `sid`、`auth_time` 与 `tenantId`，刷新后重新签发的 `id_token` 保持同一个 `sid`。
+
+`oidc.back-channel-logout.enabled=true` 后注册 `OidcBackChannelLogoutService`，发现文档增加 `backchannel_logout_supported` 与
+`backchannel_logout_session_supported`。统一登录会话结束时，向在该会话下登录过、且登记了通知地址的客户端各发一个签名的 `logout_token`
+（表单 POST，`typ=logout+jwt`，与 `id_token` 用同一组签名密钥）：
+
+- 通知地址写在客户端的 `ClientSettings` 里，键为 `ClientOidcSettings.BACKCHANNEL_LOGOUT_URI`（`settings.chaos.oidc.backchannel-logout-uri`）。
+  必须是 https，本机回环地址可以用 http；不跟随重定向。
+- `/connect/logout` 接受登出请求时框架自动通知。统一登录会话因其他原因结束（用户在登录页登出、管理员强制下线、改密）时，
+  由业务系统调用 `OidcBackChannelLogoutService.logoutSession(tenantId, userId, sid)`；`sid` 传空表示通知该用户登录过的全部应用。
+- 通知异步发出，不等待应用响应，应用不可达只记录日志、不重试。`revoke-authorizations=true` 时同时撤销这些应用在该会话下拿到的令牌；
+  默认不撤销，由应用收到通知后结束自己的会话。
+- 依赖会话索引：`kickout.session-registry-type` 不能是关闭状态，多实例部署使用 Redis 索引。
+
+### 内省端点按作用域限制
+
+内省结果里有用户、租户、角色与权限，而内省端点默认只要求客户端通过认证。设置 `introspection.required-scope` 后，只有登记了该作用域的客户端
+能调用 `/oauth2/introspect`，其余客户端得到 `403 insufficient_scope`。属性为空（默认）时不限制。配置后记得给网关、资源服务器使用的客户端
+加上这个作用域，否则它们的不透明令牌校验会全部失败。
+
+### 令牌端点的 `user_ip`
+
+业务系统后端代用户调用令牌端点时，服务端解析出的 IP 是后端的地址，所有用户共用同一份按 IP 的登录配额。把后端使用的客户端 ID 加入
+`rate-limit.user-ip-trusted-clients` 后，它传入的 `user_ip` 参数会作为登录 IP，用于登录配额、会话索引、审计，以及传给
+`ChaosGrantAuthenticationHandler` 的 `ip` 参数；名单外的客户端传入时忽略，格式不是 IP 字面量时也忽略。发码接口的 `user_ip` 不受该名单影响。
+
+### 刷新时的会话信息与不开启会话的登录方式
+
+- 首次签发令牌时授权对象上记录会话起始时间，刷新后保留。需要按会话做判断（例如会话最长时长）的 `ChaosAuthorizationUserService`
+  覆盖 `loadByUserId(tenantId, userId, authorization)`，用 `AuthorizationSessionAttributes.sessionStartedAt(authorization)` 读取；
+  要拒绝刷新时抛出 `AuthenticationException`。升级前签发的授权没有这个值，返回空，由实现方决定如何处理。
+  经统一登录会话签发的授权，起始时间取 `auth_time`，而不是换令牌的时间。
+- `ChaosGrantAuthenticationHandler.createsSession()` 返回 `false` 的登录方式（例如用个人访问令牌换访问令牌）签发令牌时不触发互踢；
+  签发的令牌仍登记到会话索引，按用户强制下线时一并撤销。
+
 ## 扩展点
 
 - 优先注册 Spring Bean 覆盖默认实现。
@@ -723,6 +836,8 @@ auth.refresh.success
 - 覆盖 `SmsCodeVerifier` 可接入短信平台、图形验证码或风控校验。
 - 注册 `EmailSender` 可替换默认 SMTP 投递（HTML 模板、第三方邮件服务）；覆盖 `EmailCodeVerifier` 可完全接管邮箱验证码核验。
 - 覆盖 `AuthorizationSessionRegistry` 可接入自研会话中心。
+- 注册 `AuthorizationEndpointPrincipalResolver` 把统一登录会话接到授权端点与 OIDC 登出端点；注册 `OidcUserInfoClaimsCustomizer`
+  调整 `/userinfo` 的返回内容。
 - 覆盖 `JwtRevocationService` 可接入外部黑名单、网关会话中心或 introspection。
 
 ## 注意事项

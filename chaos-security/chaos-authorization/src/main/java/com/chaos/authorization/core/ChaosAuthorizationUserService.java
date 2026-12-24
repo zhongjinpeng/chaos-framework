@@ -4,6 +4,7 @@ import com.chaos.authorization.external.ExternalIdentity;
 import com.chaos.security.api.auth.LoginUser;
 import java.util.Optional;
 import org.springframework.security.authentication.AuthenticationServiceException;
+import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 
 /**
  * 连接授权服务器与业务身份存储的扩展点。
@@ -108,5 +109,24 @@ public interface ChaosAuthorizationUserService {
      */
     default Optional<LoginUser> loadByUserId(String tenantId, String userId) {
         return Optional.empty();
+    }
+
+    /**
+     * 刷新令牌时重新加载用户，并提供正在刷新的授权对象。
+     *
+     * <p>需要按会话做判断（例如会话最长时长）的实现覆盖本方法：会话起始时间用
+     * {@link com.chaos.authorization.session.AuthorizationSessionAttributes#sessionStartedAt(OAuth2Authorization)}
+     * 读取，登录方式、设备、IP 用
+     * {@link com.chaos.authorization.session.AuthorizationLoginContext#fromAttributes(java.util.Map)} 读取。
+     * 要拒绝刷新时抛出 {@code AuthenticationException}。默认委托 {@link #loadByUserId(String, String)}。</p>
+     *
+     * @param tenantId 当前授权绑定的租户 ID，可为空字符串
+     * @param userId 用户主体 ID
+     * @param authorization 正在刷新的授权对象（刷新前的状态）
+     * @return 最新登录用户快照；为空时沿用原授权中的主体信息
+     * @since 4.4.0
+     */
+    default Optional<LoginUser> loadByUserId(String tenantId, String userId, OAuth2Authorization authorization) {
+        return loadByUserId(tenantId, userId);
     }
 }

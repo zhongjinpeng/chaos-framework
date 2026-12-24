@@ -118,6 +118,24 @@ public class TestController {
         return CompletableFuture.completedFuture("ok");
     }
 
+    @RateLimit(permits = 2, window = "1m")
+    @GetMapping("/limited-window")
+    public String limitedByWindow() {
+        return "ok";
+    }
+
+    @RateLimit(permitsPerSecond = 1, onError = com.chaos.core.ratelimit.RateLimitFailurePolicy.ALLOW)
+    @GetMapping("/limited-allow-on-error")
+    public String limitedAllowOnError() {
+        return "ok";
+    }
+
+    @RateLimit(permitsPerSecond = 1, onError = com.chaos.core.ratelimit.RateLimitFailurePolicy.REJECT)
+    @GetMapping("/limited-reject-on-error")
+    public String limitedRejectOnError() {
+        return "ok";
+    }
+
     @RateLimit(permitsPerSecond = 1, dimension = RateLimit.Dimension.TENANT)
     @GetMapping("/limited-tenant")
     public String limitedByTenant() {

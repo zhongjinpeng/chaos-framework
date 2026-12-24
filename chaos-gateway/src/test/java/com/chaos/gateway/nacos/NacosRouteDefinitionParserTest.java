@@ -117,4 +117,48 @@ class NacosRouteDefinitionParserTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("predicates must not be empty");
     }
+
+    /**
+     * 路由目标只允许服务发现与 HTTP / WebSocket 协议，forward:、file: 等直接拒绝。
+     */
+    @Test
+    void shouldRejectRouteUriWithDisallowedScheme() {
+        for (String uri : List.of("forward:/actuator/env", "file:///etc/passwd", "gopher://10.0.0.1:6379/_x")) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> parser.parse(route(uri)))
+                    .as(uri)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("scheme is not allowed");
+        }
+        org.assertj.core.api.Assertions.assertThat(parser.parse(route("lb:ws://chat-service"))).hasSize(1);
+        org.assertj.core.api.Assertions.assertThat(parser.parse(route("https://api.example.com"))).hasSize(1);
+    }
+
+    /**
+     * 配置主机白名单后，直连目标只能指向登记的主机；lb:// 不受影响。
+     */
+    @Test
+    void shouldRestrictDirectTargetsToAllowedHosts() {
+        NacosRouteDefinitionParser restricted = new NacosRouteDefinitionParser(
+                List.of(), List.of("api.example.com", ".internal.example.com"));
+
+        org.assertj.core.api.Assertions.assertThat(restricted.parse(route("https://api.example.com/v1"))).hasSize(1);
+        org.assertj.core.api.Assertions.assertThat(restricted.parse(route("http://pay.internal.example.com"))).hasSize(1);
+        org.assertj.core.api.Assertions.assertThat(restricted.parse(route("lb://order-service"))).hasSize(1);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> restricted.parse(route("http://169.254.169.254/latest/meta-data")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("host is not allowed");
+    }
+
+    private static String route(String uri) {
+        return """
+                routes:
+                  - id: r1
+                    uri: %s
+                    predicates:
+                      - name: Path
+                        args:
+                          _genkey_0: /x/**
+                """.formatted(uri);
+    }
 }

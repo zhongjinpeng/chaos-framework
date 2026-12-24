@@ -41,10 +41,19 @@ public final class RedisSerializationSupport {
 
     /**
      * OAuth2 授权服务器专属 {@link ObjectInputFilter} 严格类型白名单。
+     *
+     * <p>JDK 部分只放行授权对象图实际用到的包：基础类型与字符串（{@code java.lang}，不含 reflect / invoke 子包）、
+     * 集合（{@code java.util} 及并发子包）、时间、数值、URL / URI（issuer claim）与 {@code java.security}（Principal、证书）。
+     * 4.4.0 之前是 {@code java.**}，连 {@code java.rmi}、{@code java.lang.reflect}、{@code java.beans}、
+     * {@code java.awt} 等反序列化利用链常用的包也一并放行。</p>
      */
     public static final String AUTHORIZATION_FILTER_PATTERN =
             "maxdepth=32;maxarray=100000;maxrefs=50000;"
-                    + "java.**;javax.security.**;org.springframework.security.**;com.nimbusds.**;com.chaos.**;!*";
+                    + "java.lang.*;java.util.*;java.util.concurrent.*;java.util.concurrent.atomic.*;java.util.concurrent.locks.*;"
+                    + "java.time.**;java.math.*;java.net.URL;java.net.URI;java.net.InetAddress;java.net.Inet4Address;java.net.Inet6Address;"
+                    + "java.net.InetSocketAddress;java.security.**;"
+                    + "java.sql.Timestamp;java.sql.Date;"
+                    + "javax.security.**;org.springframework.security.**;com.nimbusds.**;com.chaos.**;!*";
 
     private static final boolean SAFE_JACKSON_PRESENT =
             ClassUtils.isPresent("com.chaos.redis.serializer.SafeJacksonRedisSerializer",

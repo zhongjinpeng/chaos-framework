@@ -110,7 +110,9 @@ public class ChaosNotificationAutoConfiguration {
                 metrics.getIfAvailable(),
                 retryExecutor,
                 applicationTaskExecutor.getIfAvailable(taskExecutor::getIfUnique),
-                outbox.getIfAvailable());
+                outbox.getIfAvailable(),
+                new NotificationService.AsyncLimits(
+                        Math.max(1, notify.getAsyncMaxConcurrency()), Math.max(0, notify.getAsyncQueueCapacity())));
     }
 
     /**

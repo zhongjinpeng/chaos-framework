@@ -6,21 +6,29 @@ import com.baomidou.mybatisplus.core.metadata.TableInfo;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.apache.ibatis.reflection.MetaObject;
 
 /**
  * MyBatis Plus 审计字段自动填充处理器。
  *
- * <p>时间字段和逻辑删除标记总是填充；操作人来自 {@link AuditorProvider}，取不到时保持为空。</p>
+ * <p>时间字段和逻辑删除标记总是填充（新增时间默认覆盖实体上已有的值，防止客户端伪造）；操作人来自 {@link AuditorProvider}，取不到时保持为空。</p>
  *
  * @author Michael
  * @since 1.0.0
  */
 public class ChaosMetaObjectHandler implements MetaObjectHandler {
 
+    private static final System.Logger LOGGER = System.getLogger(ChaosMetaObjectHandler.class.getName());
+
     private final AuditorProvider auditorProvider;
 
     private final Clock clock;
+
+    private final Set<String> reportedTypeMismatches = ConcurrentHashMap.newKeySet();
+
+    private volatile boolean preserveInsertTime;
 
     /**
      * 使用默认操作人提供者（读取 {@link com.chaos.core.context.RequestContext}）和系统默认时钟。
@@ -45,6 +53,19 @@ public class ChaosMetaObjectHandler implements MetaObjectHandler {
     }
 
     /**
+     * 设置新增时是否保留实体上已有的 {@code createdAt} / {@code updatedAt}。
+     *
+     * <p>默认 {@code false}：新增时间总是覆盖为当前时间，实体由客户端 DTO 拷贝而来时请求无法伪造创建时间。
+     * 数据迁移、历史数据导入需要保留原始时间时设为 {@code true}（{@code chaos.mybatis.preserve-insert-time=true}）。</p>
+     *
+     * @param preserveInsertTime 是否保留已有的新增时间
+     * @since 4.4.0
+     */
+    public void setPreserveInsertTime(boolean preserveInsertTime) {
+        this.preserveInsertTime = preserveInsertTime;
+    }
+
+    /**
      * 默认操作人提供者。
      *
      * <p>不再按 classpath 探测 chaos-security：登录用户来源通过 {@link LoginUserAuditorProvider} 由自动装配显式组合。</p>
@@ -57,14 +78,23 @@ public class ChaosMetaObjectHandler implements MetaObjectHandler {
      * 新增数据时填充创建人、创建时间、更新人、更新时间和逻辑删除标记。
      *
      * <p>能取到当前操作人时，{@code createdBy} / {@code updatedBy} 总是覆盖为当前操作人，不采用实体上已有的值：
-     * 实体常由客户端 DTO 拷贝而来，否则审计人可以被请求伪造。时间字段只在为空时填充，便于数据迁移保留原始时间。</p>
+     * 实体常由客户端 DTO 拷贝而来，否则审计人可以被请求伪造。时间字段同理默认覆盖为当前时间；
+     * 数据迁移需要保留原始时间时通过 {@link #setPreserveInsertTime(boolean)} 关闭覆盖。</p>
+     *
+     * <p>{@code createdBy} / {@code updatedBy} 字段类型为 {@code Long} / {@code Integer} 时会把操作人转换为数值再填充；
+     * 无法转换（例如字段是 {@code Long} 而操作人是用户名）时不填充并输出一次告警。</p>
      */
     @Override
     public void insertFill(MetaObject metaObject) {
         LocalDateTime now = LocalDateTime.now(clock);
         String auditor = auditor();
-        strictInsertFill(metaObject, "createdAt", LocalDateTime.class, now);
-        strictInsertFill(metaObject, "updatedAt", LocalDateTime.class, now);
+        if (preserveInsertTime) {
+            strictInsertFill(metaObject, "createdAt", LocalDateTime.class, now);
+            strictInsertFill(metaObject, "updatedAt", LocalDateTime.class, now);
+        } else {
+            forceFill(metaObject, "createdAt", now, true);
+            forceFill(metaObject, "updatedAt", now, true);
+        }
         if (auditor != null) {
             forceFill(metaObject, "createdBy", auditor, true);
             forceFill(metaObject, "updatedBy", auditor, true);
@@ -115,20 +145,53 @@ public class ChaosMetaObjectHandler implements MetaObjectHandler {
     }
 
     /**
-     * 覆盖写入声明了对应 {@code fill} 策略的字段；字段不存在、未声明填充或类型不匹配时不做任何事。
+     * 覆盖写入声明了对应 {@code fill} 策略的字段；字段不存在或未声明填充时不做任何事。
+     * 字段类型与值不一致时先尝试转换（字符串操作人转数值），转换不了则不填充并对该字段输出一次告警。
      */
     private void forceFill(MetaObject metaObject, String property, Object value, boolean insert) {
         TableInfo tableInfo = findTableInfo(metaObject);
         if (tableInfo == null || !metaObject.hasSetter(property)) {
             return;
         }
-        boolean declared = tableInfo.getFieldList().stream()
-                .anyMatch(field -> field.getProperty().equals(property)
-                        && (insert ? field.isWithInsertFill() : field.isWithUpdateFill())
-                        && field.getPropertyType().isInstance(value));
-        if (declared) {
-            metaObject.setValue(property, value);
+        TableFieldInfo declared = tableInfo.getFieldList().stream()
+                .filter(field -> field.getProperty().equals(property)
+                        && (insert ? field.isWithInsertFill() : field.isWithUpdateFill()))
+                .findFirst()
+                .orElse(null);
+        if (declared == null) {
+            return;
         }
+        Class<?> type = declared.getPropertyType();
+        if (type.isInstance(value)) {
+            metaObject.setValue(property, value);
+            return;
+        }
+        Object converted = value instanceof String text ? convertAuditor(text, type) : null;
+        if (converted != null) {
+            metaObject.setValue(property, converted);
+            return;
+        }
+        String mismatch = tableInfo.getTableName() + "." + property;
+        if (reportedTypeMismatches.add(mismatch)) {
+            LOGGER.log(System.Logger.Level.WARNING,
+                    "审计字段 {0} 的类型 {1} 与填充值类型 {2} 不匹配且无法转换，该字段不会被自动填充；"
+                            + "请把字段改为 String，或提供返回数值型用户 ID 的 AuditorProvider",
+                    mismatch, type.getName(), value.getClass().getName());
+        }
+    }
+
+    private static Object convertAuditor(String auditor, Class<?> type) {
+        try {
+            if (type == Long.class || type == long.class) {
+                return Long.valueOf(auditor.trim());
+            }
+            if (type == Integer.class || type == int.class) {
+                return Integer.valueOf(auditor.trim());
+            }
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+        return null;
     }
 
     /**

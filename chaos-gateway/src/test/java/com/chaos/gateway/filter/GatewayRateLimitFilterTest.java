@@ -100,13 +100,12 @@ class GatewayRateLimitFilterTest {
     }
 
     /**
-     * 限流器异常且 fail-open 关闭时应拒绝。
+     * 限流器异常时默认拒绝（fail-open 默认关闭）：放行意味着打挂限流存储就能关掉网关限流。
      */
     @Test
     void shouldRejectWhenLimiterFailsAndFailClosed() {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
         properties.getRateLimit().setEnabled(true);
-        properties.getRateLimit().setFailOpen(false);
         GatewayRateLimitFilter filter = filter(properties, failingLimiter());
         MockServerWebExchange exchange = exchange("/api/orders");
 

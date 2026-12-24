@@ -85,4 +85,53 @@ class ChaosMybatisPropertiesAndProvidersTest {
                 "explicit-tenant", TenantStatus.ACTIVE, TenantPlan.empty(), TenantIsolationMode.SHARED_SCHEMA));
         assertThat(tenantProvider.currentTenantId()).isEqualTo("explicit-tenant");
     }
+
+    /**
+     * 默认不再按 sys_ 前缀忽略：带租户列的 sys_ 表不能因为表名前缀就失去租户隔离。
+     */
+    @org.junit.jupiter.api.Test
+    void tenantAndDataScopeDoNotIgnoreAnyTablePrefixByDefault() {
+        ChaosMybatisProperties defaults = new ChaosMybatisProperties();
+
+        assertThat(defaults.getTenant().getIgnoreTablePrefixes()).isEmpty();
+        assertThat(defaults.getDataScope().getIgnoreTablePrefixes()).isEmpty();
+        assertThat(defaults.isPreserveInsertTime()).isFalse();
+    }
+
+    /**
+     * 带租户列却被忽略配置命中的表要被找出来，启动时据此告警。
+     */
+    @org.junit.jupiter.api.Test
+    void inspectorFindsTenantTablesThatAreIgnored() {
+        com.baomidou.mybatisplus.core.MybatisConfiguration configuration =
+                new com.baomidou.mybatisplus.core.MybatisConfiguration();
+        var withTenant = com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(configuration, ""), SysTenantScoped.class);
+        var global = com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(configuration, ""), SysGlobal.class);
+        ChaosMybatisProperties properties = new ChaosMybatisProperties();
+
+        assertThat(TenantIgnoredTableInspector.findIgnoredTenantTables(
+                properties, java.util.List.of(withTenant, global))).isEmpty();
+
+        properties.getTenant().setIgnoreTablePrefixes(java.util.List.of("sys_"));
+        assertThat(TenantIgnoredTableInspector.findIgnoredTenantTables(
+                properties, java.util.List.of(withTenant, global))).containsExactly("sys_tenant_scoped");
+    }
+
+    @com.baomidou.mybatisplus.annotation.TableName("sys_tenant_scoped")
+    static class SysTenantScoped {
+
+        Long id;
+
+        String tenantId;
+    }
+
+    @com.baomidou.mybatisplus.annotation.TableName("sys_global")
+    static class SysGlobal {
+
+        Long id;
+
+        String name;
+    }
 }

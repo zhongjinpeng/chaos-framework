@@ -34,6 +34,28 @@
       "description": "视为生产环境的 profile 列表。"
     },
     {
+      "name": "chaos.production-safety.non-production-profiles",
+      "type": "java.util.List<java.lang.String>",
+      "defaultValue": [
+        "dev",
+        "development",
+        "local",
+        "test",
+        "testing",
+        "ci",
+        "it",
+        "integration-test",
+        "default"
+      ],
+      "description": "视为开发、测试环境的 profile 列表。激活了 profile 但既不在 chaos.production-safety.profiles 也不在本列表（如 online、release、live、staging）时按生产对待。"
+    },
+    {
+      "name": "chaos.production-safety.require-explicit-environment",
+      "type": "java.lang.Boolean",
+      "defaultValue": false,
+      "description": "没有激活任何 profile、也没有设置 production-mode 时是否按生产对待。默认 false：按非生产运行并在启动时输出显著告警。"
+    },
+    {
       "name": "chaos.production-safety.allow-unsafe-defaults",
       "type": "java.lang.Boolean",
       "defaultValue": false,
@@ -42,7 +64,7 @@
     {
       "name": "chaos.production-safety.allowed-unsafe-defaults",
       "type": "java.util.List<java.lang.String>",
-      "description": "生产模式下按名称逐项放行的不安全实现。名称为实现类简单类名的 kebab-case（如 in-memory-rate-limiter、noop-jwt-revocation-service，违规提示中会给出），授权服务器另有 generated-jwk、localhost-issuer、memory-authorization-store、memory-client-store、memory-session-registry、noop-audit-publisher、noop-client-secret、noop-kickout-service。"
+      "description": "生产模式下按名称逐项放行的不安全实现。名称为实现类简单类名的 kebab-case（如 in-memory-rate-limiter、noop-jwt-revocation-service，违规提示中会给出），授权服务器另有 generated-jwk、plaintext-redis-jwk、localhost-issuer、memory-authorization-store、memory-client-store、memory-session-registry、noop-audit-publisher、noop-client-secret、noop-kickout-service；定时任务没有分布式锁时为 local-job-runner；危险开关的放行名称为 mybatis-missing-tenant-ignore、mybatis-empty-data-scope-ignore、mybatis-tenant-disabled、tenant-fail-open、jwt-revocation-fail-open、redis-tenant-isolation-disabled、jwt-issuer-audience-unrestricted。"
     },
     {
       "name": "chaos.audit.enabled",
@@ -171,6 +193,30 @@
           "value": "localhost-issuer"
         },
         {
+          "value": "plaintext-redis-jwk"
+        },
+        {
+          "value": "mybatis-missing-tenant-ignore"
+        },
+        {
+          "value": "mybatis-empty-data-scope-ignore"
+        },
+        {
+          "value": "mybatis-tenant-disabled"
+        },
+        {
+          "value": "tenant-fail-open"
+        },
+        {
+          "value": "jwt-revocation-fail-open"
+        },
+        {
+          "value": "redis-tenant-isolation-disabled"
+        },
+        {
+          "value": "jwt-issuer-audience-unrestricted"
+        },
+        {
           "value": "memory-authorization-store"
         },
         {
@@ -195,6 +241,10 @@
         {
           "value": "mybatis-encryption-shared-blind-index-key",
           "description": "盲索引密钥与数据加密密钥相同。"
+        },
+        {
+          "value": "local-job-runner",
+          "description": "有 Bean 使用 DistributedJobRunner 而没有 DistributedLock（确认只部署单实例时放行）。"
         }
       ]
     }

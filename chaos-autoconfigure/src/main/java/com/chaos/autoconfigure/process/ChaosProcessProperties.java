@@ -236,12 +236,26 @@ public class ChaosProcessProperties {
          */
         private boolean enabled = false;
 
+        /**
+         * 运维端点清理终态 Saga 与流程历史时允许的最小保留期，请求的保留期小于该值时返回 400，避免一次调用删除全部记录。
+         */
+        @NotNull(message = "chaos.process.ops-endpoint.min-retention must not be null")
+        private Duration minRetention = Duration.ofDays(1);
+
         public boolean isEnabled() {
             return enabled;
         }
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+
+        public Duration getMinRetention() {
+            return minRetention;
+        }
+
+        public void setMinRetention(Duration minRetention) {
+            this.minRetention = minRetention;
         }
     }
 

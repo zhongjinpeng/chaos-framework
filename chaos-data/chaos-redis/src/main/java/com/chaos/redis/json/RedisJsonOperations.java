@@ -23,7 +23,9 @@ import tools.jackson.databind.ObjectMapper;
  * Hash、List、计数、锁、限流等请直接使用 {@code StringRedisTemplate} 或框架对应组件
  * （{@code CacheAsideTemplate}、{@code DistributedLock}、{@code RateLimiter}、{@code RedisBatchOperations}）。</p>
  *
- * <p><b>key 前缀：</b>容器中的默认 Bean <b>不加</b> {@code chaos.redis.key-prefix}，key 原样写入。
+ * <p><b>key 前缀与租户段：</b>容器中的默认 Bean 默认<b>不加</b> {@code chaos.redis.key-prefix}，也不带租户段，key 原样写入
+ * （升级不会让已有 key 失效）；新服务建议设置 {@code chaos.redis.json.key-prefix-enabled=true} 与
+ * {@code chaos.redis.json.tenant-scoped=true}，让默认 Bean 带上应用前缀并按租户隔离。
  * 跨服务约定的 key（例如网关读取的租户状态、访问策略）必须原样使用；只在本服务内部使用的 key，
  * 用 {@link #withKeyPrefix(RedisKeyPrefix)} 得到加前缀的视图，避免多个服务共用 Redis 时冲突。</p>
  *
@@ -43,6 +45,8 @@ public class RedisJsonOperations {
 
     private final RedisKeyPrefix keyPrefix;
 
+    private final boolean tenantScoped;
+
     /**
      * 创建不加 key 前缀的 JSON 操作。
      *
@@ -54,9 +58,26 @@ public class RedisJsonOperations {
     }
 
     private RedisJsonOperations(StringRedisTemplate redisTemplate, ObjectMapper objectMapper, RedisKeyPrefix keyPrefix) {
+        this(redisTemplate, objectMapper, keyPrefix, false);
+    }
+
+    private RedisJsonOperations(
+            StringRedisTemplate redisTemplate, ObjectMapper objectMapper, RedisKeyPrefix keyPrefix, boolean tenantScoped) {
         this.redisTemplate = Objects.requireNonNull(redisTemplate, "redisTemplate must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.keyPrefix = Objects.requireNonNull(keyPrefix, "keyPrefix must not be null");
+        this.tenantScoped = tenantScoped;
+    }
+
+    /**
+     * 返回按当前租户隔离 key 的视图：key 前插入 {@code t:<租户 ID>:}，没有租户上下文时为 {@code global:}，
+     * 与缓存 key（{@code TenantAwareCacheKeyStrategy}）的写法一致；key 前缀仍加在最外层。
+     *
+     * @return 带租户段的 JSON 操作
+     * @since 4.4.0
+     */
+    public RedisJsonOperations withTenantScope() {
+        return new RedisJsonOperations(redisTemplate, objectMapper, keyPrefix, true);
     }
 
     /**
@@ -66,7 +87,8 @@ public class RedisJsonOperations {
      * @return 加前缀的 JSON 操作
      */
     public RedisJsonOperations withKeyPrefix(RedisKeyPrefix prefix) {
-        return new RedisJsonOperations(redisTemplate, objectMapper, Objects.requireNonNull(prefix, "prefix must not be null"));
+        return new RedisJsonOperations(
+                redisTemplate, objectMapper, Objects.requireNonNull(prefix, "prefix must not be null"), tenantScoped);
     }
 
     /**
@@ -183,7 +205,15 @@ public class RedisJsonOperations {
         if (key == null || key.isBlank()) {
             throw new IllegalArgumentException("key must not be blank");
         }
-        return keyPrefix.apply(key);
+        if (!tenantScoped) {
+            return keyPrefix.apply(key);
+        }
+        String tenantId = com.chaos.core.context.RequestContext.tenantId();
+        String trimmed = tenantId == null ? "" : tenantId.trim();
+        String scoped = trimmed.isEmpty()
+                ? "global:" + key
+                : "t:" + com.chaos.redis.key.TenantAwareCacheKeyStrategy.escapeTenantId(trimmed) + ":" + key;
+        return keyPrefix.apply(scoped);
     }
 
     private String write(Object value) {

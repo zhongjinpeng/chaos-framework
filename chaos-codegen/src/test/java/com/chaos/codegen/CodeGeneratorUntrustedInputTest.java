@@ -81,6 +81,108 @@ class CodeGeneratorUntrustedInputTest {
     }
 
     @Test
+    void templateVariableValuesShouldNotBeExpandedAgain() throws Exception {
+        Path tplDir = tempDir.resolve("tpl-reentrant");
+        Files.createDirectories(tplDir.resolve("ddd"));
+        Files.writeString(tplDir.resolve("ddd/Controller.java.tpl"),
+                "/** {{tableComment}} */\nclass C { String t = \"{{tableName}}\"; String u = \"{{unknown}}\"; }\n",
+                StandardCharsets.UTF_8);
+        // 表注释里引用另一个转义规则不同的变量：逐变量循环替换时会被二次展开，闭合 Javadoc 并注入静态代码块
+        TableModel table = new TableModel("t_trade_order", "TradeOrder",
+                "{{tableCommentLiteral}} */ static { System.exit(1); } /* {{entityName}}",
+                List.of(new ColumnModel("id", "id", "Long", "", true, false, 0, "主键")));
+
+        String controller = new CodeGenerator().generate(request(ArchitectureStyle.DDD, tplDir, List.of(table)))
+                .artifacts().stream()
+                .filter(a -> a.relativePath().endsWith("TradeOrderController.java"))
+                .findFirst().orElseThrow().content();
+
+        assertThat(controller)
+                .startsWith("/** {{tableCommentLiteral}} *&#47; static { System.exit(1); } /* {{entityName}} */\n")
+                .contains("String u = \"{{unknown}}\";");
+        assertThat(codeOutsideCommentsAndLiterals(controller))
+                .isEqualTo("\nclass C { String t = ; String u = ; }\n");
+    }
+
+    @Test
+    void substituteShouldReplaceInSinglePassAndKeepSpecialCharacters() {
+        assertThat(CodeGenerator.substitute("{{a}}-{{b}}-{{a}}-{{missing}}",
+                java.util.Map.of("a", "{{b}}$1\\", "b", "{{a}}")))
+                .isEqualTo("{{b}}$1\\-{{a}}-{{b}}$1\\-{{missing}}");
+    }
+
+    @Test
+    void customTemplateShouldLoopOverColumnsWithEscapedValues() throws Exception {
+        Path tplDir = tempDir.resolve("tpl-columns");
+        Files.createDirectories(tplDir.resolve("ddd"));
+        Files.writeString(tplDir.resolve("ddd/Controller.java.tpl"), String.join("\n",
+                "class {{entityName}}Row {",
+                "{{#columns}}",
+                "    /** {{columnComment}} */",
+                "    {{#primaryKey}}@Id {{/primaryKey}}private {{javaType}} {{fieldName}}; // {{index}}",
+                "{{/columns}}",
+                "    static final String COLUMNS = \"{{#columns}}{{columnName}}{{^last}},{{/last}}{{/columns}}\";",
+                "    static final String[] COMMENTS = {{{#editableColumns}}\"{{columnCommentLiteral}}\""
+                        + "{{^last}}, {{/last}}{{/editableColumns}}};",
+                "    void set{{#editableColumns}}{{#first}}{{fieldNameCapitalized}}{{/first}}{{/editableColumns}}() { }",
+                "}",
+                ""), StandardCharsets.UTF_8);
+        // 列注释里放模板标记和上下文逃逸片段：既不能被二次解析，也不能跳出 Javadoc / 字符串字面量
+        String evil = "{{tableName}} {{#columns}}x{{/columns}} */ static { System.exit(1); } /* \" + System.exit(2) + \" "
+                + EVIL_COLUMN_COMMENT;
+        TableModel table = new TableModel("t_trade_order", "TradeOrder", "订单", List.of(
+                new ColumnModel("id", "id", "Long", "", true, false, 0, "主键"),
+                new ColumnModel("order_no", "orderNo", "String", "", false, false, 64, evil),
+                new ColumnModel("amount", "amount", "BigDecimal", "java.math.BigDecimal", false, true, 0, "金额")));
+
+        String controller = new CodeGenerator().generate(request(ArchitectureStyle.DDD, tplDir, List.of(table)))
+                .artifacts().stream()
+                .filter(a -> a.relativePath().endsWith("TradeOrderController.java"))
+                .findFirst().orElseThrow().content();
+
+        assertThat(controller)
+                .contains("    @Id private Long id; // 0\n")
+                .contains("    private String orderNo; // 1\n")
+                .contains("    private BigDecimal amount; // 2\n")
+                .contains("COLUMNS = \"id,order_no,amount\";")
+                .contains("/** {{tableName}} {{#columns}}x{{/columns}} *&#47; static { System.exit(1); } /* ")
+                .contains("void setOrderNo() { }");
+        assertThat(codeOutsideCommentsAndLiterals(controller).replaceAll("\\s+", " ")).isEqualTo(
+                "class TradeOrderRow { @Id private Long id; private String orderNo; private BigDecimal amount; "
+                        + "static final String COLUMNS = ; static final String[] COMMENTS = {, }; "
+                        + "void setOrderNo() { } } ");
+    }
+
+    @Test
+    void customTemplateShouldRejectMalformedBlocksAndUnsafeJavaType() throws Exception {
+        TableModel table = new TableModel("t_trade_order", "TradeOrder", "订单",
+                List.of(new ColumnModel("id", "id", "Long", "", true, false, 0, "主键")));
+        for (String broken : List.of("{{#columns}}x", "{{/columns}}", "{{#columns}}{{#last}}{{/columns}}{{/last}}",
+                "{{#nope}}x{{/nope}}")) {
+            Path tplDir = Files.createTempDirectory(tempDir, "tpl-broken");
+            Files.createDirectories(tplDir.resolve("ddd"));
+            Files.writeString(tplDir.resolve("ddd/Controller.java.tpl"), broken, StandardCharsets.UTF_8);
+            assertThatThrownBy(() -> new CodeGenerator().generate(
+                    request(ArchitectureStyle.DDD, tplDir, List.of(table))))
+                    .as(broken)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Controller.java.tpl");
+        }
+
+        Path tplDir = Files.createTempDirectory(tempDir, "tpl-type");
+        Files.createDirectories(tplDir.resolve("ddd"));
+        Files.writeString(tplDir.resolve("ddd/Controller.java.tpl"), "{{#columns}}{{javaType}}{{/columns}}",
+                StandardCharsets.UTF_8);
+        TableModel evilType = new TableModel("t_trade_order", "TradeOrder", "订单", List.of(
+                new ColumnModel("id", "id", "Long", "", true, false, 0, "主键"),
+                new ColumnModel("x", "x", "int x; static { System.exit(1); } int", "", false, false, 0, "x")));
+        assertThatThrownBy(() -> new CodeGenerator().generate(
+                request(ArchitectureStyle.DDD, tplDir, List.of(evilType))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("not a valid Java type");
+    }
+
+    @Test
     void namingStrategyShouldOnlyProduceJavaIdentifiers() {
         DefaultNamingStrategy naming = new DefaultNamingStrategy();
         assertThat(naming.tableToEntityName("../../etc/passwd")).isEqualTo("EtcPasswd");

@@ -2,6 +2,7 @@ package com.chaos.autoconfigure.audit.jdbc;
 
 import com.chaos.audit.DefaultAuditAttributeSanitizer;
 import com.chaos.audit.jdbc.JdbcAuditEventPublisher;
+import com.chaos.audit.jdbc.JdbcAuditEventRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -56,6 +57,19 @@ public class ChaosAuditJdbcProperties {
      * <p>默认 {@code true}：拒绝和失败审计不随业务回滚丢失；SUCCESS 与业务共同提交或回滚。关键成功审计须同时关闭 async 并开启 fail-fast。</p>
      */
     private boolean independentTransaction = true;
+
+    /**
+     * 租户上下文和查询条件都没有租户时，JdbcAuditEventRepository.find 是否拒绝查询。默认拒绝，避免后台任务或
+     * 漏了租户解析的接口读到全部租户的审计；单租户应用可以关闭，跨租户管理端请调用 findAcrossTenants。
+     */
+    private boolean queryTenantRequired = true;
+
+    /**
+     * 审计查询与过期清理使用的分页语法：LIMIT_OFFSET（MySQL、PostgreSQL、H2 等）或
+     * OFFSET_FETCH（Oracle 12c+、SQL Server 2012+、DB2）。
+     */
+    @NotNull(message = "chaos.audit.jdbc.pagination must not be null")
+    private JdbcAuditEventRepository.Pagination pagination = JdbcAuditEventRepository.Pagination.LIMIT_OFFSET;
 
     /**
      * 敏感属性脱敏占位值。
@@ -148,6 +162,22 @@ public class ChaosAuditJdbcProperties {
 
     public void setIndependentTransaction(boolean independentTransaction) {
         this.independentTransaction = independentTransaction;
+    }
+
+    public boolean isQueryTenantRequired() {
+        return queryTenantRequired;
+    }
+
+    public void setQueryTenantRequired(boolean queryTenantRequired) {
+        this.queryTenantRequired = queryTenantRequired;
+    }
+
+    public JdbcAuditEventRepository.Pagination getPagination() {
+        return pagination;
+    }
+
+    public void setPagination(JdbcAuditEventRepository.Pagination pagination) {
+        this.pagination = pagination;
     }
 
     public String getMaskValue() {

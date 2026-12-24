@@ -22,7 +22,8 @@ class ChaosWebPropertiesTest {
         assertThat(properties.getForwarding().isTrustIdentityHeaders()).isFalse();
         assertThat(properties.getForwarding().isTrustGrayHeader()).isFalse();
         assertThat(properties.getForwarding().getTrustedProxies()).isEmpty();
-        assertThat(properties.getRateLimit().isFailOpen()).isTrue();
+        // 限流组件故障时默认拒绝请求，放行需要显式配置
+        assertThat(properties.getRateLimit().isFailOpen()).isFalse();
         assertThat(properties.getIdempotent().isIncludePayloadDigest()).isFalse();
         assertThat(properties.getPush().getMaxTotalConnections()).isEqualTo(10_000);
         assertThat(properties.getPush().getTicketTtl()).isEqualTo(Duration.ofSeconds(30));

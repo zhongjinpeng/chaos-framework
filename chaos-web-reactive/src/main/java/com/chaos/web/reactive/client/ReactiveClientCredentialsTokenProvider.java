@@ -44,6 +44,11 @@ public final class ReactiveClientCredentialsTokenProvider implements ReactiveSer
 
     private volatile String rejectedToken;
 
+    /**
+     * 被下游拒绝的令牌至少使用这么久才会因 401 作废重申。
+     */
+    static final Duration MIN_REJECTED_TOKEN_AGE = Duration.ofSeconds(30);
+
     static final long INITIAL_BACKOFF_MILLIS = 1_000L;
 
     static final long MAX_BACKOFF_MILLIS = 30_000L;
@@ -122,8 +127,20 @@ public final class ReactiveClientCredentialsTokenProvider implements ReactiveSer
         this.rejectedToken = token;
     }
 
+    /**
+     * 到期前刷新；被下游以 401 拒绝的令牌也作废，但刚签发不足 {@link #MIN_REJECTED_TOKEN_AGE} 的令牌除外。
+     *
+     * <p>一个配置错误（audience 不匹配、时钟漂移）的下游会对每个请求都返回 401。不设下限的话，
+     * 每次调用都会作废令牌并重新申请，把所有调用方的流量放大到授权服务上，还会连带刷掉其他下游正在用的有效令牌。
+     * 刚签发的令牌被拒绝不是令牌过期造成的，重新申请也不会有不同结果。</p>
+     */
     private boolean isStale(CachedToken token) {
-        return !clock.instant().isBefore(token.refreshAt()) || token.value().equals(rejectedToken);
+        Instant now = clock.instant();
+        if (!now.isBefore(token.refreshAt())) {
+            return true;
+        }
+        return token.value().equals(rejectedToken)
+                && !now.isBefore(token.issuedAt().plus(MIN_REJECTED_TOKEN_AGE));
     }
 
     private CachedToken toCachedToken(Map<String, Object> response) {
@@ -132,13 +149,14 @@ public final class ReactiveClientCredentialsTokenProvider implements ReactiveSer
             throw new IllegalStateException("授权服务未返回有效服务令牌");
         }
         long seconds = Math.max(1L, expiresIn.longValue() - REFRESH_AHEAD.toSeconds());
-        return new CachedToken(value, clock.instant().plusSeconds(seconds));
+        Instant now = clock.instant();
+        return new CachedToken(value, now.plusSeconds(seconds), now);
     }
 
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
     }
 
-    private record CachedToken(String value, Instant refreshAt) {
+    private record CachedToken(String value, Instant refreshAt, Instant issuedAt) {
     }
 }

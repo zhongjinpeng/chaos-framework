@@ -1,5 +1,8 @@
 package com.chaos.autoconfigure.storage;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -44,6 +47,50 @@ public class ChaosStorageProperties {
      */
     private String localRootPath = "";
 
+    /**
+     * 是否读取文件头按魔数核对内容类型：声明为 PNG、JPEG、GIF、WebP、PDF、GZIP、ZIP（含 docx/xlsx 等）而文件头不符时拒绝上传，
+     * 内容实际是 HTML、SVG、XML 或可执行文件时按嗅探出的类型走 allowed-content-types 校验。
+     * 关闭后只校验客户端声明的 contentType。
+     */
+    private boolean sniffContentType = true;
+
+    /**
+     * 是否允许签发预签名 PUT 直传地址（ObjectStorageClient#presignedPutUrl）。直传不经过应用服务，
+     * max-object-size 与内容类型嗅探都无法在上传时生效，开启后业务必须在上传完成后用 stat 复核再登记对象。
+     */
+    private boolean presignedPutEnabled = false;
+
+    /**
+     * 本地对象存储（provider=local）的残留清理配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.storage.local-cleanup must not be null")
+    private LocalCleanup localCleanup = new LocalCleanup();
+
+    public boolean isSniffContentType() {
+        return sniffContentType;
+    }
+
+    public void setSniffContentType(boolean sniffContentType) {
+        this.sniffContentType = sniffContentType;
+    }
+
+    public boolean isPresignedPutEnabled() {
+        return presignedPutEnabled;
+    }
+
+    public void setPresignedPutEnabled(boolean presignedPutEnabled) {
+        this.presignedPutEnabled = presignedPutEnabled;
+    }
+
+    public LocalCleanup getLocalCleanup() {
+        return localCleanup;
+    }
+
+    public void setLocalCleanup(LocalCleanup localCleanup) {
+        this.localCleanup = localCleanup == null ? new LocalCleanup() : localCleanup;
+    }
+
     public String getLocalRootPath() {
         return localRootPath;
     }
@@ -87,6 +134,53 @@ public class ChaosStorageProperties {
     /**
      * 对象存储 provider。
      */
+    /**
+     * 本地对象存储残留清理：进程崩溃后留下的暂存文件和未完成的分片上传。
+     */
+    public static class LocalCleanup {
+
+        /**
+         * 是否定期清理本地对象存储的残留暂存文件与超时未完成的分片上传。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 清理间隔；应用启动后一分钟内（不超过该间隔）执行第一轮。
+         */
+        @NotNull(message = "chaos.storage.local-cleanup.interval must not be null")
+        private Duration interval = Duration.ofHours(1);
+
+        /**
+         * 暂存文件或分片上传超过该时长没有变动才视为残留并删除，应明显大于单次上传可能持续的时间。
+         */
+        @NotNull(message = "chaos.storage.local-cleanup.stale-after must not be null")
+        private Duration staleAfter = Duration.ofHours(24);
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getInterval() {
+            return interval;
+        }
+
+        public void setInterval(Duration interval) {
+            this.interval = interval;
+        }
+
+        public Duration getStaleAfter() {
+            return staleAfter;
+        }
+
+        public void setStaleAfter(Duration staleAfter) {
+            this.staleAfter = staleAfter;
+        }
+    }
+
     public enum Provider {
         /**
          * 不自动创建对象存储客户端。

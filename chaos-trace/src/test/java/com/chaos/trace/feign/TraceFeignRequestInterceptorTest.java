@@ -36,4 +36,43 @@ class TraceFeignRequestInterceptorTest {
         assertThat(template.headers().get(ChaosHeaders.TRACESTATE)).containsExactly("vendor=state");
         assertThat(template.headers().get(ChaosHeaders.BAGGAGE)).containsExactly("tenant=acme");
     }
+
+    /**
+     * 身份请求头只发给内网服务：服务发现目标和登记的内部主机带，指向外部地址的客户端不带。
+     */
+    @Test
+    void identityHeadersGoOnlyToInternalTargets() {
+        TraceContext.start("", "", TRACEPARENT, "", "", "tenant-a", "1001", "order-service");
+        TraceFeignRequestInterceptor interceptor =
+                new TraceFeignRequestInterceptor(java.util.List.of(".svc.cluster.local", "billing.internal"));
+
+        RequestTemplate discovery = template("user-service", "http://user-service");
+        interceptor.apply(discovery);
+        assertThat(discovery.headers().get(ChaosHeaders.USER_ID)).containsExactly("1001");
+        assertThat(discovery.headers().get(ChaosHeaders.TENANT_ID)).containsExactly("tenant-a");
+
+        RequestTemplate suffix = template("pay", "http://pay.prod.svc.cluster.local:8080/api");
+        interceptor.apply(suffix);
+        assertThat(suffix.headers()).containsKey(ChaosHeaders.USER_ID);
+
+        RequestTemplate external = template("partner", "https://api.partner.example.com");
+        interceptor.apply(external);
+        assertThat(external.headers()).doesNotContainKeys(ChaosHeaders.USER_ID, ChaosHeaders.TENANT_ID);
+        assertThat(external.headers()).containsKey(ChaosHeaders.TRACE_ID);
+
+        // 主机名只是以登记的主机结尾（不是点分后缀）时不算内部主机。
+        RequestTemplate lookalike = template("x", "https://evilbilling.internal.example.com");
+        interceptor.apply(lookalike);
+        assertThat(lookalike.headers()).doesNotContainKey(ChaosHeaders.USER_ID);
+
+        RequestTemplate noTarget = new RequestTemplate();
+        interceptor.apply(noTarget);
+        assertThat(noTarget.headers()).doesNotContainKey(ChaosHeaders.USER_ID);
+    }
+
+    private static RequestTemplate template(String name, String url) {
+        RequestTemplate template = new RequestTemplate();
+        template.feignTarget(new feign.Target.HardCodedTarget<>(Object.class, name, url));
+        return template;
+    }
 }

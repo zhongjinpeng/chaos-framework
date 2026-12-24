@@ -70,7 +70,31 @@ class ContextRestoringMessageConsumerTest {
 
         assertThat(observed).containsExactly("external.topic:", "trusted.topic:tenant-x");
         assertThat(ContextHeaderTrustPolicy.trustAll().trusts("anything")).isTrue();
-        assertThat(ContextHeaderTrustPolicy.of(true, List.of()).trusts("anything")).isTrue();
+        // 4.4.0 起白名单为空表示不信任任何 topic
+        assertThat(ContextHeaderTrustPolicy.of(true, List.of()).trusts("anything")).isFalse();
+    }
+
+    /**
+     * 未指定信任策略时默认不还原租户 / 用户，trace 与灰度标签照常还原。
+     */
+    @Test
+    void shouldNotRestoreTenantAndUserByDefault() {
+        List<String> observed = new ArrayList<>();
+        ContextRestoringMessageConsumer<String> consumer = new ContextRestoringMessageConsumer<>(message -> {
+            observed.add(TraceContext.traceId());
+            observed.add(RequestContext.tenantId());
+            observed.add(RequestContext.userId());
+            observed.add(RequestContext.grayTag());
+        }, "order-service");
+
+        consumer.consume(new MessageEnvelope<>("msg-1", "order.created", "", "payload", Map.of(
+                ChaosHeaders.TRACE_ID, "4bf92f3577b34da6a3ce929d0e0e4736",
+                ChaosHeaders.TENANT_ID, "tenant-a",
+                ChaosHeaders.USER_ID, "10001",
+                ChaosHeaders.GRAY_TAG, "canary-v2"
+        ), null));
+
+        assertThat(observed).containsExactly("4bf92f3577b34da6a3ce929d0e0e4736", "", "", "canary-v2");
     }
 
     /**
@@ -84,7 +108,7 @@ class ContextRestoringMessageConsumerTest {
             observed.add(RequestContext.tenantId());
             observed.add(RequestContext.userId());
             observed.add(RequestContext.grayTag());
-        }, "order-service");
+        }, "order-service", ContextHeaderTrustPolicy.trustAll());
 
         consumer.consume(new MessageEnvelope<>("msg-1", "order.created", "", "payload", Map.of(
                 ChaosHeaders.TRACE_ID, "4bf92f3577b34da6a3ce929d0e0e4736",
@@ -126,5 +150,20 @@ class ContextRestoringMessageConsumerTest {
         assertThat(CUSTOM_THREAD_LOCAL.get()).isNull();
         assertThat(RequestContext.current()).isEmpty();
         assertThat(MDC.get("listenerThreadId")).isEqualTo("worker-1");
+    }
+
+    /**
+     * 白名单为空即不信任任何 topic；只有显式的 * 才算信任全部 topic。
+     */
+    @Test
+    void trustPolicyShouldTrustNothingByDefaultAndReportWildcard() {
+        assertThat(ContextHeaderTrustPolicy.of(true, java.util.List.of(" ")).trusts("order.created")).isFalse();
+        assertThat(ContextHeaderTrustPolicy.of(true, null).trusts("order.created")).isFalse();
+        assertThat(ContextHeaderTrustPolicy.of(true, java.util.List.of("*")).trusts("order.created")).isTrue();
+        assertThat(ContextHeaderTrustPolicy.trustAll().trustsEveryTopic()).isTrue();
+        assertThat(ContextHeaderTrustPolicy.of(true, java.util.List.of("*")).trustsEveryTopic()).isTrue();
+        assertThat(ContextHeaderTrustPolicy.of(true, java.util.List.of(" ")).trustsEveryTopic()).isFalse();
+        assertThat(ContextHeaderTrustPolicy.of(true, java.util.List.of("order.*")).trustsEveryTopic()).isFalse();
+        assertThat(ContextHeaderTrustPolicy.of(false, java.util.List.of("*")).trustsEveryTopic()).isFalse();
     }
 }

@@ -114,7 +114,7 @@ public class TradeOrder extends AggregateRoot<Long> {
 | 变量 | 含义 | 示例（表 `t_trade_order`） |
 | --- | --- | --- |
 | `{{basePackage}}` | 基础包名 | `com.acme.trade` |
-| `{{author}}` | `--author`，默认 `Michael` | `Michael` |
+| `{{author}}` | `--author`，默认取系统属性 `user.name`（为空时为 `chaos`）；已按 Javadoc 上下文转义 | `zhangsan` |
 | `{{tableName}}` | 表名 | `t_trade_order` |
 | `{{tableComment}}` | 表注释 | `交易订单` |
 | `{{entityName}}` | 实体名 | `TradeOrder` |
@@ -128,5 +128,31 @@ public class TradeOrder extends AggregateRoot<Long> {
 | `{{serviceName}}` | `--service-name`，默认包名最后一段加 `-service` | `trade-service` |
 | `{{pkField}}` | 主键字段名 | `id` |
 | `{{pkType}}` | 主键 Java 类型 | `Long` |
+
+**列循环与条件区块**
+
+`{{#columns}} … {{/columns}}` 遍历全部列，`{{#editableColumns}} … {{/editableColumns}}` 只遍历业务可编辑列（不含主键和框架维护的审计、租户、版本列）。区块内除表级变量外还可使用：
+
+| 变量 | 含义 |
+| --- | --- |
+| `{{columnName}}` | 列名，已按 Java 字符串字面量转义 |
+| `{{fieldName}}` / `{{fieldNameCapitalized}}` | 字段名 / 首字母大写的字段名 |
+| `{{javaType}}` / `{{javaImport}}` | Java 类型简名 / 需要 import 的全限定名（无需导入时为空） |
+| `{{maxLength}}` | 字符最大长度，未知为 0 |
+| `{{columnComment}}` | 列注释，已按 Javadoc 转义，只用于注释 |
+| `{{columnCommentLiteral}}` | 列注释，已按字符串字面量转义，只用于双引号内 |
+| `{{index}}` | 从 0 开始的序号 |
+
+开关 `first`、`last`、`primaryKey`、`nullable` 用 `{{#开关}}…{{/开关}}`（为真时输出）和 `{{^开关}}…{{/开关}}`（为假时输出）控制，例如分隔符：
+
+```
+private static final String COLUMNS = "{{#columns}}{{columnName}}{{^last}}, {{/last}}{{/columns}}";
+{{#editableColumns}}
+    /** {{columnComment}} */
+    private {{javaType}} {{fieldName}};
+{{/editableColumns}}
+```
+
+模板只解析一次，表注释和列注释里即使出现 `{{…}}` 也只是普通文本。区块未闭合、交叉嵌套或引用了不存在的名称时，生成会失败并指出模板文件。
 
 自定义模板同样参与手工修改检测：模板渲染结果写入后记入生成清单，后续重新生成按第 2.1 节的规则处理。

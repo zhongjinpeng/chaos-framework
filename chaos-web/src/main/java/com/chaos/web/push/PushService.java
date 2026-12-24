@@ -1,6 +1,5 @@
 package com.chaos.web.push;
 
-import com.chaos.core.annotation.Beta;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.push.PushMessage;
 import com.chaos.core.push.PushRelay;
@@ -17,7 +16,6 @@ import java.util.Objects;
  * @author Michael
  * @since 1.0.0
  */
-@Beta
 public class PushService {
 
     private final PushRelay pushRelay;

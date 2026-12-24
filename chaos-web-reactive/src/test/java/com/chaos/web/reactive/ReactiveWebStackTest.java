@@ -221,6 +221,7 @@ class ReactiveWebStackTest {
 
         // 覆盖限流 fail-open / fail-closed 与触发 429 分支
         ChaosWebReactiveProperties rlProps = new ChaosWebReactiveProperties();
+        rlProps.getRateLimit().setFailOpen(true);
         RecordingChaosMetrics metrics = new RecordingChaosMetrics();
         ReactiveRateLimitWebFilter failingOpen = new ReactiveRateLimitWebFilter(
                 rlProps, (k, p) -> Flux.<Boolean>error(new IllegalStateException("redis down")).next(), metrics);

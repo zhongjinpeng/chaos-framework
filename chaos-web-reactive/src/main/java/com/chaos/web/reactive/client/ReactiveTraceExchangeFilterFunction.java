@@ -1,5 +1,7 @@
 package com.chaos.web.reactive.client;
 
+import static com.chaos.core.text.TextValues.firstNonBlank;
+
 import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.context.RequestContextSnapshot;
@@ -105,14 +107,5 @@ public class ReactiveTraceExchangeFilterFunction implements ExchangeFilterFuncti
                     .build();
             return next.exchange(mutated);
         });
-    }
-
-    private static String firstNonBlank(String... candidates) {
-        for (String candidate : candidates) {
-            if (candidate != null && !candidate.isBlank()) {
-                return candidate;
-            }
-        }
-        return "";
     }
 }

@@ -25,6 +25,32 @@ class ChaosStorageAutoConfigurationTest {
     @TempDir
     Path tempDir;
 
+    /**
+     * 生产模式下关闭内容嗅探应在启动报告里告警；默认开启或非生产模式不告警。
+     */
+    @Test
+    void shouldWarnWhenContentSniffingDisabledInProduction() {
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true",
+                        "chaos.storage.sniff-content-type=false")
+                .run(context -> assertThat(sniffFindings(context))
+                        .singleElement()
+                        .satisfies(finding -> {
+                            assertThat(finding.severity())
+                                    .isEqualTo(com.chaos.autoconfigure.diagnostics.ChaosFeatureReport.Severity.WARN);
+                            assertThat(finding.problem()).contains("chaos.storage.sniff-content-type");
+                        }));
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
+                .run(context -> assertThat(sniffFindings(context)).isEmpty());
+        contextRunner.withPropertyValues("chaos.storage.sniff-content-type=false")
+                .run(context -> assertThat(sniffFindings(context)).isEmpty());
+    }
+
+    private static java.util.List<com.chaos.autoconfigure.diagnostics.ChaosFeatureReport.Finding> sniffFindings(
+            org.springframework.context.ApplicationContext context) {
+        return context.getBean("chaosStorageContentSniffDiagnosticRule",
+                com.chaos.autoconfigure.diagnostics.ChaosDiagnosticRule.class).evaluate(null);
+    }
+
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(ChaosStorageAutoConfiguration.class));
 
@@ -81,6 +107,49 @@ class ChaosStorageAutoConfigurationTest {
                     assertThatThrownBy(() -> client.put("bucket", "a.png", new ByteArrayInputStream(new byte[2048]), 2048, "image/png"))
                             .isInstanceOf(IllegalArgumentException.class)
                             .hasMessageContaining("exceeds");
+                });
+    }
+
+    /**
+     * 默认开启魔数嗅探、关闭预签名 PUT 直传；本地存储注册残留清理任务，三项都可以通过配置调整。
+     */
+    @Test
+    void shouldSniffContentAndDisablePresignedPutByDefault() {
+        byte[] html = "<html><script>alert(1)</script></html>".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        contextRunner.withPropertyValues(
+                        "chaos.storage.provider=local",
+                        "chaos.storage.local-root-path=" + tempDir)
+                .run(context -> {
+                    PolicyEnforcingObjectStorageClient client =
+                            (PolicyEnforcingObjectStorageClient) context.getBean(ObjectStorageClient.class);
+                    assertThat(client.policy().sniffContentType()).isTrue();
+                    assertThat(client.policy().allowPresignedPut()).isFalse();
+                    assertThatThrownBy(() -> client.put("bucket", "a.png", new ByteArrayInputStream(html), html.length,
+                            "image/png"))
+                            .isInstanceOf(IllegalArgumentException.class)
+                            .hasMessageContaining("detected text/html");
+                    assertThatThrownBy(() -> client.presignedPutUrl("bucket", "a.png",
+                            java.time.Duration.ofMinutes(5), "image/png"))
+                            .isInstanceOf(IllegalArgumentException.class)
+                            .hasMessageContaining("chaos.storage.presigned-put-enabled");
+                    assertThat(context).hasBean("chaosLocalStorageCleanupTask");
+                    assertThat(context.getBean("chaosLocalStorageCleanupTask",
+                            com.chaos.autoconfigure.support.PeriodicTaskLifecycle.class).task().runOnce()).isTrue();
+                });
+        contextRunner.withPropertyValues(
+                        "chaos.storage.provider=local",
+                        "chaos.storage.local-root-path=" + tempDir,
+                        "chaos.storage.sniff-content-type=false",
+                        "chaos.storage.presigned-put-enabled=true",
+                        "chaos.storage.local-cleanup.enabled=false")
+                .run(context -> {
+                    PolicyEnforcingObjectStorageClient client =
+                            (PolicyEnforcingObjectStorageClient) context.getBean(ObjectStorageClient.class);
+                    assertThat(client.policy().sniffContentType()).isFalse();
+                    assertThat(client.policy().allowPresignedPut()).isTrue();
+                    assertThat(client.put("bucket", "b.png", new ByteArrayInputStream(html), html.length, "image/png")
+                            .size()).isEqualTo(html.length);
+                    assertThat(context).doesNotHaveBean("chaosLocalStorageCleanupTask");
                 });
     }
 

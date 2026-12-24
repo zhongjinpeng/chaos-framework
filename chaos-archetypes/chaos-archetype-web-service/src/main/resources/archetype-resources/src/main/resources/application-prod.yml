@@ -26,6 +26,14 @@ spring:
           client-id: ${CHAOS_INTROSPECTION_CLIENT_ID}
           client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
 
+# 生产环境关闭接口文档：chaos-web-starter 自带 springdoc，不关闭时 /v3/api-docs 与 /swagger-ui 会把全部接口、
+# 参数和模型结构暴露给任何能访问业务端口的人。需要在线文档时放到内网环境或单独鉴权的文档站。
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 chaos:
   web:
     forwarding:

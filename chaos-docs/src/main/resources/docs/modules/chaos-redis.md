@@ -179,6 +179,18 @@ drafts.set("checkout:draft:" + userId, draft, Duration.ofMinutes(30));
 Optional<CheckoutDraft> draft = drafts.get("checkout:draft:" + userId, CheckoutDraft.class);
 ```
 
+默认 Bean 不加前缀也不带租户段，是为了不让已有 key 失效。新服务（或可以接受旧 key 失效的服务）可以让默认 Bean 直接带上两者：
+
+```yaml
+chaos:
+  redis:
+    json:
+      key-prefix-enabled: true   # 默认 false；给默认 Bean 的 key 加 chaos.redis.key-prefix
+      tenant-scoped: true        # 默认 false；key 带租户段 t:<租户 ID>:，没有租户上下文时为 global:
+```
+
+开启后旧 key 不再被读到，需要先迁移或等它们过期；跨服务约定的 key 仍应使用不带前缀的实例（自行 `new RedisJsonOperations(...)`）。代码里也可以用 `redisJson.withTenantScope()` 只对个别用途加租户段。
+
 读到的值不是合法 JSON 或与目标类型不匹配时（例如类结构变化后读到旧数据），记录 WARN 日志（只含 key 与目标类型，不含值）并按不存在处理，
 调用方可以回源重建；写入时序列化失败属于编程错误，直接抛出。
 

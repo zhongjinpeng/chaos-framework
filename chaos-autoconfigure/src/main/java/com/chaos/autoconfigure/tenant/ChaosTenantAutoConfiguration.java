@@ -39,6 +39,10 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotatedTypeMetadata;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.listener.ChannelTopic;
+import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -50,7 +54,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  * @author Michael
  * @since 1.0.0
  */
-@AutoConfiguration
+@AutoConfiguration(afterName = "org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration")
 @ConditionalOnClass(TenantStatusProvider.class)
 @ConditionalOnProperty(prefix = "chaos.tenant", name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(ChaosTenantProperties.class)
@@ -128,11 +132,32 @@ public class ChaosTenantAutoConfiguration {
 
         @Bean
         @ConditionalOnMissingBean(TenantStatusProvider.class)
-        TenantStatusProvider redisTenantStatusProvider(
+        RedisTenantStatusProvider redisTenantStatusProvider(
                 StringRedisTemplate redisTemplate, ChaosTenantProperties properties) {
             ChaosTenantProperties.RedisStatus settings = properties.getRedisStatus();
             return new RedisTenantStatusProvider(redisTemplate, settings.getKeyPrefix(), settings.getCacheTtl(),
-                    settings.getCacheMaxSize());
+                    settings.getCacheMaxSize(), settings.getStaleIfErrorTtl());
+        }
+
+        /**
+         * 订阅租户状态失效通知：租户中心写入新状态后发布租户 ID，各实例立即清掉本地缓存。
+         *
+         * <p>使用独立的监听容器，不占用业务自己的 {@code RedisMessageListenerContainer}。</p>
+         */
+        @Bean(name = "chaosTenantStatusInvalidationListenerContainer")
+        @ConditionalOnBean({RedisTenantStatusProvider.class, RedisConnectionFactory.class})
+        @ConditionalOnMissingBean(name = "chaosTenantStatusInvalidationListenerContainer")
+        @ConditionalOnProperty(prefix = "chaos.tenant.redis-status", name = "invalidation-enabled",
+                havingValue = "true", matchIfMissing = true)
+        RedisMessageListenerContainer chaosTenantStatusInvalidationListenerContainer(
+                RedisConnectionFactory connectionFactory,
+                RedisTenantStatusProvider provider,
+                ChaosTenantProperties properties) {
+            RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+            container.setConnectionFactory(connectionFactory);
+            container.addMessageListener(provider,
+                    new ChannelTopic(properties.getRedisStatus().getInvalidationChannel()));
+            return container;
         }
     }
 
@@ -153,7 +178,7 @@ public class ChaosTenantAutoConfiguration {
     public SmartInitializingSingleton chaosTenantProductionSafetyChecker(
             Environment environment,
             ConfigurableListableBeanFactory beanFactory) {
-        return () -> ProductionSafety.warnUnsafeDefaultBeans(
+        return () -> ProductionSafety.checkUnsafeDefaultBeans(
                 environment,
                 beanFactory,
                 Map.of(

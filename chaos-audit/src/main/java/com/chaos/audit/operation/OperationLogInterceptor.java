@@ -5,6 +5,7 @@ import com.chaos.audit.AuditAttributeKeys;
 import com.chaos.audit.AuditAttributes;
 import com.chaos.audit.AuditEvent;
 import com.chaos.audit.AuditEventPublisher;
+import com.chaos.audit.DefaultAuditAttributeSanitizer;
 import com.chaos.audit.AuditOutcome;
 import com.chaos.core.change.DataChange;
 import com.chaos.core.change.DataChangeRecorder;
@@ -69,6 +70,8 @@ public class OperationLogInterceptor implements MethodInterceptor {
 
     private final Map<String, Expression> templates = new ConcurrentHashMap<>();
 
+    private final java.util.Set<String> asyncRecordChangesWarned = ConcurrentHashMap.newKeySet();
+
     /**
      * 创建拦截器。
      *
@@ -99,12 +102,14 @@ public class OperationLogInterceptor implements MethodInterceptor {
             Completion completion = new Completion(operationLog, method, invocation.getArguments(), startNanos);
             if (result instanceof CompletionStage<?> stage) {
                 deferred = true;
+                warnChangesNotRecorded(scope, method);
                 CallContext context = CallContext.current();
                 stage.whenComplete((value, ex) -> completion.finish(value, unwrap(ex), context));
                 return result;
             }
             if (REACTOR_PRESENT && ReactiveOperationLogSupport.isReactive(result)) {
                 deferred = true;
+                warnChangesNotRecorded(scope, method);
                 return ReactiveOperationLogSupport.observe(result, completion);
             }
             return result;
@@ -121,6 +126,21 @@ public class OperationLogInterceptor implements MethodInterceptor {
                 publish(operationLog, method, invocation.getArguments(), result, error, changes, truncated,
                         (System.nanoTime() - startNanos) / 1_000_000, CallContext.current());
             }
+        }
+    }
+
+    /**
+     * {@code recordChanges = true} 对异步返回值不生效：数据变更按线程收集，异步执行时归集不到。
+     * 此前是静默失效，这里对每个方法告警一次，避免以为变更已被记录。
+     */
+    private void warnChangesNotRecorded(DataChangeRecorder.Scope scope, Method method) {
+        if (scope == null) {
+            return;
+        }
+        String signature = method.getDeclaringClass().getName() + "#" + method.getName();
+        if (asyncRecordChangesWarned.size() < MAX_CACHED_TEMPLATES && asyncRecordChangesWarned.add(signature)) {
+            LOGGER.warn("@OperationLog(recordChanges = true) 对返回 CompletionStage / Mono / Flux 的方法不生效，"
+                    + "{} 的数据变更不会写入操作日志；请改为同步方法，或在业务代码里显式记录变更", signature);
         }
     }
 
@@ -293,8 +313,16 @@ public class OperationLogInterceptor implements MethodInterceptor {
         return templates.size();
     }
 
+    /**
+     * 业务异常记录异常消息，其余异常只记录类名（内部异常消息可能带主机、SQL 等实现细节）。
+     *
+     * <p>{@code reason} 不经过属性脱敏器，而业务异常消息常常拼进手机号、证件号、卡号，
+     * 所以先用 {@link DefaultAuditAttributeSanitizer#maskLongDigitRuns(String)} 打码连续 7 位以上的数字。</p>
+     */
     private static String reason(Throwable error) {
-        return error instanceof BizException ? truncate(error.getMessage()) : error.getClass().getSimpleName();
+        return error instanceof BizException
+                ? truncate(DefaultAuditAttributeSanitizer.maskLongDigitRuns(error.getMessage()))
+                : error.getClass().getSimpleName();
     }
 
     private static String truncate(String value) {

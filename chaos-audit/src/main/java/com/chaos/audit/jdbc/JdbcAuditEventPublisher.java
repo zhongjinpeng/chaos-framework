@@ -69,6 +69,8 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
 
     private final boolean failFast;
 
+    private volatile AuditEventPublisher failureFallback;
+
     private final String tableName;
 
     private final String insertSql;
@@ -265,16 +267,42 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
         }
     }
 
+    /**
+     * 设置落库失败时的降级发布器（通常是日志发布器）。
+     *
+     * <p>未设置时落库失败只在应用日志里留下 action 和 traceId，事件本身（谁、对什么、结果如何）就丢了。
+     * 设置后失败的事件完整地交给降级发布器，{@code fail-fast=true} 时不降级（异常直接抛给调用方）。</p>
+     *
+     * @param failureFallback 降级发布器，可为 {@code null}
+     * @since 4.4.0
+     */
+    public void setFailureFallback(AuditEventPublisher failureFallback) {
+        this.failureFallback = failureFallback;
+    }
+
     private void handlePublishFailure(AuditEvent event, RuntimeException ex) {
         if (failFast) {
             throw ex;
         }
+        AuditEventPublisher fallback = this.failureFallback;
         log.warn(
-                "审计事件落库失败。action={} traceId={} exceptionType={}",
+                "审计事件落库失败{}。action={} outcome={} tenantId={} principalId={} traceId={} exceptionType={}",
+                fallback == null ? "" : "，已降级写入日志发布器",
                 event.action(),
+                event.outcome(),
+                event.tenantId(),
+                event.principalId(),
                 event.traceId(),
                 ex.getClass().getName()
         );
+        if (fallback != null) {
+            try {
+                fallback.publish(event);
+            } catch (RuntimeException fallbackEx) {
+                log.warn("审计降级发布器同样失败。action={} traceId={} exceptionType={}",
+                        event.action(), event.traceId(), fallbackEx.getClass().getName());
+            }
+        }
     }
 
     private static String buildInsertSql(String tableName, boolean applicationId) {

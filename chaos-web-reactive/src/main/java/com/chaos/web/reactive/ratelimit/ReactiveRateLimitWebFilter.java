@@ -1,5 +1,13 @@
 package com.chaos.web.reactive.ratelimit;
 
+import com.chaos.core.ratelimit.RateLimitContext;
+import com.chaos.core.ratelimit.RateLimitFailurePolicy;
+import com.chaos.core.ratelimit.RateLimitWindows;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import com.chaos.core.net.RequestPaths;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
@@ -49,6 +57,8 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
     private final ForwardedClientIpResolver clientIpResolver;
     private final MessageSource messageSource;
     private final ReactiveRateLimitRouteResolver routeResolver;
+
+    private final Map<String, Duration> windows = new ConcurrentHashMap<>();
 
     /**
      * 无法解析路由时使用的兜底桶标识。
@@ -105,18 +115,66 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
         if (shouldSkip(exchange, config, path)) {
             return chain.filter(exchange);
         }
-        return resolveKey(exchange, path).flatMap(key -> limit(exchange, chain, config, key));
+        return resolveRule(exchange, config)
+                .flatMap(rule -> resolveKey(exchange, path).flatMap(key -> limit(exchange, chain, config, key, rule)));
+    }
+
+    /**
+     * 读取控制器方法（其次是类）上的 {@link RateLimit}，没有标注时使用全局默认值。
+     */
+    private Mono<Rule> resolveRule(ServerWebExchange exchange, ChaosWebReactiveProperties.RateLimit config) {
+        Rule defaults = new Rule(
+                config.getDefaultPermitsPerSecond(), RateLimitContext.DEFAULT_WINDOW, RateLimitFailurePolicy.DEFAULT);
+        if (routeResolver == null) {
+            return Mono.just(defaults);
+        }
+        return routeResolver.resolveHandlerMethod(exchange)
+                .onErrorResume(ex -> Mono.empty())
+                .map(handlerMethod -> {
+                    RateLimit annotation = handlerMethod.getMethodAnnotation(RateLimit.class);
+                    if (annotation == null) {
+                        annotation = AnnotatedElementUtils.findMergedAnnotation(
+                                handlerMethod.getBeanType(), RateLimit.class);
+                    }
+                    if (annotation == null) {
+                        return defaults;
+                    }
+                    String window = annotation.window();
+                    return new Rule(
+                            RateLimitWindows.effectivePermits(annotation.permits(), annotation.permitsPerSecond(),
+                                    config.getDefaultPermitsPerSecond()),
+                            window.isBlank()
+                                    ? RateLimitContext.DEFAULT_WINDOW
+                                    : windows.computeIfAbsent(window, RateLimitWindows::parse),
+                            annotation.onError());
+                })
+                .defaultIfEmpty(defaults);
+    }
+
+    /**
+     * 单次请求生效的限流规则。
+     *
+     * @param permits 窗口内许可数
+     * @param window 统计窗口
+     * @param onError 限流存储不可用时的处理策略
+     */
+    private record Rule(int permits, Duration window, RateLimitFailurePolicy onError) {
     }
 
     private Mono<Void> limit(
             ServerWebExchange exchange,
             WebFilterChain chain,
             ChaosWebReactiveProperties.RateLimit config,
-            String key) {
-        return rateLimiter.tryAcquire(key, config.getDefaultPermitsPerSecond())
+            String key,
+            Rule rule) {
+        Mono<Boolean> acquire = RateLimitContext.DEFAULT_WINDOW.equals(rule.window())
+                ? rateLimiter.tryAcquire(key, rule.permits())
+                : rateLimiter.tryAcquire(key, rule.permits(), rule.window());
+        return acquire
                 .onErrorResume(ex -> {
-                    log.warn("Reactive rate limiter error for key={}: {}", key, ex.getMessage());
-                    if (config.isFailOpen()) {
+                    log.warn("Reactive rate limiter error for key={}, exceptionType={}", key, ex.getClass().getName());
+                    // 全局默认拒绝：放行意味着打挂 Redis 就能关掉防刷；只读接口可用 @RateLimit(onError = ALLOW) 单独放行。
+                    if (rule.onError().failOpen(config.isFailOpen())) {
                         metrics.increment(ChaosMeterNames.RATE_LIMIT_ERRORS,
                                 ChaosMeterNames.TAG_SOURCE, "web-reactive",
                                 ChaosMeterNames.TAG_OUTCOME, "fail-open");
@@ -146,20 +204,8 @@ public class ReactiveRateLimitWebFilter implements WebFilter, Ordered {
         if (config.getExcludePaths().isEmpty()) {
             return false;
         }
-        String rawUri = exchange.getRequest().getURI().getRawPath();
-        if (rawUri == null || rawUri.indexOf(';') >= 0 || rawUri.indexOf('\\') >= 0) {
+        if (RequestPaths.isAmbiguous(exchange.getRequest().getURI().getRawPath(), path)) {
             return false;
-        }
-        String lowerRaw = rawUri.toLowerCase(Locale.ROOT);
-        if (lowerRaw.contains("..") || lowerRaw.contains("%2e") || lowerRaw.contains("%2f")
-                || lowerRaw.contains("%5c") || lowerRaw.contains("%25") || lowerRaw.contains("%3b")
-                || lowerRaw.contains("%00") || path.isEmpty() || path.contains("//")) {
-            return false;
-        }
-        for (String segment : path.split("/", -1)) {
-            if (".".equals(segment) || "..".equals(segment)) {
-                return false;
-            }
         }
         for (String skip : config.getExcludePaths()) {
             if (skip != null && !skip.isBlank() && PATH_MATCHER.match(skip, path)) {

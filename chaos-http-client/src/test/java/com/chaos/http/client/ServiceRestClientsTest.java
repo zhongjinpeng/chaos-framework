@@ -79,6 +79,34 @@ class ServiceRestClientsTest {
         if (server != null) {
             server.stop(0);
         }
+        com.chaos.core.context.RequestContext.clear();
+    }
+
+    /**
+     * 内网目标（这里是回环地址）收到从请求上下文透传的身份请求头。
+     */
+    @Test
+    void shouldPropagateIdentityHeadersToInternalTarget() {
+        java.util.concurrent.atomic.AtomicReference<String> tenant = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> user = new java.util.concurrent.atomic.AtomicReference<>();
+        server.createContext("/api/identity", exchange -> {
+            tenant.set(exchange.getRequestHeaders().getFirst("X-Tenant-Id"));
+            user.set(exchange.getRequestHeaders().getFirst("X-User-Id"));
+            byte[] bytes = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        });
+        com.chaos.core.context.RequestContext.setTenantId("tenant-1");
+        com.chaos.core.context.RequestContext.setUserId("1001");
+        ServiceRestClients clients = new ServiceRestClients(new ServiceHttpClients(RestClient.builder()));
+
+        clients.createRestClient(baseUrl, 1000, 2000).get().uri("/api/identity").retrieve().toBodilessEntity();
+
+        assertThat(tenant.get()).isEqualTo("tenant-1");
+        assertThat(user.get()).isEqualTo("1001");
     }
 
     @Test

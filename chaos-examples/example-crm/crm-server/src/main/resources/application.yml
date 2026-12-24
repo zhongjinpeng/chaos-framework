@@ -96,6 +96,13 @@ chaos:
     # CRM 只消费订单事件、不发布消息，不需要 Outbox 表与派发器
     outbox:
       enabled: false
+    # 消息头里的租户 / 用户默认不还原。订单服务与 CRM 配置同一个签名密钥后按签名校验；
+    # 未配置密钥时退回 topic 白名单（example.order.* 只有订单服务写入）。
+    context-signature:
+      secret: ${CHAOS_MQ_CONTEXT_SIGNATURE_SECRET:}
+    consumer:
+      trusted-topics:
+        - example.order.*
 
 example:
   # 调用订单服务的方式（售后工单 OrderRemoteClient 的实现选择）：

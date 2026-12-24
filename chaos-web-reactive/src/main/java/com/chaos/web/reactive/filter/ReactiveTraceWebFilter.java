@@ -1,5 +1,7 @@
 package com.chaos.web.reactive.filter;
 
+import static com.chaos.core.text.TextValues.firstNonBlankTrimmed;
+
 import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.context.ContextIdentifiers;
 import com.chaos.core.context.RequestContextSnapshot;
@@ -57,6 +59,8 @@ public class ReactiveTraceWebFilter implements WebFilter, Ordered {
 
     private final boolean trustGrayHeader;
 
+    private volatile boolean trustBaggageHeaders;
+
     /**
      * 创建不信任任何身份请求头的过滤器。
      *
@@ -103,25 +107,36 @@ public class ReactiveTraceWebFilter implements WebFilter, Ordered {
     }
 
     /**
+     * 设置是否无条件接受入站 {@code tracestate} / {@code baggage}，默认只接受可信代理传入的值。
+     *
+     * @param trustBaggageHeaders 是否无条件接受
+     * @since 4.4.0
+     */
+    public void setTrustBaggageHeaders(boolean trustBaggageHeaders) {
+        this.trustBaggageHeaders = trustBaggageHeaders;
+    }
+
+    /**
      * 建立请求上下文、保留 W3C 传播状态并在信号生命周期内桥接 MDC。
      */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         HttpHeaders headers = exchange.getRequest().getHeaders();
         Optional<W3cTraceContext> upstreamW3c = W3cTraceContext.parse(headers.getFirst(ChaosHeaders.TRACEPARENT));
-        String traceId = firstNonBlank(
+        String traceId = firstNonBlankTrimmed(
                 upstreamW3c.map(W3cTraceContext::traceId).orElse(""),
                 ContextIdentifiers.sanitizeTraceId(headers.getFirst(ChaosHeaders.TRACE_ID)),
                 TraceContext.newId());
         String spanId = TraceContext.newSpanId();
         String traceFlags = upstreamW3c.map(W3cTraceContext::traceFlags).orElse(W3cTraceContext.SAMPLED_FLAGS);
         W3cTraceContext currentW3c = W3cTraceContext.from(traceId, spanId, traceFlags).orElse(null);
-        TracePropagationContext propagationContext = new TracePropagationContext(
+        boolean trustedProxy = clientIpResolver.isTrustedProxy(ReactiveForwardedRequests.remoteAddress(exchange));
+        // tracestate / baggage 会原样转发给所有下游，只接受可信对端传入的值。
+        TracePropagationContext propagationContext = TracePropagationContext.inbound(
                 currentW3c,
                 headers.getFirst(ChaosHeaders.TRACESTATE),
-                headers.getFirst(ChaosHeaders.BAGGAGE));
-
-        boolean trustedProxy = clientIpResolver.isTrustedProxy(ReactiveForwardedRequests.remoteAddress(exchange));
+                headers.getFirst(ChaosHeaders.BAGGAGE),
+                trustBaggageHeaders || trustedProxy);
         boolean identityTrusted = trustIdentityHeaders && trustedProxy;
         String tenantId = identityTrusted
                 ? ContextIdentifiers.sanitizeIdentifier("tenantId", headers.getFirst(ChaosHeaders.TENANT_ID))
@@ -215,14 +230,5 @@ public class ReactiveTraceWebFilter implements WebFilter, Ordered {
         } else {
             MdcSupport.putIfNotBlank(key, value);
         }
-    }
-
-    private static String firstNonBlank(String... values) {
-        for (String val : values) {
-            if (val != null && !val.isBlank()) {
-                return val.trim();
-            }
-        }
-        return "";
     }
 }

@@ -1,6 +1,7 @@
 package com.chaos.mq.reliable;
 
 import com.chaos.mq.MessageEnvelope;
+import com.chaos.mq.context.ContextHeaderSigner;
 
 /**
  * 基于 outbox 的可靠消息发布入口。
@@ -18,6 +19,8 @@ public class ReliableMessagePublisher implements OutboxPublisher {
 
     private final OutboxMessageRepository repository;
 
+    private volatile ContextHeaderSigner contextHeaderSigner;
+
     /**
      * 创建可靠消息发布器。
      */
@@ -26,10 +29,24 @@ public class ReliableMessagePublisher implements OutboxPublisher {
     }
 
     /**
-     * 保存待发送消息到 outbox，并合并当前请求的 trace 头。
+     * 设置上下文消息头签名器：发布时给消息头里的租户 / 用户签名，消费端验签通过才还原。
+     *
+     * @param contextHeaderSigner 签名器；为 {@code null} 时不签名
+     * @return 当前发布器
+     * @since 4.4.0
+     */
+    public ReliableMessagePublisher setContextHeaderSigner(ContextHeaderSigner contextHeaderSigner) {
+        this.contextHeaderSigner = contextHeaderSigner;
+        return this;
+    }
+
+    /**
+     * 保存待发送消息到 outbox，并合并当前请求的 trace 头；配置了签名器时在此刻（业务线程，上下文仍在）签名。
      */
     @Override
     public void publish(MessageEnvelope<?> message) {
-        repository.save(ReliableMessage.pending(message.withTraceHeaders()));
+        MessageEnvelope<?> traced = message.withTraceHeaders();
+        ContextHeaderSigner signer = contextHeaderSigner;
+        repository.save(ReliableMessage.pending(signer == null ? traced : signer.sign(traced)));
     }
 }

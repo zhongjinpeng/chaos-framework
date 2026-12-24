@@ -31,13 +31,17 @@
 .github/workflows/ci.yml       结构扫描、单测与覆盖率、发布治理、集成测试、生成工程验证、Python、示例冒烟
 .github/workflows/codeql.yml   CodeQL 安全扫描（Java、Python）
 .github/workflows/release.yml  示例服务镜像构建推送、Kubernetes 部署与回滚（见 deployment.md）
+.github/workflows/publish.yml  v* 标签触发：发布验证、API 兼容检查、发布 Maven 制品与 chaos-tracing（见 release-governance.md）
+.github/workflows/dependency-scan.yml  每天用 OSV-Scanner 扫描聚合 SBOM，发现存量依赖的已知漏洞
 ```
 
 `ci.yml` 在 pull request 与 `main`、`master`、`develop` 分支 push 时执行，同一分支的新提交取消旧流水线。
 
 | Job | 依赖 | 命令 | 说明 |
 | --- | --- | --- | --- |
-| `structure` | 无 | `scripts/verify-structure.sh` | 最先执行、快速失败 |
+| `structure` | 无 | `scripts/verify-structure.sh`；`python3 scripts/check-release-versions.py` | 最先执行、快速失败；revision / CHANGELOG / chaos-tracing 版本一致，API 对比基线是上一个真实标签 |
+| `dependency-review` | 无（仅 PR） | `actions/dependency-review-action` | 拦截 PR 引入的 high 及以上漏洞依赖，失败时评论到 PR |
+| `api-compatibility` | structure（PR / 手动） | `scripts/install-api-baseline.sh <基线>`；`./mvnw -B -Pchaos-release -DskipTests verify`（可发布模块）；`scripts/verify-api-compatibility.sh <基线>` | japicmp 真正执行，并确认没有模块因基线缺失被静默跳过 |
 | `build` | structure | `./mvnw -B -Pchaos-coverage verify -Dtest='!OptionalDependencyIsolationTest'`；`python3 scripts/generate-configuration-reference.py --check`；`./mvnw -B -Pchaos-release -Dgpg.skip=true -DskipTests validate` | 单元与架构测试、依赖收敛、JaCoCo、配置参考是否最新、发布治理 |
 | `isolation` | structure | 先 `install -DskipTests -pl chaos-autoconfigure -am`，再单独运行 `OptionalDependencyIsolationTest` | 可选依赖缺失时自动装配仍能启动 |
 | `integration-test` | structure | `./mvnw -B -Pchaos-integration-test verify` | Testcontainers，runner 自带 Docker |

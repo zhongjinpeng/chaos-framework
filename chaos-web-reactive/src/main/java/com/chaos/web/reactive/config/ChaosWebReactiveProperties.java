@@ -1,5 +1,6 @@
 package com.chaos.web.reactive.config;
 
+import jakarta.validation.constraints.Max;
 import com.chaos.web.reactive.xss.ReactiveXssMode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -255,6 +256,21 @@ public class ChaosWebReactiveProperties {
 
 
     /**
+     * 业务错误码到 HTTP 状态码的约定式映射，规则与 Servlet 栈一致。
+     */
+    @Valid
+    @NotNull(message = "chaos.web.error-status must not be null")
+    private ErrorStatus errorStatus = new ErrorStatus();
+
+    public ErrorStatus getErrorStatus() {
+        return errorStatus;
+    }
+
+    public void setErrorStatus(ErrorStatus errorStatus) {
+        this.errorStatus = errorStatus == null ? new ErrorStatus() : errorStatus;
+    }
+
+    /**
      * 代理转发与身份透传信任配置。
      */
     public static class Forwarding {
@@ -275,6 +291,12 @@ public class ChaosWebReactiveProperties {
          */
         private boolean trustGrayHeader = false;
 
+        /**
+         * 是否无条件接受入站 tracestate / baggage 请求头。默认 false：只接受 trusted-proxies 中的对端传入的值，
+         * 其余来源的值丢弃后不再向下游转发。服务间直连且没有配置 trusted-proxies 时，按需开启或把对端网段加入 trusted-proxies。
+         */
+        private boolean trustBaggageHeaders = false;
+
         public List<String> getTrustedProxies() {
             return trustedProxies;
         }
@@ -289,6 +311,14 @@ public class ChaosWebReactiveProperties {
 
         public void setTrustIdentityHeaders(boolean trustIdentityHeaders) {
             this.trustIdentityHeaders = trustIdentityHeaders;
+        }
+
+        public boolean isTrustBaggageHeaders() {
+            return trustBaggageHeaders;
+        }
+
+        public void setTrustBaggageHeaders(boolean trustBaggageHeaders) {
+            this.trustBaggageHeaders = trustBaggageHeaders;
         }
 
         public boolean isTrustGrayHeader() {
@@ -323,9 +353,10 @@ public class ChaosWebReactiveProperties {
         private int maxLocalKeys = 10_000;
 
         /**
-         * 底层限流存储（如 Redis）异常时是否降级放行，默认开启以保护核心业务可用性。
+         * 底层限流存储（如 Redis）异常时是否降级放行。默认拒绝（返回 429）：放行意味着打挂 Redis 就能关掉防刷。
+         * 4.4.0 之前默认放行；只读接口可以用 @RateLimit(onError = ALLOW) 单独放行。
          */
-        private boolean failOpen = true;
+        private boolean failOpen = false;
 
         /**
          * 不参与限流的路径模式（Ant 风格），例如健康检查、OpenAPI 与错误页。
@@ -737,6 +768,81 @@ public class ChaosWebReactiveProperties {
 
         public void setTicketTtl(Duration ticketTtl) {
             this.ticketTtl = ticketTtl;
+        }
+    }
+
+    /**
+     * 业务错误码到 HTTP 状态码的约定式映射配置。
+     */
+    public static class ErrorStatus {
+
+        /**
+         * 是否自动注册基于前缀与后缀约定的 {@code ErrorCodeHttpStatusMapper}。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 归属本服务的业务错误码前缀列表（例如 {@code COMMON_}、{@code REPORT_}）；未匹配前缀的错误码交由框架默认规则处理。
+         */
+        private List<String> prefixes = new ArrayList<>();
+
+        /**
+         * 精确错误码到 HTTP 状态码（400-599）的覆写映射，优先级最高；
+         * YAML 中包含大写与下划线的键名建议使用方括号包裹（如 {@code "[ORDER_STAGE_FORBIDDEN]": 409}）。
+         */
+        private Map<String, Integer> exactStatuses = new LinkedHashMap<>();
+
+        /**
+         * 自定义错误码后缀到 HTTP 状态码（400-599）的覆写映射，优先于内置后缀约定（按后缀长度降序匹配）；
+         * YAML 中包含前导下划线的键名建议使用方括号包裹（如 {@code "[_LIMIT_EXCEEDED]": 413}）。
+         */
+        private Map<String, Integer> suffixStatuses = new LinkedHashMap<>();
+
+        /**
+         * 命中前缀但未匹配任何精确或后缀规则时的默认 HTTP 状态码，默认 400。
+         */
+        @Min(value = 400, message = "chaos.web.error-status.default-status must be between 400 and 599")
+        @Max(value = 599, message = "chaos.web.error-status.default-status must be between 400 and 599")
+        private int defaultStatus = 400;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public List<String> getPrefixes() {
+            return prefixes;
+        }
+
+        public void setPrefixes(List<String> prefixes) {
+            this.prefixes = prefixes == null ? new ArrayList<>() : new ArrayList<>(prefixes);
+        }
+
+        public Map<String, Integer> getExactStatuses() {
+            return exactStatuses;
+        }
+
+        public void setExactStatuses(Map<String, Integer> exactStatuses) {
+            this.exactStatuses = exactStatuses == null ? new LinkedHashMap<>() : new LinkedHashMap<>(exactStatuses);
+        }
+
+        public Map<String, Integer> getSuffixStatuses() {
+            return suffixStatuses;
+        }
+
+        public void setSuffixStatuses(Map<String, Integer> suffixStatuses) {
+            this.suffixStatuses = suffixStatuses == null ? new LinkedHashMap<>() : new LinkedHashMap<>(suffixStatuses);
+        }
+
+        public int getDefaultStatus() {
+            return defaultStatus;
+        }
+
+        public void setDefaultStatus(int defaultStatus) {
+            this.defaultStatus = defaultStatus;
         }
     }
 }

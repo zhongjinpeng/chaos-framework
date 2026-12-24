@@ -285,8 +285,13 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
      * 业务实现是否覆盖了 {@link ChaosAuthorizationUserService#loadByUserId(String, String)}。
      */
     static boolean reloadsUser(ChaosAuthorizationUserService userService) {
-        Method method = ReflectionUtils.findMethod(
-                AopUtils.getTargetClass(userService), "loadByUserId", String.class, String.class);
+        Class<?> targetClass = AopUtils.getTargetClass(userService);
+        return overrides(ReflectionUtils.findMethod(targetClass, "loadByUserId", String.class, String.class))
+                || overrides(ReflectionUtils.findMethod(
+                        targetClass, "loadByUserId", String.class, String.class, OAuth2Authorization.class));
+    }
+
+    private static boolean overrides(Method method) {
         return method != null && method.getDeclaringClass() != ChaosAuthorizationUserService.class;
     }
 
@@ -308,7 +313,7 @@ public class ChaosRefreshTokenAuthenticationProvider implements AuthenticationPr
         }
         Optional<LoginUser> reloaded;
         try {
-            reloaded = userService.loadByUserId(tenantId, userId);
+            reloaded = userService.loadByUserId(tenantId, userId, previousAuthorization);
         } catch (OAuth2AuthenticationException ex) {
             throw ex;
         } catch (AuthenticationException ex) {

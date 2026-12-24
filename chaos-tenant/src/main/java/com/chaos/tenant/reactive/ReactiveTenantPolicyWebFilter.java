@@ -1,5 +1,7 @@
 package com.chaos.tenant.reactive;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.metrics.ChaosMeterNames;
@@ -40,7 +42,7 @@ import reactor.core.scheduler.Schedulers;
  */
 public class ReactiveTenantPolicyWebFilter implements WebFilter, Ordered {
 
-    private static final System.Logger LOG = System.getLogger(ReactiveTenantPolicyWebFilter.class.getName());
+    private static final Logger LOG = LoggerFactory.getLogger(ReactiveTenantPolicyWebFilter.class);
 
     private final Supplier<List<RequestMappingHandlerMapping>> handlerMappings;
 
@@ -121,8 +123,7 @@ public class ReactiveTenantPolicyWebFilter implements WebFilter, Ordered {
             return Mono.fromCallable(() -> new Decision(requirement.evaluate(authorizer, tenantId, descriptor), false))
                     .subscribeOn(Schedulers.boundedElastic())
                     .onErrorResume(ex -> {
-                        LOG.log(System.Logger.Level.ERROR,
-                                "Tenant access policy evaluation failed for tenantId=" + tenantId, ex);
+                        LOG.error("Tenant access policy evaluation failed for tenantId=" + tenantId, ex);
                         return Mono.just(new Decision(Optional.empty(), true));
                     })
                     .flatMap(decision -> {
@@ -138,8 +139,7 @@ public class ReactiveTenantPolicyWebFilter implements WebFilter, Ordered {
                         metrics.increment(ChaosMeterNames.TENANT_DENIED,
                                 ChaosMeterNames.TAG_SOURCE, "policy",
                                 ChaosMeterNames.TAG_REASON, denial.reason());
-                        LOG.log(System.Logger.Level.WARNING,
-                                "Tenant access policy rejected: method={0}, path={1}, policy={2}, tenantId={3}",
+                        LOG.warn("Tenant access policy rejected: method={}, path={}, policy={}, tenantId={}",
                                 exchange.getRequest().getMethod(), exchange.getRequest().getPath().value(),
                                 denial.policyKey(), tenantId);
                         return enforce

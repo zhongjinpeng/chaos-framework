@@ -205,6 +205,17 @@ public class IdempotentInterceptor implements HandlerInterceptor {
                 || !properties.getIdempotent().appliesTo(request.getMethod())) {
             return true;
         }
+        // 与 WebFlux 一致：客户端带了幂等 key 但格式非法时返回 400，而不是当作没带、悄悄失去幂等保护。
+        // 只约束内置的 key 生成器；自定义生成器自行决定接受什么格式。
+        if (annotation.key().isBlank()
+                && keyGenerator instanceof DefaultIdempotentKeyGenerator
+                && !DefaultIdempotentKeyGenerator.isAcceptableRequestKey(request.getHeader(headerName()))) {
+            metrics.increment(ChaosMeterNames.IDEMPOTENT_REJECTED, ChaosMeterNames.TAG_SOURCE, "web");
+            throw new BizException(CommonErrorCode.BAD_REQUEST, messageResolver.resolve(
+                    ChaosMessageKeys.MISSING_IDEMPOTENCY_KEY,
+                    "Missing or invalid " + headerName() + " header",
+                    headerName()));
+        }
         String key = resolveKey(annotation, request);
         if (key.isBlank()) {
             if (annotation.requireKey()) {

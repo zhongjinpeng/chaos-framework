@@ -87,6 +87,54 @@ class OutboxOpsEndpointTest {
                 .isEqualTo(ReliableMessageStatus.PENDING);
     }
 
+    /**
+     * 保留期低于最小保留期（默认 1 小时）时拒绝清理，死信保持不动；最小保留期可显式调低。
+     */
+    @Test
+    void shouldRejectPurgeBelowMinimumRetention() {
+        repository.save(new ReliableMessage(
+                new MessageEnvelope<>("dlq-keep", "order.events", "", "p1", Map.of(), NOW.minusSeconds(60)),
+                ReliableMessageStatus.DEAD_LETTER,
+                3,
+                NOW.minusSeconds(60),
+                "err",
+                NOW.minusSeconds(60),
+                NOW.minusSeconds(60)));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> endpoint.purgeDeadLetters(Duration.ZERO, 100))
+                .isInstanceOf(org.springframework.boot.actuate.endpoint.InvalidEndpointRequestException.class)
+                .hasMessageContaining("minimum retention");
+        assertThat(repository.findByMessageId("dlq-keep")).isPresent();
+
+        OutboxOpsEndpoint relaxed = new OutboxOpsEndpoint(
+                repository, java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC), Duration.ZERO);
+        assertThat(relaxed.purgeDeadLetters(Duration.ZERO, 100)).containsEntry("deleted", 1);
+    }
+
+    /**
+     * 清理请求无论被拒绝还是执行，都要送到运维审计出口；审计出口抛异常不影响操作本身。
+     */
+    @Test
+    void shouldRecordOpsAuditForRejectedAndAcceptedPurge() {
+        java.util.List<com.chaos.core.ops.OpsAuditEvent> events = new java.util.ArrayList<>();
+        endpoint.setOpsAuditRecorder(events::add);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> endpoint.purgeDeadLetters(Duration.ZERO, 100))
+                .isInstanceOf(org.springframework.boot.actuate.endpoint.InvalidEndpointRequestException.class);
+        endpoint.purgeDeadLetters(Duration.ofDays(30), 100);
+
+        assertThat(events).hasSize(2);
+        assertThat(events.get(0).action()).isEqualTo("purge");
+        assertThat(events.get(0).accepted()).isFalse();
+        assertThat(events.get(1).accepted()).isTrue();
+        assertThat(events.get(1).details()).containsKey("deleted");
+
+        endpoint.setOpsAuditRecorder(event -> {
+            throw new IllegalStateException("audit sink down");
+        });
+        assertThat(endpoint.purgeDeadLetters(Duration.ofDays(30), 100)).containsEntry("deleted", 0);
+    }
+
     @Test
     void shouldSupportBatchReplay() {
         repository.save(new ReliableMessage(

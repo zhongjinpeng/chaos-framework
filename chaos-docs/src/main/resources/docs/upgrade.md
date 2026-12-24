@@ -4,7 +4,79 @@
 
 ## 4.3.x → 4.4.0
 
-平台版本不变（Spring Boot 4.2、Spring Cloud 2026.0）。以下几项需要检查或配合修改：
+平台版本不变（Spring Boot 4.2、Spring Cloud 2026.0）。4.4.0 把一批默认值改成了安全默认，升级前按下面三部分逐项核对：
+"安全默认值与生产检查"里的每一项都可能让原本能启动、能访问的服务行为变化；每项后面是适配或恢复旧行为的办法。
+完整的行为变化见 `CHANGELOG.md` 的「安全加固与默认值变更（升级前必读）」。
+
+### 升级前检查清单
+
+1. 用到 `RedisTemplate<String, Object>` / `@Cacheable` 存业务对象：登记 `chaos.redis.serializer.allowed-packages`。
+2. 有 `sys_` 前缀的表：确认它们是否应该按租户隔离，否则显式配置 `ignore-table-prefixes` / `ignore-tables`。
+3. 生产 profile 名称不是 `prod` / `production` / `prd`：确认会被按生产对待后生产安全检查能通过。
+4. 业务里有名为 `admin` 的角色并依赖它跳过权限判断：显式配置 `chaos.security.access.admin-roles: [admin]`（网关同理）。
+5. MQ 消费者里用到租户 / 用户上下文：配置 `chaos.mq.context-signature.secret` 或 `chaos.mq.consumer.trusted-topics`。
+6. 用到 `DistributedJobRunner`：生产环境确认有 `DistributedLock`（引入 `chaos-redis-starter`）。
+7. 服务间调用的目标是完整域名：登记 `chaos.cloud.feign.identity-header-hosts`。
+8. 资源服务器（Servlet）生产环境：配置 JWT 的 `issuer-uri` 与 `audiences`。
+9. 授权服务器：Redis JWK 配置加密密钥；`{bcrypt}` 客户端密钥确认是合法摘要。
+10. 依赖限流"存储故障时放行"的：显式设置 `fail-open: true`。
+
+### 安全默认值与生产检查
+
+- **Redis 反序列化白名单收紧**：白名单外的类（包括嵌套在集合、白名单对象字段里的）一律拒绝。升级前把业务包登记到
+  `chaos.redis.serializer.allowed-packages`，否则读取旧缓存会报反序列化失败。
+- **多租户与数据权限默认不再忽略 `sys_` 前缀表**：`chaos.mybatis.tenant.ignore-table-prefixes`、
+  `chaos.mybatis.data-scope.ignore-table-prefixes` 默认改为空。依赖旧默认值的应用显式配置 `[sys_]`，或把确实全局的表逐个写进 `ignore-tables`。
+- **生产环境识别范围扩大**：激活的 profile 不在生产列表、也不在非生产列表（`dev`、`local`、`test`、`ci` 等，可用
+  `chaos.production-safety.non-production-profiles` 追加）时按生产对待。没有激活任何 profile 时仍按非生产处理并告警；
+  设置 `chaos.production-safety.require-explicit-environment=true` 后按生产对待。
+- **生产模式下危险开关阻止启动**：`chaos.mybatis.tenant.missing-tenant-behavior=IGNORE`、
+  `chaos.mybatis.data-scope.empty-condition-behavior=IGNORE`、`chaos.mybatis.tenant.enabled=false`、`chaos.tenant.fail-closed=false`、
+  `chaos.security.token.jwt.revocation-fail-open=true`、`chaos.redis.tenant-isolation-enabled=false`。确有需要时在
+  `chaos.production-safety.allowed-unsafe-defaults` 中具名放行：`mybatis-missing-tenant-ignore`、`mybatis-empty-data-scope-ignore`、
+  `mybatis-tenant-disabled`、`tenant-fail-open`、`jwt-revocation-fail-open`、`redis-tenant-isolation-disabled`。
+- **Servlet 资源服务器生产环境必须限定 JWT 签发方与受众**：缺少 `spring.security.oauth2.resourceserver.jwt.issuer-uri` 或
+  `audiences` 阻止启动（放行名称 `jwt-issuer-audience-unrestricted`）。
+- **授权服务器 Redis JWK 必须加密**：生产环境 `chaos.authorization.jwk.store-type=redis` 而没有
+  `chaos.authorization.jwk.redis-encryption-key` 时阻止启动（放行名称 `plaintext-redis-jwk`）。
+- **格式非法的 `{bcrypt}` 客户端密钥阻止授权服务器启动**：占位值没有替换、摘要里的 `$` 被 shell 展开时，此前表现为该客户端认证全部失败，
+  现在启动即报错。重新生成摘要，并在 YAML / 环境变量里用单引号包住。
+- **超级管理员角色默认值由 `admin` 改为 `platform:super-admin`**（`chaos.security.access.admin-roles`、
+  `chaos.gateway.access.admin-roles`）：业务里自建的 `admin` 角色不再跳过权限判断。仍要使用 `admin` 时显式配置 `admin-roles: [admin]`。
+  新增 `admin-tenant-ids`（为空时取 `chaos.tenant.platform-tenant-id`），配置后超级管理员角色只对这些租户的用户生效。
+- **权限编码不能冒充角色或作用域**：以 `ROLE_`、`SCOPE_` 开头的权限编码不再转换成 Spring Security authority。
+- **限流存储故障默认拒绝**：`chaos.web.rate-limit.fail-open`、`chaos.gateway.rate-limit.fail-open` 默认改为 `false`，Redis 不可用时
+  被限流的接口返回 429。更看重可用性时设回 `true`，或按接口用 `@RateLimit(onError = ALLOW)`。
+- **租户状态服务不可用返回 503**：先沿用最近一次成功读到的状态（`chaos.tenant.redis-status.stale-if-error-ttl`，默认 10 分钟），
+  没有可沿用的值时返回 503 而不是 403；格式非法的租户标识返回 400。
+- **同一事务内禁止切换租户物理路由**：事务已在一个库上取得连接后，`TenantContext.runAs` 切到另一个物理库的租户会抛出诊断异常。
+  把 `runAs` 放到事务外，或让内层使用 `REQUIRES_NEW`。
+- **新增时间由服务端生成**：插入时 `createdAt`、`updatedAt` 总是覆盖为当前时间；数据导入等场景设置
+  `chaos.mybatis.preserve-insert-time=true`。`chaos.mybatis.id-generator.node-allocation=STATIC` 而没有配置节点号时启动失败。
+- **审计查询必须带租户**：`JdbcAuditEventRepository.find` 在上下文和查询条件都没有租户时抛出 `FORBIDDEN`。跨租户查询调用
+  `findAcrossTenants`；单租户应用设置 `chaos.audit.jdbc.query-tenant-required=false`。
+- **审计脱敏范围扩大**：验证码、会话 ID、签名等整体打码，手机号、证件号、银行卡号保留前 3 后 4
+  （`chaos.audit.sanitizer.mask-personal-identifiers=false` 关闭）。依赖审计属性原值做检索的报表需要调整。
+- **入站 `tracestate` / `baggage` 只接受可信代理传入的值**：服务间直连且依赖 baggage 透传时，把对端网段加入
+  `chaos.web.forwarding.trusted-proxies`，或设置 `chaos.web.forwarding.trust-baggage-headers=true`。
+- **身份请求头只发给内网服务**：Feign 只对服务发现目标附加 `X-User-Id`、`X-Tenant-Id`；`ServiceRestClients` / `ServiceHttpClient`
+  只发给不含 `.` 的主机名、`.svc` / `.svc.cluster.local` 域名、回环与私有网段 IP。其他内部地址（例如 `iam.corp.example.com`、
+  `@FeignClient(url = ...)`）登记到 `chaos.cloud.feign.identity-header-hosts`；自行 `new` 出来的客户端调用
+  `setIdentityHeaderTargets(IdentityHeaderTargets.withHosts(...))`。漏配的表现是对端拿不到租户，`missing-tenant-behavior=deny` 下 SQL 被拒绝。
+- **`@Idempotent` 更严格**：WebFlux 上注解运行时生效（缺少请求头且 `requireKey = true` 返回 400，固定 `key` 直接生效）；
+  Servlet 上带了格式非法的幂等 key（超长、含空白或非 ASCII）返回 400，不再当作没带。
+- **Nacos 动态路由目标限定协议**：只接受 `lb`、`http`、`https`、`ws`、`wss`（`chaos.gateway.nacos-routes.allowed-uri-schemes`）。
+- **对象存储**：上传内容嗅探默认开启，声明类型与文件头不符、或内容为 HTML / SVG / XML / 可执行文件而白名单未列出时拒绝
+  （`chaos.storage.sniff-content-type=false` 关闭，生产模式下会告警）；预签名 PUT 默认关闭（`chaos.storage.presigned-put-enabled=true` 开启）；
+  后端运行期错误统一为 `ObjectStorageException`，按 `IllegalStateException` / `UncheckedIOException` / `OSSException` 捕获的代码需要调整。
+- `AttachmentResponses.inline` 对 HTML、SVG、XML 等降级为附件下载；`ExcelImportUploads.stage` 对空文件、缺文件名返回 400，超限返回 413。
+- 授权服务器 Redis 存储的 JDK 反序列化白名单由 `java.**` 收窄为实际用到的包，自定义对象图用到其他 `java.*` 子包时会被拒绝。
+- 未开启两级缓存时 `@Cacheable` 的 Redis key 增加租户段，升级后旧 key 不再命中，等待过期即可。
+- 部署：示例 k8s 清单的 `chaos-platform-secrets` 拆成按服务的 5 个 Secret；发布到 Maven Central 的命令改为
+  `-Pchaos-release,chaos-publish-central deploy`；`templates/addons/mq.yml` 默认开启 inbox（需要先建 inbox 表）。
+
+### 行为与 API 变化
+
 
 - **退出登录要同时提交 refresh token**：前端调用 `POST /api/v1/auth/logout` 时，除 `Authorization` 头外，以表单参数 `refresh_token`
   提交 refresh token（不要放在 URL 上）。只提交 access token 的旧调用仍可用，但 access token 过期后退出不会结束会话。
@@ -22,6 +94,25 @@
   邮件失败的 `NotificationException` 消息不再包含 SMTP 原文，需要时查看 `getCause()`。
 - **`NotificationService.sendAsync` 的默认线程**：容器中有多个执行器且没有主执行器时，不再使用 JVM 公共线程池，改用 `applicationTaskExecutor` 或虚拟线程。
 - 自定义 `ChatMemory` 实现需要覆盖 `claimToolCall` / `releaseToolCall`，才能防止同一工具调用被并发确认多次。
+- **MQ 消费端默认不再还原消息头里的租户与用户**：此前 `chaos.mq.consumer.trusted-topics` 为空表示全部 topic 受信，现在表示不信任任何 topic。
+  需要在消费逻辑里使用租户 / 用户上下文的服务，二选一：收发双方配置同一个 `chaos.mq.context-signature.secret`（至少 32 字节，推荐），
+  或在消费方把内部 topic 列入 `chaos.mq.consumer.trusted-topics`。过渡期可配置 `trusted-topics: ["*"]` 恢复旧行为。
+  直接 `new ContextRestoringMessageConsumer(delegate)` / `new ReliableMessageConsumerFactory(...)` 不传信任策略的代码同样变为不还原，
+  需显式传入 `ContextHeaderTrustPolicy`。只发布不消费的服务不受影响。详见 [chaos-mq 的信任边界](modules/chaos-mq.md#消费端)。
+- **运维端点的清理保留期下限**：`DELETE /actuator/chaosMqOutboxOps` 的 `olderThan` 不得小于 `chaos.mq.outbox.ops-endpoint.min-retention`（默认 `PT1H`），
+  `/actuator/chaosProcessOps` 的清理不得小于 `chaos.process.ops-endpoint.min-retention`（默认 `P1D`），低于下限返回 400。调用脚本里用了更小值的需调整参数或配置。
+- **生产模式下没有分布式锁的定时任务拒绝启动**：有 Bean 注入了 `DistributedJobRunner` 而容器里没有 `DistributedLock` 时，多实例会重复执行任务。
+  引入 `chaos-redis-starter`；确认只部署单实例时用 `chaos.production-safety.allowed-unsafe-defaults=local-job-runner` 放行。
+- **`FileTaskService.find` / `openResult` 不再返回没有提交人的任务**：定时任务等无登录用户场景提交的任务，改用 `findInternal(taskId)` / `openResultInternal(taskId)`
+  读取（仍按当前租户隔离），这两个方法不要直接暴露给终端用户接口。
+- **RocketMQ 发布结果**：`FLUSH_SLAVE_TIMEOUT`、`SLAVE_NOT_AVAILABLE` 视为已发送（消息已写入主节点），不再抛异常重试。
+- **`NotificationService.sendAsync` 有并发上限**：默认 64 个并发、1024 个排队，超出后返回的 future 以 `NotificationRejectedException` 失败。
+  批量异步发送量大的服务调大 `chaos.service.notify.async-max-concurrency` / `async-queue-capacity`，或改用 `sendReliably`。
+- **授权码换出的令牌进入会话索引并写登录审计**：使用 `authorization_code` 的授权服务器，升级后这些令牌会出现在在线会话列表里，
+  按用户或租户强制下线会一并撤销；每次换令牌多一条 `auth.login.success` 审计。会话索引不可用时换令牌失败（此前不受影响）。
+  升级前签发的授权码令牌不会补登记，最迟在刷新或到期后进入索引或失效。其余授权码 / OIDC 能力默认关闭，
+  见 [授权码流程、OIDC 与单点登录](modules/chaos-authorization.md#授权码流程oidc-与单点登录440)。
+- **自定义代码模板中的 `{{#名称}}`、`{{^名称}}`、`{{/名称}}` 现在是区块语法**，此前按普通文本输出；模板里恰好有这种文本的需要改写。
 
 ## 4.2.x → 4.3.0
 

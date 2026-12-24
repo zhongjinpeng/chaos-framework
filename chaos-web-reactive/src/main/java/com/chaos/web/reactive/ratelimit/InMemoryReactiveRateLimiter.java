@@ -1,5 +1,6 @@
 package com.chaos.web.reactive.ratelimit;
 
+import java.time.Duration;
 import com.chaos.core.ratelimit.RateLimitContext;
 import com.chaos.core.ratelimit.support.InMemoryRateLimiter;
 import reactor.core.publisher.Mono;
@@ -24,5 +25,10 @@ public class InMemoryReactiveRateLimiter implements ReactiveRateLimiter {
     @Override
     public Mono<Boolean> tryAcquire(String key, int permitsPerSecond) {
         return Mono.fromSupplier(() -> delegate.tryAcquire(new RateLimitContext(key, permitsPerSecond)));
+    }
+
+    @Override
+    public Mono<Boolean> tryAcquire(String key, int permits, Duration window) {
+        return Mono.fromSupplier(() -> delegate.tryAcquire(RateLimitContext.perWindow(key, permits, window)));
     }
 }

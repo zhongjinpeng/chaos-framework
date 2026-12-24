@@ -130,6 +130,10 @@ chaos:
 - **合规要求零丢失时不要开启异步**：改用同步写入（并配 `chaos.audit.jdbc.fail-fast=true`），或把审计投递到可靠 MQ。
 
 
+## 运维端点操作审计
+
+outbox 死信（`chaosMqOutboxOps`）、流程与 Saga（`chaosProcessOps`）、文件任务（`chaosFileTasks`）、Kafka / RocketMQ 死信（`chaosMqKafkaDlt`、`chaosMqRocketDlq`）这些运维端点的重放、清理、维护操作，在引入 chaos-audit 后自动发布为审计事件：动作为 `ops.<端点 ID>.<操作>`（例如 `ops.chaosMqOutboxOps.purge`），参数与结果写入审计属性；被拒绝的请求（例如清理保留期低于下限）结果为 `DENIED`。没有引入 chaos-audit 时只保留端点自身的 WARN 日志。需要送到别处时注册自己的 `com.chaos.core.ops.OpsAuditRecorder` Bean；审计出口故障不影响已经执行的运维操作。
+
 ## JDBC 持久化适配、保留期清理与 `chaosAuditEvents` 运维端点
 
 `com.chaos.audit.jdbc.JdbcAuditEventPublisher` 在 `chaos.audit.jdbc.enabled=true` 且容器存在 `JdbcOperations` 时由 `ChaosAuditJdbcAutoConfiguration` 自动装配（优先级高于默认日志审计）。

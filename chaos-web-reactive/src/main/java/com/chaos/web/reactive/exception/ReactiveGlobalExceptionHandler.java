@@ -1,5 +1,6 @@
 package com.chaos.web.reactive.exception;
 
+import java.util.function.Function;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.ChaosException;
 import com.chaos.core.exception.CommonErrorCode;
@@ -53,6 +54,8 @@ public class ReactiveGlobalExceptionHandler {
             "org.springframework.dao.OptimisticLockingFailureException");
 
     private final Supplier<MessageSource> messageSourceSupplier;
+
+    private volatile Function<String, HttpStatus> statusResolver;
 
     /**
      * 创建全局异常处理器，仅使用框架内置国际化资源包。
@@ -205,8 +208,25 @@ public class ReactiveGlobalExceptionHandler {
                 Instant.now().toEpochMilli());
     }
 
-    private static HttpStatus resolveStatus(ChaosException ex) {
+    /**
+     * 设置业务错误码到 HTTP 状态码的映射器（{@code chaos.web.error-status.*}）。
+     *
+     * @param statusResolver 映射器，返回 {@code null} 表示交给框架默认约定；可为 {@code null}
+     * @since 4.4.0
+     */
+    public void setStatusResolver(Function<String, HttpStatus> statusResolver) {
+        this.statusResolver = statusResolver;
+    }
+
+    private HttpStatus resolveStatus(ChaosException ex) {
         ErrorCode errorCode = ex.errorCode();
+        Function<String, HttpStatus> resolver = statusResolver;
+        if (resolver != null && errorCode != null) {
+            HttpStatus mapped = resolver.apply(errorCode.code());
+            if (mapped != null) {
+                return mapped;
+            }
+        }
         // 与 Servlet 栈共用同一约定，保证同一错误码在两种技术栈返回相同 HTTP 状态
         HttpStatus status = HttpStatus.resolve(ErrorCodeConventions.httpStatus(
                 errorCode == null ? null : errorCode.code(), ex instanceof BizException));

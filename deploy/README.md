@@ -4,7 +4,7 @@
 
 | 子目录 | 内容说明 |
 | --- | --- |
-| `deploy/k8s/` | 命名空间与配额（`namespace.yaml`）、共享配置与密钥占位（`configmap.yaml`、`secret.yaml`）、五大示例服务（`auth-server.yaml`、`gateway.yaml`、`order-service.yaml`、`mall-service.yaml`、`crm-service.yaml`）、外部路由（`ingress.yaml`）、网络隔离策略（`networkpolicy.yaml`）及指标抓取（`servicemonitor.yaml`） |
+| `deploy/k8s/` | 命名空间与配额（`namespace.yaml`）、共享配置（`configmap.yaml`）与按服务拆分的密钥占位（`secret.yaml`，每个服务一个 Secret，只含自己读取的键）、五大示例服务（`auth-server.yaml`、`gateway.yaml`、`order-service.yaml`、`mall-service.yaml`、`crm-service.yaml`）、外部路由（`ingress.yaml`）、网络隔离策略（`networkpolicy.yaml`）及指标抓取（`servicemonitor.yaml`） |
 | `deploy/observability/` | 基于 `ChaosMeterNames` 构建的 Grafana 服务治理总览看板（`grafana/`）与 Prometheus 告警规则（`prometheus/`） |
 
 ## 生产管理端口与安全基线
@@ -32,7 +32,7 @@ archetype 与 `chaos create project` 生成的工程使用另一组键名，套�
 kubectl apply -f deploy/k8s/namespace.yaml
 
 # 滚动部署五大示例服务并在失败时自动回滚
-IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 4.3.0
+IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 4.4.0
 
 # 回到最近一次 deploy 之前的版本（只撤销该次改动过的 Deployment，并恢复 ConfigMap；回滚点用完即清除）
 # 回滚未全部成功时回滚点标记为待完成，修复前 deploy 会拒绝执行，需先重新执行 rollback

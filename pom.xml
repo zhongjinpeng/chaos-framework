@@ -86,6 +86,12 @@
             API 兼容检查：默认对比上一个已发布版本；基线不存在时跳过而不是失败。
             按语义化版本判定：PATCH 不允许任何 API 变化，MINOR 只允许兼容新增，MAJOR 允许不兼容变更。
             1.0.0 是首个对外发布版本，没有可比基线；从 1.0.1 起启用检查，compareVersion 设为上一个已发布版本。
+
+            compareVersion 必须对应一个真实存在的 git 标签（scripts/check-release-versions.py 在 CI 中校验它等于
+            "早于当前 revision 的最高标签"）。当前指向 4.2.0：CHANGELOG 里的 4.3.0 没有打标签，也没有可解析的制品，
+            无法作为基线；补打 v4.3.0 后把这里改为 4.3.0。
+            基线制品不在 Maven Central 上，CI 通过 scripts/install-api-baseline.sh 从标签构建后再对比，
+            并由 scripts/verify-api-compatibility.sh 确认没有模块被 ignoreMissingOldVersion 静默跳过。
         -->
         <chaos.api.check.skip>false</chaos.api.check.skip>
         <chaos.release.compareVersion>4.2.0</chaos.release.compareVersion>
@@ -281,8 +287,8 @@
                         <outputName>${project.artifactId}-${project.version}-cyclonedx</outputName>
                         <includeTestScope>false</includeTestScope>
                         <!--
-                          发布走 central-publishing-maven-plugin 而不是 maven-deploy，后者被置为 skip，
-                          cyclonedx 默认的 skipNotDeployed 会据此跳过所有模块，一个 SBOM 都产不出来。
+                          发布到 Central 时走 central-publishing-maven-plugin（chaos-publish-central）而不是 maven-deploy，
+                          后者被置为 skip，cyclonedx 默认的 skipNotDeployed 会据此跳过所有模块，一个 SBOM 都产不出来。
                         -->
                         <skipNotDeployed>false</skipNotDeployed>
                     </configuration>
@@ -634,8 +640,24 @@ japicmp 会按"大版本升级"放行所有不兼容变更，等于没有检查�
                             </execution>
                         </executions>
                     </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <!--
+                发布目标：Maven Central Portal。与 chaos-release 叠加使用：
+                    ./mvnw -Pchaos-release,chaos-publish-central -Dgpg.skip=false deploy
+                单独成 profile 是因为该插件以 extension 方式接管 deploy 阶段并禁用 maven-deploy-plugin，
+                放在 chaos-release 里就无法再把同一批制品发布到企业私服。
+                发布到私服时不启用本 profile，由 maven-deploy-plugin 上传：
+                    ./mvnw -Pchaos-release deploy -DaltDeploymentRepository=<server id>::<仓库地址>
+                （chaos-dependencies 没有 parent，继承不到这里的 distributionManagement，所以私服地址统一走 altDeploymentRepository。）
+            -->
+            <id>chaos-publish-central</id>
+            <build>
+                <plugins>
                     <plugin>
-                        <!-- Maven Central Portal 发布；autoPublish=false，需在 Portal 上人工确认后发布。 -->
+                        <!-- autoPublish=false，需在 Portal 上人工确认后发布。 -->
                         <groupId>org.sonatype.central</groupId>
                         <artifactId>central-publishing-maven-plugin</artifactId>
                         <extensions>true</extensions>

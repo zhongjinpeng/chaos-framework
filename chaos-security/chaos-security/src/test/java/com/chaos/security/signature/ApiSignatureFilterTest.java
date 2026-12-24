@@ -207,6 +207,23 @@ class ApiSignatureFilterTest {
         assertThat(response.getStatus()).isEqualTo(503);
     }
 
+    /**
+     * 畸形查询串是请求无效（401），不能被当成校验服务不可用（503）。
+     */
+    @Test
+    void shouldRejectMalformedQueryWith401InsteadOf503() throws Exception {
+        MockHttpServletRequest request = signedRequest("/open/orders/detail", "{}", "nonce-0401");
+        request.setQueryString("a=%zz");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getContentAsString(StandardCharsets.UTF_8)).contains("API_SIGNATURE_INVALID_UNAUTHORIZED");
+        assertThat(chain.getRequest()).isNull();
+    }
+
     private static MockHttpServletRequest signedRequest(String path, String body, String nonce) {
         return signedRequest("POST", path, body, nonce);
     }

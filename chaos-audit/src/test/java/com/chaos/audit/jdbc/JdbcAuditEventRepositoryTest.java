@@ -127,4 +127,53 @@ class JdbcAuditEventRepositoryTest {
         publisher.publish(AuditEvent.builder(action, outcome).principalId(principal).tenantId("tenant-a")
                 .occurredAt(occurredAt).attributes(Map.of("deviceId", "ios-1")).build());
     }
+
+    /**
+     * 上下文与查询条件都没有租户时默认拒绝，不再返回全部租户的审计；显式关闭后恢复旧行为。
+     */
+    @Test
+    void shouldRejectFindWithoutAnyTenantUnlessExplicitlyAllowed() {
+        AuditEventQuery noTenant = new AuditEventQuery(null, null, null, null, null, null, null);
+
+        assertThatThrownBy(() -> repository.find(noTenant)).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> repository.findBefore(noTenant, null, null, 10)).isInstanceOf(BizException.class);
+        assertThat(repository.findAcrossTenants(noTenant).total()).isEqualTo(4);
+
+        repository.setTenantRequired(false);
+        assertThat(repository.find(noTenant).total()).isEqualTo(4);
+    }
+
+    /**
+     * 游标分页按 (occurred_at, id) 倒序翻页，不重不漏。
+     */
+    @Test
+    void shouldPageByCursorWithoutCounting() {
+        AuditEventQuery query = new AuditEventQuery("tenant-a", null, null, null, null, null, null);
+
+        var first = repository.findBefore(query, null, null, 3);
+        assertThat(first).hasSize(3);
+        assertThat(first.getFirst().event().action()).isEqualTo("operation.order.cancel");
+        var last = first.getLast();
+        var second = repository.findBefore(query, last.event().occurredAt(), last.id(), 3);
+
+        assertThat(second).singleElement()
+                .satisfies(record -> assertThat(record.event().principalId()).isEqualTo("u2"));
+    }
+
+    /**
+     * SQL 标准分页语法（Oracle、SQL Server、DB2）与默认语法结果一致。
+     */
+    @Test
+    void shouldSupportOffsetFetchPagination() {
+        repository.setPagination(JdbcAuditEventRepository.Pagination.OFFSET_FETCH);
+
+        var page = repository.find(new AuditEventQuery("tenant-a", null, null, null, null, null,
+                new PageQuery(2, 3)));
+
+        assertThat(page.total()).isEqualTo(4);
+        assertThat(page.records()).hasSize(1);
+        assertThat(repository.findBefore(new AuditEventQuery("tenant-a", null, null, null, null, null, null),
+                null, null, 2)).hasSize(2);
+        assertThat(repository.deleteBefore(NOW.minus(Duration.ofDays(180)), 10)).isEqualTo(1);
+    }
 }

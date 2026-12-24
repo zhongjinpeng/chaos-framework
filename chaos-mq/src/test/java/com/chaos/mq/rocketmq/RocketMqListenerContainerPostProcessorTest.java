@@ -24,7 +24,8 @@ import org.junit.jupiter.api.Test;
 class RocketMqListenerContainerPostProcessorTest {
 
     private final ReliableMessageConsumerFactory factory = new ReliableMessageConsumerFactory(
-            new InMemoryIdempotentRepository(100), true, "app", "app", Duration.ofHours(1), Duration.ofMinutes(1));
+            new InMemoryIdempotentRepository(100), true, "app", "app", Duration.ofHours(1), Duration.ofMinutes(1),
+            com.chaos.mq.consumer.ContextHeaderTrustPolicy.trustAll());
 
     private final List<String> consumed = new ArrayList<>();
 
@@ -66,6 +67,23 @@ class RocketMqListenerContainerPostProcessorTest {
             assertThat(listener.consumeMessage(List.of(message("m3")), null)).isEqualTo(ConsumeOrderlyStatus.SUCCESS);
         }
         assertThat(consumed).containsExactly("body", "body");
+    }
+
+    /**
+     * 死信重放的消息带有目标消费组：目标消费组照常消费，其他消费组直接确认、不执行业务逻辑。
+     */
+    @Test
+    void shouldSkipDeadLetterReplayTargetedAtAnotherGroup() {
+        MessageExt replayed = message("m9");
+        replayed.putUserProperty(MessageHeaders.REPLAY_TARGET_GROUP, "group-a");
+
+        assertThat(concurrently("group-b", ConsumeConcurrentlyStatus.RECONSUME_LATER)
+                .consumeMessage(List.of(replayed), null)).isEqualTo(ConsumeConcurrentlyStatus.CONSUME_SUCCESS);
+        assertThat(consumed).isEmpty();
+
+        assertThat(concurrently("group-a", ConsumeConcurrentlyStatus.CONSUME_SUCCESS)
+                .consumeMessage(List.of(replayed), null)).isEqualTo(ConsumeConcurrentlyStatus.CONSUME_SUCCESS);
+        assertThat(consumed).containsExactly("group-a:m9:tenant-r");
     }
 
     private MessageListenerConcurrently concurrently(String group, ConsumeConcurrentlyStatus status) {

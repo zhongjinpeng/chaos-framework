@@ -100,12 +100,99 @@ class ReactiveRateLimitRouteKeyTest {
                         .MATCHING_PATTERN_ATTRIBUTE);
     }
 
+    /**
+     * 控制器方法上的 @RateLimit 决定阈值与窗口：每分钟 2 次，第 3 次 429；未标注的方法仍按全局默认值。
+     */
+    @Test
+    void annotatedHandlerUsesItsOwnPermitsAndWindow() throws Exception {
+        HandlerMethodRateLimitRouteResolver resolver = orderResolver();
+        List<String> calls = new ArrayList<>();
+        InMemoryReactiveRateLimiter delegate = new InMemoryReactiveRateLimiter(100);
+        ReactiveRateLimiter recording = new ReactiveRateLimiter() {
+            @Override
+            public Mono<Boolean> tryAcquire(String key, int permitsPerSecond) {
+                calls.add(permitsPerSecond + "/PT1S");
+                return delegate.tryAcquire(key, permitsPerSecond);
+            }
+
+            @Override
+            public Mono<Boolean> tryAcquire(String key, int permits, java.time.Duration window) {
+                calls.add(permits + "/" + window);
+                return delegate.tryAcquire(key, permits, window);
+            }
+        };
+        ReactiveRateLimitWebFilter filter = new ReactiveRateLimitWebFilter(
+                new ChaosWebReactiveProperties(), recording, null, null, resolver);
+
+        assertThat(status(filter, "/orders/sms")).isNull();
+        assertThat(status(filter, "/orders/sms")).isNull();
+        assertThat(status(filter, "/orders/sms")).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(status(filter, "/orders/42")).isNull();
+
+        assertThat(calls).containsExactly("2/PT1M", "2/PT1M", "2/PT1M", "100/PT1S");
+    }
+
+    /**
+     * 限流存储不可用时全局默认拒绝；onError = ALLOW 的接口单独放行，REJECT 的接口在全局放行时仍拒绝。
+     */
+    @Test
+    void limiterFailureRejectsByDefaultAndHonorsPerEndpointPolicy() throws Exception {
+        HandlerMethodRateLimitRouteResolver resolver = orderResolver();
+        ReactiveRateLimiter failing = (key, permits) -> Mono.error(new IllegalStateException("redis down"));
+
+        ReactiveRateLimitWebFilter closed = new ReactiveRateLimitWebFilter(
+                new ChaosWebReactiveProperties(), failing, null, null, resolver);
+        assertThat(status(closed, "/orders/42")).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(status(closed, "/orders/readonly")).isNull();
+
+        ChaosWebReactiveProperties openProperties = new ChaosWebReactiveProperties();
+        openProperties.getRateLimit().setFailOpen(true);
+        ReactiveRateLimitWebFilter open = new ReactiveRateLimitWebFilter(
+                openProperties, failing, null, null, resolver);
+        assertThat(status(open, "/orders/42")).isNull();
+        assertThat(status(open, "/orders/login")).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    private static org.springframework.http.HttpStatusCode status(ReactiveRateLimitWebFilter filter, String path) {
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path).build());
+        filter.filter(exchange, ex -> Mono.empty()).block();
+        return exchange.getResponse().getStatusCode();
+    }
+
+    private static HandlerMethodRateLimitRouteResolver orderResolver() throws Exception {
+        StaticApplicationContext context = new StaticApplicationContext();
+        context.registerSingleton("orderController", OrderController.class);
+        context.refresh();
+        RequestMappingHandlerMapping mapping = new RequestMappingHandlerMapping();
+        mapping.setApplicationContext(context);
+        mapping.afterPropertiesSet();
+        return new HandlerMethodRateLimitRouteResolver(() -> List.of(mapping));
+    }
+
     @Controller
     static class OrderController {
 
         @GetMapping("/orders/{id}")
         Map<String, String> get(@PathVariable String id) {
             return Map.of("id", id);
+        }
+
+        @RateLimit(permits = 2, window = "1m")
+        @GetMapping("/orders/sms")
+        Map<String, String> sms() {
+            return Map.of();
+        }
+
+        @RateLimit(onError = com.chaos.core.ratelimit.RateLimitFailurePolicy.ALLOW)
+        @GetMapping("/orders/readonly")
+        Map<String, String> readonly() {
+            return Map.of();
+        }
+
+        @RateLimit(onError = com.chaos.core.ratelimit.RateLimitFailurePolicy.REJECT)
+        @GetMapping("/orders/login")
+        Map<String, String> login() {
+            return Map.of();
         }
     }
 }

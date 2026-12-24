@@ -174,13 +174,27 @@ class AccessControlGatewayFilterTest {
     }
 
     /**
-     * admin 角色直接放行，便于运维接口不逐条配权限。
+     * 业务里自建的 admin 角色不再跳过权限判断：默认超级管理员编码改成了不易撞名的 platform:super-admin。
+     */
+    @Test
+    void shouldNotTreatPlainAdminRoleAsSuperAdminByDefault() {
+        ChaosGatewayProperties properties = properties(rule("/api/orders/**", List.of(), "order:read"));
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders/1").build());
+        authenticate(exchange, Set.of("admin"), Set.of());
+
+        StepVerifier.create(filter(properties).filter(exchange, next -> Mono.empty())).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    /**
+     * 超级管理员角色直接放行，便于运维接口不逐条配权限。
      */
     @Test
     void shouldAllowAdminRole() {
         ChaosGatewayProperties properties = properties(rule("/api/orders/**", List.of(), "order:read"));
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders/1").build());
-        authenticate(exchange, Set.of("admin"), Set.of());
+        authenticate(exchange, Set.of("platform:super-admin"), Set.of());
 
         StepVerifier.create(filter(properties).filter(exchange, next -> {
             exchange.getResponse().setStatusCode(HttpStatus.NO_CONTENT);

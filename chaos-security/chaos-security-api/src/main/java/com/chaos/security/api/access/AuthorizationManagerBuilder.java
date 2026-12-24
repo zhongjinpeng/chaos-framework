@@ -23,7 +23,9 @@ public class AuthorizationManagerBuilder {
 
     private String policyGroupId = "chaos-configured-access";
 
-    private Set<String> adminRoles = Set.of("admin");
+    private Set<String> adminRoles = Set.of(RbacAuthorizationPolicy.DEFAULT_SUPER_ADMIN_ROLE);
+
+    private Set<String> adminTenantIds = Set.of();
 
     private RoleHierarchy roleHierarchy = RoleHierarchy.none();
 
@@ -60,6 +62,18 @@ public class AuthorizationManagerBuilder {
      */
     public AuthorizationManagerBuilder adminRoles(Collection<String> adminRoles) {
         this.adminRoles = AccessCollections.copyStrings(adminRoles);
+        return this;
+    }
+
+    /**
+     * 限定管理员角色放行只对这些租户的主体生效（通常是平台租户）；为空时不限制租户。
+     *
+     * @param adminTenantIds 允许使用管理员角色的租户 ID
+     * @return 当前构造器
+     * @since 4.4.0
+     */
+    public AuthorizationManagerBuilder adminTenantIds(Collection<String> adminTenantIds) {
+        this.adminTenantIds = AccessCollections.copyStrings(adminTenantIds);
         return this;
     }
 
@@ -141,7 +155,8 @@ public class AuthorizationManagerBuilder {
         if (policySource != null) {
             chain.add(new CompositeAuthorizationPolicy(policyGroupId + "-dynamic", policySource, combiningAlgorithm));
         }
-        chain.add(new RbacAuthorizationPolicy("rbac", adminRoles, roleHierarchy, wildcardPermissionEnabled));
+        chain.add(new RbacAuthorizationPolicy(
+                "rbac", adminRoles, roleHierarchy, wildcardPermissionEnabled, adminTenantIds));
         // 只有配置策略与 RBAC 时决策是纯内存计算，响应式调用方可以不切线程。
         boolean nonBlocking = policySource == null && !customPolicies;
         return new DefaultAuthorizationManager(chain, PolicyCombiningAlgorithm.DENY_OVERRIDES, nonBlocking);

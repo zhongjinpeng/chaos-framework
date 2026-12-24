@@ -138,4 +138,61 @@ class RateLimitInterceptorTest {
                 .build();
         closedMvc.perform(get("/limited")).andExpect(status().isTooManyRequests());
     }
+
+    /**
+     * permits + window 表达“每分钟 2 次”，并把窗口传给限流器。
+     */
+    @Test
+    void shouldLimitByPermitsWithinWindow() throws Exception {
+        java.util.List<com.chaos.core.ratelimit.RateLimitContext> contexts = new java.util.ArrayList<>();
+        InMemoryRateLimiter delegate = new InMemoryRateLimiter();
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new TestController())
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .addInterceptors(new RateLimitInterceptor(
+                        new ChaosWebProperties(),
+                        ctx -> {
+                            contexts.add(ctx);
+                            return delegate.tryAcquire(ctx);
+                        },
+                        new DefaultRateLimitKeyResolver()))
+                .build();
+
+        mvc.perform(get("/limited-window")).andExpect(status().isOk());
+        mvc.perform(get("/limited-window")).andExpect(status().isOk());
+        mvc.perform(get("/limited-window")).andExpect(status().isTooManyRequests());
+
+        org.assertj.core.api.Assertions.assertThat(contexts).allSatisfy(ctx -> {
+            org.assertj.core.api.Assertions.assertThat(ctx.permits()).isEqualTo(2);
+            org.assertj.core.api.Assertions.assertThat(ctx.window()).isEqualTo(java.time.Duration.ofMinutes(1));
+        });
+    }
+
+    /**
+     * 限流存储不可用时全局默认拒绝；接口可以用 onError 单独放行或强制拒绝，覆盖全局配置。
+     */
+    @Test
+    void shouldRejectByDefaultAndHonorPerEndpointPolicyWhenRateLimiterThrows() throws Exception {
+        ChaosWebProperties defaults = new ChaosWebProperties();
+        MockMvc mvc = failingLimiterMvc(defaults);
+        mvc.perform(get("/limited")).andExpect(status().isTooManyRequests());
+        mvc.perform(get("/limited-allow-on-error")).andExpect(status().isOk());
+
+        ChaosWebProperties open = new ChaosWebProperties();
+        open.getRateLimit().setFailOpen(true);
+        MockMvc openMvc = failingLimiterMvc(open);
+        openMvc.perform(get("/limited")).andExpect(status().isOk());
+        openMvc.perform(get("/limited-reject-on-error")).andExpect(status().isTooManyRequests());
+    }
+
+    private static MockMvc failingLimiterMvc(ChaosWebProperties properties) {
+        return MockMvcBuilders.standaloneSetup(new TestController())
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .addInterceptors(new RateLimitInterceptor(
+                        properties,
+                        ctx -> {
+                            throw new IllegalStateException("redis unreachable");
+                        },
+                        new DefaultRateLimitKeyResolver()))
+                .build();
+    }
 }

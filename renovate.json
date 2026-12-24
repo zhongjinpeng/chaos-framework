@@ -1,0 +1,36 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "只处理安全更新：chaos-dependencies 是下游的版本来源，常规升级由维护者按版本规划进行，不交给机器人。",
+  "extends": ["config:recommended", ":disableDependencyDashboard"],
+  "timezone": "Asia/Shanghai",
+  "enabledManagers": ["maven", "maven-wrapper", "github-actions", "pep621"],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["security"],
+    "groupName": "security updates",
+    "commitMessagePrefix": "fix(deps):"
+  },
+  "packageRules": [
+    {
+      "description": "关闭所有常规版本升级；带漏洞修复的更新由 vulnerabilityAlerts 单独放行。",
+      "matchPackageNames": ["*"],
+      "enabled": false
+    },
+    {
+      "description": "GitHub Actions 已钉到提交哈希：保持哈希与版本注释同步，合并成一个 PR。",
+      "matchManagers": ["github-actions"],
+      "enabled": true,
+      "pinDigests": true,
+      "groupName": "github actions",
+      "schedule": ["before 6am on monday"]
+    },
+    {
+      "description": "框架自身的模块版本由 ${revision} 管理，不参与升级。",
+      "matchPackageNames": ["com.chaos:**"],
+      "enabled": false
+    }
+  ],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2
+}

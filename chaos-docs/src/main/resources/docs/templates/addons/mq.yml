@@ -16,3 +16,10 @@ chaos:
       group: ""
       # 幂等窗口，应大于 MQ 最长重投间隔；幂等存储由 chaos-redis-starter 提供。
       idempotent-ttl: 1d
+      inbox:
+        # 推荐：会写数据库的消费者开启 Inbox，去重记录与业务数据在同一个事务里提交。
+        # 默认的 Redis 幂等不是事务性的：业务已提交、DONE 标记还没写入时实例崩溃，重投后业务会再执行一次；
+        # 处理耗时超过 processing-ttl（默认 5 分钟，不续期）时，另一个消费者还可能并发处理同一条消息。
+        # 前置：执行 db/chaos-mq-inbox-schema-{mysql,postgresql,h2}.sql，并有管理业务数据源的事务管理器。
+        # 只调用外部接口、不写本库的消费者保持 false，改用幂等键保护外部调用。
+        enabled: true

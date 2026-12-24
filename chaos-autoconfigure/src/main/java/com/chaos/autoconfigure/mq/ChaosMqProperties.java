@@ -44,6 +44,21 @@ public class ChaosMqProperties {
     @NotNull(message = "chaos.mq.consumer must not be null")
     private Consumer consumer = new Consumer();
 
+    /**
+     * 上下文消息头（租户、用户）签名配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.mq.context-signature must not be null")
+    private ContextSignature contextSignature = new ContextSignature();
+
+    public ContextSignature getContextSignature() {
+        return contextSignature;
+    }
+
+    public void setContextSignature(ContextSignature contextSignature) {
+        this.contextSignature = contextSignature == null ? new ContextSignature() : contextSignature;
+    }
+
     public Publisher getPublisher() {
         return publisher;
     }
@@ -106,14 +121,15 @@ public class ChaosMqProperties {
         private boolean rocketmqAutoWrap = true;
 
         /**
-         * 是否把消息头中的租户、用户还原到消费线程的请求上下文（驱动 MyBatis 租户改写与数据权限）。
-         * 默认 true 以兼容旧行为；消息头可被任何能向 topic 投递消息的一方伪造，存在外部可投递 topic 时应配合
-         * trusted-topics 收窄，或关闭后由业务自行设置租户。trace 与灰度标签不受影响。
+         * 是否允许把消息头中的租户、用户还原到消费线程的请求上下文（驱动 MyBatis 租户改写与数据权限）。
+         * 消息头可被任何能向 topic 投递消息的一方伪造，因此开启后也只还原受信消息：上下文签名有效
+         * （chaos.mq.context-signature.secret），或 topic 列入 trusted-topics。trace 与灰度标签不受影响。
          */
         private boolean trustContextHeaders = true;
 
         /**
-         * 允许还原租户、用户消息头的 topic 白名单，以 * 结尾的条目按前缀匹配（如 order.*）。为空表示全部 topic 受信。
+         * 无签名消息允许还原租户、用户消息头的 topic 白名单，以 * 结尾的条目按前缀匹配（如 order.*），单独的 * 表示全部
+         * topic。为空表示不信任任何 topic（4.4.0 起；此前为空表示全部受信），此时只有签名有效的消息才还原。
          */
         private List<String> trustedTopics = new ArrayList<>();
 
@@ -123,6 +139,13 @@ public class ChaosMqProperties {
         @Valid
         @NotNull(message = "chaos.mq.consumer.kafka-error-handler must not be null")
         private KafkaErrorHandler kafkaErrorHandler = new KafkaErrorHandler();
+
+        /**
+         * RocketMQ 消费死信（%DLQ%消费组）查看与重放配置。
+         */
+        @Valid
+        @NotNull(message = "chaos.mq.consumer.rocketmq-dead-letter must not be null")
+        private RocketmqDeadLetter rocketmqDeadLetter = new RocketmqDeadLetter();
 
         /**
          * 消费端 Inbox（去重记录与业务数据同事务提交）配置。
@@ -205,6 +228,14 @@ public class ChaosMqProperties {
 
         public KafkaErrorHandler getKafkaErrorHandler() {
             return kafkaErrorHandler;
+        }
+
+        public RocketmqDeadLetter getRocketmqDeadLetter() {
+            return rocketmqDeadLetter;
+        }
+
+        public void setRocketmqDeadLetter(RocketmqDeadLetter rocketmqDeadLetter) {
+            this.rocketmqDeadLetter = rocketmqDeadLetter == null ? new RocketmqDeadLetter() : rocketmqDeadLetter;
         }
 
         public void setKafkaErrorHandler(KafkaErrorHandler kafkaErrorHandler) {
@@ -442,6 +473,12 @@ public class ChaosMqProperties {
         private boolean strictOrdering = true;
 
         /**
+         * 允许按消息头 chaos-payload-type 把 outbox 载荷还原成对象的包前缀（含子包），如 com.acme.order。
+         * 为空表示不限制（兼容默认）；配置后其余类型的载荷原样透传 JSON，不实例化类。JDK 的集合、字符串、数字和时间类型始终允许。
+         */
+        private List<String> trustedPayloadPackages = new ArrayList<>();
+
+        /**
          * 派发器配置。
          */
         @Valid
@@ -509,6 +546,14 @@ public class ChaosMqProperties {
             this.strictOrdering = strictOrdering;
         }
 
+        public List<String> getTrustedPayloadPackages() {
+            return trustedPayloadPackages;
+        }
+
+        public void setTrustedPayloadPackages(List<String> trustedPayloadPackages) {
+            this.trustedPayloadPackages = trustedPayloadPackages == null ? new ArrayList<>() : trustedPayloadPackages;
+        }
+
         public Dispatcher getDispatcher() {
             return dispatcher;
         }
@@ -552,12 +597,91 @@ public class ChaosMqProperties {
          */
         private boolean enabled = false;
 
+        /**
+         * 运维端点清理死信时允许的最小保留期，请求的保留期小于该值时返回 400，避免一次调用删除全部死信。
+         */
+        @NotNull(message = "chaos.mq.outbox.ops-endpoint.min-retention must not be null")
+        private Duration minRetention = Duration.ofHours(1);
+
         public boolean isEnabled() {
             return enabled;
         }
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+
+        public Duration getMinRetention() {
+            return minRetention;
+        }
+
+        public void setMinRetention(Duration minRetention) {
+            this.minRetention = minRetention;
+        }
+    }
+
+    /**
+     * RocketMQ 消费死信查看与重放配置。
+     */
+    public static class RocketmqDeadLetter {
+
+        /**
+         * 是否启用死信查看与重放端点 {@code chaosMqRocketDlq}，默认关闭，只应在内部管理端口暴露。
+         */
+        private boolean replayEndpointEnabled = false;
+
+        /**
+         * 保存重放进度的消费组，不能与业务消费组相同；为空时使用 应用名-dlq-replay。
+         */
+        private String replayGroup = "";
+
+        public boolean isReplayEndpointEnabled() {
+            return replayEndpointEnabled;
+        }
+
+        public void setReplayEndpointEnabled(boolean replayEndpointEnabled) {
+            this.replayEndpointEnabled = replayEndpointEnabled;
+        }
+
+        public String getReplayGroup() {
+            return replayGroup;
+        }
+
+        public void setReplayGroup(String replayGroup) {
+            this.replayGroup = replayGroup == null ? "" : replayGroup;
+        }
+    }
+
+    /**
+     * 上下文消息头签名配置：发布端对消息头里的租户、用户做 HMAC-SHA256 签名，消费端验签通过才还原。
+     */
+    public static class ContextSignature {
+
+        /**
+         * 签名密钥，至少 32 字节，收发同一消息的所有服务必须一致。配置后发布端自动签名、消费端自动验签；
+         * 为空时不签名也不验签，消费端只按 chaos.mq.consumer.trusted-topics 判定。应通过环境变量或密钥管理服务注入。
+         */
+        private String secret;
+
+        /**
+         * 仅用于验签的历史密钥，密钥轮换期间保留旧密钥，待在途消息消费完后移除。
+         */
+        private List<String> previousSecrets = new ArrayList<>();
+
+        public String getSecret() {
+            return secret;
+        }
+
+        public void setSecret(String secret) {
+            this.secret = secret;
+        }
+
+        public List<String> getPreviousSecrets() {
+            return previousSecrets;
+        }
+
+        public void setPreviousSecrets(List<String> previousSecrets) {
+            this.previousSecrets = previousSecrets == null ? new ArrayList<>() : previousSecrets;
         }
     }
 

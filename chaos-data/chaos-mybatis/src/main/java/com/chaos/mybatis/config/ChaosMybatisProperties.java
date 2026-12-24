@@ -54,6 +54,20 @@ public class ChaosMybatisProperties {
     private IdGenerator idGenerator = new IdGenerator();
 
     /**
+     * 新增时是否保留实体上已有的 createdAt / updatedAt。默认覆盖为当前时间，防止客户端经 DTO 拷贝伪造创建时间；
+     * 数据迁移、历史数据导入需要保留原始时间时设为 true。
+     */
+    private boolean preserveInsertTime = false;
+
+    public boolean isPreserveInsertTime() {
+        return preserveInsertTime;
+    }
+
+    public void setPreserveInsertTime(boolean preserveInsertTime) {
+        this.preserveInsertTime = preserveInsertTime;
+    }
+
+    /**
      * 雪花算法节点分配方式。
      */
     public enum NodeAllocation {
@@ -383,6 +397,12 @@ public class ChaosMybatisProperties {
         private boolean routingEnabled = false;
 
         /**
+         * 动态租户数据源（由 TenantDataSourceProvider 按需创建）的空闲淘汰时长：超过该时长没有被取用的连接池会被关闭，
+         * 租户再次访问时重新创建。默认 0 表示不淘汰；启用时应大于最长事务耗时，建议不小于 30 分钟。
+         */
+        private Duration datasourceIdleTimeout = Duration.ZERO;
+
+        /**
          * 是否校验写入的租户列取值：INSERT 写入或 UPDATE {@code SET} 的租户列不等于当前租户时拒绝（{@code FORBIDDEN}）。
          * 需要跨租户写入的语句优先在 Mapper 方法上标注 {@code @InterceptorIgnore(tenantLine = "true")}，
          * 只有整体不需要校验时才关闭。
@@ -406,9 +426,10 @@ public class ChaosMybatisProperties {
         private String column = "tenant_id";
 
         /**
-         * 忽略多租户改写的表名前缀。
+         * 忽略多租户改写的表名前缀。默认为空：命中的表不追加租户条件也不受写入防护，
+         * 4.4.0 之前默认的 sys_ 会让 sys_user 这类表跨租户可见，确实需要时请显式配置。
          */
-        private List<String> ignoreTablePrefixes = new ArrayList<>(List.of("sys_"));
+        private List<String> ignoreTablePrefixes = new ArrayList<>();
 
         /**
          * 忽略多租户改写的精确表名。
@@ -438,6 +459,14 @@ public class ChaosMybatisProperties {
 
         public boolean isRoutingEnabled() {
             return routingEnabled;
+        }
+
+        public Duration getDatasourceIdleTimeout() {
+            return datasourceIdleTimeout;
+        }
+
+        public void setDatasourceIdleTimeout(Duration datasourceIdleTimeout) {
+            this.datasourceIdleTimeout = datasourceIdleTimeout == null ? Duration.ZERO : datasourceIdleTimeout;
         }
 
         public void setRoutingEnabled(boolean routingEnabled) {
@@ -520,9 +549,9 @@ public class ChaosMybatisProperties {
         private boolean enabled = true;
 
         /**
-         * 忽略数据权限改写的表名前缀。
+         * 忽略数据权限改写的表名前缀。默认为空（4.4.0 之前默认 sys_），确实需要时请显式配置。
          */
-        private List<String> ignoreTablePrefixes = new ArrayList<>(List.of("sys_"));
+        private List<String> ignoreTablePrefixes = new ArrayList<>();
 
         /**
          * 忽略数据权限改写的精确表名。
@@ -534,6 +563,18 @@ public class ChaosMybatisProperties {
          */
         @NotNull(message = "chaos.mybatis.data-scope.empty-condition-behavior must not be null")
         private EmptyConditionBehavior emptyConditionBehavior = EmptyConditionBehavior.DENY;
+
+        /**
+         * 必须带数据权限的表（精确表名，忽略大小写）。数据权限是按方法声明的：访问这些表的 SQL 如果不在任何
+         * {@code @DataScope} 范围内执行，按 missing-scope-behavior 处理，用来发现漏标。默认为空，不检查。
+         */
+        private List<String> requiredTables = new ArrayList<>();
+
+        /**
+         * 访问 required-tables 中的表却没有声明数据权限时的处理策略，默认只告警。
+         */
+        @NotNull(message = "chaos.mybatis.data-scope.missing-scope-behavior must not be null")
+        private MissingScopeBehavior missingScopeBehavior = MissingScopeBehavior.WARN;
 
         /**
          * 在 PostgreSQL 同系方言下以数值字面量输出的列名白名单（忽略大小写）。
@@ -570,6 +611,22 @@ public class ChaosMybatisProperties {
 
         public void setIgnoreTables(List<String> ignoreTables) {
             this.ignoreTables = ignoreTables == null ? new ArrayList<>() : ignoreTables;
+        }
+
+        public List<String> getRequiredTables() {
+            return requiredTables;
+        }
+
+        public void setRequiredTables(List<String> requiredTables) {
+            this.requiredTables = requiredTables == null ? new ArrayList<>() : requiredTables;
+        }
+
+        public MissingScopeBehavior getMissingScopeBehavior() {
+            return missingScopeBehavior;
+        }
+
+        public void setMissingScopeBehavior(MissingScopeBehavior missingScopeBehavior) {
+            this.missingScopeBehavior = missingScopeBehavior == null ? MissingScopeBehavior.WARN : missingScopeBehavior;
         }
 
         public EmptyConditionBehavior getEmptyConditionBehavior() {
@@ -1003,6 +1060,22 @@ public class ChaosMybatisProperties {
         public void setThreshold(Duration threshold) {
             this.threshold = threshold == null || threshold.isNegative() ? Duration.ofMillis(500) : threshold;
         }
+    }
+
+    /**
+     * 访问"必须带数据权限"的表却没有声明数据权限时的处理策略。
+     *
+     * @since 4.4.0
+     */
+    public enum MissingScopeBehavior {
+        /**
+         * 保持原 SQL，每个"语句 + 表"记录一次 WARN 日志。
+         */
+        WARN,
+        /**
+         * 追加永假条件（查不到、改不到任何数据）并记录 WARN 日志。
+         */
+        DENY
     }
 
     /**

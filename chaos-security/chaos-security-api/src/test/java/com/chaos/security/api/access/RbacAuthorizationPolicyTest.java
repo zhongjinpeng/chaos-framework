@@ -85,4 +85,36 @@ class RbacAuthorizationPolicyTest {
     private AccessSubject subject(Set<String> roles, Set<String> permissions) {
         return AccessSubject.from(new LoginUser("1001", "alice", "tenant-a", roles, permissions));
     }
+
+    /**
+     * 默认超级管理员编码不再是 admin：业务自建的 admin 角色不能跳过权限判断。
+     */
+    @Test
+    void defaultSuperAdminRoleIsNotThePlainAdminRole() {
+        RbacAuthorizationPolicy policy = new RbacAuthorizationPolicy();
+        AccessSubject plainAdmin = new AccessSubject("1", "a", "tenant-a", Set.of("admin"), Set.of(), Map.of());
+        AccessSubject superAdmin = new AccessSubject("2", "b", "tenant-a",
+                Set.of(RbacAuthorizationPolicy.DEFAULT_SUPER_ADMIN_ROLE), Set.of(), Map.of());
+
+        assertThat(policy.decide(AuthorizationRequest.of(plainAdmin, "order:read")).allowed()).isFalse();
+        assertThat(policy.decide(AuthorizationRequest.of(superAdmin, "order:read")).allowed()).isTrue();
+    }
+
+    /**
+     * 配置了平台租户后，其他租户里拿到超级管理员角色编码的主体不能跳过权限判断，但自己的权限照常生效。
+     */
+    @Test
+    void superAdminRoleOnlyAppliesToConfiguredTenants() {
+        RbacAuthorizationPolicy policy = new RbacAuthorizationPolicy(
+                "rbac", Set.of("super"), null, false, Set.of("platform"));
+        AccessSubject platformAdmin = new AccessSubject("1", "a", "platform", Set.of("super"), Set.of(), Map.of());
+        AccessSubject tenantAdmin =
+                new AccessSubject("2", "b", "tenant-a", Set.of("super"), Set.of("order:read"), Map.of());
+        AccessSubject noTenant = new AccessSubject("3", "c", "", Set.of("super"), Set.of(), Map.of());
+
+        assertThat(policy.decide(AuthorizationRequest.of(platformAdmin, "order:delete")).allowed()).isTrue();
+        assertThat(policy.decide(AuthorizationRequest.of(tenantAdmin, "order:delete")).allowed()).isFalse();
+        assertThat(policy.decide(AuthorizationRequest.of(tenantAdmin, "order:read")).allowed()).isTrue();
+        assertThat(policy.decide(AuthorizationRequest.of(noTenant, "order:delete")).allowed()).isFalse();
+    }
 }

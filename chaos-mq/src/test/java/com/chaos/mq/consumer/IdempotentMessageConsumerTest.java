@@ -87,11 +87,39 @@ class IdempotentMessageConsumerTest {
         assertThat(consumed).containsExactly("a", "b");
     }
 
+    /**
+     * 已文档化的非事务边界：业务成功但完成标记写入失败时异常上抛，处理中标记释放，重投后业务会再执行一次。
+     */
+    @Test
+    void shouldRedeliverWhenDoneMarkCannotBeSaved() {
+        List<String> consumed = new ArrayList<>();
+        boolean[] failSave = {true};
+        MapRepository repository = new MapRepository() {
+            @Override
+            public void save(String key, Duration ttl) {
+                if (failSave[0]) {
+                    throw new IllegalStateException("redis down");
+                }
+                super.save(key, ttl);
+            }
+        };
+        IdempotentMessageConsumer<String> consumer = new IdempotentMessageConsumer<>(
+                message -> consumed.add(message.messageId()), repository);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.consume(envelope("msg-9")))
+                .isInstanceOf(IllegalStateException.class);
+        failSave[0] = false;
+        consumer.consume(envelope("msg-9"));
+        consumer.consume(envelope("msg-9"));
+
+        assertThat(consumed).containsExactly("msg-9", "msg-9");
+    }
+
     private static MessageEnvelope<String> envelope(String messageId) {
         return new MessageEnvelope<>(messageId, "order.created", "", "payload", Map.of(), null);
     }
 
-    private static final class MapRepository implements IdempotentRepository {
+    private static class MapRepository implements IdempotentRepository {
 
         private final Map<String, Duration> keys = new HashMap<>();
 

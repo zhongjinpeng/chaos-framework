@@ -15,8 +15,9 @@
 # 必须先成功执行一次 rollback，避免新的部署用半回滚状态覆盖回滚点。
 # namespace.yaml（命名空间与 ResourceQuota）在写入回滚点之前应用，不在回滚范围内。
 #
-# 前置：kubectl 已指向目标集群；Secret（chaos-platform-secrets）由 ExternalSecrets / Vault 等单独管理，
-# 本脚本不会应用 deploy/k8s/secret.yaml，避免把占位密码覆盖到集群。
+# 前置：kubectl 已指向目标集群；每个服务各有一个 Secret（chaos-<清单文件基名>-secrets，如 chaos-gateway-secrets），
+# 由 ExternalSecrets / Vault 等单独管理。本脚本不会应用 deploy/k8s/secret.yaml，避免把占位密码覆盖到集群；
+# 部署前会检查这些 Secret 是否存在，缺少时直接退出，而不是让 Pod 卡在 CreateContainerConfigError。
 # 可调参数（环境变量）：
 #   IMAGE_REGISTRY      镜像仓库前缀，默认 ghcr.io/<仓库 owner>，例如 ghcr.io/acme
 #   K8S_NAMESPACE       命名空间，默认 chaos-system
@@ -141,6 +142,23 @@ rollback_all() {
   kube delete configmap "${ROLLBACK_STATE}" --ignore-not-found
 }
 
+# 每个服务只挂载自己的 Secret（chaos-<清单文件基名>-secrets）；缺少时 Pod 无法创建容器，提前给出明确提示。
+require_service_secrets() {
+  local entry manifest name missing=()
+  for entry in "${SERVICES[@]}"; do
+    read -r _ _ _ manifest <<<"${entry}"
+    name="chaos-${manifest}-secrets"
+    if [[ -z "$(kube get secret "${name}" --ignore-not-found -o name)" ]]; then
+      missing+=("${name}")
+    fi
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo "!! 命名空间 ${K8S_NAMESPACE} 中缺少 Secret：${missing[*]}" >&2
+    echo "   键名见 deploy/k8s/secret.yaml；请通过 ExternalSecrets / Vault 等注入真实值后再部署。" >&2
+    exit 1
+  fi
+}
+
 # 应用清单。函数在 if 条件里调用时 set -e 不生效，因此每一步显式检查返回值。
 apply_release() {
   local tag="$1" registry="$2" config_checksum="$3"
@@ -188,6 +206,7 @@ deploy() {
     echo "!! 回滚点 ${ROLLBACK_STATE} 标记为上次回滚未完成，先执行 scripts/deploy-k8s.sh rollback 再部署" >&2
     exit 1
   fi
+  require_service_secrets
   # 回滚点在 Deployment 与 ConfigMap 变更之前写入（namespace.yaml 已应用，不在回滚范围内）；写入失败直接退出。
   save_rollback_point "${DEPLOY_WORKDIR}"
 

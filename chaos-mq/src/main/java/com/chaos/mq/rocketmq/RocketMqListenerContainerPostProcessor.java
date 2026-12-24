@@ -1,6 +1,7 @@
 package com.chaos.mq.rocketmq;
 
 import com.chaos.mq.MessageEnvelope;
+import com.chaos.mq.MessageHeaders;
 import com.chaos.mq.consumer.IdempotentMessageConsumer;
 import com.chaos.mq.consumer.MessageConsumer;
 import com.chaos.mq.consumer.ReliableMessageConsumerFactory;
@@ -26,7 +27,8 @@ import org.springframework.beans.factory.config.BeanPostProcessor;
  *
  * <p>幂等键使用容器的消费组，同一应用内不同消费组订阅同一 topic 互不影响。业务代码已经用
  * {@link ReliableMessageConsumerFactory#wrap} 手工包装时，内层幂等自动让位，不会自锁。
- * 处理失败或消息仍被其他消费者占用时返回稍后重投，由 RocketMQ 按消费组重试策略处理。</p>
+ * 处理失败或消息仍被其他消费者占用时返回稍后重投，由 RocketMQ 按消费组重试策略处理。
+ * {@link RocketMqDeadLetterReplayer} 重放的死信带有目标消费组，其他消费组跳过。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -79,6 +81,9 @@ public class RocketMqListenerContainerPostProcessor implements BeanPostProcessor
     private static boolean consumeAll(List<MessageExt> messages, ReliableMessageConsumerFactory factory, String group,
             Predicate<MessageExt> delegate) {
         for (MessageExt message : messages) {
+            if (isReplayForAnotherGroup(message, group)) {
+                continue;
+            }
             MessageConsumer<byte[]> handler = envelope -> invokeGuarded(envelope, factory, () -> delegate.test(message));
             try {
                 factory.withConsumerGroup(group).wrap(handler)
@@ -93,6 +98,14 @@ public class RocketMqListenerContainerPostProcessor implements BeanPostProcessor
             }
         }
         return true;
+    }
+
+    /**
+     * 死信重放的消息只应由当初失败的消费组再次处理，其他消费组直接确认。
+     */
+    private static boolean isReplayForAnotherGroup(MessageExt message, String group) {
+        String target = message.getUserProperty(MessageHeaders.REPLAY_TARGET_GROUP);
+        return target != null && !target.isBlank() && group != null && !group.isBlank() && !group.equals(target);
     }
 
     private static void invokeGuarded(MessageEnvelope<byte[]> envelope, ReliableMessageConsumerFactory factory,

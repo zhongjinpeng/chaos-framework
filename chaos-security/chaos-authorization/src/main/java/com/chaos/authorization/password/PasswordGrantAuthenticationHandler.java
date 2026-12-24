@@ -49,6 +49,8 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
 
     private final LoginFailureLimiter loginFailureLimiter;
 
+    private final boolean globalAccountLockEnabled;
+
     /**
      * 创建用户名密码登录处理器。
      */
@@ -76,9 +78,31 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
             ChaosAuthorizationUserService userService,
             CaptchaService captchaService,
             LoginFailureLimiter loginFailureLimiter) {
+        this(userService, captchaService, loginFailureLimiter, true);
+    }
+
+    /**
+     * 创建可关闭“全局账号键”的用户名密码登录处理器。
+     *
+     * <p>全局账号键（{@link #accountLockKey(String)}）只按登录名计数，不含租户。登录名只在租户内唯一的多租户
+     * IAM 场景里，它会把所有租户的同名账号一起锁住，应当关闭（{@code chaos.authorization.login-lock.global-account-lock-enabled=false}）；
+     * 关闭后只按“租户 + 登录名”计数，业务身份服务必须拒绝不存在的租户，否则攻击者每次换一个租户值就能绕过锁定。</p>
+     *
+     * @param userService 业务身份服务
+     * @param captchaService 图形验证码服务，可为空
+     * @param loginFailureLimiter 登录失败限制器，可为空（不锁定）
+     * @param globalAccountLockEnabled 是否同时按不含租户的全局账号键计数
+     * @since 4.4.0
+     */
+    public PasswordGrantAuthenticationHandler(
+            ChaosAuthorizationUserService userService,
+            CaptchaService captchaService,
+            LoginFailureLimiter loginFailureLimiter,
+            boolean globalAccountLockEnabled) {
         this.userService = userService;
         this.captchaService = captchaService;
         this.loginFailureLimiter = loginFailureLimiter;
+        this.globalAccountLockEnabled = globalAccountLockEnabled;
     }
 
     /**
@@ -99,7 +123,8 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
         verifyCaptcha(parameters);
         String tenant = optionalTenant(parameters);
         String lockKey = lockKey(tenant, username);
-        String accountLockKey = accountLockKey(username);
+        // 关闭全局账号键时为 null，后续的占用、退还、清零都跳过它。
+        String accountLockKey = globalAccountLockEnabled ? accountLockKey(username) : null;
         // 校验密码之前先原子占用尝试名额：锁定期内不再调用业务身份服务，并发请求也无法同时越过阈值。
         acquireAttempt(lockKey, accountLockKey);
         LoginUser user;
@@ -110,7 +135,9 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
                     && !(ex instanceof BadCredentialsException || ex instanceof UsernameNotFoundException)) {
                 // 只有凭据错误计为失败，基础设施故障退还名额。
                 loginFailureLimiter.releaseAttempt(lockKey);
-                loginFailureLimiter.releaseAttempt(accountLockKey);
+                if (accountLockKey != null) {
+                    loginFailureLimiter.releaseAttempt(accountLockKey);
+                }
             }
             if (ex instanceof AuthenticationServiceException) {
                 throw new OAuth2AuthenticationException(new OAuth2Error(
@@ -128,7 +155,9 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
         }
         if (loginFailureLimiter != null) {
             loginFailureLimiter.reset(lockKey);
-            loginFailureLimiter.reset(accountLockKey);
+            if (accountLockKey != null) {
+                loginFailureLimiter.reset(accountLockKey);
+            }
         }
         return user;
     }
@@ -138,7 +167,7 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
             return;
         }
         if (loginFailureLimiter.tryAcquireAttempt(lockKey)) {
-            if (loginFailureLimiter.tryAcquireAttempt(accountLockKey)) {
+            if (accountLockKey == null || loginFailureLimiter.tryAcquireAttempt(accountLockKey)) {
                 return;
             }
             loginFailureLimiter.releaseAttempt(lockKey);
@@ -178,6 +207,52 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
      */
     public static String accountLockKey(String username) {
         return "a:" + username.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * 管理员解锁账号：清除“租户 + 登录名”计数，并按需清除不含租户的全局账号键。
+     *
+     * <p>登录时客户端可以用租户 ID 或租户编码提交租户，两种写法对应不同的计数键，解锁时把该租户可能出现的标识
+     * 都传进来；未提交租户时的空租户键总会一并清除。{@code includeGlobal=true} 时同时清除
+     * {@link #accountLockKey(String)}：全局键不区分租户，清除它等于解除所有租户同名账号的全局锁定，
+     * 关闭了全局账号键（{@code global-account-lock-enabled=false}）的部署传 {@code true} 可顺带清掉升级前遗留的全局键。</p>
+     *
+     * @param limiter 登录失败限制器，为 {@code null} 时不做任何事
+     * @param username 登录名
+     * @param includeGlobal 是否同时清除全局账号键
+     * @param tenants 登录时可能提交的租户标识（租户 ID、租户编码），可为空
+     * @since 4.4.0
+     */
+    public static void unlock(
+            LoginFailureLimiter limiter, String username, boolean includeGlobal, String... tenants) {
+        if (limiter == null || username == null || username.isBlank()) {
+            return;
+        }
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>();
+        keys.add(lockKey("", username));
+        if (tenants != null) {
+            for (String tenant : tenants) {
+                if (tenant != null && !tenant.isBlank()) {
+                    keys.add(lockKey(tenant.trim(), username));
+                }
+            }
+        }
+        if (includeGlobal) {
+            keys.add(accountLockKey(username));
+        }
+        keys.forEach(limiter::reset);
+    }
+
+    /**
+     * 实例方法形式的 {@link #unlock(LoginFailureLimiter, String, boolean, String...)}，使用本处理器的限制器。
+     *
+     * @param username 登录名
+     * @param includeGlobal 是否同时清除全局账号键
+     * @param tenants 登录时可能提交的租户标识
+     * @since 4.4.0
+     */
+    public void unlock(String username, boolean includeGlobal, String... tenants) {
+        unlock(loginFailureLimiter, username, includeGlobal, tenants);
     }
 
     private void verifyCaptcha(Map<String, Object> parameters) {

@@ -69,6 +69,58 @@ class ChaosMqAutoConfigurationTest {
             .withPropertyValues("chaos.mq.outbox.dispatcher.initial-delay=1h");
 
     /**
+     * 生产模式下用 * 信任全部 topic 时给出启动诊断告警；既无签名密钥也无白名单时提示租户 / 用户不会还原；
+     * 配置白名单、签名密钥或关闭还原后没有提示。
+     */
+    @Test
+    void shouldDiagnoseContextHeaderTrustConfiguration() {
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true",
+                        "chaos.mq.consumer.trusted-topics=*")
+                .run(context -> assertThat(contextHeaderTrustFindings(context)).singleElement()
+                        .satisfies(finding -> {
+                            assertThat(finding.severity())
+                                    .isEqualTo(com.chaos.autoconfigure.diagnostics.ChaosFeatureReport.Severity.WARN);
+                            assertThat(finding.fix()).contains("chaos.mq.context-signature.secret");
+                        }));
+        contextRunner.withPropertyValues("chaos.mq.consumer.trusted-topics=*")
+                .run(context -> assertThat(contextHeaderTrustFindings(context)).isEmpty());
+        contextRunner.run(context -> assertThat(contextHeaderTrustFindings(context)).singleElement()
+                .satisfies(finding -> {
+                    assertThat(finding.severity())
+                            .isEqualTo(com.chaos.autoconfigure.diagnostics.ChaosFeatureReport.Severity.INFO);
+                    assertThat(finding.fix()).contains("chaos.mq.consumer.trusted-topics");
+                }));
+        contextRunner.withPropertyValues("chaos.mq.consumer.trusted-topics=order.*")
+                .run(context -> assertThat(contextHeaderTrustFindings(context)).isEmpty());
+        contextRunner.withPropertyValues("chaos.mq.consumer.trust-context-headers=false")
+                .run(context -> assertThat(contextHeaderTrustFindings(context)).isEmpty());
+        contextRunner.withPropertyValues(
+                        "chaos.mq.context-signature.secret=0123456789abcdef0123456789abcdef-current")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(com.chaos.mq.context.ContextHeaderSigner.class);
+                    assertThat(contextHeaderTrustFindings(context)).isEmpty();
+                });
+    }
+
+    /**
+     * 未配置签名密钥时不注册签名器；密钥过短时启动失败并给出可操作的诊断。
+     */
+    @Test
+    void shouldRegisterContextHeaderSignerOnlyWithValidSecret() {
+        contextRunner.run(context ->
+                assertThat(context).doesNotHaveBean(com.chaos.mq.context.ContextHeaderSigner.class));
+        contextRunner.withPropertyValues("chaos.mq.context-signature.secret=too-short")
+                .run(context -> assertThat(context).getFailure().rootCause()
+                        .hasMessageContaining("chaos.mq.context-signature.secret"));
+    }
+
+    private static java.util.List<com.chaos.autoconfigure.diagnostics.ChaosFeatureReport.Finding>
+            contextHeaderTrustFindings(org.springframework.context.ApplicationContext context) {
+        return context.getBean("chaosMqContextHeaderTrustDiagnosticRule",
+                com.chaos.autoconfigure.diagnostics.ChaosDiagnosticRule.class).evaluate(null);
+    }
+
+    /**
      * 存在 KafkaTemplate 和 JdbcOperations 时应装配完整 outbox 链路，且写入端不顶替真实发布器。
      */
     @Test
@@ -290,6 +342,22 @@ class ChaosMqAutoConfigurationTest {
         contextRunner.run(context -> assertThat(context).hasSingleBean(RocketMqListenerContainerPostProcessor.class));
         contextRunner.withPropertyValues("chaos.mq.consumer.rocketmq-auto-wrap=false")
                 .run(context -> assertThat(context).doesNotHaveBean(RocketMqListenerContainerPostProcessor.class));
+    }
+
+    @Test
+    void shouldExposeRocketMqDeadLetterEndpointOnlyWhenEnabled() {
+        ApplicationContextRunner rocketmq = contextRunner.withBean(
+                org.apache.rocketmq.spring.core.RocketMQTemplate.class,
+                () -> org.mockito.Mockito.mock(org.apache.rocketmq.spring.core.RocketMQTemplate.class));
+        rocketmq.run(context -> assertThat(context)
+                .doesNotHaveBean(com.chaos.mq.rocketmq.RocketMqDeadLetterEndpoint.class));
+        rocketmq.withPropertyValues("chaos.mq.consumer.rocketmq-dead-letter.replay-endpoint-enabled=true")
+                .run(context -> assertThat(context)
+                        .hasSingleBean(com.chaos.mq.rocketmq.RocketMqDeadLetterEndpoint.class)
+                        .hasSingleBean(com.chaos.mq.rocketmq.RocketMqDeadLetterReplayer.class));
+        contextRunner.withPropertyValues("chaos.mq.consumer.rocketmq-dead-letter.replay-endpoint-enabled=true")
+                .run(context -> assertThat(context)
+                        .doesNotHaveBean(com.chaos.mq.rocketmq.RocketMqDeadLetterEndpoint.class));
     }
 
     @Test

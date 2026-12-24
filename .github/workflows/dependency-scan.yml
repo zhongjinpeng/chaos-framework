@@ -1,0 +1,88 @@
+name: chaos-framework-dependency-scan
+
+# 存量依赖漏洞扫描。
+# dependency-review 只看 PR 引入的增量；chaos-dependencies 给所有下游钉死了版本，
+# 已有依赖后来披露的 CVE 只有定期扫描才能发现。这里每天生成一次聚合 SBOM，用 OSV-Scanner 比对 OSV 漏洞库。
+# 发现漏洞时作业失败（默认分支上的失败会通知仓库的 Actions 订阅者），SBOM 与扫描结果作为产物保留。
+
+on:
+  schedule:
+    # 每天 02:17 UTC；避开整点的调度高峰。
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'chaos-dependencies/pom.xml'
+      - '.github/workflows/dependency-scan.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CHAOS_MAVEN_SETTINGS: -gs .mvn/settings-central.xml -s .mvn/settings-central.xml
+  CYCLONEDX_VERSION: 2.9.1
+  OSV_SCANNER_VERSION: v2.8.1
+
+jobs:
+  osv:
+    name: OSV Scan Of The Aggregate SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # 聚合 SBOM 需要解析反应堆内的模块间依赖，先把框架模块装进 runner 的本地仓库。
+      - name: Install framework modules
+        run: ./mvnw -B ${CHAOS_MAVEN_SETTINGS} -DskipTests install -pl '!chaos-docs,!chaos-architecture-tests,!chaos-benchmarks'
+
+      # 文件名必须是 bom.json / *.cdx.json，OSV-Scanner 才会按 CycloneDX 解析。
+      # 只统计 compile / runtime 依赖：测试依赖不会进入下游的运行时。
+      - name: Generate aggregate SBOM
+        run: >-
+          ./mvnw -B ${CHAOS_MAVEN_SETTINGS}
+          org.cyclonedx:cyclonedx-maven-plugin:${CYCLONEDX_VERSION}:makeAggregateBom
+          -DoutputName=bom -DoutputFormat=json -DincludeTestScope=false -DskipNotDeployed=false
+          -pl '!chaos-docs,!chaos-architecture-tests,!chaos-benchmarks'
+
+      - name: Install OSV-Scanner
+        run: |
+          set -euo pipefail
+          go install "github.com/google/osv-scanner/v2/cmd/osv-scanner@${OSV_SCANNER_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # 需要忽略的误报写进仓库根目录的 osv-scanner.toml（[[IgnoredVulns]]，带 reason 与 ignoreUntil），不要在这里加开关。
+      - name: Scan
+        run: |
+          set -euo pipefail
+          status=0
+          osv-scanner scan source --lockfile=target/bom.json --format=table --output=target/osv-report.txt || status=$?
+          cat target/osv-report.txt
+          # 0：没有漏洞；1：发现漏洞；其他：扫描本身出错（网络、SBOM 解析失败等）。
+          if [[ ${status} -eq 1 ]]; then
+            echo "::error::聚合 SBOM 中发现已知漏洞，见上方报告"
+          elif [[ ${status} -ne 0 ]]; then
+            echo "::error::OSV-Scanner 执行失败，退出码 ${status}"
+          fi
+          exit "${status}"
+
+      - name: Upload SBOM and report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-scan
+          path: |
+            target/bom.json
+            target/osv-report.txt
+          retention-days: 30

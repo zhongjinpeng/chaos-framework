@@ -255,15 +255,61 @@ public class FileTaskService {
     /**
      * 查询当前用户的任务。
      *
+     * <p>没有提交人的任务（定时任务等无登录上下文时提交）不属于任何用户：当前请求同样没有登录用户时不能把两个空值
+     * 当作同一个人，否则任何拿到任务 ID 的匿名调用方都能读取。这类任务只能通过 {@link #findInternal(String)} 访问。</p>
+     *
      * @param taskId 任务 ID
      * @return 任务
      * @throws BizException 任务不存在或不属于当前用户（{@link FileTaskErrorCode#FILE_TASK_NOT_FOUND}）
      */
     public FileTask find(String taskId) {
         return repository.findById(taskId)
-                .filter(task -> Objects.equals(task.ownerId(), RequestContext.userId())
-                        && Objects.equals(task.tenantId(), RequestContext.tenantId()))
+                .filter(FileTaskService::ownedByCurrentUser)
                 .orElseThrow(() -> new BizException(FileTaskErrorCode.FILE_TASK_NOT_FOUND));
+    }
+
+    /**
+     * 不做归属校验地查询任务，只供内部调用（定时任务、运维流程、已自行鉴权的后台逻辑）。
+     *
+     * <p>不要把它直接暴露给以任务 ID 为入参的对外接口。</p>
+     *
+     * @param taskId 任务 ID
+     * @return 任务
+     * @throws BizException 任务不存在（{@link FileTaskErrorCode#FILE_TASK_NOT_FOUND}）
+     * @since 4.4.0
+     */
+    public FileTask findInternal(String taskId) {
+        return repository.findById(taskId)
+                .orElseThrow(() -> new BizException(FileTaskErrorCode.FILE_TASK_NOT_FOUND));
+    }
+
+    /**
+     * 不做归属校验地打开结果文件，只供内部调用；约束同 {@link #findInternal(String)}。
+     *
+     * @param taskId 任务 ID
+     * @return 结果文件内容，调用方负责关闭
+     * @throws BizException 任务不存在，或尚未成功产出结果
+     * @since 4.4.0
+     */
+    public InputStream openResultInternal(String taskId) {
+        FileTask task = findInternal(taskId);
+        if (task.status() != FileTaskStatus.SUCCEEDED || task.objectKey() == null) {
+            throw new BizException(FileTaskErrorCode.FILE_TASK_RESULT_CONFLICT);
+        }
+        return storage.get(bucket, task.objectKey());
+    }
+
+    private static boolean ownedByCurrentUser(FileTask task) {
+        String ownerId = task.ownerId();
+        if (ownerId == null || ownerId.isBlank()) {
+            return false;
+        }
+        return ownerId.equals(RequestContext.userId())
+                && Objects.equals(blankToEmpty(task.tenantId()), blankToEmpty(RequestContext.tenantId()));
+    }
+
+    private static String blankToEmpty(String value) {
+        return value == null || value.isBlank() ? "" : value;
     }
 
     /**

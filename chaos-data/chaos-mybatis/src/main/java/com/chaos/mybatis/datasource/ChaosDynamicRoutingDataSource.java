@@ -46,6 +46,16 @@ public class ChaosDynamicRoutingDataSource extends AbstractRoutingDataSource imp
 
     private final ConcurrentMap<String, DataSource> schemaDataSources = new ConcurrentHashMap<>();
 
+    /**
+     * 各租户数据源最近一次被取用的时间（{@link System#nanoTime()}）。
+     */
+    private final ConcurrentMap<String, Long> tenantLastAccessNanos = new ConcurrentHashMap<>();
+
+    /**
+     * 已被空闲淘汰、等待下一轮再关闭的数据源：留出一轮间隔，让刚取到引用的线程完成取连接。
+     */
+    private final java.util.List<DataSource> retiredTenantDataSources = new java.util.ArrayList<>();
+
     private volatile TenantRouteResolver tenantRouteResolver;
 
     private volatile TenantDataSourceProvider tenantDataSourceProvider;
@@ -185,6 +195,7 @@ public class ChaosDynamicRoutingDataSource extends AbstractRoutingDataSource imp
         if (tenantId.isEmpty()) {
             throw new IllegalStateException("Tenant id must not be blank for route: " + routeKey);
         }
+        tenantLastAccessNanos.put(tenantId, System.nanoTime());
         DataSource cached = dynamicTenantDataSources.get(tenantId);
         if (cached != null) {
             return cached;
@@ -214,6 +225,110 @@ public class ChaosDynamicRoutingDataSource extends AbstractRoutingDataSource imp
                 target -> new SchemaSwitchingDataSource(primaryDataSource, tenantSchemaSwitcher, target));
     }
 
+    /**
+     * 淘汰指定租户已缓存的动态数据源，下次访问时重新向 {@link TenantDataSourceProvider} 获取。
+     *
+     * <p>用于租户改密、迁库或下线之后：缓存的连接池仍指向旧地址，不淘汰只能重启实例。被淘汰的数据源如果实现了
+     * {@link AutoCloseable} 会被立即关闭，仍在使用其连接的事务会失败，应在该租户流量已切走后调用。
+     * 静态路由表（配置的固定数据源）不受影响。</p>
+     *
+     * @param tenantId 租户 ID
+     * @return 存在缓存并已淘汰时返回 {@code true}
+     * @since 4.4.0
+     */
+    public boolean evictTenantDataSource(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return false;
+        }
+        tenantLastAccessNanos.remove(tenantId.trim());
+        DataSource removed = dynamicTenantDataSources.remove(tenantId.trim());
+        schemaDataSources.remove(tenantId.trim());
+        if (removed == null) {
+            return false;
+        }
+        closeQuietly(removed);
+        return true;
+    }
+
+    /**
+     * 淘汰全部已缓存的动态租户数据源，语义同 {@link #evictTenantDataSource(String)}。
+     *
+     * @return 被淘汰的数据源数量
+     * @since 4.4.0
+     */
+    public int evictAllTenantDataSources() {
+        int evicted = 0;
+        for (String tenantId : java.util.List.copyOf(dynamicTenantDataSources.keySet())) {
+            if (evictTenantDataSource(tenantId)) {
+                evicted++;
+            }
+        }
+        return evicted;
+    }
+
+    /**
+     * 当前已缓存动态数据源的租户 ID 快照，供运维端点或指标使用。
+     *
+     * @return 租户 ID 集合
+     * @since 4.4.0
+     */
+    public java.util.Set<String> cachedTenantIds() {
+        return java.util.Set.copyOf(dynamicTenantDataSources.keySet());
+    }
+
+    /**
+     * 淘汰超过指定时长没有被取用的动态租户数据源，释放连接池。
+     *
+     * <p>被淘汰的数据源不会立即关闭，而是在下一次调用本方法时关闭，避免与刚取到引用、尚未取连接的线程竞争；
+     * 租户再次访问时由 {@link TenantDataSourceProvider} 重新创建。空闲时长应大于最长的事务耗时：
+     * 这里按"最近一次取连接"计时，不感知仍被长事务占用的连接。</p>
+     *
+     * @param idleFor 空闲时长，为 {@code null}、零或负数时不淘汰
+     * @return 本次淘汰的数据源个数
+     * @since 4.4.0
+     */
+    public int evictIdleTenantDataSources(java.time.Duration idleFor) {
+        java.util.List<DataSource> toClose;
+        synchronized (retiredTenantDataSources) {
+            toClose = java.util.List.copyOf(retiredTenantDataSources);
+            retiredTenantDataSources.clear();
+        }
+        toClose.forEach(this::closeQuietly);
+        if (idleFor == null || idleFor.isZero() || idleFor.isNegative()) {
+            return 0;
+        }
+        long now = System.nanoTime();
+        long idleNanos = idleFor.toNanos();
+        int evicted = 0;
+        for (String tenantId : java.util.List.copyOf(dynamicTenantDataSources.keySet())) {
+            Long lastAccess = tenantLastAccessNanos.get(tenantId);
+            if (lastAccess != null && now - lastAccess < idleNanos) {
+                continue;
+            }
+            DataSource removed = dynamicTenantDataSources.remove(tenantId);
+            if (removed == null) {
+                continue;
+            }
+            tenantLastAccessNanos.remove(tenantId, lastAccess);
+            synchronized (retiredTenantDataSources) {
+                retiredTenantDataSources.add(removed);
+            }
+            evicted++;
+        }
+        return evicted;
+    }
+
+    private void closeQuietly(DataSource dataSource) {
+        if (dataSource instanceof AutoCloseable closeable && dataSource != primaryDataSource
+                && !staticTargetDataSources.containsValue(dataSource)) {
+            try {
+                closeable.close();
+            } catch (Exception ex) {
+                logger.warn("Failed to close evicted tenant DataSource", ex);
+            }
+        }
+    }
+
     @Override
     public void close() throws Exception {
         Exception firstError = null;
@@ -231,7 +346,14 @@ public class ChaosDynamicRoutingDataSource extends AbstractRoutingDataSource imp
             }
         }
         dynamicTenantDataSources.clear();
+        tenantLastAccessNanos.clear();
         schemaDataSources.clear();
+        java.util.List<DataSource> retired;
+        synchronized (retiredTenantDataSources) {
+            retired = java.util.List.copyOf(retiredTenantDataSources);
+            retiredTenantDataSources.clear();
+        }
+        retired.forEach(this::closeQuietly);
         if (firstError != null) {
             throw firstError;
         }

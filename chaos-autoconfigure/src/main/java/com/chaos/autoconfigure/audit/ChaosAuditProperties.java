@@ -3,6 +3,8 @@ package com.chaos.autoconfigure.audit;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -22,6 +24,21 @@ public class ChaosAuditProperties {
     @Valid
     @NotNull(message = "chaos.audit.async must not be null")
     private Async async = new Async();
+
+    /**
+     * 审计属性脱敏配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.audit.sanitizer must not be null")
+    private Sanitizer sanitizer = new Sanitizer();
+
+    public Sanitizer getSanitizer() {
+        return sanitizer;
+    }
+
+    public void setSanitizer(Sanitizer sanitizer) {
+        this.sanitizer = sanitizer == null ? new Sanitizer() : sanitizer;
+    }
 
     public Async getAsync() {
         return async;
@@ -69,6 +86,68 @@ public class ChaosAuditProperties {
 
         public void setQueueCapacity(int queueCapacity) {
             this.queueCapacity = queueCapacity;
+        }
+    }
+
+    /**
+     * 审计属性脱敏配置：在内置关键字之上追加业务关键字，日志审计与 JDBC 审计共用。
+     *
+     * @since 4.4.0
+     */
+    public static class Sanitizer {
+
+        /**
+         * 追加的敏感属性名关键字（包含匹配，属性名去掉 _ - . 并转小写后比较），命中后整体打码。
+         */
+        private List<String> additionalSensitiveKeywords = new ArrayList<>();
+
+        /**
+         * 追加的敏感属性名（精确匹配），适合 code、pin 这类包含匹配会误伤业务字段的短名字。
+         */
+        private List<String> additionalExactKeys = new ArrayList<>();
+
+        /**
+         * 是否对手机号、证件号、银行卡号等个人标识属性部分打码（保留前 3 位和后 4 位）。
+         */
+        private boolean maskPersonalIdentifiers = true;
+
+        /**
+         * 追加的个人标识属性名关键字（包含匹配），命中后部分打码。
+         */
+        private List<String> additionalPersonalIdentifierKeywords = new ArrayList<>();
+
+        public List<String> getAdditionalSensitiveKeywords() {
+            return additionalSensitiveKeywords;
+        }
+
+        public void setAdditionalSensitiveKeywords(List<String> additionalSensitiveKeywords) {
+            this.additionalSensitiveKeywords =
+                    additionalSensitiveKeywords == null ? new ArrayList<>() : additionalSensitiveKeywords;
+        }
+
+        public List<String> getAdditionalExactKeys() {
+            return additionalExactKeys;
+        }
+
+        public void setAdditionalExactKeys(List<String> additionalExactKeys) {
+            this.additionalExactKeys = additionalExactKeys == null ? new ArrayList<>() : additionalExactKeys;
+        }
+
+        public boolean isMaskPersonalIdentifiers() {
+            return maskPersonalIdentifiers;
+        }
+
+        public void setMaskPersonalIdentifiers(boolean maskPersonalIdentifiers) {
+            this.maskPersonalIdentifiers = maskPersonalIdentifiers;
+        }
+
+        public List<String> getAdditionalPersonalIdentifierKeywords() {
+            return additionalPersonalIdentifierKeywords;
+        }
+
+        public void setAdditionalPersonalIdentifierKeywords(List<String> additionalPersonalIdentifierKeywords) {
+            this.additionalPersonalIdentifierKeywords = additionalPersonalIdentifierKeywords == null
+                    ? new ArrayList<>() : additionalPersonalIdentifierKeywords;
         }
     }
 }

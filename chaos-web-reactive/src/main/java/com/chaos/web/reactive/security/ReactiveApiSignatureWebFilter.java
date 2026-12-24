@@ -125,6 +125,10 @@ public class ReactiveApiSignatureWebFilter implements WebFilter, Ordered {
     private Mono<Void> verify(ServerWebExchange exchange, WebFilterChain chain, byte[] body) {
         ServerHttpRequest request = exchange.getRequest();
         HttpHeaders headers = request.getHeaders();
+        if (!ApiSignatures.isWellFormedQuery(request.getURI().getRawQuery())) {
+            // 畸形查询串（如 ?a=%zz）是请求无效，不是校验服务故障：返回 401，不打错误堆栈。
+            return reject(exchange, ApiSignatureErrorCode.API_SIGNATURE_INVALID_UNAUTHORIZED);
+        }
         return Mono.fromCallable(() -> Optional.of(verifier.verify(new ApiSignatureVerifier.SignedRequest(
                         request.getMethod().name(),
                         request.getPath().pathWithinApplication().value(),

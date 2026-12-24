@@ -45,8 +45,8 @@ public class ChaosGatewayNacosAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    public NacosRouteDefinitionParser nacosRouteDefinitionParser() {
-        return new NacosRouteDefinitionParser();
+    public NacosRouteDefinitionParser nacosRouteDefinitionParser(ChaosGatewayNacosRouteProperties properties) {
+        return new NacosRouteDefinitionParser(properties.getAllowedUriSchemes(), properties.getAllowedUriHosts());
     }
 
     /**

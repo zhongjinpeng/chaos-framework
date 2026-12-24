@@ -1,5 +1,6 @@
 package com.chaos.web.reactive.ratelimit;
 
+import java.time.Duration;
 import com.chaos.core.ratelimit.RateLimitContext;
 import com.chaos.core.ratelimit.RateLimiter;
 import java.util.Objects;
@@ -49,6 +50,15 @@ public class RateLimiterReactiveAdapter implements ReactiveRateLimiter {
             return Mono.just(false);
         }
         return Mono.fromCallable(() -> delegate.tryAcquire(new RateLimitContext(key, permitsPerSecond)))
+                .subscribeOn(scheduler);
+    }
+
+    @Override
+    public Mono<Boolean> tryAcquire(String key, int permits, Duration window) {
+        if (permits < 1) {
+            return Mono.just(false);
+        }
+        return Mono.fromCallable(() -> delegate.tryAcquire(RateLimitContext.perWindow(key, permits, window)))
                 .subscribeOn(scheduler);
     }
 

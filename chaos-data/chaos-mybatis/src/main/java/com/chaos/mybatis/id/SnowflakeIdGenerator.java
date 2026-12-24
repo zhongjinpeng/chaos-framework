@@ -128,8 +128,10 @@ public final class SnowflakeIdGenerator extends DefaultIdentifierGenerator imple
                 throw new IllegalStateException("Snowflake node lease (worker=" + lease.workerId()
                         + ", datacenter=" + lease.datacenterId() + ") is no longer held; refusing to generate ids");
             }
-            long w = lease.workerId();
-            long d = lease.datacenterId();
+            // 只读一次节点快照再拆分：租约自愈切换槽位时，分两次读可能拼出新旧槽位各一半的节点组合。
+            long node = lease.nodeId();
+            long w = node % 32;
+            long d = node / 32;
             LeasedDelegate current = this.leasedDelegate;
             if (current == null || current.workerId() != w || current.datacenterId() != d) {
                 synchronized (this) {

@@ -1,5 +1,6 @@
 package com.chaos.gateway.filter;
 
+import com.chaos.core.net.RequestPaths;
 import com.chaos.gateway.config.ChaosGatewayProperties;
 import java.util.List;
 import java.util.Locale;
@@ -80,15 +81,6 @@ public final class GatewayWhitelistMatcher {
                 return true;
             }
         }
-        String decodedPath = request.getURI().getPath();
-        if (decodedPath == null) {
-            return false;
-        }
-        for (String segment : decodedPath.split("/", -1)) {
-            if (".".equals(segment) || "..".equals(segment)) {
-                return true;
-            }
-        }
-        return false;
+        return RequestPaths.hasDotSegment(request.getURI().getPath());
     }
 }

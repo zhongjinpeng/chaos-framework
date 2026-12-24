@@ -17,7 +17,8 @@ import org.springframework.util.ReflectionUtils;
  * 统一生产安全检查器。
  *
  * <p>扫描所有配置类中标注了 {@link UnsafeForProduction} 的 {@code @Bean} 方法，
- * 在生产模式下如果容器中存在对应类型的 Bean 实例，默认阻断启动（见 {@link ProductionSafety}）。</p>
+ * 在生产模式下如果容器中存在对应类型的 Bean 实例，默认阻断启动（见 {@link ProductionSafety}）。
+ * 同时检查 {@link ProductionSafety#unsafeSwitchViolations} 列出的危险开关。</p>
  *
  * <p>列入 {@code chaos.production-safety.allowed-unsafe-defaults} 的实现（简单类名的 kebab-case，
  * 例如 {@code in-memory-rate-limiter}）按名称放行。</p>
@@ -40,6 +41,7 @@ public class ProductionSafetyEnforcer implements SmartInitializingSingleton {
 
     @Override
     public void afterSingletonsInstantiated() {
+        ProductionSafety.warnIfUnmarkedEnvironment(environment);
         if (!ProductionSafety.isProductionEnvironment(environment)) {
             return;
         }
@@ -57,6 +59,8 @@ public class ProductionSafetyEnforcer implements SmartInitializingSingleton {
                 scanConfigurationClass(userClass, violations);
             }
         }
+        // 危险 Bean 之外，再检查会让隔离或撤销失效的危险开关。
+        violations.addAll(ProductionSafety.unsafeSwitchViolations(environment));
         ProductionSafety.report(environment, new ArrayList<>(violations));
     }
 

@@ -1,5 +1,8 @@
 package com.chaos.tenant.reactive;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.chaos.core.net.RequestPaths;
 import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.exception.ErrorCode;
@@ -56,7 +59,7 @@ public class ReactiveTenantAccessWebFilter implements WebFilter, Ordered {
 
     private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
 
-    private static final System.Logger LOGGER = System.getLogger(ReactiveTenantAccessWebFilter.class.getName());
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReactiveTenantAccessWebFilter.class);
 
     private final TenantAccessValidator validator;
 
@@ -115,8 +118,7 @@ public class ReactiveTenantAccessWebFilter implements WebFilter, Ordered {
                     .subscribeOn(scheduler)
                     .map(Optional::of)
                     .onErrorResume(ex -> {
-                        LOGGER.log(System.Logger.Level.ERROR,
-                                "Reactive tenant access validation failed for tenantId=" + tenantId, ex);
+                        LOGGER.error("Reactive tenant access validation failed for tenantId=" + tenantId, ex);
                         return Mono.just(Optional.empty());
                     })
                     .flatMap(optionalDecision -> {
@@ -130,6 +132,15 @@ public class ReactiveTenantAccessWebFilter implements WebFilter, Ordered {
                             metrics.increment(ChaosMeterNames.TENANT_DENIED,
                                     ChaosMeterNames.TAG_SOURCE, "web-reactive",
                                     ChaosMeterNames.TAG_REASON, denialReason(decision));
+                            if (decision.malformed()) {
+                                return writeError(exchange, HttpStatus.BAD_REQUEST,
+                                        CommonErrorCode.BAD_REQUEST, "tenant id is malformed", traceId);
+                            }
+                            if (decision.unavailable()) {
+                                return writeError(exchange, HttpStatus.SERVICE_UNAVAILABLE,
+                                        CommonErrorCode.SERVICE_UNAVAILABLE,
+                                        CommonErrorCode.SERVICE_UNAVAILABLE.message(), traceId);
+                            }
                             return writeError(exchange, HttpStatus.FORBIDDEN,
                                     CommonErrorCode.FORBIDDEN, "tenant access denied", traceId);
                         }
@@ -148,29 +159,20 @@ public class ReactiveTenantAccessWebFilter implements WebFilter, Ordered {
         if (excludePaths.isEmpty()) {
             return false;
         }
-        String rawUri = exchange.getRequest().getURI().getRawPath();
-        if (rawUri == null || rawUri.indexOf(';') >= 0 || rawUri.indexOf('\\') >= 0) {
-            return false;
-        }
-        String lowerRaw = rawUri.toLowerCase(Locale.ROOT);
-        if (lowerRaw.contains("..") || lowerRaw.contains("%2e") || lowerRaw.contains("%2f")
-                || lowerRaw.contains("%5c") || lowerRaw.contains("%25") || lowerRaw.contains("%3b")
-                || lowerRaw.contains("%00")) {
-            return false;
-        }
         String path = exchange.getRequest().getPath().pathWithinApplication().value();
-        if (path.isEmpty() || path.contains("//")) {
+        if (RequestPaths.isAmbiguous(exchange.getRequest().getURI().getRawPath(), path)) {
             return false;
-        }
-        for (String segment : path.split("/", -1)) {
-            if (".".equals(segment) || "..".equals(segment)) {
-                return false;
-            }
         }
         return excludePaths.stream().anyMatch(pattern -> PATH_MATCHER.match(pattern, path));
     }
 
     private static String denialReason(TenantAccessDecision decision) {
+        if (decision.malformed()) {
+            return "malformed";
+        }
+        if (decision.unavailable()) {
+            return "unavailable";
+        }
         String tenantId = decision.tenant().tenantId();
         if (tenantId == null || tenantId.isBlank()) {
             return "missing";

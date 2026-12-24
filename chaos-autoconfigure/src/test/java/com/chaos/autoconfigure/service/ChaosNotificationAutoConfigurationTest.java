@@ -79,4 +79,49 @@ class ChaosNotificationAutoConfigurationTest {
                     assertThat(events).containsExactly("sys_notice");
                 });
     }
+
+    /**
+     * 异步并发与排队上限取自配置：并发 1、不排队时，第一条还在发送，第二条就被拒绝而不是无限起线程。
+     */
+    @Test
+    void asyncLimitsShouldComeFromProperties() {
+        java.util.concurrent.CountDownLatch sending = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        com.chaos.service.notify.NotificationChannel blocking = new com.chaos.service.notify.NotificationChannel() {
+            @Override
+            public String name() {
+                return "sms";
+            }
+
+            @Override
+            public void send(Notification notification) {
+                sending.countDown();
+                try {
+                    if (!release.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("release latch timed out");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+            }
+        };
+        contextRunner.withBean("smsChannel", com.chaos.service.notify.NotificationChannel.class, () -> blocking)
+                .withPropertyValues("chaos.service.notify.async-max-concurrency=1",
+                        "chaos.service.notify.async-queue-capacity=0")
+                .run(context -> {
+                    NotificationService service = context.getBean(NotificationService.class);
+                    Notification notification = new Notification("sms", List.of("138"), null, "c", Map.of());
+                    java.util.concurrent.CompletableFuture<Void> first = service.sendAsync(notification);
+                    assertThat(sending.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+                    java.util.concurrent.CompletableFuture<Void> second = service.sendAsync(notification);
+                    assertThat(second).isCompletedExceptionally();
+                    assertThat(second.handle((ignored, ex) -> ex).join())
+                            .isInstanceOf(com.chaos.service.notify.NotificationRejectedException.class);
+
+                    release.countDown();
+                    first.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                });
+    }
 }

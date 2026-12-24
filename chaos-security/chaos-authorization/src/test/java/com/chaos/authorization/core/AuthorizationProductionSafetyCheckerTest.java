@@ -282,4 +282,44 @@ class AuthorizationProductionSafetyCheckerTest {
                 .scope("read")
                 .build();
     }
+
+    /**
+     * 生产环境把 JWK 放在 Redis 却没有配置加密密钥：签名私钥是明文，必须阻止启动；配置密钥或具名放行后通过。
+     */
+    @Test
+    void shouldFailWhenProductionStoresJwkInRedisWithoutEncryptionKey() {
+        ChaosAuthorizationProperties properties = productionSafeProperties();
+        properties.getJwk().setStoreType(ChaosAuthorizationProperties.JwkStoreType.REDIS);
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty("chaos.production-safety.production-mode", "true");
+
+        assertThatThrownBy(() -> new AuthorizationProductionSafetyChecker(properties, environment)
+                .run(new DefaultApplicationArguments()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("redis-encryption-key")
+                .hasMessageContaining("plaintext-redis-jwk");
+
+        MockEnvironment allowed = new MockEnvironment()
+                .withProperty("chaos.production-safety.production-mode", "true")
+                .withProperty("chaos.production-safety.allowed-unsafe-defaults", "plaintext-redis-jwk");
+        assertThatCode(() -> new AuthorizationProductionSafetyChecker(properties, allowed)
+                .run(new DefaultApplicationArguments())).doesNotThrowAnyException();
+
+        properties.getJwk().setRedisEncryptionKey("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
+        assertThatCode(() -> new AuthorizationProductionSafetyChecker(properties, environment)
+                .run(new DefaultApplicationArguments())).doesNotThrowAnyException();
+    }
+
+    /**
+     * 没人登记过的 profile 名按生产对待，换个名字不能绕过授权服务器的生产检查。
+     */
+    @Test
+    void unrecognizedProfileShouldBeTreatedAsProduction() {
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("online");
+
+        assertThatThrownBy(() -> new AuthorizationProductionSafetyChecker(
+                new ChaosAuthorizationProperties(), environment).run(new DefaultApplicationArguments()))
+                .isInstanceOf(IllegalStateException.class);
+    }
 }

@@ -43,6 +43,40 @@ class ChaosJobAutoConfigurationTest {
     }
 
     /**
+     * 生产模式下无分布式锁的执行器被业务 Bean 使用时阻断启动；未被使用、已放行或有锁时不受影响。
+     */
+    @Test
+    void shouldRejectLocalRunnerInProductionOnlyWhenUsed() {
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
+                .run(context -> assertThat(context).hasNotFailed());
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
+                .withBean("orderJobs", JobUser.class)
+                .run(context -> assertThat(context).getFailure()
+                        .hasMessageContaining("local-job-runner")
+                        .hasMessageContaining("orderJobs"));
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true",
+                        "chaos.production-safety.allowed-unsafe-defaults=local-job-runner")
+                .withBean("orderJobs", JobUser.class)
+                .run(context -> assertThat(context).hasNotFailed());
+        contextRunner.withPropertyValues("chaos.production-safety.production-mode=true")
+                .withBean(DistributedLock.class, () -> mock(DistributedLock.class))
+                .withBean("orderJobs", JobUser.class)
+                .run(context -> assertThat(context).hasNotFailed());
+        contextRunner.withBean("orderJobs", JobUser.class)
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    /**
+     * 注入任务执行器的业务 Bean。
+     */
+    static class JobUser {
+
+        JobUser(DistributedJobRunner runner) {
+            assertThat(runner).isNotNull();
+        }
+    }
+
+    /**
      * 总开关关闭时不注册任何 Bean。
      */
     @Test

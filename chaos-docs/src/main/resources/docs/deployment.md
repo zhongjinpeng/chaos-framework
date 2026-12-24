@@ -26,7 +26,7 @@
 | --- | --- |
 | `namespace.yaml` | 创建 `chaos-system` 命名空间（启用 `restricted` Pod 安全标准）与 `ResourceQuota` |
 | `configmap.yaml` | 统一管理 `SPRING_PROFILES_ACTIVE=prod`、`MANAGEMENT_SERVER_PORT=9090`、Nacos、Redis、MySQL、Kafka 连接地址 |
-| `secret.yaml` | 统一管理数据库密码、Redis 密码、JWK/加密密钥与 OAuth2 客户端密钥（生产必须对接 ExternalSecrets / Vault） |
+| `secret.yaml` | 按服务拆分的 5 个 Secret（`chaos-auth-server-secrets`、`chaos-gateway-secrets`、`chaos-order-service-secrets`、`chaos-mall-service-secrets`、`chaos-crm-service-secrets`），每个只含该服务读取的键：网关拿不到数据库密码与 JWK 加密密钥，业务服务拿不到 OAuth2 客户端口令。全部是占位值，原样应用后服务不可用（生产必须对接 ExternalSecrets / Vault） |
 | `auth-server.yaml` | `example-auth-server`（业务端口 `9000` / 内部管理端口 `9090`）Deployment + Service + HPA + PDB |
 | `gateway.yaml` | `example-gateway`（业务端口 `8080` / 内部管理端口 `9090`）Deployment + Service + HPA + PDB |
 | `order-service.yaml` | `example-order-service`（业务端口 `8081` / 内部管理端口 `9090`）Deployment + Service + HPA + PDB |
@@ -80,7 +80,7 @@ kubectl apply -f deploy/k8s/secret.yaml      # 仅限本地或测试集群
 之后的发布统一使用 `scripts/deploy-k8s.sh`，它依次应用 `namespace`、`configmap`、`auth-server`、`order-service`、`mall-service`、`crm-service`、`gateway`、`ingress`、`networkpolicy`（自动跳过占位 `secret.yaml`），把 **5 个 Deployment** 切到指定镜像并逐一等待滚动完成；任一步骤失败（包括 `kubectl apply` 失败）或任一服务未在 `ROLLOUT_TIMEOUT`（默认 300s）内就绪时，自动恢复到部署前的版本并以非 0 退出。部署开始前脚本把各 Deployment 的 revision 和 `chaos-common-config` 内容记录到集群内的 ConfigMap `chaos-deploy-rollback`（回滚点）；回滚只对 revision 发生变化的 Deployment 执行 `rollout undo --to-revision=<部署前 revision>` 并恢复 ConfigMap，完成后清除回滚点，重复执行 `rollback` 不会把服务又切回去：
 
 ```bash
-IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 4.3.0
+IMAGE_REGISTRY=ghcr.io/acme scripts/deploy-k8s.sh deploy 4.4.0
 scripts/deploy-k8s.sh rollback
 ```
 
@@ -102,6 +102,6 @@ scripts/deploy-k8s.sh rollback
 
 1. 仓库 Settings → Environments 创建 `staging`、`production`，`production` 配置人工审批（Required reviewers）。
 2. 每个环境添加 Secret `KUBE_CONFIG`（kubeconfig 的 base64）。
-3. 集群内的 `chaos-platform-secrets` 单独管理，流水线不会覆盖。
+3. 集群内各服务的 Secret（`chaos-<服务>-secrets`，见 `deploy/k8s/secret.yaml`）单独管理，流水线不会覆盖；缺少任何一个时 `scripts/deploy-k8s.sh` 在变更前直接失败。
 
 测试不在发布流水线中重复执行：合并到主干前由 [CI](testing-and-ci.md#2-ci-流水线) 完成。业务项目复制 `release.yml` 与 `deploy-k8s.sh` 后，替换其中的服务清单（模块目录、镜像名、Deployment 与容器名）即可。

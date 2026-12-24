@@ -3,6 +3,7 @@ package com.chaos.autoconfigure.audit.jdbc;
 import com.chaos.audit.AuditAttributeSanitizer;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.DefaultAuditAttributeSanitizer;
+import com.chaos.audit.LoggingAuditEventPublisher;
 import com.chaos.audit.actuate.AuditEventsEndpoint;
 import com.chaos.audit.jdbc.AuditRetentionPurger;
 import com.chaos.audit.jdbc.JdbcAuditEventPublisher;
@@ -96,8 +97,10 @@ public class ChaosAuditJdbcAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    public AuditAttributeSanitizer auditAttributeSanitizer(ChaosAuditJdbcProperties properties) {
-        return new DefaultAuditAttributeSanitizer(properties.getSensitiveKeywords(), properties.getMaskValue());
+    public AuditAttributeSanitizer auditAttributeSanitizer(
+            ChaosAuditJdbcProperties properties, ChaosAuditProperties auditProperties) {
+        return AuditPublishers.sanitizer(
+                properties.getSensitiveKeywords(), properties.getMaskValue(), auditProperties.getSanitizer());
     }
 
     /**
@@ -138,18 +141,19 @@ public class ChaosAuditJdbcAutoConfiguration {
                 transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             }
             ObjectMapper objectMapper = objectMapperProvider.getIfAvailable(ObjectMapper::new);
+            // 落库失败、异步队列满时降级到日志发布器：审计表里缺的事件至少还能在日志里查到。
+            LoggingAuditEventPublisher loggingFallback = new LoggingAuditEventPublisher(attributeSanitizer);
+            JdbcAuditEventPublisher jdbcPublisher = new JdbcAuditEventPublisher(
+                    jdbcOperations,
+                    objectMapper,
+                    properties.getTableName(),
+                    properties.isFailFast(),
+                    attributeSanitizer,
+                    transactionTemplate,
+                    idGenerator);
+            jdbcPublisher.setFailureFallback(loggingFallback);
             return AuditPublishers.wrap(
-                    new JdbcAuditEventPublisher(
-                            jdbcOperations,
-                            objectMapper,
-                            properties.getTableName(),
-                            properties.isFailFast(),
-                            attributeSanitizer,
-                            transactionTemplate,
-                            idGenerator),
-                    auditProperties,
-                    metricsProvider.getIfAvailable()
-            );
+                    jdbcPublisher, auditProperties, metricsProvider.getIfAvailable(), loggingFallback);
         }
 
         /**
@@ -162,10 +166,13 @@ public class ChaosAuditJdbcAutoConfiguration {
                 JdbcOperations jdbcOperations,
                 ObjectProvider<ObjectMapper> objectMapperProvider,
                 ChaosAuditJdbcProperties properties) {
-            return new JdbcAuditEventRepository(
+            JdbcAuditEventRepository repository = new JdbcAuditEventRepository(
                     jdbcOperations,
                     objectMapperProvider.getIfAvailable(ObjectMapper::new),
                     properties.getTableName());
+            repository.setTenantRequired(properties.isQueryTenantRequired());
+            repository.setPagination(properties.getPagination());
+            return repository;
         }
 
         /**

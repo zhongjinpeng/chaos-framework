@@ -66,6 +66,8 @@ public class TraceFilter extends OncePerRequestFilter {
 
     private final CurrentSpanProvider currentSpanProvider;
 
+    private volatile boolean trustBaggageHeaders;
+
     /**
      * 创建使用安全默认值的 trace 过滤器：不信任身份请求头，客户端 IP 取直连地址。
      *
@@ -117,6 +119,16 @@ public class TraceFilter extends OncePerRequestFilter {
     }
 
     /**
+     * 设置是否无条件接受入站 {@code tracestate} / {@code baggage}，默认只接受可信代理传入的值。
+     *
+     * @param trustBaggageHeaders 是否无条件接受
+     * @since 4.4.0
+     */
+    public void setTrustBaggageHeaders(boolean trustBaggageHeaders) {
+        this.trustBaggageHeaders = trustBaggageHeaders;
+    }
+
+    /**
      * 初始化请求级 trace 上下文并继续执行过滤器链。
      */
     @Override
@@ -134,6 +146,8 @@ public class TraceFilter extends OncePerRequestFilter {
         try {
             boolean trustedProxy = clientIpResolver.isTrustedProxy(request);
             boolean identityTrusted = trustIdentityHeaders && trustedProxy;
+            // tracestate / baggage 会原样转发给所有下游，只接受可信对端传入的值。
+            boolean propagationTrusted = trustBaggageHeaders || trustedProxy;
             String tenantId = identityTrusted ? request.getHeader(ChaosHeaders.TENANT_ID) : null;
             String userId = identityTrusted ? request.getHeader(ChaosHeaders.USER_ID) : null;
             Optional<CurrentSpanProvider.SpanIds> externalSpan = currentSpanProvider.currentSpan();
@@ -143,8 +157,8 @@ public class TraceFilter extends OncePerRequestFilter {
                         externalSpan.get().traceId(),
                         externalSpan.get().spanId(),
                         null,
-                        request.getHeader(ChaosHeaders.TRACESTATE),
-                        request.getHeader(ChaosHeaders.BAGGAGE),
+                        propagationTrusted ? request.getHeader(ChaosHeaders.TRACESTATE) : null,
+                        propagationTrusted ? request.getHeader(ChaosHeaders.BAGGAGE) : null,
                         tenantId,
                         userId,
                         appName
@@ -153,8 +167,8 @@ public class TraceFilter extends OncePerRequestFilter {
                 TraceContext.startServer(
                         request.getHeader(ChaosHeaders.TRACE_ID),
                         request.getHeader(ChaosHeaders.TRACEPARENT),
-                        request.getHeader(ChaosHeaders.TRACESTATE),
-                        request.getHeader(ChaosHeaders.BAGGAGE),
+                        propagationTrusted ? request.getHeader(ChaosHeaders.TRACESTATE) : null,
+                        propagationTrusted ? request.getHeader(ChaosHeaders.BAGGAGE) : null,
                         tenantId,
                         userId,
                         appName

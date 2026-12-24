@@ -34,7 +34,7 @@ import org.springframework.kafka.support.KafkaUtils;
  * {@link IdempotentMessageConsumer}，两者通过线程级重入登记协同工作，不会发生重复加锁冲突。</p>
  *
  * <p>信任边界：消息头中的租户 / 用户会写入请求上下文并驱动 MyBatis 租户改写，只对
- * {@link ContextHeaderTrustPolicy} 允许的 topic 还原（默认信任全部 topic，兼容旧行为）。</p>
+ * {@link ContextHeaderTrustPolicy} 认可的消息还原（签名有效或 topic 在白名单内；默认不还原）。</p>
  *
  * @param <K> 消息 key 类型
  * @param <V> 消息体类型
@@ -81,7 +81,7 @@ public class ChaosKafkaRecordInterceptor<K, V> implements RecordInterceptor<K, V
             Duration idempotentTtl,
             Duration processingTtl) {
         this(idempotentRepository, idempotentRequired, consumerGroup, appName, idempotentTtl, processingTtl,
-                ContextHeaderTrustPolicy.trustAll());
+                ContextHeaderTrustPolicy.trustNone());
     }
 
     /**
@@ -93,7 +93,7 @@ public class ChaosKafkaRecordInterceptor<K, V> implements RecordInterceptor<K, V
      * @param appName 当前应用名称
      * @param idempotentTtl 完成标记保留时长
      * @param processingTtl 处理中标记保留时长
-     * @param trustPolicy 租户 / 用户消息头信任策略，为 {@code null} 时信任全部 topic
+     * @param trustPolicy 租户 / 用户消息头信任策略，为 {@code null} 时不信任任何 topic
      */
     public ChaosKafkaRecordInterceptor(
             IdempotentRepository idempotentRepository,
@@ -103,7 +103,7 @@ public class ChaosKafkaRecordInterceptor<K, V> implements RecordInterceptor<K, V
             Duration idempotentTtl,
             Duration processingTtl,
             ContextHeaderTrustPolicy trustPolicy) {
-        this.trustPolicy = trustPolicy == null ? ContextHeaderTrustPolicy.trustAll() : trustPolicy;
+        this.trustPolicy = trustPolicy == null ? ContextHeaderTrustPolicy.trustNone() : trustPolicy;
         this.idempotentRepository = idempotentRepository;
         this.idempotentRequired = idempotentRequired;
         this.consumerGroup = consumerGroup == null ? "" : consumerGroup.trim();
@@ -123,7 +123,7 @@ public class ChaosKafkaRecordInterceptor<K, V> implements RecordInterceptor<K, V
         MessageEnvelope<V> envelope = KafkaMessageConsumerAdapter.toEnvelope((ConsumerRecord<String, V>) record);
         Map<String, String> headers = envelope.headers();
         // 租户 / 用户会驱动 MyBatis 租户改写，只信任策略允许的 topic；trace 与灰度标签始终还原。
-        boolean trusted = trustPolicy.trusts(envelope.topic());
+        boolean trusted = trustPolicy.trusts(envelope);
         TraceContext.startServer(
                 headers.get(ChaosHeaders.TRACE_ID),
                 headers.get(ChaosHeaders.TRACEPARENT),

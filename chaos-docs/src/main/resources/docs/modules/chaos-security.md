@@ -61,6 +61,7 @@ chaos:
         # 撤销服务（Redis）异常时是否放行；默认 false，返回 503
         revocation-fail-open: false
     access:
+      # 默认 platform:super-admin（4.4.0 起）；业务自建的 admin 角色不再跳过权限判断，需要时显式配置
       admin-roles:
         - admin
     permit-all:

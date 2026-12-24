@@ -7,6 +7,7 @@ import com.chaos.core.diagnostic.ChaosDiagnosticException;
 import com.chaos.mybatis.config.ChaosMybatisProperties;
 import com.chaos.mybatis.datasource.DataSourceContextHolder;
 import com.chaos.mybatis.datasource.TenantRouteResolver;
+import com.chaos.mybatis.datasource.TransactionRouteGuard;
 import com.chaos.mybatis.sql.SqlLiterals;
 import java.util.List;
 import java.util.Locale;
@@ -29,7 +30,8 @@ import net.sf.jsqlparser.expression.Expression;
  * "确实走租户路由"要求同时满足：开启了 {@code chaos.mybatis.tenant.routing-enabled}（否则连接一定落在共享主库）、
  * 动态数据源使用的 {@link TenantRouteResolver} 为当前线程解析出非空路由键，并且线程上没有与之不同的显式数据源路由
  * （{@code @DataSourceRoute} / {@link DataSourceContextHolder}，动态数据源会优先走显式路由，通常是共享库）。
- * 任一条件不满足都保留 {@code tenant_id} 条件，防止跨租户读写。</p>
+ * 任一条件不满足都保留 {@code tenant_id} 条件，防止跨租户读写。事务内中途切换到另一个租户物理路由时，
+ * {@link TransactionRouteGuard} 会拒绝执行 SQL（连接仍属于事务开启时的路由）。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -160,11 +162,18 @@ public class ChaosTenantLineHandler implements TenantLineHandler {
             return false;
         }
         Optional<String> tenantRoute = tenantRouteResolver.resolveRouteKey().filter(key -> !key.isBlank());
+        Optional<String> explicit = DataSourceContextHolder.peek();
+        // 事务开启时连接已经取定：把事务内第一条多租户 SQL 的路由记下来，后面不允许再切到另一个租户物理库。
+        String effectiveRoute = explicit.or(() -> tenantRoute).orElse("");
+        TransactionRouteGuard.bindIfAbsent(effectiveRoute);
         if (tenantRoute.isEmpty()) {
             return false;
         }
-        Optional<String> explicit = DataSourceContextHolder.peek();
-        return explicit.isEmpty() || explicit.equals(tenantRoute);
+        if (explicit.isPresent() && !explicit.equals(tenantRoute)) {
+            return false;
+        }
+        TransactionRouteGuard.requireSameRoute(tenantRoute.get());
+        return true;
     }
 
     static String normalizeTableName(String rawName) {

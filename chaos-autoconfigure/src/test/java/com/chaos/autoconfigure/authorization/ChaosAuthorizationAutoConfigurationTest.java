@@ -307,6 +307,48 @@ class ChaosAuthorizationAutoConfigurationTest {
     }
 
     /**
+     * 授权码流程 / OIDC 的新开关默认全部关闭；全部打开并接入统一登录会话后过滤器链仍能正常构建。
+     */
+    @Test
+    void shouldKeepOidcExtensionsOffByDefaultAndBuildChainWhenEnabled() {
+        ChaosAuthorizationProperties defaults = new ChaosAuthorizationProperties();
+        assertThat(defaults.getLoginPage()).isEmpty();
+        assertThat(defaults.getConsentPage()).isEmpty();
+        assertThat(defaults.getIntrospection().getRequiredScope()).isEmpty();
+        assertThat(defaults.getOidc().isUserInfoEnabled()).isFalse();
+        assertThat(defaults.getOidc().getBackChannelLogout().isEnabled()).isFalse();
+        assertThat(defaults.getAuthorizationCode().isKickoutEnabled()).isFalse();
+        assertThat(defaults.getRateLimit().getUserIpTrustedClients()).isEmpty();
+
+        contextRunner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(
+                    com.chaos.authorization.oidc.OidcBackChannelLogoutService.class);
+        });
+
+        contextRunner
+                .withBean(com.chaos.authorization.oidc.AuthorizationEndpointPrincipalResolver.class,
+                        () -> (request, endpoint) -> java.util.Optional.empty())
+                .withPropertyValues(
+                        "chaos.authorization.login-page=/sso/login?theme=dark",
+                        "chaos.authorization.consent-page=/sso/consent",
+                        "chaos.authorization.introspection.required-scope=introspect",
+                        "chaos.authorization.oidc.user-info-enabled=true",
+                        "chaos.authorization.oidc.back-channel-logout.enabled=true",
+                        "chaos.authorization.authorization-code.kickout-enabled=true",
+                        "chaos.authorization.rate-limit.user-ip-trusted-clients[0]=bff")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(
+                            com.chaos.authorization.oidc.OidcBackChannelLogoutService.class);
+                    assertThat(ChaosAuthorizationAutoConfiguration.resolveDefaultChainPermitPaths(
+                            context.getBean(ChaosAuthorizationProperties.class)))
+                            .contains("/sso/login")
+                            .doesNotContain("/sso/consent");
+                });
+    }
+
+    /**
      * Redis 存储模式缺少 RedisTemplate 时必须抛出结构化 ChaosDiagnosticException。
      */
     @Test

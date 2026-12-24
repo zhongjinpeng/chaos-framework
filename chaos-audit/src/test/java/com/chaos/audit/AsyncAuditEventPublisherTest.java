@@ -158,4 +158,45 @@ class AsyncAuditEventPublisherTest {
 
         assertThat(published).hasSize(20);
     }
+
+    /**
+     * 队列满时被丢弃的事件降级交给兜底发布器（通常是日志），不是无痕丢失。
+     */
+    @Test
+    void shouldHandDroppedEventsToTheOverflowFallback() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        AuditEventPublisher blocking = auditEvent -> {
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        java.util.List<AuditEvent> fallback = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try (AsyncAuditEventPublisher publisher =
+                     new AsyncAuditEventPublisher(blocking, 1, null, fallback::add)) {
+            for (int i = 0; i < 50; i++) {
+                publisher.publish(event("e" + i));
+            }
+
+            assertThat(publisher.droppedCount()).isPositive();
+            assertThat((long) fallback.size()).isEqualTo(publisher.droppedCount());
+            release.countDown();
+        }
+    }
+
+    /**
+     * 关闭之后再发布的事件不能卡在没人消费的队列里。
+     */
+    @Test
+    void eventsPublishedAfterCloseAreNotLeftInTheQueue() {
+        java.util.List<AuditEvent> fallback = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AsyncAuditEventPublisher publisher = new AsyncAuditEventPublisher(auditEvent -> { }, 10, null, fallback::add);
+        publisher.close();
+
+        publisher.publish(event("late"));
+
+        assertThat(publisher.queueSize()).isZero();
+        assertThat(fallback).hasSize(1);
+    }
 }

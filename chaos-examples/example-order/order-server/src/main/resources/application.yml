@@ -99,6 +99,9 @@ chaos:
     # 多个服务共用 Redis 时用应用名隔离幂等、锁、限流 key。
     key-prefix: ${spring.application.name}
   mq:
+    # 与消费方（CRM）配置同一个密钥后，发布的消息会带上下文签名，消费方验签通过才还原租户 / 用户。
+    context-signature:
+      secret: ${CHAOS_MQ_CONTEXT_SIGNATURE_SECRET:}
     outbox:
       dispatcher:
         initial-delay: 5s

@@ -7,6 +7,8 @@ import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 带幂等保护的消息消费者包装器。
@@ -21,11 +23,17 @@ import java.util.Set;
  * <p>完成状态查询通过 {@link IdempotentRepository#exists(String)} 执行无副作用只读探测，
  * 成功后通过 {@link IdempotentRepository#save(String, Duration)} 无条件写入完成标记，彻底消除探测阶段异常导致的丢消息风险。</p>
  *
+ * <p>边界：这不是事务性去重。完成标记与业务数据不在同一个事务里，业务成功后标记写入失败会重投并再执行一次；
+ * 处理中标记不续期，处理耗时超过 {@code processingTtl} 时另一个消费者可能并发处理同一条消息。两种情况都会打日志。
+ * 写数据库的消费者应改用 Inbox（{@code chaos.mq.consumer.inbox.enabled=true}），去重记录与业务数据同事务提交。</p>
+ *
  * @param <T> 消息体类型
  * @author Michael
  * @since 1.0.0
  */
 public class IdempotentMessageConsumer<T> implements MessageConsumer<T> {
+
+    private static final Logger log = LoggerFactory.getLogger(IdempotentMessageConsumer.class);
 
     private static final Duration DEFAULT_TTL = Duration.ofDays(1);
 
@@ -103,8 +111,27 @@ public class IdempotentMessageConsumer<T> implements MessageConsumer<T> {
             if (repository.exists(doneKey)) {
                 return;
             }
+            long startedAt = System.nanoTime();
             delegate.consume(message);
-            repository.save(doneKey, ttl);
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - startedAt);
+            if (elapsed.compareTo(processingTtl) > 0) {
+                // 处理中标记没有续期：超时后重投的同一条消息可能已被另一个消费者并发处理。
+                log.warn("MQ message processing took {} which exceeds processing-ttl {}, the message may have been "
+                        + "processed concurrently by another consumer: topic={}, messageId={}. Raise "
+                        + "chaos.mq.consumer.processing-ttl or use the transactional inbox "
+                        + "(chaos.mq.consumer.inbox.enabled=true)", elapsed, processingTtl, message.topic(),
+                        message.messageId());
+            }
+            try {
+                repository.save(doneKey, ttl);
+            } catch (RuntimeException ex) {
+                // 完成标记与业务数据不在同一个事务里：业务已成功但标记写失败，消息重投后业务会再执行一次。
+                log.error("MQ message was handled but its done mark could not be saved, it will be redelivered and "
+                        + "handled again: topic={}, messageId={}. Consumers that write to a database should use the "
+                        + "transactional inbox (chaos.mq.consumer.inbox.enabled=true)", message.topic(),
+                        message.messageId(), ex);
+                throw ex;
+            }
         } finally {
             // 按持有者令牌释放：处理时间超过 processingTtl 后标记可能已被其他消费者重新获取，不能误删。
             repository.release(processingKey, processingOwner.get());

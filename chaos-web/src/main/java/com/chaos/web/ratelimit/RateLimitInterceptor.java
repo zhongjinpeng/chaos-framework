@@ -1,5 +1,10 @@
 package com.chaos.web.ratelimit;
 
+import com.chaos.core.ratelimit.RateLimitFailurePolicy;
+import com.chaos.core.ratelimit.RateLimitWindows;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import com.chaos.core.exception.BizException;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.metrics.ChaosMeterNames;
@@ -37,6 +42,8 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     private final RateLimitKeyResolver keyResolver;
 
     private final ChaosMetrics metrics;
+
+    private final Map<String, Duration> windows = new ConcurrentHashMap<>();
 
     /**
      * 创建限流拦截器，不上报指标。
@@ -88,16 +95,20 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                 && properties.getRateLimit().getMode() == ChaosWebProperties.RateLimitMode.ANNOTATION_ONLY) {
             return true;
         }
-        int permits = annotation == null || annotation.permitsPerSecond() <= 0
-                ? properties.getRateLimit().getDefaultPermitsPerSecond()
-                : annotation.permitsPerSecond();
+        int defaultPermits = properties.getRateLimit().getDefaultPermitsPerSecond();
+        int permits = annotation == null
+                ? defaultPermits
+                : RateLimitWindows.effectivePermits(annotation.permits(), annotation.permitsPerSecond(), defaultPermits);
+        Duration window = annotation == null ? RateLimitContext.DEFAULT_WINDOW : window(annotation);
         String key = keyResolver.resolve(request, handlerMethod);
         String dimension = resolveDimension(request, handlerMethod, annotation);
         boolean allowed;
         try {
-            allowed = rateLimiter.tryAcquire(new RateLimitContext(key, permits));
+            allowed = rateLimiter.tryAcquire(RateLimitContext.perWindow(key, permits, window));
         } catch (RuntimeException ex) {
-            boolean failOpen = properties.getRateLimit().isFailOpen();
+            // 全局默认拒绝：限流存储不可用时放行，等于把 Redis 打挂就能关掉防刷。只读接口可用 onError = ALLOW 单独放行。
+            RateLimitFailurePolicy policy = annotation == null ? RateLimitFailurePolicy.DEFAULT : annotation.onError();
+            boolean failOpen = policy.failOpen(properties.getRateLimit().isFailOpen());
             log.warn("Rate limiter unavailable for key={}, failOpen={}, exceptionType={}",
                     key, failOpen, ex.getClass().getName());
             metrics.increment(
@@ -114,6 +125,14 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             throw new BizException(CommonErrorCode.TOO_MANY_REQUESTS);
         }
         return true;
+    }
+
+    private Duration window(RateLimit annotation) {
+        String text = annotation.window();
+        if (text.isBlank()) {
+            return RateLimitContext.DEFAULT_WINDOW;
+        }
+        return windows.computeIfAbsent(text, RateLimitWindows::parse);
     }
 
     private String resolveDimension(HttpServletRequest request, HandlerMethod handlerMethod, RateLimit annotation) {

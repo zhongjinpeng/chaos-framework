@@ -1,32 +1,77 @@
 #!/usr/bin/env bash
 # Chaos Framework CLI 启动脚本（同时支持 ./scripts/chaos 与软链为 framework 命令使用）
+#
+# 启动方式按以下顺序选择：
+#   1. CHAOS_CLI_JAR 指向的可执行 jar（chaos-cli-<version>-exec.jar，可脱离框架源码分发）；
+#   2. 与本脚本同目录的 chaos-cli-*-exec.jar（把脚本和 jar 一起拷走即可使用）；
+#   3. 源码检出里已打好且不比源码旧的 chaos-cli/target/chaos-cli-*-exec.jar；
+#   4. 源码检出里的 chaos-cli/target/classes（开发框架本身时使用，源码有变化会自动重新编译）。
+# 也可以不用本脚本，直接 java -jar chaos-cli-<version>-exec.jar <命令>。
+# 可执行 jar 由 ./mvnw -pl chaos-cli -am package -DskipTests 生成在 chaos-cli/target/ 下。
+#
 # 可选环境变量：
+#   CHAOS_CLI_JAR           可执行 jar 路径
 #   CHAOS_JDBC_DRIVER_JAR   外部 JDBC 驱动 JAR 路径（用于 generate --jdbc-url 元数据内省）
 #   CHAOS_EXTRA_CLASSPATH   附加类路径（多个条目用 : 分隔）
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CLI_CLASSES="${ROOT_DIR}/chaos-cli/target/classes"
-CODEGEN_CLASSES="${ROOT_DIR}/chaos-codegen/target/classes"
-MARKER_CLASS="${CLI_CLASSES}/com/chaos/cli/ChaosCli.class"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-needs_compile=false
-if [[ ! -d "${CLI_CLASSES}" || ! -d "${CODEGEN_CLASSES}" || ! -f "${MARKER_CLASS}" ]]; then
-  needs_compile=true
-elif [[ -n "$(find "${ROOT_DIR}/chaos-cli/src/main" "${ROOT_DIR}/chaos-codegen/src/main" \
-    "${ROOT_DIR}/chaos-cli/pom.xml" "${ROOT_DIR}/chaos-codegen/pom.xml" \
-    -type f -newer "${MARKER_CLASS}" -print -quit 2>/dev/null)" ]]; then
-  needs_compile=true
+CLI_JAR="${CHAOS_CLI_JAR:-}"
+if [[ -n "${CLI_JAR}" && ! -f "${CLI_JAR}" ]]; then
+  echo "CHAOS_CLI_JAR 指向的文件不存在：${CLI_JAR}" >&2
+  exit 1
+fi
+if [[ -z "${CLI_JAR}" ]]; then
+  for candidate in "${SCRIPT_DIR}"/chaos-cli-*-exec.jar; do
+    if [[ -f "${candidate}" ]]; then
+      CLI_JAR="${candidate}"
+    fi
+  done
+fi
+if [[ -z "${CLI_JAR}" && -d "${ROOT_DIR}/chaos-cli/target" ]]; then
+  # 源码检出里已经打好的可执行 jar：只在它不比源码旧时使用，否则退回到编译 classes
+  for candidate in "${ROOT_DIR}"/chaos-cli/target/chaos-cli-*-exec.jar; do
+    if [[ -f "${candidate}" && -z "$(find "${ROOT_DIR}/chaos-cli/src/main" "${ROOT_DIR}/chaos-codegen/src/main" \
+        "${ROOT_DIR}/chaos-cli/pom.xml" "${ROOT_DIR}/chaos-codegen/pom.xml" \
+        -type f -newer "${candidate}" -print -quit 2>/dev/null)" ]]; then
+      CLI_JAR="${candidate}"
+    fi
+  done
 fi
 
-if [[ "${needs_compile}" == "true" ]]; then
-  "${ROOT_DIR}/mvnw" -q -B -pl chaos-cli -am compile
-  if [[ -f "${MARKER_CLASS}" ]]; then
-    touch "${MARKER_CLASS}"
+if [[ -n "${CLI_JAR}" ]]; then
+  CLASSPATH="${CLI_JAR}"
+else
+  CLI_CLASSES="${ROOT_DIR}/chaos-cli/target/classes"
+  CODEGEN_CLASSES="${ROOT_DIR}/chaos-codegen/target/classes"
+  MARKER_CLASS="${CLI_CLASSES}/com/chaos/cli/ChaosCli.class"
+
+  if [[ ! -f "${ROOT_DIR}/mvnw" || ! -d "${ROOT_DIR}/chaos-cli" ]]; then
+    echo "找不到可执行 jar，也不在框架源码检出里。请设置 CHAOS_CLI_JAR，或把 chaos-cli-<version>-exec.jar 放到本脚本同目录。" >&2
+    exit 1
   fi
+
+  needs_compile=false
+  if [[ ! -d "${CLI_CLASSES}" || ! -d "${CODEGEN_CLASSES}" || ! -f "${MARKER_CLASS}" ]]; then
+    needs_compile=true
+  elif [[ -n "$(find "${ROOT_DIR}/chaos-cli/src/main" "${ROOT_DIR}/chaos-codegen/src/main" \
+      "${ROOT_DIR}/chaos-cli/pom.xml" "${ROOT_DIR}/chaos-codegen/pom.xml" \
+      -type f -newer "${MARKER_CLASS}" -print -quit 2>/dev/null)" ]]; then
+    needs_compile=true
+  fi
+
+  if [[ "${needs_compile}" == "true" ]]; then
+    "${ROOT_DIR}/mvnw" -q -B -pl chaos-cli -am compile
+    if [[ -f "${MARKER_CLASS}" ]]; then
+      touch "${MARKER_CLASS}"
+    fi
+  fi
+
+  CLASSPATH="${CLI_CLASSES}:${CODEGEN_CLASSES}"
 fi
 
-CLASSPATH="${CLI_CLASSES}:${CODEGEN_CLASSES}"
 if [[ -n "${CHAOS_JDBC_DRIVER_JAR:-}" ]]; then
   CLASSPATH="${CLASSPATH}:${CHAOS_JDBC_DRIVER_JAR}"
 fi

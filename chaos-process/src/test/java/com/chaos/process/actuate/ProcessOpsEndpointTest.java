@@ -92,7 +92,27 @@ class ProcessOpsEndpointTest {
         assertThat(endpoint.handleSaga("s-resolve-1", "resolve", "manual fix")).containsEntry("succeeded", true);
 
         processEngine.start(new ProcessInstanceCommand("t1", "quick", "DOC", "D1", null, Map.of(), "r1", "u1"));
-        Map<String, Object> purged = endpoint.purgeTerminalRecords(Duration.ofDays(0), 100);
+        // 保留期低于最小保留期（默认 1 天）时拒绝，不能一次调用删除全部终态记录
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> endpoint.purgeTerminalRecords(Duration.ZERO, 100))
+                .isInstanceOf(org.springframework.boot.actuate.endpoint.InvalidEndpointRequestException.class)
+                .hasMessageContaining("minimum retention");
+        Map<String, Object> purged = endpoint.purgeTerminalRecords(Duration.ofDays(1), 100);
         assertThat((Integer) purged.get("deletedProcesses")).isEqualTo(1);
+    }
+
+    /**
+     * 最小保留期可由调用方（自动装配按配置项）调整；为空或负数时回到默认值。
+     */
+    @Test
+    void shouldHonourConfiguredMinimumRetention() {
+        Clock fixedClock = Clock.fixed(NOW, ZoneOffset.UTC);
+        SagaCoordinator coordinator = new SagaCoordinator(
+                null, sagaRepository, List.of(), fixedClock, Duration.ofMinutes(5), 3, 10);
+        ProcessOpsEndpoint relaxed = new ProcessOpsEndpoint(coordinator, null, fixedClock, Duration.ZERO);
+        assertThat(relaxed.purgeTerminalRecords(Duration.ZERO, 10)).containsEntry("deletedSagas", 0);
+
+        ProcessOpsEndpoint defaulted = new ProcessOpsEndpoint(coordinator, null, fixedClock, Duration.ofDays(-1));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> defaulted.purgeTerminalRecords(Duration.ofHours(1), 10))
+                .isInstanceOf(org.springframework.boot.actuate.endpoint.InvalidEndpointRequestException.class);
     }
 }

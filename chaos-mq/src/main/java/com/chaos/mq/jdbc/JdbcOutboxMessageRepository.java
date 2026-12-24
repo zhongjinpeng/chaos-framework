@@ -81,6 +81,12 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
      */
     static final int ORDERING_KEY_MAX_LENGTH = 255;
 
+    /**
+     * 配置了受信包后仍始终允许的 JDK 值类型包（集合、字符串、数字、时间）。
+     */
+    private static final List<String> ALWAYS_TRUSTED_PAYLOAD_PACKAGES =
+            List.of("java.lang.", "java.util.", "java.time.", "java.math.");
+
     private final JdbcOperations jdbcOperations;
 
     private final ObjectMapper objectMapper;
@@ -94,6 +100,11 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
     private final OutboxClaimStrategy claimStrategy;
 
     private final boolean strictOrdering;
+
+    /**
+     * 允许按类型头反序列化的载荷包前缀（均以 {@code .} 结尾）；为空表示不限制。
+     */
+    private volatile List<String> trustedPayloadPackages = List.of();
 
     private volatile Boolean skipLockedSupported;
 
@@ -141,6 +152,52 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
                                     + "DataSourceTransactionManager / JdbcTransactionManager / JpaTransactionManager",
                             "或设置 chaos.mq.outbox.claim-strategy=auto / conditional-update")));
         }
+    }
+
+    /**
+     * 限制可按 {@code chaos-payload-type} 消息头反序列化的载荷类型。
+     *
+     * <p>类型头来自 outbox 表，能写这张表的人可以指定 classpath 上的任意类交给 Jackson 绑定。配置包前缀后，
+     * 只有这些包（含子包）以及 {@code java.lang}、{@code java.util}、{@code java.time}、{@code java.math} 下的类型会被
+     * 还原成对象；其余类型与"类在当前实例不可加载"同样处理：原样透传 JSON，不实例化任何类。</p>
+     *
+     * @param packages 受信包前缀，如 {@code com.acme.order}；为 {@code null} 或空表示不限制（兼容默认）
+     * @return 当前仓储
+     * @since 4.4.0
+     */
+    public JdbcOutboxMessageRepository setTrustedPayloadPackages(Collection<String> packages) {
+        if (packages == null) {
+            this.trustedPayloadPackages = List.of();
+            return this;
+        }
+        this.trustedPayloadPackages = packages.stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(prefix -> !prefix.isEmpty())
+                .map(prefix -> prefix.endsWith(".") ? prefix : prefix + ".")
+                .toList();
+        return this;
+    }
+
+    /**
+     * 载荷类型是否允许按类型头反序列化。
+     */
+    boolean isTrustedPayloadType(String payloadType) {
+        List<String> trusted = trustedPayloadPackages;
+        if (trusted.isEmpty()) {
+            return true;
+        }
+        for (String jdkPackage : ALWAYS_TRUSTED_PAYLOAD_PACKAGES) {
+            if (payloadType.startsWith(jdkPackage)) {
+                return true;
+            }
+        }
+        for (String prefix : trusted) {
+            if (payloadType.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -792,7 +849,13 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
         }
         try {
             if (payloadType != null && !payloadType.isBlank()) {
-                Class<?> targetType = loadPayloadClass(payloadType);
+                Class<?> targetType = null;
+                if (isTrustedPayloadType(payloadType)) {
+                    targetType = loadPayloadClass(payloadType);
+                } else {
+                    log.warn("Outbox payload type {} is outside chaos.mq.outbox.trusted-payload-packages, "
+                            + "payload is passed through as raw JSON", payloadType);
+                }
                 if (targetType != null) {
                     return objectMapper.readValue(json, targetType);
                 }

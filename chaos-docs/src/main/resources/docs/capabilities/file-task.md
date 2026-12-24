@@ -98,7 +98,7 @@ public String downloadUrl(@RequestParam("taskId") String taskId) {
 
 ## 规则与边界
 
-- 只有提交人能查询和下载任务（同租户同用户）；其他人查询返回 `FILE_TASK_NOT_FOUND`，不区分“不存在”和“无权限”。
+- 只有提交人能查询和下载任务（同租户同用户）；其他人查询返回 `FILE_TASK_NOT_FOUND`，不区分“不存在”和“无权限”。没有提交人的任务（定时任务等无登录用户场景提交）不属于任何用户，`find` / `openResult` 一律查不到，由服务端代码用 `findInternal(taskId)` / `openResultInternal(taskId)` 读取（仍按当前租户隔离），不要把这两个方法直接暴露给终端用户接口。
 - 任务抛出 `BizException` 时失败原因为其消息；其他异常记录 ERROR 日志，失败原因为通用提示，不把内部错误暴露给用户。
 - 导入的上传文件在提交时复制到临时文件（multipart 临时文件在请求结束后会被删除），任务结束后删除。
 - 在事务内提交时，任务记录随调用方事务写入，后台执行推迟到事务提交之后；事务回滚则任务不执行、暂存的上传文件被删除（指标 outcome `rolled_back`）。提交后线程池排队已满时无法再向调用方抛出 `FILE_TASK_RATE_LIMITED`，任务直接标记为失败（outcome `rejected`）。

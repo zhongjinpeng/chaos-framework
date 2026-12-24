@@ -40,9 +40,12 @@ public record LoginUser(
      * 判断当前用户是否拥有指定权限。
      *
      * @param permission 权限编码
-     * @return 拥有权限或具备 admin 角色时返回 {@code true}
+     * @return 拥有权限或具备默认超级管理员角色（{@code platform:super-admin}）时返回 {@code true}。
+     *         这是不依赖配置的粗判定，不识别自定义管理员角色、平台租户条件和权限通配；
+     *         业务代码请使用 {@code SecurityUtils.hasPermission} 或 {@code @Permission}
      */
     public boolean hasPermission(String permission) {
-        return permissions.contains(permission) || roles.contains("admin");
+        return permissions.contains(permission)
+                || roles.contains(com.chaos.security.api.access.RbacAuthorizationPolicy.DEFAULT_SUPER_ADMIN_ROLE);
     }
 }

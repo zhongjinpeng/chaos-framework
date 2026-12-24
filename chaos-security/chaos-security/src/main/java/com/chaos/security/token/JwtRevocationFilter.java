@@ -1,5 +1,7 @@
 package com.chaos.security.token;
 
+import static com.chaos.core.text.TextValues.firstNonBlank;
+
 import com.chaos.audit.AuditAction;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.AuditOutcome;
@@ -188,15 +190,6 @@ public class JwtRevocationFilter extends OncePerRequestFilter {
     private static String claim(Map<String, Object> claims, String name) {
         Object value = claims == null ? null : claims.get(name);
         return value == null ? "" : value.toString();
-    }
-
-    private static String firstNonBlank(String... values) {
-        for (String value : values) {
-            if (value != null && !value.isBlank()) {
-                return value;
-            }
-        }
-        return "";
     }
 
     private void writeError(HttpServletResponse response, int status, CommonErrorCode errorCode) throws IOException {

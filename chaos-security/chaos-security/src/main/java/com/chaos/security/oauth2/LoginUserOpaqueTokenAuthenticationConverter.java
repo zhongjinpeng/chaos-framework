@@ -1,5 +1,7 @@
 package com.chaos.security.oauth2;
 
+import static com.chaos.core.text.TextValues.firstNonBlank;
+
 import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.auth.LoginUser;
 import java.time.Instant;
@@ -89,9 +91,8 @@ public class LoginUserOpaqueTokenAuthenticationConverter implements OpaqueTokenA
                 .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role)
                 .map(SimpleGrantedAuthority::new)
                 .forEach(authorities::add);
-        permissions.stream()
-                .map(SimpleGrantedAuthority::new)
-                .forEach(authorities::add);
+        // 权限编码不能冒充 ROLE_ / SCOPE_ authority，见 PermissionAuthorities。
+        authorities.addAll(PermissionAuthorities.toAuthorities(permissions));
         scopes.stream()
                 .map(scope -> scope.startsWith("SCOPE_") ? scope : "SCOPE_" + scope)
                 .map(SimpleGrantedAuthority::new)
@@ -132,14 +133,5 @@ public class LoginUserOpaqueTokenAuthenticationConverter implements OpaqueTokenA
 
     private String stringValue(Object value) {
         return value == null ? "" : value.toString();
-    }
-
-    private String firstNonBlank(String... values) {
-        for (String value : values) {
-            if (value != null && !value.isBlank()) {
-                return value;
-            }
-        }
-        return "";
     }
 }

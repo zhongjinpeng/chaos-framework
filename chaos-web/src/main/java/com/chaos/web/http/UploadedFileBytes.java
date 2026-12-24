@@ -15,22 +15,23 @@ import org.springframework.web.multipart.MultipartFile;
  */
 public final class UploadedFileBytes {
 
-  private UploadedFileBytes() {}
-
-  /**
-   * 读取上传文件字节。
-   *
-   * @param file 已通过请求校验的上传文件
-   * @param errorCode 读取失败时使用的业务错误码
-   * @param message 读取失败时覆盖错误码默认提示的说明
-   * @return 文件字节
-   * @throws BizException 文件读取失败时抛出，携带调用方指定的错误码
-   */
-  public static byte[] read(MultipartFile file, ErrorCode errorCode, String message) {
-    try {
-      return file.getBytes();
-    } catch (IOException ex) {
-      throw new BizException(errorCode, message, ex);
+    private UploadedFileBytes() {
     }
-  }
+
+    /**
+     * 读取上传文件字节。
+     *
+     * @param file 已通过请求校验的上传文件
+     * @param errorCode 读取失败时使用的业务错误码
+     * @param message 读取失败时覆盖错误码默认提示的说明
+     * @return 文件字节
+     * @throws BizException 文件读取失败时抛出，携带调用方指定的错误码
+     */
+    public static byte[] read(MultipartFile file, ErrorCode errorCode, String message) {
+        try {
+            return file.getBytes();
+        } catch (IOException ex) {
+            throw new BizException(errorCode, message, ex);
+        }
+    }
 }

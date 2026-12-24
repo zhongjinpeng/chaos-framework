@@ -48,6 +48,9 @@ public class HandlerMethodRateLimitRouteResolver implements ReactiveRateLimitRou
     private static final List<HttpMessageReader<?>> MESSAGE_READERS =
             HandlerStrategies.withDefaults().messageReaders();
 
+    private static final String HANDLER_ATTRIBUTE =
+            HandlerMethodRateLimitRouteResolver.class.getName() + ".handlerMethod";
+
     private final Supplier<List<RequestMappingHandlerMapping>> mappingsSupplier;
 
     private final Supplier<List<RouterFunctionMapping>> routerMappingsSupplier;
@@ -78,10 +81,28 @@ public class HandlerMethodRateLimitRouteResolver implements ReactiveRateLimitRou
     }
 
     @Override
-    public Mono<String> resolve(ServerWebExchange exchange) {
+    public Mono<HandlerMethod> resolveHandlerMethod(ServerWebExchange exchange) {
+        Object cached = exchange.getAttribute(HANDLER_ATTRIBUTE);
+        if (cached instanceof HandlerMethod handlerMethod) {
+            return Mono.just(handlerMethod);
+        }
+        if (cached != null) {
+            return Mono.empty();
+        }
+        // 结果（包括“没有匹配”）缓存在 exchange 上，限流过滤器先取注解、再取路由标识时只匹配一次。
         return Flux.fromIterable(mappings())
                 .concatMap(mapping -> mapping.getHandlerInternal(exchange).onErrorResume(ex -> Mono.empty()))
                 .next()
+                .doOnNext(handlerMethod -> exchange.getAttributes().put(HANDLER_ATTRIBUTE, handlerMethod))
+                .switchIfEmpty(Mono.defer(() -> {
+                    exchange.getAttributes().put(HANDLER_ATTRIBUTE, Boolean.FALSE);
+                    return Mono.empty();
+                }));
+    }
+
+    @Override
+    public Mono<String> resolve(ServerWebExchange exchange) {
+        return resolveHandlerMethod(exchange)
                 .map(HandlerMethodRateLimitRouteResolver::routeOf)
                 .switchIfEmpty(Mono.defer(() -> functionalRoute(exchange)))
                 .switchIfEmpty(Mono.fromSupplier(() -> pathTemplate(exchange)));

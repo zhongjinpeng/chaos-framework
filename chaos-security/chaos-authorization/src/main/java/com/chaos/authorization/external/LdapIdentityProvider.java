@@ -108,8 +108,8 @@ public class LdapIdentityProvider implements ExternalIdentityProvider {
                 try {
                     context.close();
                 } catch (NamingException e) {
-                    System.getLogger(LdapIdentityProvider.class.getName())
-                            .log(System.Logger.Level.DEBUG, "failed to close LDAP context", e);
+                    org.slf4j.LoggerFactory.getLogger(LdapIdentityProvider.class)
+                            .debug("failed to close LDAP context", e);
                 }
             }
         }

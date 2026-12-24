@@ -35,9 +35,29 @@ class TraceFilterTest {
         TraceContext.clear();
     }
 
+    /**
+     * 不可信对端传入的 tracestate / baggage 被丢弃，不会转发给下游；traceparent 照常沿用。
+     */
+    @Test
+    void shouldDropTraceStateAndBaggageFromUntrustedPeers() throws Exception {
+        TraceFilter filter = new TraceFilter("order-service");
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/orders");
+        request.addHeader(ChaosHeaders.TRACEPARENT, TRACEPARENT);
+        request.addHeader(ChaosHeaders.TRACESTATE, "vendor=state");
+        request.addHeader(ChaosHeaders.BAGGAGE, "role=admin");
+        FilterChain chain = (servletRequest, servletResponse) -> {
+            assertThat(TraceContext.traceId()).isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736");
+            assertThat(TraceContext.traceState()).isEmpty();
+            assertThat(TraceContext.baggage()).isEmpty();
+        };
+
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+    }
+
     @Test
     void shouldReadAndWriteW3cTraceHeaders() throws Exception {
         TraceFilter filter = new TraceFilter("order-service");
+        filter.setTrustBaggageHeaders(true);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/orders");
         request.addHeader(ChaosHeaders.TRACEPARENT, TRACEPARENT);
         request.addHeader(ChaosHeaders.SPAN_ID, UPSTREAM_SPAN_ID);

@@ -39,8 +39,11 @@ public class ChaosAuditAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    public AuditAttributeSanitizer auditAttributeSanitizer() {
-        return new DefaultAuditAttributeSanitizer();
+    public AuditAttributeSanitizer auditAttributeSanitizer(ChaosAuditProperties properties) {
+        return AuditPublishers.sanitizer(
+                DefaultAuditAttributeSanitizer.DEFAULT_SENSITIVE_KEYWORDS,
+                DefaultAuditAttributeSanitizer.DEFAULT_MASK_VALUE,
+                properties.getSanitizer());
     }
 
     /**
@@ -70,6 +73,19 @@ public class ChaosAuditAutoConfiguration {
     /**
      * 操作日志：拦截 {@code @OperationLog} 方法并发布审计事件。需要 Spring AOP 与 SpEL（Spring 应用默认具备）。
      */
+    /**
+     * 把运维端点（outbox 死信、流程与 Saga、文件任务、Kafka / RocketMQ 死信）的写操作发布为审计事件。
+     *
+     * <p>发布器在首次记录时才获取，JDBC 等其他自动配置提供的发布器同样生效；没有引入 chaos-audit 时
+     * 这个 Bean 不存在，端点只保留 WARN 日志。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(com.chaos.core.ops.OpsAuditRecorder.class)
+    public com.chaos.core.ops.OpsAuditRecorder chaosOpsAuditRecorder(
+            ObjectProvider<AuditEventPublisher> auditEventPublisher) {
+        return com.chaos.audit.ops.AuditEventOpsAuditRecorder.lazy(auditEventPublisher::getIfAvailable);
+    }
+
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = {"org.springframework.aop.support.AbstractPointcutAdvisor",
             "org.springframework.expression.spel.standard.SpelExpressionParser",

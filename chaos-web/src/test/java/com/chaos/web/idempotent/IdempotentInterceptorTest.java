@@ -90,6 +90,22 @@ class IdempotentInterceptorTest {
     }
 
     /**
+     * 带了格式非法的幂等 key（超长或含空白）时返回 400，即使接口不强制要求 key；与 WebFlux 行为一致。
+     */
+    @Test
+    void shouldRejectMalformedKeyEvenWhenKeyOptional() throws Exception {
+        mockMvc.perform(post("/orders/optional-key").header("Idempotency-Key", "k".repeat(129)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_BAD_REQUEST"));
+        mockMvc.perform(post("/orders/optional-key").header("Idempotency-Key", "has space"))
+                .andExpect(status().isBadRequest());
+        assertThat(controller.created).hasValue(0);
+
+        mockMvc.perform(post("/orders/optional-key").header("Idempotency-Key", "  ")).andExpect(status().isOk());
+        assertThat(controller.created).hasValue(1);
+    }
+
+    /**
      * requireKey=false 时缺少 key 直接放行。
      */
     @Test

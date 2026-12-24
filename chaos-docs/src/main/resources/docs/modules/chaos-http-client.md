@@ -84,6 +84,11 @@ RestClient restClient = serviceHttpClients.forTimeouts(2_000, 5_000);
 
 ## 注意事项
 
+- **身份请求头只发给内网服务**（4.4.0 起）：`ServiceRestClients` 创建的客户端与 `ServiceHttpClient` 始终透传链路请求头，但从当前请求上下文带出的 `X-User-Id`、`X-Tenant-Id` 只发给内网目标，避免把用户和租户标识泄露给第三方地址。内网目标指：不含 `.` 的主机名（注册中心服务名、Kubernetes / Compose 服务名、`localhost`）、`.svc` / `.svc.cluster.local` 域名、回环与私有网段 IP，以及 `chaos.cloud.feign.identity-header-hosts` 登记的主机（与 Feign 共用；以 `.` 开头表示域名后缀）。内部服务使用完整域名（如 `iam.corp.example.com`）时需要登记，否则对端收不到租户与用户；自行 `new ServiceRestClients(...)` 的代码用 `setIdentityHeaderTargets(IdentityHeaderTargets.withHosts(...))`，`ServiceHttpClient` 子类在构造器里调用同名方法。`ServiceHttpClient` 方法参数里显式传入的 `tenant`、`operator` 不受影响。
+- **服务间调用的推荐路径**：统一走声明式契约——被调方在 `*-api` 模块用 `@FeignClient` 声明接口，调用方引入 `chaos-cloud-starter` 后直接注入。框架已为 Feign 装好 `Result` 解包（`ChaosFeignResultDecoder`）、错误码还原（`ChaosFeignErrorDecoder`）、trace 透传和服务令牌（`ServiceTokenFeignInterceptor`）。其余入口只在以下场景使用，同一个服务内不要混用：
+  - 调用没有 `*-api` 契约的内部服务或第三方 HTTP 接口：用 `ServiceHttpClients` 创建的 `ServiceHttpClient`；
+  - WebFlux 服务：用 `chaos-cloud-reactive-starter` 的 `@LoadBalanced WebClient`；
+  - `ServiceRestClients` 和 `ServiceExchangeClientFactory`（`@HttpExchange`）是底层构件，新代码不要直接使用。
 - `ChaosCloudAutoConfiguration` 不声明无参 `@EnableFeignClients`（避免错误扫描自动装配包），由业务启动类自行声明。
 - `ServiceHttpClient` 对普通 `POST` 请求不会在网络故障时盲目自动重放（仅 `GET` 允许安全重试一次），避免对未验证幂等契约的下游造成重复写入。
 - 断路器打开或舱壁满载时分别抛出 `CircuitBreakerOpenException`（503）与 `BulkheadFullException`（429），并分别按 `source=feign` 或 `source=http-client` 上报 `chaos.resilience.calls` 与 `chaos.resilience.state.transitions` 指标。

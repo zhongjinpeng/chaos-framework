@@ -1,7 +1,5 @@
 package com.chaos.service.notify;
 
-import com.chaos.core.annotation.Beta;
-
 /**
  * 通知渠道。注册为 Spring Bean 后由 {@link NotificationService} 按 {@link #name()} 路由。
  *
@@ -10,7 +8,6 @@ import com.chaos.core.annotation.Beta;
  * @author Michael
  * @since 1.0.0
  */
-@Beta
 public interface NotificationChannel {
 
     /**

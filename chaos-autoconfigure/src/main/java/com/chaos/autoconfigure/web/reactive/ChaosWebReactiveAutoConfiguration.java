@@ -1,5 +1,6 @@
 package com.chaos.autoconfigure.web.reactive;
 
+import com.chaos.web.reactive.exception.ConventionReactiveErrorStatusResolver;
 import tools.jackson.databind.json.JsonMapper;
 import com.chaos.autoconfigure.cloud.ChaosCloudProperties;
 import com.chaos.autoconfigure.cloud.ChaosResilienceProperties;
@@ -170,8 +171,18 @@ public class ChaosWebReactiveAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public ReactiveGlobalExceptionHandler reactiveGlobalExceptionHandler(
-            ObjectProvider<MessageSource> messageSourceProvider) {
-        return new ReactiveGlobalExceptionHandler(messageSourceProvider::getIfAvailable);
+            ObjectProvider<MessageSource> messageSourceProvider,
+            ChaosWebReactiveProperties properties) {
+        ReactiveGlobalExceptionHandler handler =
+                new ReactiveGlobalExceptionHandler(messageSourceProvider::getIfAvailable);
+        ChaosWebReactiveProperties.ErrorStatus errorStatus = properties.getErrorStatus();
+        if (errorStatus.isEnabled()) {
+            // 与 Servlet 栈读取同一组 chaos.web.error-status.*，同一个错误码在两种技术栈返回相同的 HTTP 状态码。
+            handler.setStatusResolver(new ConventionReactiveErrorStatusResolver(
+                    errorStatus.getPrefixes(), errorStatus.getExactStatuses(), errorStatus.getSuffixStatuses(),
+                    errorStatus.getDefaultStatus()));
+        }
+        return handler;
     }
 
     /**
@@ -347,11 +358,13 @@ public class ChaosWebReactiveAutoConfiguration {
             @Value("${spring.application.name:application}") String applicationName,
             ChaosWebReactiveProperties properties) {
         ChaosWebReactiveProperties.Forwarding forwarding = properties.getForwarding();
-        return new ReactiveTraceWebFilter(
+        ReactiveTraceWebFilter filter = new ReactiveTraceWebFilter(
                 applicationName,
                 new ForwardedClientIpResolver(forwarding.getTrustedProxies()),
                 forwarding.isTrustIdentityHeaders(),
                 forwarding.isTrustGrayHeader());
+        filter.setTrustBaggageHeaders(forwarding.isTrustBaggageHeaders());
+        return filter;
     }
 
     /**
@@ -525,13 +538,19 @@ public class ChaosWebReactiveAutoConfiguration {
             ReactiveIdempotentRepository repository,
             ObjectProvider<ChaosMetrics> metricsProvider,
             ObjectProvider<MessageSource> messageSourceProvider,
-            ObjectProvider<IdempotentRecordStore> recordStoreProvider) {
-        return new ReactiveIdempotentWebFilter(
+            ObjectProvider<IdempotentRecordStore> recordStoreProvider,
+            ObjectProvider<RequestMappingHandlerMapping> handlerMappings) {
+        ReactiveIdempotentWebFilter filter = new ReactiveIdempotentWebFilter(
                 properties,
                 repository,
                 metricsProvider.getIfAvailable(),
                 messageSourceProvider.getIfAvailable(),
                 properties.getIdempotent().getReplay().isEnabled() ? recordStoreProvider.getIfAvailable() : null);
+        // 解析命中的控制器方法，让 @Idempotent(requireKey / key) 在运行时生效，而不只是出现在接口文档里。
+        HandlerMethodRateLimitRouteResolver handlerResolver =
+                new HandlerMethodRateLimitRouteResolver(() -> handlerMappings.orderedStream().toList());
+        filter.setHandlerMethodResolver(handlerResolver::resolveHandlerMethod);
+        return filter;
     }
 
     /**

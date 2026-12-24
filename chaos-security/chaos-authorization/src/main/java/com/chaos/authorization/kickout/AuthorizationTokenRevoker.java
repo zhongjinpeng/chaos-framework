@@ -2,6 +2,7 @@ package com.chaos.authorization.kickout;
 
 import com.chaos.security.api.token.JwtRevocationService;
 import com.chaos.security.api.token.JwtTokenIds;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
@@ -23,8 +24,22 @@ public final class AuthorizationTokenRevoker {
 
     private final JwtRevocationService revocationService;
 
+    private final Clock clock;
+
     public AuthorizationTokenRevoker(JwtRevocationService revocationService) {
+        this(revocationService, Clock.systemUTC());
+    }
+
+    /**
+     * 使用指定时钟创建撤销器，便于测试和统一业务时钟。
+     *
+     * @param revocationService JWT 撤销服务
+     * @param clock 计算黑名单保留时长使用的时钟，为 {@code null} 时使用系统 UTC 时钟
+     * @since 4.4.0
+     */
+    public AuthorizationTokenRevoker(JwtRevocationService revocationService, Clock clock) {
         this.revocationService = revocationService;
+        this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
     /**
@@ -77,7 +92,8 @@ public final class AuthorizationTokenRevoker {
         if (expiresAt == null) {
             return DEFAULT_TOKEN_TTL;
         }
-        Duration ttl = Duration.between(Instant.now(), expiresAt);
+        // 加上时钟偏差余量：资源服务器接受到 exp + clockSkew，黑名单不能在 exp 时刻就消失。
+        Duration ttl = JwtTokenIds.revocationTtl(expiresAt, clock.instant());
         return ttl.isNegative() || ttl.isZero() ? Duration.ofSeconds(1) : ttl;
     }
 }

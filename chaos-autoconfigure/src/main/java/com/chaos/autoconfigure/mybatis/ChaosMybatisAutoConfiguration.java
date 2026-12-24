@@ -46,6 +46,7 @@ import com.chaos.mybatis.observability.RequestTimingMybatisInterceptor;
 import com.chaos.mybatis.observability.SlowSqlMybatisInterceptor;
 import com.chaos.mybatis.tenant.ChaosTenantLineHandler;
 import com.chaos.mybatis.tenant.TenantColumnGuardInnerInterceptor;
+import com.chaos.mybatis.tenant.TenantIgnoredTableInspector;
 import com.chaos.mybatis.tenant.RequestContextTenantIdProvider;
 import com.chaos.mybatis.tenant.TenantIdProvider;
 import com.chaos.security.api.auth.LoginUserProvider;
@@ -94,6 +95,9 @@ import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
 @ConditionalOnClass(value = MybatisPlusInterceptor.class, name = "com.chaos.mybatis.config.ChaosMybatisProperties")
 @EnableConfigurationProperties(ChaosMybatisProperties.class)
 public class ChaosMybatisAutoConfiguration {
+
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(ChaosMybatisAutoConfiguration.class);
 
     static final String PLAINTEXT_FALLBACK_ALLOW_NAME = "mybatis-encryption-plaintext-fallback";
 
@@ -249,11 +253,34 @@ public class ChaosMybatisAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public MetaObjectHandler metaObjectHandler(
+            ChaosMybatisProperties properties,
             ObjectProvider<AuditorProvider> auditorProvider,
             ObjectProvider<Clock> clockProvider) {
-        return new ChaosMetaObjectHandler(
+        ChaosMetaObjectHandler handler = new ChaosMetaObjectHandler(
                 auditorProvider.getIfAvailable(ChaosMetaObjectHandler::defaultAuditorProvider),
                 clockProvider.getIfAvailable(Clock::systemDefaultZone));
+        handler.setPreserveInsertTime(properties.isPreserveInsertTime());
+        return handler;
+    }
+
+    /**
+     * 启动完成后检查“实体带租户列、却被忽略列表排除在多租户改写之外”的表并告警。
+     *
+     * <p>此时全部 Mapper 已初始化，MyBatis-Plus 的表元数据齐全。只告警不阻断：确实不需要隔离的全局表
+     * （字典、地区）带租户列的情况极少，但存在。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "chaosTenantIgnoredTableWarner")
+    public SmartInitializingSingleton chaosTenantIgnoredTableWarner(ChaosMybatisProperties properties) {
+        return () -> {
+            List<String> tables = TenantIgnoredTableInspector.findIgnoredTenantTables(properties);
+            if (!tables.isEmpty()) {
+                LOG.warn("以下实体表声明了租户列 {}，却命中 chaos.mybatis.tenant.ignore-table-prefixes / ignore-tables，"
+                                + "不会追加租户条件也不受写入防护，存在跨租户读写风险: {}。确认无需隔离可忽略本告警，"
+                                + "否则请收窄忽略配置",
+                        properties.getTenant().getColumn(), tables);
+            }
+        };
     }
 
     /**
@@ -348,7 +375,13 @@ public class ChaosMybatisAutoConfiguration {
             return new SnowflakeIdGenerator(workerId, datacenterId);
         }
         if (mode == ChaosMybatisProperties.NodeAllocation.STATIC) {
-            return new SnowflakeIdGenerator();
+            // STATIC 的含义是“节点由配置静态指定”。没配节点却静默退回按网卡 IP 推断，多副本会得到相同或不可预期的节点。
+            throw new ChaosDiagnosticException(new ChaosDiagnostic(
+                    "chaos.mybatis.id-generator.node-allocation=STATIC 但没有配置节点号",
+                    List.of("STATIC 模式要求显式配置节点，未配置时此前会静默退回按本机网卡 IP 推断，多副本可能生成重复主键"),
+                    List.of("配置 chaos.mybatis.id-generator.node-id（0..1023），或 worker-id 与 datacenter-id",
+                            "无法为每个实例单独配置节点时改用 node-allocation=REDIS（需要 chaos-redis-starter）",
+                            "本地开发可改回 node-allocation=AUTO")));
         }
         SnowflakeNodeAllocator allocator = nodeAllocatorProvider.getIfAvailable();
         if (allocator == null && RedisSnowflakeNodeAllocators.isPresent(getClass().getClassLoader())) {
@@ -612,6 +645,34 @@ public class ChaosMybatisAutoConfiguration {
                     tenantDataSourceProvider,
                     schemaSwitcherProvider);
         }
+
+        /**
+         * 定期淘汰空闲的动态租户数据源；{@code chaos.mybatis.tenant.datasource-idle-timeout} 大于 0 时生效。
+         */
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosTenantDataSourceIdleEvictionTask")
+        @ConditionalOnProperty(prefix = "chaos.mybatis.tenant", name = "datasource-idle-timeout")
+        public com.chaos.autoconfigure.support.PeriodicTaskLifecycle chaosTenantDataSourceIdleEvictionTask(
+                TenantRoutingDataSourcePostProcessor postProcessor, ChaosMybatisProperties properties) {
+            java.time.Duration idleTimeout = properties.getTenant().getDatasourceIdleTimeout();
+            boolean enabled = !idleTimeout.isZero() && !idleTimeout.isNegative();
+            java.time.Duration half = enabled ? idleTimeout.dividedBy(2) : java.time.Duration.ofHours(1);
+            java.time.Duration interval =
+                    half.compareTo(java.time.Duration.ofMinutes(1)) < 0 ? java.time.Duration.ofMinutes(1) : half;
+            return new com.chaos.autoconfigure.support.PeriodicTaskLifecycle(new com.chaos.core.schedule.PeriodicTask(
+                    "tenant-datasource-idle-eviction", interval, interval, () -> {
+                        ChaosDynamicRoutingDataSource routing = postProcessor.routingDataSource();
+                        if (!enabled || routing == null) {
+                            return;
+                        }
+                        int evicted = routing.evictIdleTenantDataSources(idleTimeout);
+                        if (evicted > 0) {
+                            org.slf4j.LoggerFactory.getLogger(ChaosMybatisAutoConfiguration.class)
+                                    .info("Evicted {} idle tenant DataSource(s), idle for at least {}",
+                                            evicted, idleTimeout);
+                        }
+                    }, null, interval));
+        }
     }
 
     static final class TenantRoutingDataSourcePostProcessor implements BeanPostProcessor, DisposableBean {
@@ -622,7 +683,11 @@ public class ChaosMybatisAutoConfiguration {
 
         private final ObjectProvider<TenantSchemaSwitcher> schemaSwitcherProvider;
 
-        private ChaosDynamicRoutingDataSource routingDataSource;
+        private volatile ChaosDynamicRoutingDataSource routingDataSource;
+
+        ChaosDynamicRoutingDataSource routingDataSource() {
+            return routingDataSource;
+        }
 
         TenantRoutingDataSourcePostProcessor(
                 ObjectProvider<TenantRouteResolver> routeResolverProvider,

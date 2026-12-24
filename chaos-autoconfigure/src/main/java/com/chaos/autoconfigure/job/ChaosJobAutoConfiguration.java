@@ -1,14 +1,19 @@
 package com.chaos.autoconfigure.job;
 
+import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.core.context.ContextPropagation;
 import com.chaos.core.lock.DistributedLock;
 import com.chaos.service.job.DistributedJobRunner;
 import com.chaos.trace.TraceContext;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -17,6 +22,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.task.ThreadPoolTaskSchedulerCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.core.task.TaskDecorator;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
@@ -48,7 +54,13 @@ import org.springframework.util.ReflectionUtils;
 public class ChaosJobAutoConfiguration {
 
     /**
-     * 注册分布式任务执行器；没有 {@link DistributedLock} 时本地执行并告警。
+     * 无分布式锁的任务执行器在 {@code chaos.production-safety.allowed-unsafe-defaults} 中的放行名称。
+     */
+    static final String LOCAL_JOB_RUNNER_ALLOW_NAME = "local-job-runner";
+
+    /**
+     * 注册分布式任务执行器；没有 {@link DistributedLock} 时本地执行并告警，生产模式下由
+     * {@link #chaosJobProductionSafetyChecker} 检查。
      */
     @Bean
     @ConditionalOnMissingBean
@@ -62,6 +74,39 @@ public class ChaosJobAutoConfiguration {
                 properties.getLock().getLeaseTime(),
                 appName,
                 properties.getLock().getMinHoldTime());
+    }
+
+    /**
+     * 生产安全检查：没有 {@link DistributedLock} 的 {@link DistributedJobRunner} 被业务 Bean 注入时阻断启动（或按
+     * {@code chaos.production-safety.fail-fast=false} 降级为告警）。
+     *
+     * <p>无锁执行器只是本地执行，多实例部署下每个实例都会跑一遍任务。只有执行器确实被其他 Bean 依赖时才检查，
+     * 不使用定时任务的服务不受影响；确认单实例部署时用放行名称 {@value #LOCAL_JOB_RUNNER_ALLOW_NAME} 放行。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "chaosJobProductionSafetyChecker")
+    public SmartInitializingSingleton chaosJobProductionSafetyChecker(
+            Environment environment, ConfigurableListableBeanFactory beanFactory) {
+        return () -> {
+            if (!ProductionSafety.isProductionEnvironment(environment)
+                    || ProductionSafety.isAllowed(environment, LOCAL_JOB_RUNNER_ALLOW_NAME)) {
+                return;
+            }
+            List<String> violations = new ArrayList<>();
+            for (String beanName : beanFactory.getBeanNamesForType(DistributedJobRunner.class, false, false)) {
+                String[] dependents = beanFactory.getDependentBeans(beanName);
+                if (dependents.length == 0
+                        || !(beanFactory.getSingleton(beanName) instanceof DistributedJobRunner runner)
+                        || runner.hasDistributedLock()) {
+                    continue;
+                }
+                violations.add("chaos-job: 生产环境的 DistributedJobRunner 没有 DistributedLock，多实例部署时每个实例都会执行一遍"
+                        + "定时任务；请引入 chaos-redis-starter 并配置 spring.data.redis.*，或注册自己的 DistributedLock Bean"
+                        + "（Bean：" + beanName + "，使用方：" + String.join(", ", dependents) + "）"
+                        + "（放行名称：" + LOCAL_JOB_RUNNER_ALLOW_NAME + "）");
+            }
+            ProductionSafety.report(environment, violations);
+        };
     }
 
     /**

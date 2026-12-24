@@ -25,6 +25,37 @@ public final class TraceHeaders {
      * 下游服务默认不信任这两个请求头，只有显式配置可信代理后才会采纳。</p>
      */
     public static Map<String, String> outgoing() {
+        Map<String, String> headers = outgoingTrace();
+        headers.putAll(outgoingIdentity());
+        return headers;
+    }
+
+    /**
+     * 构建出站请求的身份请求头（{@code X-User-Id}、{@code X-Tenant-Id}）。
+     *
+     * <p>只应发给内网服务：发给第三方等于把当前用户和租户标识泄露出去。</p>
+     *
+     * @return 身份请求头，可修改
+     * @since 4.4.0
+     */
+    public static Map<String, String> outgoingIdentity() {
+        Map<String, String> headers = new LinkedHashMap<>();
+        String userId = RequestContext.userId();
+        put(headers, ChaosHeaders.USER_ID, userId.isBlank() ? MDC.get(MdcKeys.USER_ID) : userId);
+        String tenantId = RequestContext.tenantId();
+        put(headers, ChaosHeaders.TENANT_ID, tenantId.isBlank() ? MDC.get(MdcKeys.TENANT_ID) : tenantId);
+        return headers;
+    }
+
+    /**
+     * 构建出站请求的链路请求头（trace、span、W3C traceparent / tracestate / baggage、灰度标签），不含身份请求头。
+     *
+     * <p>调用外部地址（第三方 API）时使用本方法。每次调用创建一个新的子 span。</p>
+     *
+     * @return 链路请求头，可修改
+     * @since 4.4.0
+     */
+    public static Map<String, String> outgoingTrace() {
         Map<String, String> headers = new LinkedHashMap<>();
         String traceId = TraceContext.traceId();
         if (traceId == null || traceId.isBlank()) {
@@ -40,10 +71,6 @@ public final class TraceHeaders {
         propagationContext.traceparent().ifPresent(value -> put(headers, ChaosHeaders.TRACEPARENT, value));
         propagationContext.traceStateValue().ifPresent(value -> put(headers, ChaosHeaders.TRACESTATE, value));
         propagationContext.baggageValue().ifPresent(value -> put(headers, ChaosHeaders.BAGGAGE, value));
-        String userId = RequestContext.userId();
-        put(headers, ChaosHeaders.USER_ID, userId.isBlank() ? MDC.get(MdcKeys.USER_ID) : userId);
-        String tenantId = RequestContext.tenantId();
-        put(headers, ChaosHeaders.TENANT_ID, tenantId.isBlank() ? MDC.get(MdcKeys.TENANT_ID) : tenantId);
         String grayTag = RequestContext.grayTag();
         put(headers, ChaosHeaders.GRAY_TAG, grayTag.isBlank() ? MDC.get(MdcKeys.GRAY_TAG) : grayTag);
         return headers;

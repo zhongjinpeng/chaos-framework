@@ -54,6 +54,31 @@ class ReactiveBusinessErrorCodeStatusTest {
         assertThat(unsupportedMedia.getBody().code()).isEqualTo("COMMON_UNSUPPORTED_MEDIA_TYPE");
     }
 
+    /**
+     * chaos.web.error-status.* 在 WebFlux 栈同样生效：精确覆写、自定义后缀、默认状态码，未登记前缀的错误码走框架默认约定。
+     */
+    @org.junit.jupiter.api.Test
+    void configuredErrorStatusMappingAppliesToReactiveStack() {
+        ReactiveGlobalExceptionHandler configured = new ReactiveGlobalExceptionHandler();
+        configured.setStatusResolver(new ConventionReactiveErrorStatusResolver(
+                java.util.List.of("ORDER_"),
+                java.util.Map.of("ORDER_STAGE_FORBIDDEN", 409),
+                java.util.Map.of("_LIMIT_EXCEEDED", 413),
+                422));
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders/1").build());
+
+        assertThat(status(configured, "ORDER_STAGE_FORBIDDEN", exchange)).isEqualTo(409);
+        assertThat(status(configured, "ORDER_SIZE_LIMIT_EXCEEDED", exchange)).isEqualTo(413);
+        assertThat(status(configured, "ORDER_NOT_FOUND", exchange)).isEqualTo(404);
+        assertThat(status(configured, "ORDER_WHATEVER", exchange)).isEqualTo(422);
+        assertThat(status(configured, "PAYMENT_WHATEVER", exchange)).isEqualTo(400);
+    }
+
+    private static int status(ReactiveGlobalExceptionHandler handler, String code, MockServerWebExchange exchange) {
+        return handler.handleChaosException(new BizException(errorCode(code)), exchange).block()
+                .getStatusCode().value();
+    }
+
     private static ErrorCode errorCode(String code) {
         return new ErrorCode() {
             @Override

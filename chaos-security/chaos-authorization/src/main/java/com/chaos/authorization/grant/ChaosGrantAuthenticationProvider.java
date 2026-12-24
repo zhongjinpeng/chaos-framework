@@ -16,6 +16,7 @@ import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.auth.LoginUser;
 import java.security.Principal;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -71,6 +72,8 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
     private final AuthorizationRateLimiter rateLimiter;
 
     private final MfaLoginGate mfaLoginGate;
+
+    private volatile Set<String> userIpTrustedClients = Set.of();
 
     /**
      * 创建自定义 grant_type 认证提供者。
@@ -147,6 +150,19 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
     }
 
     /**
+     * 设置可以用 {@code user_ip} 参数代终端用户上报 IP 的客户端。
+     *
+     * <p>名单内的客户端通过认证后，请求里格式合法的 {@code user_ip} 会替换服务端解析出的 IP，
+     * 用于按 IP 的登录配额、登录上下文、审计以及传给登录处理器的 {@code ip} 参数。名单外的客户端传入时忽略。</p>
+     *
+     * @param clientIds 客户端 ID，可为 {@code null}（不接受 {@code user_ip}）
+     * @since 4.4.0
+     */
+    public void setUserIpTrustedClients(Collection<String> clientIds) {
+        this.userIpTrustedClients = TrustedUserIps.normalize(clientIds);
+    }
+
+    /**
      * 完成自定义 grant_type 登录认证和 token 签发。
      */
     @Override
@@ -168,8 +184,9 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
                     "unsupported grant_type: " + grantAuthentication.getGrantType().getValue());
         }
 
-        AuthorizationLoginContext loginContext = loginContext(grantAuthentication);
-        Map<String, Object> loginParameters = grantAuthentication.getAdditionalParameters();
+        Map<String, Object> loginParameters = TrustedUserIps.apply(
+                grantAuthentication.getAdditionalParameters(), registeredClient.getClientId(), userIpTrustedClients);
+        AuthorizationLoginContext loginContext = loginContext(grantAuthentication, loginParameters);
         LoginUser loginUser;
         try {
             enforceRateLimit(grantAuthentication, loginContext);
@@ -194,7 +211,8 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
                 .authorizedScopes(authorizedScopes)
                 .attribute(Principal.class.getName(), userPrincipal)
                 .attribute(ChaosJwtClaims.TENANT_ID, loginUser.tenantId() == null ? "" : loginUser.tenantId())
-                .attribute(AuthorizationSessionAttributes.LOGIN_CONTEXT, loginContext);
+                .attribute(AuthorizationSessionAttributes.LOGIN_CONTEXT, loginContext)
+                .attribute(AuthorizationSessionAttributes.SESSION_STARTED_AT, System.currentTimeMillis());
 
         OAuth2AccessToken accessToken = generateAccessToken(
                 registeredClient, userPrincipal, grantAuthentication, authorizedScopes, authorizationBuilder);
@@ -203,7 +221,9 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
 
         OAuth2Authorization authorization = authorizationBuilder.build();
         authorizationService.save(authorization);
-        kickoutAfterSave(loginUser, registeredClient, loginContext, authorization);
+        if (handler.createsSession()) {
+            kickoutAfterSave(loginUser, registeredClient, loginContext, authorization);
+        }
         if (sessionRegistry != null && !sessionRegistry.isNoop()) {
             sessionRegistry.save(authorization);
         }
@@ -452,8 +472,9 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
     /**
      * 构建登录上下文。
      */
-    private AuthorizationLoginContext loginContext(ChaosGrantAuthenticationToken grantAuthentication) {
-        Map<String, Object> parameters = grantAuthentication.getAdditionalParameters();
+    private AuthorizationLoginContext loginContext(
+            ChaosGrantAuthenticationToken grantAuthentication,
+            Map<String, Object> parameters) {
         return new AuthorizationLoginContext(
                 grantAuthentication.getGrantType().getValue(),
                 stringValue(parameters.get(AuthorizationSessionParameterNames.DEVICE_ID)),

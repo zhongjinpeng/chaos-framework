@@ -5,6 +5,7 @@ import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.AuditOutcome;
 import com.chaos.audit.AuditSupport;
 import com.chaos.audit.NoopAuditEventPublisher;
+import com.chaos.core.context.ContextIdentifiers;
 import com.chaos.core.constant.ChaosHeaders;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
@@ -110,10 +111,27 @@ public class TenantGatewayFilter implements GlobalFilter, Ordered {
             return GatewayErrorResponseWriter.forbidden(exchange);
         }
         String tenantId = authenticatedTenantId.isBlank() ? requestedTenantId : authenticatedTenantId;
+        if (!tenantId.isBlank() && !ContextIdentifiers.isValidIdentifier(tenantId)) {
+            // 先做格式校验：畸形租户 ID 直接 400，不进入租户状态查询（否则描述对象构造抛异常，变成 500）。
+            metrics.increment(ChaosMeterNames.TENANT_DENIED,
+                    ChaosMeterNames.TAG_SOURCE, "gateway",
+                    ChaosMeterNames.TAG_REASON, "malformed");
+            return GatewayErrorResponseWriter.badRequest(exchange);
+        }
         return Mono.fromCallable(() -> tenantAccessValidator.validate(tenantId, properties.getTenant().isFailClosed()))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(decision -> {
                     if (!decision.allowed()) {
+                        if (decision.malformed()) {
+                            return GatewayErrorResponseWriter.badRequest(exchange);
+                        }
+                        if (decision.unavailable()) {
+                            // 租户状态来源故障不是租户被拒绝：不写拒绝审计，返回 503 让调用方重试。
+                            metrics.increment(ChaosMeterNames.TENANT_DENIED,
+                                    ChaosMeterNames.TAG_SOURCE, "gateway",
+                                    ChaosMeterNames.TAG_REASON, "unavailable");
+                            return GatewayErrorResponseWriter.serviceUnavailable(exchange);
+                        }
                         publishDeniedAudit(exchange, decision);
                         return GatewayErrorResponseWriter.forbidden(exchange);
                     }

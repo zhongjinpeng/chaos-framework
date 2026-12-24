@@ -25,8 +25,29 @@ public record TracePropagationContext(
      * 规范化请求头值，移除换行符避免响应头注入。
      */
     public TracePropagationContext {
-        traceState = sanitize(traceState);
-        baggage = sanitize(baggage);
+        traceState = limitMembers(sanitize(traceState), MAX_TRACE_STATE_MEMBERS);
+        baggage = limitMembers(sanitize(baggage), MAX_BAGGAGE_MEMBERS);
+    }
+
+    /**
+     * 按来源是否可信创建入站传播上下文。
+     *
+     * <p>{@code tracestate} 与 {@code baggage} 会原样转发给所有下游服务。来自不可信对端（公网客户端）时丢弃：
+     * 否则任何人都能往内网全链路塞自定义键值，下游若把 baggage 当业务上下文使用就是注入点。
+     * {@code traceparent} 只影响 trace 关联，照常保留。</p>
+     *
+     * @param w3cTraceContext 当前 W3C trace 上下文
+     * @param traceState 入站 tracestate
+     * @param baggage 入站 baggage
+     * @param trusted 直连对端是否可信
+     * @return 传播上下文
+     * @since 4.4.0
+     */
+    public static TracePropagationContext inbound(
+            W3cTraceContext w3cTraceContext, String traceState, String baggage, boolean trusted) {
+        return trusted
+                ? new TracePropagationContext(w3cTraceContext, traceState, baggage)
+                : new TracePropagationContext(w3cTraceContext, "", "");
     }
 
     /**
@@ -77,5 +98,31 @@ public record TracePropagationContext(
         return sanitized.length() > MAX_HEADER_LENGTH ? "" : sanitized;
     }
 
+    /**
+     * 成员数超过上限时整体丢弃（与超长处理一致）：截断会产生语义不完整的传播值。
+     */
+    private static String limitMembers(String value, int maxMembers) {
+        if (value.isEmpty()) {
+            return value;
+        }
+        int members = 1;
+        for (int i = 0; i < value.length(); i++) {
+            if (value.charAt(i) == ',' && ++members > maxMembers) {
+                return "";
+            }
+        }
+        return value;
+    }
+
     private static final int MAX_HEADER_LENGTH = 8192;
+
+    /**
+     * W3C Trace Context 规定 tracestate 最多 32 个成员。
+     */
+    static final int MAX_TRACE_STATE_MEMBERS = 32;
+
+    /**
+     * W3C Baggage 要求至少支持 64 个成员，这里以 64 为上限。
+     */
+    static final int MAX_BAGGAGE_MEMBERS = 64;
 }

@@ -31,7 +31,7 @@ jobs:
       smoke_paths_changed: ${{ steps.changes.outputs.smoke }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -40,6 +40,11 @@ jobs:
 
       - name: Structure governance
         run: scripts/verify-structure.sh
+
+      # revision、CHANGELOG 顶部版本、chaos-tracing 版本必须一致，japicmp 基线必须是上一个真实存在的标签。
+      # 依赖 fetch-depth: 0 拉到的标签；CHANGELOG 里有版本缺标签时这里只告警（见脚本说明）。
+      - name: Release version consistency
+        run: python3 scripts/check-release-versions.py
 
       - name: Detect smoke-relevant changes
         id: changes
@@ -62,13 +67,14 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: read
+      # comment-summary-in-pr 需要写权限才能把结果评论到 PR 上；只读时评论会被静默丢弃。
+      # 来自 fork 的 PR 拿到的 GITHUB_TOKEN 始终只读，此时 action 只在作业摘要里输出结果。
+      pull-requests: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Review dependency changes
-        uses: actions/dependency-review-action@v5
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
           comment-summary-in-pr: on-failure
@@ -80,10 +86,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup JDK 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -116,7 +121,7 @@ jobs:
 
       - name: Upload SBOM
         if: success()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom
           path: '**/target/*cyclonedx*'
@@ -124,7 +129,7 @@ jobs:
 
       - name: Upload benchmark report
         if: success()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: benchmark-results
           path: chaos-benchmarks/target/benchmark-results.md
@@ -132,7 +137,7 @@ jobs:
 
       - name: Upload test reports
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: surefire-reports
           path: '**/target/surefire-reports/**'
@@ -140,10 +145,69 @@ jobs:
 
       - name: Upload coverage reports
         if: success()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jacoco-reports
           path: '**/target/site/jacoco/**'
+          retention-days: 7
+
+  api-compatibility:
+    # 公共 API 兼容门禁：japicmp 绑定在 chaos-release profile 的 verify 阶段，build 作业只跑到 package，不会执行它。
+    # 基线制品不在 Maven Central 上，这里先从基线标签构建并安装到 runner 的本地仓库，再真正对比；
+    # 最后由脚本确认没有模块因为基线缺失被 ignoreMissingOldVersion 静默跳过。
+    name: API Compatibility
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: structure
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 需要标签来构建基线、判定哪些模块在基线中存在。
+          fetch-depth: 0
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Resolve baseline version
+        id: baseline
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's:.*<chaos.release.compareVersion>\(.*\)</chaos.release.compareVersion>.*:\1:p' pom.xml | head -n 1)"
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::无法从 pom.xml 读取 chaos.release.compareVersion"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Install API baseline
+        env:
+          BASELINE: ${{ steps.baseline.outputs.version }}
+        run: scripts/install-api-baseline.sh "${BASELINE}"
+
+      # 只构建可发布的框架模块；测试已在 build 作业执行。
+      - name: API compatibility check (japicmp)
+        run: >-
+          ./mvnw -B ${CHAOS_MAVEN_SETTINGS} -Pchaos-release -Dgpg.skip=true -DskipTests
+          -Dchaos.api.check.skip=false verify
+          -pl '!chaos-docs,!chaos-architecture-tests,!chaos-benchmarks,!chaos-examples,!chaos-examples/example-gateway,!chaos-examples/example-auth-server,!chaos-examples/example-order,!chaos-examples/example-order/order-api,!chaos-examples/example-order/order-server,!chaos-examples/example-mall,!chaos-examples/example-mall/mall-server,!chaos-examples/example-crm,!chaos-examples/example-crm/crm-api,!chaos-examples/example-crm/crm-server'
+
+      - name: Confirm the API gate actually ran
+        env:
+          BASELINE: ${{ steps.baseline.outputs.version }}
+        run: scripts/verify-api-compatibility.sh "${BASELINE}"
+
+      - name: Upload API compatibility reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-compatibility-reports
+          path: '**/target/japicmp/**'
           retention-days: 7
 
   isolation:
@@ -153,10 +217,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup JDK 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -171,7 +234,7 @@ jobs:
 
       - name: Upload test reports
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: isolation-reports
           path: chaos-autoconfigure/target/surefire-reports/**
@@ -185,10 +248,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup JDK 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -199,7 +261,7 @@ jobs:
 
       - name: Upload generated project reports
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: archetype-it-reports
           path: |
@@ -217,10 +279,9 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup JDK 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -231,7 +292,7 @@ jobs:
 
       - name: Upload integration test reports
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: failsafe-reports
           path: |
@@ -253,10 +314,9 @@ jobs:
         working-directory: chaos-python/chaos-tracing
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -303,10 +363,9 @@ jobs:
           --health-retries 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup JDK 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -317,7 +376,7 @@ jobs:
 
       - name: Upload smoke logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-logs
           path: target/smoke-logs/**

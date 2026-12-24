@@ -1,5 +1,7 @@
 package com.chaos.tenant.servlet;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.metrics.ChaosMeterNames;
 import com.chaos.core.metrics.ChaosMetrics;
@@ -29,8 +31,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
  */
 public final class TenantPolicyAccessInterceptor implements HandlerInterceptor {
 
-    private static final System.Logger LOG =
-            System.getLogger(TenantPolicyAccessInterceptor.class.getName());
+    private static final Logger LOG = LoggerFactory.getLogger(TenantPolicyAccessInterceptor.class);
 
     private final TenantAccessAuthorizer authorizer;
 
@@ -104,8 +105,7 @@ public final class TenantPolicyAccessInterceptor implements HandlerInterceptor {
         metrics.increment(ChaosMeterNames.TENANT_DENIED,
                 ChaosMeterNames.TAG_SOURCE, "policy",
                 ChaosMeterNames.TAG_REASON, reason);
-        LOG.log(System.Logger.Level.WARNING,
-                "Tenant access policy rejected: method={0}, path={1}, policy={2}, tenantId={3}, userId={4}",
+        LOG.warn("Tenant access policy rejected: method={}, path={}, policy={}, tenantId={}, userId={}",
                 request.getMethod(), request.getRequestURI(), policyKey, tenantId, RequestContext.userId());
         if (enforce) {
             throw Objects.requireNonNull(

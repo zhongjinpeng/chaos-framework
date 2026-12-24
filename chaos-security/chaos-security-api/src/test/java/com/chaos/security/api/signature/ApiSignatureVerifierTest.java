@@ -86,4 +86,12 @@ class ApiSignatureVerifierTest {
         return new ApiSignatureVerifier.SignedRequest("POST", "/open/orders/create", "source=web", appKey,
                 String.valueOf(timestamp), nonce, ApiSignatures.sign(SECRET, canonical), bodyHash);
     }
+
+    @Test
+    void malformedQueryIsDetectedWithoutThrowing() {
+        assertThat(ApiSignatures.isWellFormedQuery(null)).isTrue();
+        assertThat(ApiSignatures.isWellFormedQuery("a=1&b=x%20y")).isTrue();
+        assertThat(ApiSignatures.isWellFormedQuery("a=%zz")).isFalse();
+        assertThat(ApiSignatures.isWellFormedQuery("a=%2")).isFalse();
+    }
 }

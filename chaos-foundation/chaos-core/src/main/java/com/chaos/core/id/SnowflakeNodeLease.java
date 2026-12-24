@@ -35,6 +35,20 @@ public interface SnowflakeNodeLease extends AutoCloseable {
     long datacenterId();
 
     /**
+     * 节点组合的不可变快照：{@code datacenterId * 32 + workerId}，取值 0~1023。
+     *
+     * <p>租约自愈时可能切换到另一个槽位。分两次调用 {@link #workerId()} 与 {@link #datacenterId()} 可能分别读到新旧
+     * 槽位，拼出一个不属于本实例的节点组合；发号方应只调用本方法一次再拆分。会切换槽位的实现必须覆盖本方法，
+     * 从单个原子字段返回。</p>
+     *
+     * @return 节点组合编号
+     * @since 4.4.0
+     */
+    default long nodeId() {
+        return datacenterId() * 32 + workerId();
+    }
+
+    /**
      * 租约当前是否仍由本实例持有。
      *
      * @return 持有中返回 {@code true}

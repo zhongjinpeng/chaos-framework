@@ -8,7 +8,7 @@
 | 能力 | 位置 |
 | --- | --- |
 | 决策入口 `AuthorizationManager` / `DefaultAuthorizationManager` | chaos-security-api |
-| RBAC 策略 `RbacAuthorizationPolicy`（admin 角色、权限编码、角色继承、权限通配） | chaos-security-api |
+| RBAC 策略 `RbacAuthorizationPolicy`（超级管理员角色、权限编码、角色继承、权限通配） | chaos-security-api |
 | ABAC 策略 `AbacAuthorizationPolicy`、属性模型 `AttributeCondition` / `AttributeOperator` / `AttributeReference` | chaos-security-api |
 | 配置形态策略 `PolicyDefinition` / `ConditionDefinition` / `AccessPolicyFactory` | chaos-security-api |
 | 策略分组 `CompositeAuthorizationPolicy`、合并算法 `PolicyCombiningAlgorithm` | chaos-security-api |
@@ -54,7 +54,7 @@
 chaos:
   security:
     access:
-      admin-roles: [admin]            # 命中即放行
+      admin-roles: [admin]            # 命中即放行；默认 platform:super-admin（4.4.0 起不再默认 admin）
       wildcard-permission-enabled: true  # order:* 覆盖 order:read、order:read:self
       role-hierarchy:
         admin: [manager]

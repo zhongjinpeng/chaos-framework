@@ -228,14 +228,18 @@ public class ChaosFileTaskAutoConfiguration {
         @Bean
         @ConditionalOnBean(FileTaskService.class)
         @ConditionalOnMissingBean
-        FileTaskOpsEndpoint chaosFileTasksEndpoint(FileTaskService fileTaskService, ChaosServiceProperties properties) {
+        FileTaskOpsEndpoint chaosFileTasksEndpoint(
+                FileTaskService fileTaskService,
+                ChaosServiceProperties properties,
+                org.springframework.beans.factory.ObjectProvider<com.chaos.core.ops.OpsAuditRecorder> opsAuditRecorder) {
             ChaosServiceProperties.FileTask cfg = properties.getFileTask();
             return new FileTaskOpsEndpoint(
                     fileTaskService,
                     cfg.getStaleAfter(),
                     cfg.getPendingStaleAfter(),
                     cfg.getRetention(),
-                    cfg.getCleanupBatchSize());
+                    cfg.getCleanupBatchSize())
+                    .setOpsAuditRecorder(opsAuditRecorder.getIfAvailable());
         }
     }
 

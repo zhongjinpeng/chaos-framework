@@ -71,7 +71,8 @@ class ChaosKafkaRecordInterceptorTest {
     void shouldRestoreContextAndDeduplicateDuplicateRecords() {
         InMemoryIdempotentRepository repository = new InMemoryIdempotentRepository();
         ChaosKafkaRecordInterceptor<String, String> interceptor = new ChaosKafkaRecordInterceptor<>(
-                repository, true, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1));
+                repository, true, "order-svc", "order-svc", Duration.ofHours(1), Duration.ofMinutes(1),
+                com.chaos.mq.consumer.ContextHeaderTrustPolicy.trustAll());
         ConsumerRecord<String, String> record = record("msg-100");
 
         ConsumerRecord<String, String> intercepted = interceptor.intercept(record, kafkaConsumer);

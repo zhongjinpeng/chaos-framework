@@ -2,12 +2,15 @@ package com.chaos.authorization.token;
 
 import com.chaos.authorization.grant.LoginUserAuthenticationToken;
 import com.chaos.authorization.session.AuthorizationLoginContext;
+import com.chaos.authorization.session.AuthorizationSessionAttributes;
 import com.chaos.security.api.auth.ChaosJwtClaims;
 import com.chaos.security.api.auth.LoginUser;
 import java.security.Principal;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
+import org.springframework.security.oauth2.core.oidc.IdTokenClaimNames;
+import org.springframework.security.oauth2.core.oidc.endpoint.OidcParameterNames;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.token.JwtEncodingContext;
@@ -22,11 +25,22 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Toke
  */
 public class ChaosTokenCustomizer implements OAuth2TokenCustomizer<JwtEncodingContext> {
 
+    private static final OAuth2TokenType ID_TOKEN = new OAuth2TokenType(OidcParameterNames.ID_TOKEN);
+
+    /**
+     * {@code id_token} 的会话标识 claim，后端通道登出的 {@code logout_token} 用同一个值。
+     */
+    private static final String SID = "sid";
+
     /**
      * 将 token 标识、客户端、grant_type、用户、租户、角色和权限写入 JWT claim。
      */
     @Override
     public void customize(JwtEncodingContext context) {
+        if (ID_TOKEN.equals(context.getTokenType())) {
+            customizeIdToken(context);
+            return;
+        }
         if (!OAuth2TokenType.ACCESS_TOKEN.equals(context.getTokenType())) {
             return;
         }
@@ -45,6 +59,28 @@ public class ChaosTokenCustomizer implements OAuth2TokenCustomizer<JwtEncodingCo
             return;
         }
         copyUserClaimsFromAuthorization(context);
+    }
+
+    /**
+     * 给 {@code id_token} 写入 {@code sid} 与 {@code auth_time}。
+     *
+     * <p>两个值来自授权端点写在授权对象上的统一登录会话信息，带 {@code sid} 时同时写入 {@code tenantId}；不是经统一登录会话签发的授权没有这两个属性，
+     * {@code id_token} 保持 Spring Authorization Server 的默认内容。刷新令牌重新签发 {@code id_token} 时属性仍在，
+     * 前后两次的 {@code sid} 相同。</p>
+     */
+    private void customizeIdToken(JwtEncodingContext context) {
+        OAuth2Authorization authorization = context.getAuthorization();
+        AuthorizationSessionAttributes.ssoSessionId(authorization)
+                .ifPresent(sessionId -> context.getClaims().claim(SID, sessionId));
+        AuthorizationSessionAttributes.authTime(authorization)
+                .ifPresent(authTime -> context.getClaims().claim(IdTokenClaimNames.AUTH_TIME, authTime));
+        if (AuthorizationSessionAttributes.ssoSessionId(authorization).isPresent()) {
+            // 登出时要按租户查会话索引，租户随会话标识一起写入
+            LoginUser user = resolveLoginUser(context);
+            if (user != null) {
+                context.getClaims().claim(ChaosJwtClaims.TENANT_ID, nullToEmpty(user.tenantId()));
+            }
+        }
     }
 
     /**

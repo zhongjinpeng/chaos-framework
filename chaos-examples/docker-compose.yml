@@ -1,9 +1,12 @@
+# 本地开发用的基础设施：Redis 无密码、MySQL / Nacos / MinIO 使用示例口令。
+# 所有端口只发布到 127.0.0.1，避免在办公网或云主机上把这些无鉴权的服务暴露给其他机器；
+# 确实需要从别的机器访问时，在本地的 docker-compose.override.yml 中改写 ports，不要改这里。
 services:
   redis:
     image: redis:7.4-alpine
     container_name: chaos-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -19,7 +22,7 @@ services:
       MYSQL_DATABASE: chaos_order
       TZ: Asia/Shanghai
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - ./init-mysql.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
     command:
@@ -39,8 +42,8 @@ services:
       JVM_XMS: 256m
       JVM_XMX: 512m
     ports:
-      - "8848:8848"
-      - "9848:9848"
+      - "127.0.0.1:8848:8848"
+      - "127.0.0.1:9848:9848"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8848/nacos/v1/console/health/readiness"]
       interval: 10s
@@ -63,7 +66,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
     ports:
-      - "9092:9092"
+      - "127.0.0.1:9092:9092"
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
       interval: 10s
@@ -79,8 +82,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-chaos_minio}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-chaos_minio_secret}
     ports:
-      - "9005:9000"
-      - "9001:9001"
+      - "127.0.0.1:9005:9000"
+      - "127.0.0.1:9001:9001"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
       interval: 10s
@@ -94,7 +97,7 @@ services:
     container_name: chaos-ollama
     profiles: ["ai"]
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama-models:/root/.ollama
     healthcheck:
@@ -127,7 +130,7 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --web.enable-lifecycle
     ports:
-      - "9091:9090"
+      - "127.0.0.1:9091:9090"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/healthy"]
       interval: 10s
@@ -147,7 +150,7 @@ services:
       - ../deploy/observability/grafana:/var/lib/grafana/dashboards:ro
       - ../deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
       interval: 10s

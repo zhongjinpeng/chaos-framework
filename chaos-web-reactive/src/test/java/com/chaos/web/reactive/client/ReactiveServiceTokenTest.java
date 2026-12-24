@@ -74,6 +74,10 @@ class ReactiveServiceTokenTest {
         downstreamStatus = HttpStatus.UNAUTHORIZED;
         client(provider).get().uri("http://inventory/x").exchangeToMono(ClientResponse::releaseBody).block();
         assertThat(sentAuthorization).hasValue("Bearer t2");
+        // 刚签发的令牌被某个下游以 401 拒绝时不立即重申：否则一个配置错误的下游就能把每次调用都放大成一次令牌申请。
+        assertThat(provider.token().block()).isEqualTo("t2");
+        assertThat(issued).hasValue(2);
+        now = now.plus(ReactiveClientCredentialsTokenProvider.MIN_REJECTED_TOKEN_AGE);
         assertThat(provider.token().block()).isEqualTo("t3");
         assertThat(provider.token().block()).isEqualTo("t3");
     }

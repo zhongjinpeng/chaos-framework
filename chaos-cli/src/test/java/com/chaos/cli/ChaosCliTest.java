@@ -118,6 +118,7 @@ class ChaosCliTest {
                 assertThat(prodYml)
                         .contains("mybatis:")
                         .contains("url: ${DB_URL}")
+                        .contains("springdoc:\n  api-docs:\n    enabled: false\n  swagger-ui:\n    enabled: false")
                         .contains("mysql-connector-j")
                         .contains("type: jwt")
                         .contains("revocation-check-enabled: true")
@@ -151,7 +152,13 @@ class ChaosCliTest {
                         .contains("type: jwt")
                         .contains("revocation-check-enabled: true")
                         .contains("port: 9090")
-                        .contains("shutdown: graceful");
+                        .contains("shutdown: graceful")
+                        .contains("springdoc:\n  api-docs:\n    enabled: false\n  swagger-ui:\n    enabled: false");
+            }
+            if (template == ProjectTemplateType.MQ_CONSUMER) {
+                assertThat(Files.readString(
+                        moduleRoot.resolve("src/main/resources/application.yml"), StandardCharsets.UTF_8))
+                        .contains("trusted-topics:\n        - sample-events");
             }
             if (template == ProjectTemplateType.MQ_CONSUMER || template == ProjectTemplateType.JOB_WORKER) {
                 assertThat(executablePom)

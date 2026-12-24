@@ -295,6 +295,7 @@ class ChaosRefreshTokenAuthenticationProviderTest {
     void shouldDetectWhetherUserServiceReloadsUserOnRefresh() {
         assertThat(ChaosRefreshTokenAuthenticationProvider.reloadsUser(new SnapshotUserService())).isFalse();
         assertThat(ChaosRefreshTokenAuthenticationProvider.reloadsUser(new ReloadingUserService())).isTrue();
+        assertThat(ChaosRefreshTokenAuthenticationProvider.reloadsUser(new SessionAwareUserService())).isTrue();
         assertThat(ChaosRefreshTokenAuthenticationProvider.reloadsUser(
                 (ChaosAuthorizationUserService) new ProxyFactory(new ReloadingUserService()).getProxy())).isTrue();
         assertThat(ChaosRefreshTokenAuthenticationProvider.reloadsUser(
@@ -320,5 +321,32 @@ class ChaosRefreshTokenAuthenticationProviderTest {
         public Optional<LoginUser> loadByUserId(String tenantId, String userId) {
             return Optional.empty();
         }
+    }
+
+    /**
+     * 只覆盖带授权对象的重载也算会重新加载用户。
+     */
+    private static final class SessionAwareUserService extends SnapshotUserService {
+
+        @Override
+        public Optional<LoginUser> loadByUserId(String tenantId, String userId, OAuth2Authorization authorization) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * 未覆盖带授权对象的重载时，它委托两个参数的版本，已有实现不用改。
+     */
+    @Test
+    void shouldDelegateSessionAwareReloadToLegacyOverloadByDefault() {
+        LoginUser reloaded = new LoginUser("1001", "alice", "tenant-a", Set.of("user"), Set.of());
+        ChaosAuthorizationUserService userService = new SnapshotUserService() {
+            @Override
+            public Optional<LoginUser> loadByUserId(String tenantId, String userId) {
+                return Optional.of(reloaded);
+            }
+        };
+
+        assertThat(userService.loadByUserId("tenant-a", "1001", null)).contains(reloaded);
     }
 }

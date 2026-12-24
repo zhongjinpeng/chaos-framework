@@ -97,6 +97,8 @@ public final class ChaosBuiltInDiagnosticRules {
                 ChaosBuiltInDiagnosticRules::productionSafetyRelaxed,
                 ChaosBuiltInDiagnosticRules::servletLibraryInReactiveApplication,
                 ChaosBuiltInDiagnosticRules::synchronousJdbcAudit,
+                ChaosBuiltInDiagnosticRules::auditWithoutPersistence,
+                ChaosBuiltInDiagnosticRules::gatewayPreAuthRateLimit,
                 ChaosBuiltInDiagnosticRules::missingAuthorizationPolicySource,
                 ChaosBuiltInDiagnosticRules::unencryptedRedisJwkStore,
                 ChaosBuiltInDiagnosticRules::nacosIsolation);
@@ -218,9 +220,11 @@ public final class ChaosBuiltInDiagnosticRules {
             return List.of();
         }
         return List.of(new Finding(Severity.WARN, "authorization",
-                "Redis JWK 存储未配置加密密钥，JWT 签名私钥以明文保存在 Redis，能读取 Redis 的人可以伪造任意 token",
-                "配置 chaos.authorization.jwk.redis-encryption-key（openssl rand -base64 32，所有实例相同，建议用环境变量注入），"
-                        + "已有明文值会在下次加载时自动迁移为密文"));
+                "Redis JWK 存储未配置加密密钥，JWT 签名私钥以明文保存在 Redis，能读取 Redis 的人可以伪造任意 token"
+                        + "（生产模式启动会被拦截，放行名称 plaintext-redis-jwk）",
+                "配置 chaos.authorization.jwk.redis-encryption-key（openssl rand -base64 32，所有实例相同，建议用环境变量注入）。"
+                        + "新建的 JWKSet 直接以密文写入；Redis 中已有的明文 JWKSet 不会自动迁移，"
+                        + "需在全部实例配好密钥后再开启 chaos.authorization.jwk.redis-encryption-migrate=true 并重启"));
     }
 
     /**
@@ -238,7 +242,42 @@ public final class ChaosBuiltInDiagnosticRules {
     }
 
     /**
-     * 网关或 WebFlux 资源服务器开启 JWT 验签但没有限定签发方或受众。
+     * 生产模式下审计只写应用日志：日志轮转或采集丢失后登录、权限拒绝、操作记录无从追溯，也无法按条件查询。
+     */
+    static List<Finding> auditWithoutPersistence(ChaosDiagnosticContext context) {
+        if (!context.productionMode()
+                || !context.booleanProperty("chaos.audit.enabled", true)
+                || context.booleanProperty("chaos.audit.jdbc.enabled", false)
+                || !context.hasBeanOfType("com.chaos.audit.LoggingAuditEventPublisher")) {
+            return List.of();
+        }
+        return List.of(new Finding(Severity.WARN, "audit",
+                "生产模式下审计事件只写入应用日志（AUDIT_LOG），没有持久化存储，日志轮转后无法追溯和查询",
+                "配置 chaos.audit.jdbc.enabled=true 落库（建议同时开启 chaos.audit.async.enabled），"
+                        + "或提供自定义 AuditEventPublisher 写入 MQ / 日志平台；确认由日志平台长期留存时可忽略"));
+    }
+
+    /**
+     * 生产模式的网关没有开启鉴权前限流：全局限流排在令牌校验之后，随机 token 的洪水不计数，
+     * 每个请求都会打到验签或授权服务器的 introspection 上。
+     */
+    static List<Finding> gatewayPreAuthRateLimit(ChaosDiagnosticContext context) {
+        if (!context.productionMode() || !context.isEnabled("gateway")
+                || !context.booleanProperty("chaos.security.enabled", true)) {
+            return List.of();
+        }
+        String configured = context.property("chaos.gateway.rate-limit.pre-auth-permits-per-second");
+        if (!configured.isEmpty() && !"0".equals(configured.trim())) {
+            return List.of();
+        }
+        return List.of(new Finding(Severity.WARN, "gateway",
+                "网关未开启鉴权前限流：全局限流在令牌校验之后才计数，伪造 token 的请求洪水不受任何限流约束",
+                "配置 chaos.gateway.rate-limit.pre-auth-permits-per-second（按单个客户端 IP 的合理峰值设置，例如 50），"
+                        + "网关在负载均衡之后时同时配置 chaos.web.forwarding.trusted-proxies"));
+    }
+
+    /**
+     * 网关、WebFlux 或 Servlet 资源服务器开启 JWT 验签但没有限定签发方或受众。
      */
     static List<Finding> gatewayJwtIssuerAndAudience(ChaosDiagnosticContext context) {
         List<Finding> findings = new ArrayList<>();
@@ -251,6 +290,16 @@ public final class ChaosBuiltInDiagnosticRules {
                     "网关 JWT 校验未限定签发方或受众，同一 JWKS 为其他客户端签发的 token 也能通过网关",
                     "配置 spring.security.oauth2.resourceserver.jwt.issuer-uri（与授权服务器 chaos.authorization.issuer 一致）"
                             + "和 spring.security.oauth2.resourceserver.jwt.audiences"));
+        }
+        if (jwtValidation && context.isEnabled("security") && !context.isEnabled("web-reactive")
+                && !context.isEnabled("gateway")
+                && (!context.property("spring.security.oauth2.resourceserver.jwt.issuer-uri").isEmpty()
+                        || !context.property("spring.security.oauth2.resourceserver.jwt.jwk-set-uri").isEmpty()
+                        || !context.property("spring.security.oauth2.resourceserver.jwt.public-key-location").isEmpty())) {
+            findings.add(new Finding(Severity.WARN, "security",
+                    "Servlet 资源服务器 JWT 校验未限定签发方或受众，同一 JWKS 为其他客户端签发的 token 也能通过；"
+                            + "生产模式启动会被拦截（放行名称 jwt-issuer-audience-unrestricted）",
+                    "配置 spring.security.oauth2.resourceserver.jwt.issuer-uri 和 spring.security.oauth2.resourceserver.jwt.audiences"));
         }
         if (jwtValidation && context.isEnabled("web-reactive")) {
             findings.add(new Finding(Severity.WARN, "web-reactive",

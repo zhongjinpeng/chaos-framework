@@ -50,6 +50,34 @@ class OutboxDispatchSchedulerTest {
     }
 
     /**
+     * NoClassDefFoundError 这类 Error 也不能向外抛出：scheduleWithFixedDelay 遇到异常会取消后续全部调度。
+     */
+    @Test
+    void shouldSurviveLinkageErrorAndKeepDispatching() {
+        when(dispatcher.dispatchDueMessages(anyInt()))
+                .thenThrow(new NoClassDefFoundError("com/acme/Missing"))
+                .thenReturn(0);
+        OutboxDispatchScheduler scheduler = new OutboxDispatchScheduler(dispatcher, settings());
+
+        assertThatCode(scheduler::dispatchSafely).doesNotThrowAnyException();
+        scheduler.dispatchSafely();
+
+        verify(dispatcher, times(2)).dispatchDueMessages(10);
+    }
+
+    /**
+     * 虚拟机级错误无法恢复，继续上抛。
+     */
+    @Test
+    void shouldRethrowVirtualMachineError() {
+        when(dispatcher.dispatchDueMessages(anyInt())).thenThrow(new OutOfMemoryError("simulated"));
+        OutboxDispatchScheduler scheduler = new OutboxDispatchScheduler(dispatcher, settings());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(scheduler::dispatchSafely)
+                .isInstanceOf(OutOfMemoryError.class);
+    }
+
+    /**
      * 启动和停止应幂等。
      */
     @Test

@@ -26,7 +26,7 @@ class ReliableMessageConsumerFactoryTest {
     void shouldRestoreContextAndSkipDuplicateMessage() {
         ReliableMessageConsumerFactory factory = new ReliableMessageConsumerFactory(
                 new InMemoryIdempotentRepository(), true, "order-service", "order-service",
-                Duration.ofHours(1), Duration.ofMinutes(1));
+                Duration.ofHours(1), Duration.ofMinutes(1), ContextHeaderTrustPolicy.trustAll());
         List<String> tenants = new ArrayList<>();
         MessageConsumer<String> consumer = factory.wrap(message -> tenants.add(RequestContext.tenantId()));
         MessageEnvelope<String> message = new MessageEnvelope<>("msg-1", "order.paid", null, "body",

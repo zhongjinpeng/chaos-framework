@@ -336,6 +336,34 @@ class JdbcOutboxMessageRepositoryTest {
     }
 
     /**
+     * 配置受信包后，只有受信包和 JDK 值类型按类型头还原；其余类型不实例化，原样透传 JSON。
+     */
+    @Test
+    void shouldOnlyDeserializePayloadTypesInTrustedPackages() {
+        OrderPayload payload = new OrderPayload("ORD-400", new BigDecimal("2.00"), Instant.parse("2026-05-25T08:30:00Z"));
+        repository.save(ReliableMessage.pending(new MessageEnvelope<>(
+                "trusted-1", "order.created", "created", payload, Map.of(), Instant.parse("2026-05-25T08:30:00Z"))));
+        repository.save(ReliableMessage.pending(envelope("trusted-map-1")));
+        String storedJson = new JdbcTemplate(database).queryForObject(
+                "select payload_json from chaos_mq_outbox where message_id = ?", String.class, "trusted-1");
+
+        repository.setTrustedPayloadPackages(List.of("com.chaos.mq"));
+        assertThat(repository.findByMessageId("trusted-1").orElseThrow().message().payload()).isEqualTo(payload);
+        assertThat(repository.findByMessageId("trusted-map-1").orElseThrow().message().payload())
+                .isInstanceOf(Map.class);
+
+        // 前缀按包边界匹配：com.chaos.m 不能放行 com.chaos.mq 下的类
+        repository.setTrustedPayloadPackages(List.of("com.acme.order", "com.chaos.m"));
+        assertThat(repository.findByMessageId("trusted-1").orElseThrow().message().payload())
+                .isEqualTo(new RawJsonPayload(storedJson));
+        assertThat(repository.findByMessageId("trusted-map-1").orElseThrow().message().payload())
+                .isInstanceOf(Map.class);
+
+        repository.setTrustedPayloadPackages(List.of());
+        assertThat(repository.findByMessageId("trusted-1").orElseThrow().message().payload()).isEqualTo(payload);
+    }
+
+    /**
      * PAYLOAD_TYPE 必须取自真实载荷类型：调用方透传的同名头（例如从消费到的消息复制）不能决定出库反序列化类型。
      */
     @Test

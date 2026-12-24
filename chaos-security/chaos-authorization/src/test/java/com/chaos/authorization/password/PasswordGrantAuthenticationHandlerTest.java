@@ -385,4 +385,53 @@ class PasswordGrantAuthenticationHandlerTest {
         assertThat(PasswordGrantAuthenticationHandler.lockKey("t1", "Alice")).isEqualTo("t:t1:alice");
         assertThat(PasswordGrantAuthenticationHandler.accountLockKey(" Alice ")).isEqualTo("a:alice");
     }
+
+    /**
+     * 关闭全局账号键后只按“租户 + 登录名”计数：一个租户的失败不会锁住其他租户的同名账号。
+     */
+    @Test
+    void shouldNotTouchGlobalAccountKeyWhenDisabled() {
+        var limiter = org.mockito.Mockito.mock(com.chaos.authorization.password.LoginFailureLimiter.class);
+        var users = org.mockito.Mockito.mock(ChaosAuthorizationUserService.class);
+        org.mockito.Mockito.when(limiter.tryAcquireAttempt(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        org.mockito.Mockito.when(users.authenticateByUsername("t1", "alice", "bad"))
+                .thenThrow(new BadCredentialsException("bad"));
+        org.mockito.Mockito.when(users.authenticateByUsername("t1", "alice", "bad-infra"))
+                .thenThrow(new org.springframework.security.authentication.InternalAuthenticationServiceException("db"));
+        var handler = new PasswordGrantAuthenticationHandler(users, null, limiter, false);
+
+        assertThatThrownBy(() -> handler.authenticate(
+                Map.of("username", "alice", "password", "bad", "tenant_id", "t1")))
+                .isInstanceOf(OAuth2AuthenticationException.class);
+        assertThatThrownBy(() -> handler.authenticate(
+                Map.of("username", "alice", "password", "bad-infra", "tenant_id", "t1")))
+                .isInstanceOf(OAuth2AuthenticationException.class);
+        handler.authenticate(Map.of("username", "alice", "password", "ok", "tenant_id", "t1"));
+
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.times(3)).tryAcquireAttempt("t:t1:alice");
+        org.mockito.Mockito.verify(limiter).releaseAttempt("t:t1:alice");
+        org.mockito.Mockito.verify(limiter).reset("t:t1:alice");
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.never()).tryAcquireAttempt("a:alice");
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.never()).releaseAttempt("a:alice");
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.never()).reset("a:alice");
+    }
+
+    @Test
+    void unlockClearsTenantKeysAndOptionallyTheGlobalKey() {
+        var limiter = org.mockito.Mockito.mock(com.chaos.authorization.password.LoginFailureLimiter.class);
+
+        PasswordGrantAuthenticationHandler.unlock(limiter, " Alice ", false, "1001", "acme", " ", null);
+
+        org.mockito.Mockito.verify(limiter).reset("t::alice");
+        org.mockito.Mockito.verify(limiter).reset("t:1001:alice");
+        org.mockito.Mockito.verify(limiter).reset("t:acme:alice");
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.never()).reset("a:alice");
+
+        new PasswordGrantAuthenticationHandler(null, null, limiter, false).unlock("alice", true, "1001");
+
+        org.mockito.Mockito.verify(limiter).reset("a:alice");
+        // 没有限制器或登录名为空时不做任何事。
+        PasswordGrantAuthenticationHandler.unlock(null, "alice", true);
+        PasswordGrantAuthenticationHandler.unlock(limiter, " ", true);
+    }
 }

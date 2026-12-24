@@ -50,6 +50,28 @@ class LoginUserJwtAuthenticationConverterTest {
     }
 
     /**
+     * 权限编码不能冒充角色或作用域 authority：hasRole('admin') / hasAuthority('SCOPE_internal.delegate') 不会被骗过。
+     */
+    @Test
+    void permissionCodesMustNotBecomeRoleOrScopeAuthorities() {
+        Jwt jwt = Jwt.withTokenValue("access-token")
+                .header("alg", "RS256")
+                .claim(ChaosJwtClaims.USER_ID, "1001")
+                .claim(ChaosJwtClaims.ROLES, List.of("viewer"))
+                .claim(ChaosJwtClaims.PERMISSIONS,
+                        List.of("order:read", "ROLE_admin", "SCOPE_internal.delegate", " role_ops"))
+                .build();
+
+        JwtAuthenticationToken authentication = (JwtAuthenticationToken) converter.convert(jwt);
+
+        assertThat(authentication.getAuthorities())
+                .extracting(Object::toString)
+                .containsExactlyInAnyOrder("ROLE_viewer", "order:read");
+        // LoginUser 里仍保留原始权限编码，@Permission 的精确匹配不受影响。
+        assertThat(((LoginUser) authentication.getPrincipal()).permissions()).contains("ROLE_admin");
+    }
+
+    /**
      * 非 chaos JWT 没有 username 时，使用 subject 兜底。
      */
     @Test

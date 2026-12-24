@@ -1,5 +1,8 @@
 package com.chaos.web.reactive.security;
 
+import static com.chaos.core.text.TextValues.firstNonBlankTrimmed;
+
+import com.chaos.core.net.RequestPaths;
 import com.chaos.core.context.RequestContextSnapshot;
 import com.chaos.core.exception.CommonErrorCode;
 import com.chaos.core.metrics.ChaosMeterNames;
@@ -228,13 +231,13 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
      * {@code LoginUserJwtAuthenticationConverter} 一致。
      */
     private static String serviceClientId(Jwt jwt) {
-        String grantType = firstNonBlank(jwt.getClaimAsString(ChaosJwtClaims.GRANT_TYPE),
+        String grantType = firstNonBlankTrimmed(jwt.getClaimAsString(ChaosJwtClaims.GRANT_TYPE),
                 jwt.getClaimAsString("grant_type"));
         String explicitUserId = jwt.getClaimAsString(ChaosJwtClaims.USER_ID);
         if (!"client_credentials".equals(grantType) || (explicitUserId != null && !explicitUserId.isBlank())) {
             return null;
         }
-        String clientId = firstNonBlank(jwt.getClaimAsString(ChaosJwtClaims.CLIENT_ID),
+        String clientId = firstNonBlankTrimmed(jwt.getClaimAsString(ChaosJwtClaims.CLIENT_ID),
                 jwt.getClaimAsString("client_id"), jwt.getSubject());
         return clientId.isBlank() ? null : clientId;
     }
@@ -381,7 +384,7 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
                 .withTenantId(loginUser.tenantId());
         LoginUser normalizedUser = new LoginUser(
                 updated.userId(),
-                firstNonBlank(loginUser.username(), updated.userId()),
+                firstNonBlankTrimmed(loginUser.username(), updated.userId()),
                 updated.tenantId(),
                 loginUser.roles(),
                 loginUser.permissions());
@@ -456,24 +459,9 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
     private static boolean isPermittedPath(
             ServerWebExchange exchange,
             ReactiveResourceServerSettings security) {
-        String rawUri = exchange.getRequest().getURI().getRawPath();
-        if (rawUri == null || rawUri.indexOf(';') >= 0 || rawUri.indexOf('\\') >= 0) {
-            return false;
-        }
-        String lowerRaw = rawUri.toLowerCase(Locale.ROOT);
-        if (lowerRaw.contains("..") || lowerRaw.contains("%2e") || lowerRaw.contains("%2f")
-                || lowerRaw.contains("%5c") || lowerRaw.contains("%25") || lowerRaw.contains("%3b")
-                || lowerRaw.contains("%00")) {
-            return false;
-        }
         String path = exchange.getRequest().getPath().pathWithinApplication().value();
-        if (path.isEmpty() || path.contains("//")) {
+        if (RequestPaths.isAmbiguous(exchange.getRequest().getURI().getRawPath(), path)) {
             return false;
-        }
-        for (String segment : path.split("/", -1)) {
-            if (".".equals(segment) || "..".equals(segment)) {
-                return false;
-            }
         }
         for (String pattern : security.getPermitAll()) {
             if (pattern != null && !pattern.isBlank() && PATH_MATCHER.match(pattern.trim(), path)) {
@@ -487,8 +475,8 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
         Map<String, Object> claims = jwt.getClaims();
         Set<String> roles = ChaosJwtClaims.asStringSet(claims.get(ChaosJwtClaims.ROLES));
         Set<String> permissions = ChaosJwtClaims.asStringSet(claims.get(ChaosJwtClaims.PERMISSIONS));
-        String userId = firstNonBlank(jwt.getClaimAsString(ChaosJwtClaims.USER_ID), jwt.getSubject());
-        String username = firstNonBlank(
+        String userId = firstNonBlankTrimmed(jwt.getClaimAsString(ChaosJwtClaims.USER_ID), jwt.getSubject());
+        String username = firstNonBlankTrimmed(
                 jwt.getClaimAsString(ChaosJwtClaims.USERNAME),
                 jwt.getClaimAsString(ChaosJwtClaims.PREFERRED_USERNAME),
                 userId);
@@ -500,10 +488,10 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
         Map<String, Object> attributes = principal.getAttributes();
         Set<String> roles = ChaosJwtClaims.asStringSet(attributes.get(ChaosJwtClaims.ROLES));
         Set<String> permissions = ChaosJwtClaims.asStringSet(attributes.get(ChaosJwtClaims.PERMISSIONS));
-        String userId = firstNonBlank(
+        String userId = firstNonBlankTrimmed(
                 stringClaim(attributes.get(ChaosJwtClaims.USER_ID)),
                 stringClaim(attributes.get(OAuth2TokenIntrospectionClaimNames.SUB)));
-        String username = firstNonBlank(
+        String username = firstNonBlankTrimmed(
                 stringClaim(attributes.get(ChaosJwtClaims.USERNAME)),
                 stringClaim(attributes.get(ChaosJwtClaims.PREFERRED_USERNAME)),
                 stringClaim(attributes.get(OAuth2TokenIntrospectionClaimNames.USERNAME)),
@@ -514,15 +502,6 @@ public class ReactiveBearerAuthenticationWebFilter implements WebFilter, Ordered
 
     private static String stringClaim(Object value) {
         return value == null ? "" : value.toString();
-    }
-
-    private static String firstNonBlank(String... values) {
-        for (String value : values) {
-            if (value != null && !value.isBlank()) {
-                return value.trim();
-            }
-        }
-        return "";
     }
 
     private static final class RevokedTokenSignal extends RuntimeException {

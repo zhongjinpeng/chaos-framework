@@ -48,6 +48,34 @@ public class ChaosGatewayNacosRouteProperties {
      */
     private boolean clearOnEmpty = false;
 
+    /**
+     * 路由目标允许的 URI 协议，默认 lb、http、https、ws、wss；其余协议（forward、file 等）的路由整批拒绝。
+     */
+    private java.util.List<String> allowedUriSchemes =
+            new java.util.ArrayList<>(java.util.List.of("lb", "http", "https", "ws", "wss"));
+
+    /**
+     * 直连目标（http、https、ws、wss）允许的主机名，以 . 开头表示域名后缀。为空时不限制；
+     * 配置后可以挡住指向云元数据地址或任意内网主机的路由。lb:// 目标不受约束。
+     */
+    private java.util.List<String> allowedUriHosts = new java.util.ArrayList<>();
+
+    public java.util.List<String> getAllowedUriSchemes() {
+        return allowedUriSchemes;
+    }
+
+    public void setAllowedUriSchemes(java.util.List<String> allowedUriSchemes) {
+        this.allowedUriSchemes = allowedUriSchemes == null ? new java.util.ArrayList<>() : allowedUriSchemes;
+    }
+
+    public java.util.List<String> getAllowedUriHosts() {
+        return allowedUriHosts;
+    }
+
+    public void setAllowedUriHosts(java.util.List<String> allowedUriHosts) {
+        this.allowedUriHosts = allowedUriHosts == null ? new java.util.ArrayList<>() : allowedUriHosts;
+    }
+
     public boolean isEnabled() {
         return enabled;
     }

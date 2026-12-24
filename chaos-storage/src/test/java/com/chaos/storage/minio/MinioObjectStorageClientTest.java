@@ -10,6 +10,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.chaos.storage.FileObject;
+import com.chaos.storage.ObjectStat;
+import com.chaos.storage.ObjectStorageException;
 import io.minio.GetObjectArgs;
 import io.minio.GetObjectResponse;
 import io.minio.GetPresignedObjectUrlArgs;
@@ -45,7 +47,8 @@ class MinioObjectStorageClientTest {
         verify(minioClient).putObject(captor.capture());
         assertThat(captor.getValue().partSize()).isEqualTo(MinioObjectStorageClient.UNKNOWN_SIZE_PART_SIZE);
         assertThat(captor.getValue().objectSize()).isEqualTo(-1);
-        assertThat(result.size()).isEqualTo(-1);
+        // 返回实际读取的字节数而不是调用方声明的 -1；这里的替身不读流，所以是 0（真实读取见契约测试）。
+        assertThat(result.size()).isZero();
         assertThat(result.objectKey()).isEqualTo("a.txt");
     }
 
@@ -70,7 +73,7 @@ class MinioObjectStorageClientTest {
         ArgumentCaptor<PutObjectArgs> putCaptor = ArgumentCaptor.forClass(PutObjectArgs.class);
         verify(minioClient).putObject(putCaptor.capture());
         assertThat(putCaptor.getValue().objectSize()).isEqualTo(4);
-        assertThat(putResult.size()).isEqualTo(4);
+        assertThat(putResult.contentType()).isEqualTo("text/plain");
 
         try (InputStream stream = client.get("bucket", "a.txt")) {
             assertThat(stream).isSameAs(getObjectResponse);
@@ -81,14 +84,14 @@ class MinioObjectStorageClientTest {
         URL presigned = client.presignedGetUrl("bucket", "a.txt", Duration.ofMinutes(5));
         assertThat(presigned.toString()).isEqualTo("https://minio.local/bucket/a.txt?sig=1");
 
-        FileObject stat = client.stat("bucket", "a.txt");
+        ObjectStat stat = client.stat("bucket", "a.txt");
         assertThat(stat.contentType()).isEqualTo("application/pdf");
         assertThat(stat.size()).isEqualTo(42L);
-        assertThat(stat.createdAt()).isEqualTo(now.toInstant());
+        assertThat(stat.lastModified()).isEqualTo(now.toInstant());
     }
 
     /**
-     * SDK 调用失败或预签名 URL 非法时统一包装为 IllegalStateException。
+     * SDK 调用失败或预签名 URL 非法时统一包装为 ObjectStorageException。
      */
     @Test
     void shouldWrapSdkAndMalformedUrlFailures() throws Exception {
@@ -102,27 +105,90 @@ class MinioObjectStorageClientTest {
 
         MinioObjectStorageClient client = new MinioObjectStorageClient(minioClient);
         assertThatThrownBy(() -> client.put("bucket", "a.txt", new ByteArrayInputStream(new byte[1]), 1, "text/plain"))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(ObjectStorageException.class)
                 .hasMessageContaining("MinIO put object failed")
                 .hasRootCauseMessage("put failed");
         assertThatThrownBy(() -> client.get("bucket", "a.txt"))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(ObjectStorageException.class)
                 .hasMessageContaining("MinIO get object failed")
                 .hasRootCauseMessage("get failed");
         assertThatThrownBy(() -> client.delete("bucket", "a.txt"))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(ObjectStorageException.class)
                 .hasMessageContaining("MinIO delete object failed")
                 .hasRootCauseMessage("delete failed");
         assertThatThrownBy(() -> client.presignedGetUrl("bucket", "a.txt", Duration.ofMinutes(1)))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("Invalid MinIO presigned URL");
+                .isInstanceOf(ObjectStorageException.class).hasMessageContaining("Invalid MinIO presigned URL");
         assertThatThrownBy(() -> client.presignedGetUrl("bucket", "a.txt", Duration.ofMinutes(1)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("MinIO presigned URL failed")
+                .isInstanceOf(ObjectStorageException.class)
+                .hasMessageContaining("MinIO presigned GET url failed")
                 .hasRootCauseMessage("presign failed");
         assertThatThrownBy(() -> client.stat("bucket", "a.txt"))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(ObjectStorageException.class)
                 .hasMessageContaining("MinIO stat object failed")
                 .hasRootCauseMessage("stat failed");
+    }
+
+    /**
+     * 按 S3 错误码和异常类型归类：不存在、无权限、参数非法、暂时不可用。
+     */
+    @Test
+    void shouldTranslateErrorCodesIntoCategories() throws Exception {
+        MinioObjectStorageClient client = new MinioObjectStorageClient(minioClient);
+        java.util.Map<String, ObjectStorageException.Category> expected = java.util.Map.of(
+                "NoSuchKey", ObjectStorageException.Category.NOT_FOUND,
+                "NoSuchBucket", ObjectStorageException.Category.NOT_FOUND,
+                "AccessDenied", ObjectStorageException.Category.ACCESS_DENIED,
+                "SignatureDoesNotMatch", ObjectStorageException.Category.ACCESS_DENIED,
+                "EntityTooSmall", ObjectStorageException.Category.INVALID_ARGUMENT,
+                "SlowDown", ObjectStorageException.Category.UNAVAILABLE,
+                "SomethingNew", ObjectStorageException.Category.UNKNOWN);
+        for (var entry : expected.entrySet()) {
+            io.minio.errors.ErrorResponseException failure = mock(io.minio.errors.ErrorResponseException.class);
+            when(failure.errorResponse()).thenReturn(new io.minio.messages.ErrorResponse(
+                    entry.getKey(), "message", "bucket", "a.txt", null, null, null));
+            org.mockito.Mockito.doAnswer(invocation -> {
+                throw failure;
+            }).when(minioClient).statObject(any(StatObjectArgs.class));
+
+            assertThatThrownBy(() -> client.stat("bucket", "a.txt"))
+                    .as(entry.getKey())
+                    .isInstanceOfSatisfying(ObjectStorageException.class,
+                            ex -> assertThat(ex.category()).isEqualTo(entry.getValue()));
+        }
+        org.mockito.Mockito.doAnswer(invocation -> {
+            throw new java.io.IOException("connection reset");
+        }).when(minioClient).statObject(any(StatObjectArgs.class));
+        assertThatThrownBy(() -> client.stat("bucket", "a.txt"))
+                .isInstanceOfSatisfying(ObjectStorageException.class,
+                        ex -> assertThat(ex.category()).isEqualTo(ObjectStorageException.Category.UNAVAILABLE));
+        // exists 只把"不存在"折叠成 false，其余错误照常抛出
+        assertThatThrownBy(() -> client.exists("bucket", "a.txt")).isInstanceOf(ObjectStorageException.class);
+        io.minio.errors.ErrorResponseException missing = mock(io.minio.errors.ErrorResponseException.class);
+        when(missing.errorResponse()).thenReturn(new io.minio.messages.ErrorResponse(
+                "NoSuchKey", "message", "bucket", "a.txt", null, null, null));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            throw missing;
+        }).when(minioClient).statObject(any(StatObjectArgs.class));
+        assertThat(client.exists("bucket", "a.txt")).isFalse();
+    }
+
+    /**
+     * 分片上传的保留前缀不能被当作业务对象读写，列表也不返回其中的对象。
+     */
+    @Test
+    void shouldReserveMultipartPrefix() {
+        MinioObjectStorageClient client = new MinioObjectStorageClient(minioClient);
+        io.minio.messages.Item hidden = mock(io.minio.messages.Item.class);
+        when(hidden.objectName()).thenReturn(".chaos-multipart/u-1/part-00001");
+        io.minio.messages.Item visible = mock(io.minio.messages.Item.class);
+        when(visible.objectName()).thenReturn("a.txt");
+        when(minioClient.listObjects(any(io.minio.ListObjectsArgs.class)))
+                .thenReturn(java.util.List.of(new io.minio.Result<>(hidden), new io.minio.Result<>(visible)));
+
+        assertThatThrownBy(() -> client.get("bucket", ".chaos-multipart/u-1/part-00001"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("reserved prefix");
+        assertThat(client.list("bucket", null, null, 10).objects())
+                .extracting(ObjectStat::objectKey).containsExactly("a.txt");
     }
 
     /**

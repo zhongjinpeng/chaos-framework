@@ -70,7 +70,8 @@ class OperationLogInterceptorTest {
         assertThatThrownBy(() -> orderOperations.pay("A-3", false)).isInstanceOf(IllegalStateException.class);
 
         assertThat(events.get(0).outcome()).isEqualTo(AuditOutcome.FAILURE);
-        assertThat(events.get(0).reason()).isEqualTo("余额不足");
+        // 业务异常消息里的手机号等长数字串要打码，reason 不经过属性脱敏器。
+        assertThat(events.get(0).reason()).isEqualTo("余额不足，手机号 138****5678");
         assertThat(events.get(1).reason()).isEqualTo("IllegalStateException");
         assertThat(events.get(1).reason()).doesNotContain("10.0.0.8");
         assertThat(events.get(1).attributes()).containsEntry(AuditAttributeKeys.ERROR_TYPE,
@@ -138,7 +139,7 @@ class OperationLogInterceptorTest {
         @OperationLog(module = "order", action = "pay", description = "支付订单 #{#orderNo}")
         public void pay(String orderNo, boolean business) {
             if (business) {
-                throw new BizException(CommonErrorCode.BAD_REQUEST, "余额不足");
+                throw new BizException(CommonErrorCode.BAD_REQUEST, "余额不足，手机号 13812345678");
             }
             throw new IllegalStateException("connection refused 10.0.0.8");
         }

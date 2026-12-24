@@ -54,7 +54,7 @@ chaos:
     reject-ambiguous-path: true
     rate-limit:
       enabled: true
-      fail-open: true
+      fail-open: false          # 默认 false（4.4.0 起）：限流存储故障时返回 429
       default-permits-per-second: 100
       max-local-keys: 10000
       # 鉴权之前按客户端 IP 限流（每秒许可数），0 关闭（默认）；防止随机 token 洪水打到授权服务器

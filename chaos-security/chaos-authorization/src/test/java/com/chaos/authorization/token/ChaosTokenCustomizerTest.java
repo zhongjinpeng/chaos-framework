@@ -168,4 +168,45 @@ class ChaosTokenCustomizerTest {
         assertThat(claims.getClaimAsString(ChaosJwtClaims.TENANT_ID)).isEmpty();
         assertThat(claims.getClaimAsString(ChaosJwtClaims.USERNAME)).isEmpty();
     }
+
+    /**
+     * 经统一登录会话签发的 id_token 带 sid、auth_time 与租户；其他 id_token 保持默认内容。
+     */
+    @Test
+    void shouldWriteSessionClaimsIntoIdTokenOnlyForSsoSessions() {
+        OAuth2TokenType idTokenType = new OAuth2TokenType("id_token");
+        OAuth2Authorization plain = OAuth2Authorization.withRegisteredClient(client)
+                .principalName("1001")
+                .authorizationGrantType(org.springframework.security.oauth2.core.AuthorizationGrantType.AUTHORIZATION_CODE)
+                .attribute(Principal.class.getName(), new LoginUserAuthenticationToken(user))
+                .build();
+        OAuth2Authorization sso = OAuth2Authorization.from(plain)
+                .attribute(AuthorizationSessionAttributes.SSO_SESSION_ID, "sid-1")
+                .attribute(AuthorizationSessionAttributes.AUTH_TIME, 1_700_000_000L)
+                .build();
+
+        JwtClaimsSet.Builder plainClaims = JwtClaimsSet.builder().subject("1001");
+        customizer.customize(idTokenContext(plainClaims, plain, idTokenType));
+        assertThat(plainClaims.build().getClaims()).containsOnlyKeys("sub");
+
+        JwtClaimsSet.Builder ssoClaims = JwtClaimsSet.builder().subject("1001");
+        customizer.customize(idTokenContext(ssoClaims, sso, idTokenType));
+        JwtClaimsSet claims = ssoClaims.build();
+        assertThat(claims.getClaimAsString("sid")).isEqualTo("sid-1");
+        assertThat(claims.getClaimAsInstant("auth_time")).isEqualTo(Instant.ofEpochSecond(1_700_000_000L));
+        assertThat(claims.getClaimAsString(ChaosJwtClaims.TENANT_ID)).isEqualTo("tenant-a");
+        // 角色与权限不进 id_token
+        assertThat(claims.getClaims()).doesNotContainKeys(ChaosJwtClaims.ROLES, ChaosJwtClaims.PERMISSIONS);
+    }
+
+    private JwtEncodingContext idTokenContext(
+            JwtClaimsSet.Builder claims, OAuth2Authorization authorization, OAuth2TokenType idTokenType) {
+        return JwtEncodingContext.with(JwsHeader.with(SignatureAlgorithm.RS256), claims)
+                .registeredClient(client)
+                .principal(new LoginUserAuthenticationToken(user))
+                .authorization(authorization)
+                .tokenType(idTokenType)
+                .authorizationGrantType(org.springframework.security.oauth2.core.AuthorizationGrantType.AUTHORIZATION_CODE)
+                .build();
+    }
 }

@@ -50,7 +50,13 @@ class LayerBoundaryArchitectureTest {
             "chaos-tenant/src/main/java",
             "chaos-mq/src/main/java",
             "chaos-storage/src/main/java",
-            "chaos-ai/src/main/java"
+            "chaos-ai/src/main/java",
+            // 以下模块约定为 Spring-free（CLAUDE.md）：excel 只依赖 POI，codegen / cli 是开发期工具，
+            // process 的内核只依赖 chaos-core。chaos-http-client 以 spring-web 为基础，不属于契约模块。
+            "chaos-excel/src/main/java",
+            "chaos-codegen/src/main/java",
+            "chaos-cli/src/main/java",
+            "chaos-process/src/main/java"
     );
 
     /**
@@ -76,7 +82,10 @@ class LayerBoundaryArchitectureTest {
             // 数据库提示词与 pgvector 向量库依赖可选的 spring-jdbc
             "chaos-ai/src/main/java/com/chaos/ai/jdbc",
             // MCP 服务端以 Servlet 暴露，依赖可选的 MCP SDK 与 jakarta.servlet
-            "chaos-ai/src/main/java/com/chaos/ai/mcp"
+            "chaos-ai/src/main/java/com/chaos/ai/mcp",
+            // 流程存储与 Saga 状态的 JDBC 实现依赖可选的 spring-jdbc，运维端点依赖可选的 Actuator
+            "chaos-process/src/main/java/com/chaos/process/jdbc",
+            "chaos-process/src/main/java/com/chaos/process/actuate"
     );
 
     private static final List<String> FORBIDDEN_IMPORT_PREFIXES = List.of(
@@ -91,6 +100,14 @@ class LayerBoundaryArchitectureTest {
             "io.minio.",
             "com.aliyun.oss."
     );
+
+    /**
+     * 匹配对禁用包的任意引用（前面不是标识符字符或点，避免 {@code xorg.springframework} 这类误报）。
+     */
+    private static final java.util.regex.Pattern FORBIDDEN_REFERENCE = java.util.regex.Pattern.compile(
+            "(?<![\\w.])(" + FORBIDDEN_IMPORT_PREFIXES.stream()
+                    .map(java.util.regex.Pattern::quote)
+                    .collect(java.util.stream.Collectors.joining("|")) + ")");
 
     /**
      * 核心契约模块不得依赖基础设施框架。
@@ -110,23 +127,41 @@ class LayerBoundaryArchitectureTest {
                 if (CONTRACT_ADAPTER_PACKAGES.stream().map(root::resolve).anyMatch(javaFile::startsWith)) {
                     continue;
                 }
-                List<String> lines = Files.readAllLines(javaFile, StandardCharsets.UTF_8);
-                for (int i = 0; i < lines.size(); i++) {
-                    String line = lines.get(i).trim();
-                    if (!line.startsWith("import ")) {
-                        continue;
-                    }
-                    for (String forbiddenPrefix : FORBIDDEN_IMPORT_PREFIXES) {
-                        String forbiddenImport = "import " + forbiddenPrefix;
-                        if (line.startsWith(forbiddenImport)) {
-                            violations.add(root.relativize(javaFile) + ":" + (i + 1) + " -> " + line);
-                        }
+                // 去掉注释与字符串字面量后逐行匹配包前缀：普通 import、import static 和代码里的全限定名引用都算，
+                // 只看 "import 前缀" 开头的行会漏掉后两种写法；代码生成器里拼在字符串中的 import 文本不算依赖。
+                String[] lines = ProjectModel.codeWithoutCommentsOrStrings(javaFile).split("\n", -1);
+                for (int i = 0; i < lines.length; i++) {
+                    String line = lines[i].trim();
+                    if (FORBIDDEN_REFERENCE.matcher(line).find()) {
+                        violations.add(root.relativize(javaFile) + ":" + (i + 1) + " -> " + line);
                     }
                 }
             }
         }
 
         assertTrue(violations.isEmpty(), () -> "核心契约模块出现基础设施依赖:\n" + String.join("\n", violations));
+    }
+
+    /**
+     * 禁用包检查必须覆盖普通 import、import static 和全限定名引用，且不误伤相似前缀。
+     */
+    @Test
+    void forbiddenReferencePatternShouldCoverStaticImportsAndQualifiedNames() {
+        for (String line : List.of(
+                "import org.springframework.util.StringUtils;",
+                "import static org.springframework.util.Assert.notNull;",
+                "private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;",
+                "return (jakarta.servlet.http.HttpServletRequest) request;",
+                "@org.springframework.stereotype.Component")) {
+            assertTrue(FORBIDDEN_REFERENCE.matcher(line).find(), line);
+        }
+        for (String line : List.of(
+                "import com.chaos.core.context.RequestContext;",
+                "import jakarta.validation.constraints.NotNull;",
+                "import xorg.springframework.Fake;",
+                "String pkg = base + org;")) {
+            assertTrue(!FORBIDDEN_REFERENCE.matcher(line).find(), line);
+        }
     }
 
     /**
@@ -245,7 +280,7 @@ class LayerBoundaryArchitectureTest {
     }
 
     /**
-     * 自动装配集中在唯一的 chaos-autoconfigure 模块，并使用 Spring Boot 3 的 AutoConfiguration.imports。
+     * 自动装配集中在唯一的 chaos-autoconfigure 模块，并使用 Spring Boot 2.7 引入、3.0 起唯一支持的 AutoConfiguration.imports。
      *
      * <ul>
      *     <li>任何模块都不得包含 spring.factories；</li>

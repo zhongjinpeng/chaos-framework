@@ -99,7 +99,7 @@ OrderSnapshot snapshot = jsonUtils.fromJson(json, OrderSnapshot.class);
 
 - `DistributedJobRunner` / `JobExecutor` / `JobExecutionContext`：以 `chaos.job.lock.key-prefix + jobName` 尝试非阻塞抢锁，生成独立 traceId 并写入 MDC `jobName`，结束后释放锁并恢复调度线程原上下文。
 - **多租户任务执行（`runForTenant` / `runForTenants`）**：当任务内调用开启了 `missing-tenant-behavior=deny` 的 MyBatis 多租户表时，使用 `jobRunner.runForTenant(tenantId, "statement-settle", ctx -> ...)` 或批量 `jobRunner.runForTenants(activeTenantIds, "statement-settle", ctx -> ...)`——框架按 `keyPrefix + jobName + ":" + tenantId` 粒度加锁、自动绑定 `RequestContext.setTenantId(tenantId)` 与 MDC `tenantId`，且单个租户异常不会阻断后续租户执行。
-- 多实例部署需引入 `chaos-redis-starter` 提供 `DistributedLock`；无锁 Bean 时退化为本地执行并输出 WARN。
+- 多实例部署需引入 `chaos-redis-starter` 提供 `DistributedLock`；无锁 Bean 时退化为本地执行并输出 WARN。生产模式下只要有 Bean 注入了 `DistributedJobRunner` 而没有 `DistributedLock`，启动即失败；确认单实例部署时用 `chaos.production-safety.allowed-unsafe-defaults=local-job-runner` 放行。
 - **最小持锁时间（`lock.min-hold-time`，默认 `1s`）**：任务很快结束时若立即释放锁，实例间的时钟偏差会让其他实例的同一个调度触发点在锁释放后再执行一次。抢到执行锁的实例会额外获取一把 `<锁 key>:min-hold` 的固定租约锁且不主动释放，租约内其他实例的同名任务触发都会跳过。应大于实例间最大时钟偏差、小于任务最短调度间隔；设为 `0` 恢复执行结束立即释放。直接 `new DistributedJobRunner(lock, prefix, lease, appName)` 的四参构造器保持旧行为（不设最小持锁）。
 
 ```yaml

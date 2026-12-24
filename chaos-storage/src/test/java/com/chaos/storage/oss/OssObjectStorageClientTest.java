@@ -14,6 +14,7 @@ import com.aliyun.oss.model.GeneratePresignedUrlRequest;
 import com.aliyun.oss.model.OSSObject;
 import com.aliyun.oss.model.ObjectMetadata;
 import com.chaos.storage.FileObject;
+import com.chaos.storage.ObjectStorageException;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.URI;
@@ -41,7 +42,8 @@ class OssObjectStorageClientTest {
         verify(oss).putObject(eq("bucket"), eq("a.txt"), any(InputStream.class), captor.capture());
         assertThat(captor.getValue().getRawMetadata()).doesNotContainKey("Content-Length");
         assertThat(captor.getValue().getContentType()).isEqualTo("text/plain");
-        assertThat(result.size()).isEqualTo(-1);
+        // 返回实际读取的字节数而不是调用方声明的 -1；这里的替身不读流，所以是 0（真实读取见契约测试）。
+        assertThat(result.size()).isZero();
     }
 
     /**
@@ -62,7 +64,7 @@ class OssObjectStorageClientTest {
         verify(oss).putObject(eq("bucket"), eq("b.bin"), any(InputStream.class), captor.capture());
         assertThat(captor.getValue().getContentLength()).isEqualTo(2);
         assertThat(captor.getValue().getContentType()).isNull();
-        assertThat(putResult.size()).isEqualTo(2);
+        assertThat(putResult.objectKey()).isEqualTo("b.bin");
 
         client.put("bucket", "c.bin", new ByteArrayInputStream(new byte[0]), 0, null);
 
@@ -70,6 +72,54 @@ class OssObjectStorageClientTest {
         client.delete("bucket", "b.bin");
         verify(oss).deleteObject("bucket", "b.bin");
         assertThat(client.presignedGetUrl("bucket", "b.bin", Duration.ofMinutes(10))).isEqualTo(expectedUrl);
+    }
+
+    /**
+     * OSS 服务端错误按错误码归类，客户端侧错误（网络、超时）视为暂时不可用；原始异常保留在 cause。
+     */
+    @Test
+    void shouldTranslateSdkFailuresIntoCategories() {
+        OssObjectStorageClient client = new OssObjectStorageClient(oss);
+        java.util.Map<String, ObjectStorageException.Category> expected = java.util.Map.of(
+                "NoSuchKey", ObjectStorageException.Category.NOT_FOUND,
+                "NoSuchUpload", ObjectStorageException.Category.NOT_FOUND,
+                "AccessDenied", ObjectStorageException.Category.ACCESS_DENIED,
+                "InvalidPart", ObjectStorageException.Category.INVALID_ARGUMENT,
+                "InternalError", ObjectStorageException.Category.UNAVAILABLE,
+                "SomethingNew", ObjectStorageException.Category.UNKNOWN);
+        for (var entry : expected.entrySet()) {
+            com.aliyun.oss.OSSException failure = new com.aliyun.oss.OSSException(
+                    "message", entry.getKey(), "request-id", "host-id", null, null, "GET");
+            when(oss.getObject("bucket", "a.txt")).thenThrow(failure);
+
+            assertThatThrownBy(() -> client.get("bucket", "a.txt"))
+                    .as(entry.getKey())
+                    .isInstanceOfSatisfying(ObjectStorageException.class, ex -> {
+                        assertThat(ex.category()).isEqualTo(entry.getValue());
+                        assertThat(ex).hasCause(failure).hasMessageContaining("OSS get object failed");
+                    });
+            org.mockito.Mockito.reset(oss);
+        }
+        when(oss.deleteObject("bucket", "a.txt")).thenThrow(new com.aliyun.oss.ClientException("connect timed out"));
+        assertThatThrownBy(() -> client.delete("bucket", "a.txt"))
+                .isInstanceOfSatisfying(ObjectStorageException.class,
+                        ex -> assertThat(ex.category()).isEqualTo(ObjectStorageException.Category.UNAVAILABLE));
+    }
+
+    /**
+     * 预签名 PUT 使用 PUT 方法并把内容类型带进签名。
+     */
+    @Test
+    void shouldSignContentTypeIntoPresignedPutUrl() throws Exception {
+        when(oss.generatePresignedUrl(any(GeneratePresignedUrlRequest.class)))
+                .thenReturn(URI.create("https://oss.local/bucket/a.png").toURL());
+
+        new OssObjectStorageClient(oss).presignedPutUrl("bucket", "a.png", Duration.ofMinutes(1), "image/png");
+
+        ArgumentCaptor<GeneratePresignedUrlRequest> captor = ArgumentCaptor.forClass(GeneratePresignedUrlRequest.class);
+        verify(oss).generatePresignedUrl(captor.capture());
+        assertThat(captor.getValue().getMethod()).isEqualTo(com.aliyun.oss.HttpMethod.PUT);
+        assertThat(captor.getValue().getContentType()).isEqualTo("image/png");
     }
 
     /**

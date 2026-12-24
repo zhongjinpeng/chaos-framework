@@ -26,8 +26,7 @@ chaos:
       enabled: true
       column: tenant_id
       missing-tenant-behavior: deny
-      ignore-table-prefixes:
-        - sys_
+      ignore-table-prefixes: []      # 4.4.0 起默认为空，sys_ 表同样按租户隔离
       ignore-tables:
         - chaos_mq_outbox
   redis:

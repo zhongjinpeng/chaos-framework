@@ -105,6 +105,28 @@ class RedisJsonOperationsTest {
         assertThat(operations.delete("lock-free")).isFalse();
     }
 
+    /**
+     * 租户视图在前缀之内插入租户段；没有租户上下文时写入 global 段，默认视图不受影响。
+     */
+    @Test
+    void shouldScopeKeysByTenantOnlyOnTenantScopedView() {
+        RedisJsonOperations scoped = operations.withKeyPrefix(RedisKeyPrefix.of("order-service")).withTenantScope();
+        try {
+            com.chaos.core.context.RequestContext.setTenantId("t:1");
+            assertThat(scoped.redisKey("draft:1"))
+                    .isEqualTo(RedisKeyPrefix.of("order-service").apply("t:t%3A1:draft:1"));
+            scoped.set("draft:1", new Tenant("t1", "ACTIVE", 1));
+            assertThat(scoped.get("draft:1", Tenant.class)).isPresent();
+
+            com.chaos.core.context.RequestContext.setTenantId("t2");
+            assertThat(scoped.get("draft:1", Tenant.class)).isEmpty();
+        } finally {
+            com.chaos.core.context.RequestContext.clear();
+        }
+        assertThat(scoped.redisKey("draft:1")).isEqualTo(RedisKeyPrefix.of("order-service").apply("global:draft:1"));
+        assertThat(operations.redisKey("draft:1")).isEqualTo("draft:1");
+    }
+
     @Test
     void shouldApplyPrefixOnlyOnPrefixedView() {
         RedisJsonOperations prefixed = operations.withKeyPrefix(RedisKeyPrefix.of("order-service"));

@@ -2,6 +2,7 @@ package com.chaos.autoconfigure.tenant;
 
 import com.chaos.tenant.access.ConfigurableTenantAccessAuthorizer;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.time.Duration;
@@ -134,6 +135,48 @@ public class ChaosTenantProperties {
          */
         @Positive(message = "chaos.tenant.redis-status.cache-max-size must be positive")
         private int cacheMaxSize = 10_000;
+
+        /**
+         * Redis 读取失败时沿用最近一次已知状态的最长时间，避免 Redis 抖动让全平台请求被拒绝；设为 0 不沿用。
+         * 没有可沿用的值时返回 503 而不是 403。
+         */
+        @NotNull(message = "chaos.tenant.redis-status.stale-if-error-ttl must not be null")
+        private Duration staleIfErrorTtl = Duration.ofMinutes(10);
+
+        /**
+         * 是否订阅失效通知。租户中心写入新状态后向频道发布租户 ID，各实例立即清掉本地缓存，不必等 cache-ttl 过期。
+         */
+        private boolean invalidationEnabled = true;
+
+        /**
+         * 失效通知的 Redis 频道，须与租户中心发布时使用的一致，不受 {@code chaos.redis.key-prefix} 影响。
+         */
+        @NotBlank(message = "chaos.tenant.redis-status.invalidation-channel must not be blank")
+        private String invalidationChannel = "chaos:tenant:status:invalidate";
+
+        public Duration getStaleIfErrorTtl() {
+            return staleIfErrorTtl;
+        }
+
+        public void setStaleIfErrorTtl(Duration staleIfErrorTtl) {
+            this.staleIfErrorTtl = staleIfErrorTtl;
+        }
+
+        public boolean isInvalidationEnabled() {
+            return invalidationEnabled;
+        }
+
+        public void setInvalidationEnabled(boolean invalidationEnabled) {
+            this.invalidationEnabled = invalidationEnabled;
+        }
+
+        public String getInvalidationChannel() {
+            return invalidationChannel;
+        }
+
+        public void setInvalidationChannel(String invalidationChannel) {
+            this.invalidationChannel = invalidationChannel;
+        }
 
         public boolean isEnabled() {
             return enabled;

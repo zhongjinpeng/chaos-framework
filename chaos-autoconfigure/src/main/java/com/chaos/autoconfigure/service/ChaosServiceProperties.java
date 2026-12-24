@@ -95,6 +95,33 @@ public class ChaosServiceProperties {
          */
         private boolean outboxEnabled = false;
 
+        /**
+         * 异步发送（NotificationService.sendAsync）同时在发送的通知数上限，超出的进入等待队列。小于 1 时按 1 处理。
+         */
+        private int asyncMaxConcurrency = 64;
+
+        /**
+         * 异步发送等待队列的容量；并发与队列都满时新的异步发送被拒绝（返回的句柄以 NotificationRejectedException 异常完成）。
+         * 0 表示不排队，负数按 0 处理。队列在内存中，进程退出即丢失，不能丢的通知使用可靠发送。
+         */
+        private int asyncQueueCapacity = 1024;
+
+        public int getAsyncMaxConcurrency() {
+            return asyncMaxConcurrency;
+        }
+
+        public void setAsyncMaxConcurrency(int asyncMaxConcurrency) {
+            this.asyncMaxConcurrency = asyncMaxConcurrency;
+        }
+
+        public int getAsyncQueueCapacity() {
+            return asyncQueueCapacity;
+        }
+
+        public void setAsyncQueueCapacity(int asyncQueueCapacity) {
+            this.asyncQueueCapacity = asyncQueueCapacity;
+        }
+
         public boolean isOutboxEnabled() {
             return outboxEnabled;
         }

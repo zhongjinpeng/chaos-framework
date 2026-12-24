@@ -279,9 +279,10 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
 
         private volatile String token;
 
-        private volatile long workerId;
-
-        private volatile long datacenterId;
+        /**
+         * 当前槽位（datacenterId * 32 + workerId）。只用一个字段保存，保证读到的节点组合来自同一个槽位。
+         */
+        private volatile int slot;
 
         private final AtomicBoolean valid = new AtomicBoolean(true);
 
@@ -303,8 +304,7 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
                 String key, String token, long workerId, long datacenterId, long startedAtNanos, long issuableUntil) {
             this.key = key;
             this.token = token;
-            this.workerId = workerId;
-            this.datacenterId = datacenterId;
+            this.slot = (int) (datacenterId * 32 + workerId);
             this.expiresAtNanos = startedAtNanos + leaseTime.toNanos();
             this.maxIssuableMillis = issuableUntil;
             this.renewer = Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -318,12 +318,17 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
 
         @Override
         public long workerId() {
-            return workerId;
+            return slot % 32;
         }
 
         @Override
         public long datacenterId() {
-            return datacenterId;
+            return slot / 32;
+        }
+
+        @Override
+        public long nodeId() {
+            return slot;
         }
 
         @Override
@@ -376,15 +381,15 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
             }
             try {
                 String newToken = UUID.randomUUID().toString();
-                int preferredSlot = (int) (datacenterId * 32 + workerId);
+                int preferredSlot = this.slot;
                 for (int i = 0; i < SLOT_COUNT; i++) {
                     if (closed.get()) {
                         return;
                     }
-                    int slot = (preferredSlot + i) % SLOT_COUNT;
-                    String candidateKey = slotKey(slot);
+                    int candidate = (preferredSlot + i) % SLOT_COUNT;
+                    String candidateKey = slotKey(candidate);
                     long startedAt = System.nanoTime();
-                    Long issuableUntil = tryAcquireSlot(slot, newToken);
+                    Long issuableUntil = tryAcquireSlot(candidate, newToken);
                     if (issuableUntil != null) {
                         boolean releasedOnClose = false;
                         stateLock.lock();
@@ -394,8 +399,7 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
                             } else {
                                 this.key = candidateKey;
                                 this.token = newToken;
-                                this.workerId = slot % 32;
-                                this.datacenterId = slot / 32;
+                                this.slot = candidate;
                                 this.expiresAtNanos = startedAt + leaseTime.toNanos();
                                 this.maxIssuableMillis = issuableUntil;
                                 this.valid.set(true);
@@ -408,7 +412,7 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
                             return;
                         }
                         log.info("Re-acquired snowflake node lease workerId={}, datacenterId={} on {}",
-                                this.workerId, this.datacenterId, candidateKey);
+                                candidate % 32, candidate / 32, candidateKey);
                         return;
                     }
                 }
@@ -421,7 +425,7 @@ public class RedissonSnowflakeNodeAllocator implements SnowflakeNodeAllocator {
         private void invalidate(String reason) {
             if (valid.compareAndSet(true, false)) {
                 log.error("Snowflake node lease workerId={}, datacenterId={} is temporarily lost ({}); "
-                        + "id generation is paused until lease is re-acquired", workerId, datacenterId, reason);
+                        + "id generation is paused until lease is re-acquired", workerId(), datacenterId(), reason);
             }
         }
 

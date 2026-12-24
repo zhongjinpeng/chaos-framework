@@ -1,7 +1,12 @@
 package com.chaos.tenant;
 
+import com.chaos.core.context.ContextIdentifiers;
+
 /**
  * 租户访问校验器。
+ *
+ * <p>三类拒绝要区分：租户 ID 格式非法（{@link TenantAccessDecision#malformed()}，400）、
+ * 状态来源不可用（{@link TenantAccessDecision#unavailable()}，503）、租户不可访问（403）。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -36,7 +41,18 @@ public class TenantAccessValidator {
             return failClosed ? TenantAccessDecision.deny(unknown, "tenant id is missing")
                     : TenantAccessDecision.allow(unknown);
         }
-        TenantDescriptor descriptor = tenantStatusProvider.get(tenantId);
+        if (!ContextIdentifiers.isValidIdentifier(tenantId.trim())) {
+            // 畸形租户 ID 不是“状态未知”：无论 fail-closed 与否都拒绝，且不把非法值带进描述对象（构造会抛异常）。
+            return TenantAccessDecision.deny(TenantDescriptor.unknown(""), TenantAccessDecision.REASON_MALFORMED);
+        }
+        TenantDescriptor descriptor;
+        try {
+            descriptor = tenantStatusProvider.get(tenantId);
+        } catch (TenantStatusUnavailableException ex) {
+            TenantDescriptor unknown = TenantDescriptor.unknown(tenantId);
+            return failClosed ? TenantAccessDecision.deny(unknown, TenantAccessDecision.REASON_UNAVAILABLE)
+                    : TenantAccessDecision.allow(unknown);
+        }
         if (descriptor == null) {
             descriptor = TenantDescriptor.unknown(tenantId);
         }

@@ -96,7 +96,8 @@ class MinioObjectStorageClientIT {
 
         policyClient.delete(BUCKET, key);
         assertThatThrownBy(() -> policyClient.get(BUCKET, key))
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOfSatisfying(com.chaos.storage.ObjectStorageException.class,
+                        ex -> assertThat(ex.isNotFound()).isTrue());
     }
 
     @Test
@@ -115,6 +116,7 @@ class MinioObjectStorageClientIT {
 
         assertThatThrownBy(() -> policyClient.put(
                 BUCKET, "blocked/stream-huge.bin", new ByteArrayInputStream(oversized), -1L, "application/octet-stream"))
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("object size exceeds limit");
     }
 }

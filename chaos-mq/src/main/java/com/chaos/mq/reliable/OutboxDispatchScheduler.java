@@ -150,6 +150,14 @@ public class OutboxDispatchScheduler implements AutoCloseable {
         } catch (RuntimeException ex) {
             // 表不存在、数据库不可用等异常不能终止调度线程，否则恢复后也不会再派发。
             log.warn("Outbox dispatch round failed: {}", ex.getMessage(), ex);
+        } catch (VirtualMachineError ex) {
+            // 内存耗尽等虚拟机级错误无法在这里恢复，记录后继续上抛。
+            log.error("Outbox dispatch round hit a fatal JVM error, dispatcher thread stops", ex);
+            throw ex;
+        } catch (Error ex) {
+            // NoClassDefFoundError、LinkageError 等若上抛，scheduleWithFixedDelay 会取消后续全部调度，
+            // 消息将永远停在 PENDING 且没有任何日志；记录后等待下一轮。
+            log.error("Outbox dispatch round failed with an Error, will retry on next tick: {}", ex.toString(), ex);
         }
     }
 

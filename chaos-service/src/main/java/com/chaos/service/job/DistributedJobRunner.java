@@ -48,7 +48,8 @@ import org.springframework.util.ClassUtils;
  * 抢到执行锁的实例会再获取一把 {@code lockKey + ":min-hold"} 的固定租约锁且不主动释放，租约到期前其他实例的触发都会跳过。
  * 该值应大于实例间可能的最大时钟偏差、小于任务的最短调度间隔。</p>
  *
- * <p>未配置 {@link DistributedLock} 时退化为本地执行并在启动时告警，多实例部署会重复执行。</p>
+ * <p>未配置 {@link DistributedLock} 时退化为本地执行并在启动时告警，多实例部署会重复执行；
+ * 生产模式下自动装配会把它作为生产安全检查项（放行名称 {@code local-job-runner}）。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -107,6 +108,16 @@ public class DistributedJobRunner {
             log.warn("No DistributedLock bean found, scheduled jobs run without mutual exclusion and will be executed "
                     + "once per instance in multi-instance deployments");
         }
+    }
+
+    /**
+     * 是否配置了分布式锁；为 {@code false} 时任务只在本地执行，多实例部署会重复执行。
+     *
+     * @return 配置了分布式锁返回 {@code true}
+     * @since 4.4.0
+     */
+    public boolean hasDistributedLock() {
+        return distributedLock != null;
     }
 
     /**

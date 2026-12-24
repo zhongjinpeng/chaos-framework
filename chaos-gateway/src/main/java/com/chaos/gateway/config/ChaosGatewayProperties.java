@@ -1,5 +1,6 @@
 package com.chaos.gateway.config;
 
+import com.chaos.security.api.access.RbacAuthorizationPolicy;
 import com.chaos.core.resilience.ResiliencePolicy;
 import com.chaos.security.api.access.AccessPolicyProperties;
 import com.chaos.security.api.access.PolicyCombiningAlgorithm;
@@ -260,9 +261,16 @@ public class ChaosGatewayProperties {
         private List<AccessRuleProperties> rules = List.of();
 
         /**
-         * 具备这些角色时直接放行。
+         * 具备这些角色时直接放行（超级管理员）。默认 platform:super-admin；4.4.0 之前默认 admin，
+         * 容易和业务自建角色撞名，仍要使用时请显式配置。
          */
-        private List<String> adminRoles = new ArrayList<>(List.of("admin"));
+        private List<String> adminRoles = new ArrayList<>(List.of(RbacAuthorizationPolicy.DEFAULT_SUPER_ADMIN_ROLE));
+
+        /**
+         * 超级管理员角色只对这些租户的用户生效（通常是平台租户）。为空时取 chaos.tenant.platform-tenant-id；
+         * 两者都没配置则不限制租户。
+         */
+        private List<String> adminTenantIds = new ArrayList<>();
 
         /**
          * 是否允许 token 中的权限编码使用通配符，例如 order:* 覆盖 order:read。
@@ -327,6 +335,14 @@ public class ChaosGatewayProperties {
 
         public List<String> getAdminRoles() {
             return List.copyOf(adminRoles);
+        }
+
+        public List<String> getAdminTenantIds() {
+            return List.copyOf(adminTenantIds);
+        }
+
+        public void setAdminTenantIds(List<String> adminTenantIds) {
+            this.adminTenantIds = adminTenantIds == null ? new ArrayList<>() : new ArrayList<>(adminTenantIds);
         }
 
         public void setAdminRoles(List<String> adminRoles) {
@@ -647,9 +663,10 @@ public class ChaosGatewayProperties {
         private boolean enabled = false;
 
         /**
-         * 限流器异常时是否放行。
+         * 限流器（如 Redis）异常时是否放行。默认拒绝（返回 429）：放行意味着打挂限流存储就能关掉网关限流。
+         * 4.4.0 之前默认放行；更看重可用性时显式设为 true。
          */
-        private boolean failOpen = true;
+        private boolean failOpen = false;
 
         /**
          * 默认每秒许可数。

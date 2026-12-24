@@ -68,6 +68,8 @@ public final class ServiceRestClients {
 
     private final boolean unwrapResult;
 
+    private volatile IdentityHeaderTargets identityHeaderTargets = IdentityHeaderTargets.defaults();
+
     /**
      * 创建不带自动服务令牌注入的 {@link RestClient} 工厂。
      *
@@ -126,6 +128,21 @@ public final class ServiceRestClients {
     }
 
     /**
+     * 设置哪些目标可以收到身份请求头（{@code X-User-Id}、{@code X-Tenant-Id}）；链路请求头始终发送。
+     *
+     * <p>默认只发给服务发现形式的地址，见 {@link IdentityHeaderTargets}。</p>
+     *
+     * @param identityHeaderTargets 目标规则，为 {@code null} 时恢复默认
+     * @return 当前工厂
+     * @since 4.4.0
+     */
+    public ServiceRestClients setIdentityHeaderTargets(IdentityHeaderTargets identityHeaderTargets) {
+        this.identityHeaderTargets =
+                identityHeaderTargets == null ? IdentityHeaderTargets.defaults() : identityHeaderTargets;
+        return this;
+    }
+
+    /**
      * 返回当前客户端工厂使用的业务错误码翻译器。
      *
      * @return 非空的 {@link ServiceErrorTranslator}
@@ -170,9 +187,16 @@ public final class ServiceRestClients {
         // 授权服务变慢时不会让下游服务的熔断器误打开
         ClientHttpRequestInterceptor governance = (request, body, execution) -> {
             HttpHeaders headers = request.getHeaders();
-            for (Map.Entry<String, String> entry : TraceHeaders.outgoing().entrySet()) {
+            for (Map.Entry<String, String> entry : TraceHeaders.outgoingTrace().entrySet()) {
                 if (!headers.containsHeader(entry.getKey())) {
                     headers.set(entry.getKey(), entry.getValue());
+                }
+            }
+            if (identityHeaderTargets.isInternal(request.getURI())) {
+                for (Map.Entry<String, String> entry : TraceHeaders.outgoingIdentity().entrySet()) {
+                    if (!headers.containsHeader(entry.getKey())) {
+                        headers.set(entry.getKey(), entry.getValue());
+                    }
                 }
             }
             String sentToken = null;

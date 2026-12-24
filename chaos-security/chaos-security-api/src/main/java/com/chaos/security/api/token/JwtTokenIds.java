@@ -72,14 +72,27 @@ public final class JwtTokenIds {
     }
 
     /**
-     * 按 token 过期时间计算黑名单保留时长。
+     * 黑名单保留时长在 token 过期时间之上追加的时钟偏差余量。
+     *
+     * <p>网关和资源服务器接受到 {@code exp + clockSkew}（默认 60 秒）。黑名单条目若恰好在 {@code exp} 消失，
+     * 被踢下线或已登出的 token 在过期后的偏差窗口内又能通过校验。余量取 2 分钟，覆盖默认偏差并留有余地；
+     * 资源服务器把 {@code clock-skew} 调到 2 分钟以上时不在保护范围内。</p>
+     *
+     * @since 4.4.0
+     */
+    public static final Duration REVOCATION_CLOCK_SKEW_ALLOWANCE = Duration.ofMinutes(2);
+
+    /**
+     * 按 token 过期时间计算黑名单保留时长：{@code exp - now} 加上 {@link #REVOCATION_CLOCK_SKEW_ALLOWANCE}。
      *
      * @param expiresAt token 过期时间，可为空
      * @param now 当前时间
-     * @return 过期时间为空时返回 {@link #DEFAULT_REVOCATION_TTL}；已过期时返回负数或零，由实现兜底
+     * @return 过期时间为空时返回 {@link #DEFAULT_REVOCATION_TTL}；过期已超过余量时返回负数或零，由实现兜底
      */
     public static Duration revocationTtl(Instant expiresAt, Instant now) {
-        return expiresAt == null ? DEFAULT_REVOCATION_TTL : Duration.between(now, expiresAt);
+        return expiresAt == null
+                ? DEFAULT_REVOCATION_TTL
+                : Duration.between(now, expiresAt).plus(REVOCATION_CLOCK_SKEW_ALLOWANCE);
     }
 
     private static String sha256(String tokenValue) {

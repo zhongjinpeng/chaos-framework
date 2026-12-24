@@ -58,7 +58,7 @@ public class ReliableMessageConsumerFactory {
             Duration idempotentTtl,
             Duration processingTtl) {
         this(idempotentRepository, idempotentRequired, consumerGroup, appName, idempotentTtl, processingTtl,
-                ContextHeaderTrustPolicy.trustAll());
+                ContextHeaderTrustPolicy.trustNone());
     }
 
     /**
@@ -70,7 +70,7 @@ public class ReliableMessageConsumerFactory {
      * @param appName 当前应用名，写入还原后的上下文
      * @param idempotentTtl 完成标记保留时长
      * @param processingTtl 处理中标记保留时长，应大于单条消息最大处理耗时
-     * @param trustPolicy 租户 / 用户消息头信任策略，为 {@code null} 时信任全部 topic
+     * @param trustPolicy 租户 / 用户消息头信任策略，为 {@code null} 时不信任任何 topic
      */
     public ReliableMessageConsumerFactory(
             IdempotentRepository idempotentRepository,
@@ -94,7 +94,7 @@ public class ReliableMessageConsumerFactory {
             ContextHeaderTrustPolicy trustPolicy,
             InboxTemplate inbox) {
         this.inbox = inbox;
-        this.trustPolicy = trustPolicy == null ? ContextHeaderTrustPolicy.trustAll() : trustPolicy;
+        this.trustPolicy = trustPolicy == null ? ContextHeaderTrustPolicy.trustNone() : trustPolicy;
         this.idempotentRepository = idempotentRepository;
         this.idempotentRequired = idempotentRequired;
         this.consumerGroup = consumerGroup == null ? "" : consumerGroup.trim();

@@ -46,7 +46,8 @@ class OrderCreatedPointsListenerTest {
                     "example-crm-service",
                     "example-crm-service",
                     Duration.ofDays(1),
-                    Duration.ofMinutes(5)),
+                    Duration.ofMinutes(5),
+                    com.chaos.mq.consumer.ContextHeaderTrustPolicy.of(true, java.util.List.of("example.order.*"))),
             handler);
 
     @Test

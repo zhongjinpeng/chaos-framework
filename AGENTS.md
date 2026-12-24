@@ -10,7 +10,7 @@ architecture and coding conventions. Read it first. It covers:
 - **Versions and dependency management** — `${revision}` in `.mvn/maven.config`, `chaos-dependencies` as the
   single version source, the `optional` rule in `chaos-autoconfigure`, the configuration-processor requirement.
 - **Architecture** — the module map (`chaos-foundation/`, `chaos-trace/`, `chaos-audit/`, `chaos-security/`,
-  `chaos-gateway/`, `chaos-data/`, `chaos-mq/`, `chaos-storage/`, …), the ten dependency-direction rules enforced by
+  `chaos-gateway/`, `chaos-data/`, `chaos-mq/`, `chaos-storage/`, …), the eleven dependency-direction rules enforced by
   `DependencyDirectionArchitectureTest` / `LayerBoundaryArchitectureTest`, the auto-configuration and starter pattern,
   configuration usability rules, archetypes and example services.
 - **Conventions** — Java 21, UTF-8, 4-space indent, class naming by role, no `package-info.java`,

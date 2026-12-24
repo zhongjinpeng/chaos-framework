@@ -11,9 +11,8 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 /**
  * 邮件渠道（{@code mail}），基于 Spring 的 {@link JavaMailSender}（{@code spring.mail.*} 配置 SMTP）。
  *
- * <p>属性 {@code html=true} 时正文按 HTML 发送。多个收件人放在同一封邮件的收件人列表中。</p>
- *
- * <p>每个接收方单独一封，彼此看不到对方的地址。</p>
+ * <p>属性 {@code html=true} 时正文按 HTML 发送。有多个接收方时每个接收方单独一封（同一批次提交给 SMTP），
+ * 彼此看不到对方的地址。</p>
  *
  * @author Michael
  * @since 1.0.0

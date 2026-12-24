@@ -41,9 +41,8 @@ public class LoginUserJwtAuthenticationConverter implements Converter<Jwt, Abstr
                 .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role)
                 .map(SimpleGrantedAuthority::new)
                 .forEach(authorities::add);
-        permissions.stream()
-                .map(SimpleGrantedAuthority::new)
-                .forEach(authorities::add);
+        // 权限编码不能冒充 ROLE_ / SCOPE_ authority，见 PermissionAuthorities。
+        authorities.addAll(PermissionAuthorities.toAuthorities(permissions));
         scopes.stream()
                 .map(scope -> scope.startsWith("SCOPE_") ? scope : "SCOPE_" + scope)
                 .map(SimpleGrantedAuthority::new)

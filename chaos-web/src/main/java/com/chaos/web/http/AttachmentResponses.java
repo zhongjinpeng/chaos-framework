@@ -1,5 +1,7 @@
 package com.chaos.web.http;
 
+import java.util.Locale;
+import java.util.Set;
 import com.chaos.core.file.AttachmentFile;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
@@ -16,6 +18,8 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
  * @since 1.0.0
  */
 public final class AttachmentResponses {
+
+    private static final String NOSNIFF_HEADER = "X-Content-Type-Options";
 
     private AttachmentResponses() {
     }
@@ -42,21 +46,39 @@ public final class AttachmentResponses {
     }
 
     /**
+     * 可以安全地在浏览器里内嵌展示的内容类型：位图、PDF、纯文本和常见音视频。
+     *
+     * <p>HTML、SVG、XML 等能执行脚本的类型不在其中：以站点自己的源内嵌展示用户上传的这类文件就是存储型 XSS。</p>
+     *
+     * @since 4.4.0
+     */
+    public static final Set<String> SAFE_INLINE_TYPES = Set.of(
+            "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif",
+            "application/pdf", "text/plain",
+            "audio/mpeg", "audio/ogg", "audio/wav", "video/mp4", "video/webm");
+
+    /**
      * 将应用层附件契约包装为浏览器内嵌展示响应。
      *
+     * <p>只有 {@link #SAFE_INLINE_TYPES} 中的类型才内嵌展示；其余类型（HTML、SVG、XML、未知类型等）自动降级为
+     * 附件下载。响应始终带 {@code X-Content-Type-Options: nosniff}，阻止浏览器把声明为图片的内容嗅探成 HTML 执行。</p>
+     *
      * @param file 附件文件，不能为空
-     * @return 带内嵌文件名的响应
+     * @return 带内嵌文件名的响应；类型不安全时为附件下载响应
      */
     public static ResponseEntity<byte[]> inline(AttachmentFile file) {
         Objects.requireNonNull(file, "file must not be null");
         byte[] content = file.content();
+        MediaType mediaType = MediaType.parseMediaType(file.contentType());
+        boolean safe = SAFE_INLINE_TYPES.contains(
+                (mediaType.getType() + "/" + mediaType.getSubtype()).toLowerCase(Locale.ROOT));
+        ContentDisposition disposition = (safe ? ContentDisposition.inline() : ContentDisposition.attachment())
+                .filename(file.name(), StandardCharsets.UTF_8)
+                .build();
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION,
-                        ContentDisposition.inline()
-                                .filename(file.name(), StandardCharsets.UTF_8)
-                                .build()
-                                .toString())
-                .contentType(MediaType.parseMediaType(file.contentType()))
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .header(NOSNIFF_HEADER, "nosniff")
+                .contentType(safe ? mediaType : MediaType.APPLICATION_OCTET_STREAM)
                 .contentLength(content.length)
                 .body(content);
     }

@@ -37,6 +37,28 @@ class ChaosDataPermissionHandlerTest {
     }
 
     /**
+     * 访问"必须带数据权限"的表却没有声明数据权限：默认只告警不改 SQL，DENY 时追加永假条件；其他表与已声明的调用不受影响。
+     */
+    @Test
+    void requiredTableWithoutDataScopeShouldWarnOrDeny() {
+        ChaosMybatisProperties properties = new ChaosMybatisProperties();
+        properties.getDataScope().setRequiredTables(List.of("BIZ_ORDER"));
+        ChaosDataPermissionHandler handler = new ChaosDataPermissionHandler(scope -> Optional.empty(), properties);
+
+        assertThat(handler.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList")).isNull();
+
+        properties.getDataScope().setMissingScopeBehavior(ChaosMybatisProperties.MissingScopeBehavior.DENY);
+        assertThat(handler.getSqlSegment(new Table("`biz_order`"), null, "OrderMapper.selectList").toString())
+                .isEqualTo("1 = 0");
+        assertThat(handler.getSqlSegment(new Table("biz_customer"), null, "CustomerMapper.selectList")).isNull();
+
+        DataScopeContext.set("dept");
+        ChaosDataPermissionHandler unrestricted = new ChaosDataPermissionHandler(
+                scope -> Optional.of(DataScopeCondition.all()), properties);
+        assertThat(unrestricted.getSqlSegment(new Table("biz_order"), null, "OrderMapper.selectList")).isNull();
+    }
+
+    /**
      * 默认策略下空权限条件应追加永假条件，避免误放行。
      */
     @Test

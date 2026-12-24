@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 class AuthorizationAccessTest {
 
     /**
-     * RBAC 应支持权限编码和 admin 角色。
+     * RBAC 应支持权限编码和默认超级管理员角色；名为 admin 的普通角色不再自动放行。
      */
     @Test
     void rbacPolicyShouldAllowPermissionOrAdminRole() {
@@ -30,12 +30,21 @@ class AuthorizationAccessTest {
                 "1002",
                 "root",
                 "tenant-a",
+                Set.of(RbacAuthorizationPolicy.DEFAULT_SUPER_ADMIN_ROLE),
+                Set.of()
+        ));
+        AccessSubject legacyAdmin = AccessSubject.from(new LoginUser(
+                "1003",
+                "bob",
+                "tenant-a",
                 Set.of("admin"),
                 Set.of()
         ));
 
         assertThat(policy.decide(AuthorizationRequest.of(user, "order:read")).allowed()).isTrue();
         assertThat(policy.decide(AuthorizationRequest.of(admin, "order:delete")).allowed()).isTrue();
+        assertThat(policy.decide(AuthorizationRequest.of(legacyAdmin, "order:delete")).effect())
+                .isEqualTo(AccessEffect.ABSTAIN);
         assertThat(policy.decide(AuthorizationRequest.of(user, "order:delete")).effect()).isEqualTo(AccessEffect.ABSTAIN);
     }
 

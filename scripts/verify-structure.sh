@@ -3,7 +3,7 @@
 #
 # 检查项：
 #   1. 禁止 package-info.java
-#   2. 禁止 spring.factories（Spring Boot 3 使用 AutoConfiguration.imports）
+#   2. 禁止 spring.factories（Spring Boot 4 使用 AutoConfiguration.imports）
 #   3. *-starter 模块只能聚合依赖，不允许包含 Java 代码
 #   4. 源码/配置中禁止 TODO、FIXME、伪代码、System.out、printStackTrace；Java 中禁止 RedisUtil 大杂烩
 #
@@ -68,7 +68,7 @@ fi
 
 echo "检查 spring.factories"
 if find . -name spring.factories -not -path '*/target/*' -print | grep -q .; then
-  echo "发现 spring.factories，Spring Boot 3 自动装配必须使用 AutoConfiguration.imports。"
+  echo "发现 spring.factories，Spring Boot 4 自动装配必须使用 AutoConfiguration.imports。"
   exit 1
 fi
 

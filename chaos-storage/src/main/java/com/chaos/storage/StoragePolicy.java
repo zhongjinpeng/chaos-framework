@@ -12,10 +12,13 @@ import java.util.stream.Collectors;
  * @param allowedContentTypes 允许的 contentType（小写，支持 {@code image/*} 通配），为空表示不限制普通类型；
  *                            浏览器会执行脚本的类型（HTML、XML 与所有 {@code *+xml}、JavaScript）无论是否为空都只能显式列出才放行；
  *                            contentType 为空时按对象 key 的扩展名推断（见 {@link #allowsUpload(String, String)}）
+ * @param sniffContentType 是否按文件头魔数核对内容类型（见 {@link #allowsContent(String, String, byte[], int)}）
+ * @param allowPresignedPut 是否允许签发预签名 PUT 直传地址；直传绕过应用服务，大小和内容都无法在上传时校验
  * @author Michael
  * @since 1.0.0
  */
-public record StoragePolicy(long maxObjectSize, Set<String> allowedContentTypes) {
+public record StoragePolicy(long maxObjectSize, Set<String> allowedContentTypes, boolean sniffContentType,
+        boolean allowPresignedPut) {
 
     /**
      * 规范化策略。
@@ -30,10 +33,58 @@ public record StoragePolicy(long maxObjectSize, Set<String> allowedContentTypes)
     }
 
     /**
-     * 不做限制的策略。
+     * 创建只限制大小和声明类型的策略：开启魔数嗅探，不允许预签名 PUT 直传。
+     *
+     * @param maxObjectSize 单个对象最大字节数，{@code <= 0} 表示不限制
+     * @param allowedContentTypes 允许的 contentType
+     */
+    public StoragePolicy(long maxObjectSize, Set<String> allowedContentTypes) {
+        this(maxObjectSize, allowedContentTypes, true, false);
+    }
+
+    /**
+     * 不做限制的策略：不限大小和类型，不嗅探，允许预签名 PUT 直传。
      */
     public static StoragePolicy unrestricted() {
-        return new StoragePolicy(0, Set.of());
+        return new StoragePolicy(0, Set.of(), false, true);
+    }
+
+    /**
+     * 结合文件头判断一次上传是否允许：先按声明值校验（{@link #allowsUpload(String, String)}），
+     * 开启嗅探时再核对文件头。
+     *
+     * <ul>
+     *     <li>声明为文件头特征明确的格式（PNG、JPEG、GIF、WebP、PDF、GZIP、ZIP 及基于 ZIP 的文档）而文件头不符：拒绝；</li>
+     *     <li>内容其实是 HTML、SVG、XML：按嗅探出的类型再走一遍白名单，这些类型只有显式列出才放行；</li>
+     *     <li>内容是可执行文件（PE、ELF）：只有白名单显式列出嗅探类型才放行。</li>
+     * </ul>
+     *
+     * @param contentType 声明的 contentType，可为空
+     * @param objectKey 对象 key，可为空
+     * @param head 文件开头的字节（建议 {@link ContentTypeSniffer#PROBE_BYTES} 字节）
+     * @param length {@code head} 中有效的字节数
+     * @return 允许上传时返回 {@code true}
+     * @since 4.4.0
+     */
+    public boolean allowsContent(String contentType, String objectKey, byte[] head, int length) {
+        if (!allowsUpload(contentType, objectKey)) {
+            return false;
+        }
+        if (!sniffContentType) {
+            return true;
+        }
+        String sniffed = ContentTypeSniffer.sniff(head, length);
+        if (!ContentTypeSniffer.matchesDeclared(contentType, sniffed)) {
+            return false;
+        }
+        if (!ContentTypeSniffer.isDangerous(sniffed)) {
+            return true;
+        }
+        if (ContentTypeSniffer.isExecutable(sniffed)) {
+            return allowedContentTypes.contains(sniffed);
+        }
+        // 声明值与嗅探出的标记语言一致时，声明值已经通过了上面的白名单校验。
+        return ContentTypeSniffer.sameMarkup(contentType, sniffed) || allowedContentTypes.contains(sniffed);
     }
 
     /**

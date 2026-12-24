@@ -25,6 +25,8 @@ import com.chaos.authorization.email.EmailCodeVerifier;
 import com.chaos.authorization.email.EmailSender;
 import com.chaos.authorization.email.InMemoryEmailCodeStore;
 import com.chaos.authorization.email.MailEmailSender;
+import com.chaos.authorization.grant.ChaosAuthorizationCodeAuthenticationConverter;
+import com.chaos.authorization.grant.ChaosAuthorizationCodeAuthenticationProvider;
 import com.chaos.authorization.grant.ChaosAuthorizationGrantTypes;
 import com.chaos.authorization.grant.ChaosGrantAuthenticationConverter;
 import com.chaos.authorization.grant.ChaosGrantAuthenticationHandler;
@@ -37,6 +39,18 @@ import com.chaos.authorization.kickout.InMemoryAuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.IndexedAuthorizationKickoutService;
 import com.chaos.authorization.kickout.NoopAuthorizationKickoutService;
 import com.chaos.authorization.logout.ChaosLogoutController;
+import com.chaos.authorization.oidc.AuthorizationEndpointPrincipalFilter;
+import com.chaos.authorization.oidc.AuthorizationEndpointPrincipalResolver;
+import com.chaos.authorization.oidc.AuthorizationEndpointSessionBindingProvider;
+import com.chaos.authorization.oidc.IntrospectionErrorResponseHandler;
+import com.chaos.authorization.oidc.LocalAccessTokenIntrospector;
+import com.chaos.authorization.oidc.LoginPageAuthenticationEntryPoint;
+import com.chaos.authorization.oidc.LoginUserInfoMapper;
+import com.chaos.authorization.oidc.OidcBackChannelLogoutService;
+import com.chaos.authorization.oidc.OidcLogoutResponseHandler;
+import com.chaos.authorization.oidc.OidcUserInfoClaimsCustomizer;
+import com.chaos.authorization.oidc.ScopeRestrictedIntrospectionAuthenticationProvider;
+import com.chaos.authorization.oidc.UserInfoBearerTokenResolver;
 import com.chaos.authorization.password.InMemoryLoginFailureLimiter;
 import com.chaos.authorization.password.LoginFailureLimiter;
 import com.chaos.authorization.password.PasswordGrantAuthenticationHandler;
@@ -116,7 +130,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationConsentService;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationConsentAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2RefreshTokenAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2TokenIntrospectionAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.client.InMemoryRegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.config.annotation.web.configuration.OAuth2AuthorizationServerConfiguration;
@@ -127,6 +145,9 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Acce
 import org.springframework.security.oauth2.server.authorization.token.OAuth2RefreshTokenGenerator;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
+import org.springframework.http.HttpStatus;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.StringUtils;
 
@@ -219,23 +240,76 @@ public class ChaosAuthorizationAutoConfiguration {
         MfaLoginGate mfaLoginGate = effectiveBeanFactory == null
                 ? null
                 : effectiveBeanFactory.getBeanProvider(MfaLoginGate.class).getIfAvailable();
+        AuthorizationEndpointPrincipalResolver principalResolver = effectiveBeanFactory == null
+                ? null
+                : effectiveBeanFactory.getBeanProvider(AuthorizationEndpointPrincipalResolver.class).getIfAvailable();
+        OidcBackChannelLogoutService backChannelLogoutService = effectiveBeanFactory == null
+                ? null
+                : effectiveBeanFactory.getBeanProvider(OidcBackChannelLogoutService.class).getIfAvailable();
+        List<OidcUserInfoClaimsCustomizer> userInfoCustomizers = effectiveBeanFactory == null
+                ? List.of()
+                : effectiveBeanFactory.getBeanProvider(OidcUserInfoClaimsCustomizer.class).orderedStream().toList();
+        AuthorizationServerSettings endpoints = effectiveBeanFactory == null
+                ? AuthorizationServerSettings.builder().build()
+                : effectiveBeanFactory.getBeanProvider(AuthorizationServerSettings.class)
+                        .getIfAvailable(() -> AuthorizationServerSettings.builder().build());
+        ForwardedClientIpResolver clientIpResolver = loginClientIpResolver(properties, environment);
+        List<String> userIpTrustedClients = properties.getRateLimit().getUserIpTrustedClients();
+        ChaosGrantAuthenticationProvider grantProvider = new ChaosGrantAuthenticationProvider(
+                handlers,
+                authorizationService,
+                tokenGenerator,
+                kickoutService,
+                sessionRegistry,
+                auditEventPublisher,
+                authorizationRateLimiter,
+                mfaLoginGate
+        );
+        grantProvider.setUserIpTrustedClients(userIpTrustedClients);
+        ChaosAuthorizationCodeAuthenticationProvider authorizationCodeProvider =
+                new ChaosAuthorizationCodeAuthenticationProvider(
+                        authorizationService, tokenGenerator, kickoutService, sessionRegistry, auditEventPublisher);
+        authorizationCodeProvider.setKickoutEnabled(properties.getAuthorizationCode().isKickoutEnabled());
+        authorizationCodeProvider.setUserIpTrustedClients(userIpTrustedClients);
+        String introspectionScope = properties.getIntrospection().getRequiredScope();
+        boolean userInfoEnabled = properties.getOidc().isUserInfoEnabled();
         OAuth2AuthorizationServerConfigurer authorizationServerConfigurer =
                 new OAuth2AuthorizationServerConfigurer();
         http.securityMatcher(authorizationServerConfigurer.getEndpointsMatcher())
                 .with(authorizationServerConfigurer, authorizationServer -> authorizationServer
+                        .authorizationEndpoint(authorizationEndpoint -> {
+                            if (StringUtils.hasText(properties.getConsentPage())) {
+                                authorizationEndpoint.consentPage(properties.getConsentPage());
+                            }
+                            if (principalResolver != null) {
+                                // 授权码签发后把统一登录会话写到授权对象上，id_token 的 sid / auth_time 由此而来
+                                authorizationEndpoint.authenticationProviders(providers -> providers.replaceAll(
+                                        provider -> provider instanceof OAuth2AuthorizationCodeRequestAuthenticationProvider
+                                                || provider instanceof OAuth2AuthorizationConsentAuthenticationProvider
+                                                ? new AuthorizationEndpointSessionBindingProvider(
+                                                        provider, authorizationService)
+                                                : provider));
+                            }
+                        })
+                        .tokenIntrospectionEndpoint(introspectionEndpoint -> {
+                            if (StringUtils.hasText(introspectionScope)) {
+                                // 必须替换而不是追加：某个 Provider 拒绝后 Spring 会继续尝试下一个
+                                introspectionEndpoint
+                                        .authenticationProviders(providers -> providers.replaceAll(
+                                                provider -> provider instanceof OAuth2TokenIntrospectionAuthenticationProvider
+                                                        ? new ScopeRestrictedIntrospectionAuthenticationProvider(
+                                                                provider, introspectionScope)
+                                                        : provider))
+                                        .errorResponseHandler(new IntrospectionErrorResponseHandler());
+                            }
+                        })
                         .tokenEndpoint(tokenEndpoint -> tokenEndpoint
                                 .accessTokenRequestConverter(new ChaosGrantAuthenticationConverter(
-                                        handlers, loginClientIpResolver(properties, environment)))
-                                .authenticationProvider(new ChaosGrantAuthenticationProvider(
-                                        handlers,
-                                        authorizationService,
-                                        tokenGenerator,
-                                        kickoutService,
-                                        sessionRegistry,
-                                        auditEventPublisher,
-                                        authorizationRateLimiter,
-                                        mfaLoginGate
-                                ))
+                                        handlers, clientIpResolver))
+                                .accessTokenRequestConverter(
+                                        new ChaosAuthorizationCodeAuthenticationConverter(clientIpResolver))
+                                .authenticationProvider(grantProvider)
+                                .authenticationProvider(authorizationCodeProvider)
                                 .errorResponseHandler(new MfaTokenErrorResponseHandler(
                                         new RateLimitAwareTokenErrorResponseHandler(
                                                 loginRetryAfterSeconds(properties))))
@@ -250,8 +324,9 @@ public class ChaosAuthorizationAutoConfiguration {
                                         properties
                                 ))
                                 // 某个 Provider 拒绝后 Spring 会继续尝试下一个；保留默认实现会让已停用用户与重放的令牌刷新成功
-                                .authenticationProviders(providers -> providers.removeIf(
-                                        OAuth2RefreshTokenAuthenticationProvider.class::isInstance))
+                                .authenticationProviders(providers -> providers.removeIf(provider ->
+                                        provider instanceof OAuth2RefreshTokenAuthenticationProvider
+                                                || provider instanceof OAuth2AuthorizationCodeAuthenticationProvider))
                         )
                         .tokenRevocationEndpoint(revocationEndpoint -> revocationEndpoint
                                 .authenticationProvider(new ChaosTokenRevocationAuthenticationProvider(
@@ -261,9 +336,79 @@ public class ChaosAuthorizationAutoConfiguration {
                                         auditEventPublisher
                                 ))
                         )
-                        .oidc(Customizer.withDefaults()))
+                        .oidc(oidc -> {
+                            if (principalResolver != null || backChannelLogoutService != null) {
+                                oidc.logoutEndpoint(logoutEndpoint -> logoutEndpoint.logoutResponseHandler(
+                                        new OidcLogoutResponseHandler(principalResolver, backChannelLogoutService)));
+                            }
+                            if (userInfoEnabled) {
+                                oidc.userInfoEndpoint(userInfoEndpoint -> userInfoEndpoint.userInfoMapper(
+                                        new LoginUserInfoMapper(userInfoCustomizers)));
+                            }
+                            if (backChannelLogoutService != null) {
+                                oidc.providerConfigurationEndpoint(configuration -> configuration
+                                        .providerConfigurationCustomizer(builder -> builder
+                                                .claim("backchannel_logout_supported", true)
+                                                .claim("backchannel_logout_session_supported", true)));
+                            }
+                        }))
                 .authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated());
+        if (principalResolver != null) {
+            http.addFilterAfter(
+                    new AuthorizationEndpointPrincipalFilter(
+                            principalResolver, endpoints.getAuthorizationEndpoint(), endpoints.getOidcLogoutEndpoint()),
+                    SecurityContextHolderFilter.class);
+        }
+        if (StringUtils.hasText(properties.getLoginPage())) {
+            String authorizationEndpoint = endpoints.getAuthorizationEndpoint();
+            http.exceptionHandling(exceptions -> exceptions.defaultAuthenticationEntryPointFor(
+                    new LoginPageAuthenticationEntryPoint(
+                            properties.getLoginPage(),
+                            properties.getLoginPageReturnParameter(),
+                            authorizationEndpoint,
+                            new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)),
+                    request -> "GET".equals(request.getMethod()) && authorizationEndpoint.equals(
+                            request.getRequestURI().substring(request.getContextPath().length()))));
+        }
+        if (userInfoEnabled) {
+            // 只在 /userinfo 上读取 Bearer 令牌，其余端点仍按客户端凭据认证
+            http.oauth2ResourceServer(resourceServer -> resourceServer
+                    .bearerTokenResolver(new UserInfoBearerTokenResolver(endpoints.getOidcUserInfoEndpoint()))
+                    .opaqueToken(opaqueToken -> opaqueToken.introspector(
+                            new LocalAccessTokenIntrospector(authorizationService))));
+        }
         return http.build();
+    }
+
+    /**
+     * 注册后端通道登出服务（{@code chaos.authorization.oidc.back-channel-logout.enabled=true}）。
+     *
+     * <p>OIDC 登出端点接受登出请求时由框架调用；统一登录会话因其他原因结束时由业务系统注入本 Bean 调用
+     * {@link OidcBackChannelLogoutService#logoutSession}。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(
+            prefix = "chaos.authorization.oidc.back-channel-logout", name = "enabled", havingValue = "true")
+    public OidcBackChannelLogoutService oidcBackChannelLogoutService(
+            OAuth2AuthorizationService authorizationService,
+            AuthorizationSessionRegistry sessionRegistry,
+            RegisteredClientRepository registeredClientRepository,
+            JWKSource<SecurityContext> jwkSource,
+            AuthorizationSessionOperations sessionOperations,
+            ChaosAuthorizationProperties properties) {
+        ChaosAuthorizationProperties.BackChannelLogout backChannelLogout =
+                properties.getOidc().getBackChannelLogout();
+        OidcBackChannelLogoutService service = new OidcBackChannelLogoutService(
+                authorizationService,
+                sessionRegistry,
+                registeredClientRepository,
+                new org.springframework.security.oauth2.jwt.NimbusJwtEncoder(signingKeySource(jwkSource)),
+                properties.getIssuer(),
+                backChannelLogout.getRequestTimeout(),
+                backChannelLogout.getLogoutTokenTtl());
+        service.setRevokeAuthorizations(sessionOperations, backChannelLogout.isRevokeAuthorizations());
+        return service;
     }
 
     /**
@@ -300,6 +445,12 @@ public class ChaosAuthorizationAutoConfiguration {
                 "/error",
                 "/actuator/health/**"
         ));
+        String loginPage = effective.getLoginPage();
+        if (loginPage != null && loginPage.startsWith("/") && !loginPage.startsWith("//")) {
+            // 统一登录页在本站时必须能匿名访问，否则未登录的浏览器会在登录页与授权端点之间来回跳转
+            int query = loginPage.indexOf('?');
+            paths.add(query < 0 ? loginPage : loginPage.substring(0, query));
+        }
         for (String extra : effective.getPermitAllPaths()) {
             if (extra != null && !extra.isBlank()) {
                 paths.add(normalizePermitPath(extra, extra));
@@ -408,8 +559,10 @@ public class ChaosAuthorizationAutoConfiguration {
     @Bean(name = "chaosAuthorizationRedisTemplateSerializationPostProcessor")
     @ConditionalOnClass(name = "org.springframework.data.redis.core.RedisTemplate")
     @ConditionalOnMissingBean(name = "chaosAuthorizationRedisTemplateSerializationPostProcessor")
-    public static BeanPostProcessor chaosRedisTemplateSerializationPostProcessor() {
-        return RedisSerializationSupport.postProcessor();
+    public static BeanPostProcessor chaosRedisTemplateSerializationPostProcessor(Environment environment) {
+        // 必须带上 Environment：两个后置处理器谁先执行不确定，这里不读 chaos.redis.serializer.allowed-packages
+        // 的话，先执行时业务登记的白名单包会失效。
+        return RedisSerializationSupport.postProcessor(environment);
     }
 
     /**
@@ -775,11 +928,13 @@ public class ChaosAuthorizationAutoConfiguration {
     public PasswordGrantAuthenticationHandler passwordGrantAuthenticationHandler(
             ChaosAuthorizationUserService userService,
             ObjectProvider<CaptchaService> captchaServiceProvider,
-            ObjectProvider<LoginFailureLimiter> loginFailureLimiterProvider) {
+            ObjectProvider<LoginFailureLimiter> loginFailureLimiterProvider,
+            ChaosAuthorizationProperties properties) {
         return new PasswordGrantAuthenticationHandler(
                 userService,
                 captchaServiceProvider.getIfAvailable(),
-                loginFailureLimiterProvider.getIfAvailable()
+                loginFailureLimiterProvider.getIfAvailable(),
+                properties.getLoginLock().isGlobalAccountLockEnabled()
         );
     }
 

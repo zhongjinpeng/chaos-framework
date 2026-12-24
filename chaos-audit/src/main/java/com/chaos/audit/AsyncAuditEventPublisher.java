@@ -43,6 +43,8 @@ public class AsyncAuditEventPublisher implements AuditEventPublisher, AutoClosea
      */
     private static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(5);
 
+    private final AuditEventPublisher overflowFallback;
+
     private final AuditEventPublisher delegate;
 
     private final BlockingQueue<AuditEvent> queue;
@@ -65,6 +67,22 @@ public class AsyncAuditEventPublisher implements AuditEventPublisher, AutoClosea
      * @param metrics 治理指标上报端口，可为 {@code null}
      */
     public AsyncAuditEventPublisher(AuditEventPublisher delegate, int queueCapacity, ChaosMetrics metrics) {
+        this(delegate, queueCapacity, metrics, null);
+    }
+
+    /**
+     * 创建带降级发布器的异步发布器并立即启动工作线程。
+     *
+     * @param delegate 真正执行写入的发布器
+     * @param queueCapacity 队列容量
+     * @param metrics 治理指标上报端口，可为 {@code null}
+     * @param overflowFallback 队列满（或已停止）时在调用线程同步接收被丢弃事件的发布器，通常是日志发布器；
+     *                         为 {@code null} 时直接丢弃。它必须足够轻量且不能阻塞
+     * @since 4.4.0
+     */
+    public AsyncAuditEventPublisher(AuditEventPublisher delegate, int queueCapacity, ChaosMetrics metrics,
+            AuditEventPublisher overflowFallback) {
+        this.overflowFallback = overflowFallback;
         this.delegate = Objects.requireNonNull(delegate, "delegate must not be null");
         this.queue = new ArrayBlockingQueue<>(Math.max(queueCapacity, 1));
         this.metrics = metrics == null ? NoopChaosMetrics.instance() : metrics;
@@ -94,10 +112,15 @@ public class AsyncAuditEventPublisher implements AuditEventPublisher, AutoClosea
 
     private void enqueue(AuditEvent event) {
         if (!running || !queue.offer(event)) {
-            recordDrop();
+            recordDrop(event);
             return;
         }
         metrics.increment(ChaosMeterNames.AUDIT_EVENTS, ChaosMeterNames.TAG_OUTCOME, "queued");
+        // close() 把 running 置为 false 并排空队列之后，才完成 offer 的事件没有人再消费。
+        // 入队成功后复查一次：已停止且事件仍在队列里，就由当前线程补写。
+        if (!running && queue.remove(event)) {
+            publishSafely(event);
+        }
     }
 
     /**
@@ -170,14 +193,24 @@ public class AsyncAuditEventPublisher implements AuditEventPublisher, AutoClosea
         }
     }
 
-    private void recordDrop() {
+    private void recordDrop(AuditEvent event) {
+        if (overflowFallback != null) {
+            try {
+                // 降级到日志发布器：审计表里没有这条，但日志里还能查到，不是无痕丢失。
+                overflowFallback.publish(event);
+            } catch (RuntimeException ex) {
+                log.warn("Audit overflow fallback failed, action={}, exceptionType={}",
+                        event.action(), ex.getClass().getName());
+            }
+        }
         long total = dropped.incrementAndGet();
         metrics.increment(ChaosMeterNames.AUDIT_EVENTS, ChaosMeterNames.TAG_OUTCOME, "dropped");
         long now = System.nanoTime();
         if (now - lastDropLogNanos >= DROP_LOG_INTERVAL.toNanos()) {
             lastDropLogNanos = now;
-            log.warn("Audit queue is full, {} events dropped so far; "
-                    + "increase chaos.audit.async.queue-capacity or speed up the audit sink", total);
+            log.warn("Audit queue is full, {} events dropped so far{}; "
+                    + "increase chaos.audit.async.queue-capacity or speed up the audit sink", total,
+                    overflowFallback == null ? "" : " (written to the fallback publisher instead)");
         }
     }
 }

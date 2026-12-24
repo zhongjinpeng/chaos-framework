@@ -2,7 +2,7 @@
 chaos:
   security:
     access:
-      # 命中即放行的管理员角色。
+      # 命中即放行的管理员角色。默认是 platform:super-admin；业务里的 admin 角色要整体放行必须像这里一样显式写出。
       admin-roles:
         - admin
       # order:* 覆盖 order:read、order:read:self。

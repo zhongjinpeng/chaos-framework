@@ -416,11 +416,14 @@ public class ChaosGatewayAutoConfiguration {
     @ConditionalOnProperty(prefix = "chaos.gateway.access", name = "enabled", havingValue = "true")
     public AuthorizationManager gatewayAuthorizationManager(
             ChaosGatewayProperties properties,
-            ObjectProvider<AuthorizationPolicySource> policySourceProvider) {
+            ObjectProvider<AuthorizationPolicySource> policySourceProvider,
+            Environment environment) {
         ChaosGatewayProperties.Access access = properties.getAccess();
         return AuthorizationManagerBuilder.create()
                 .policyGroupId("chaos-gateway-access")
                 .adminRoles(access.getAdminRoles())
+                .adminTenantIds(com.chaos.autoconfigure.support.AdminTenants.resolve(
+                        access.getAdminTenantIds(), environment))
                 .roleHierarchy(access.getRoleHierarchy())
                 .wildcardPermissionEnabled(access.isWildcardPermissionEnabled())
                 .combiningAlgorithm(access.getCombiningAlgorithm())

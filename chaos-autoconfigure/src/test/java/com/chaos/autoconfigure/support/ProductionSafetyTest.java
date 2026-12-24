@@ -144,4 +144,72 @@ class ProductionSafetyTest {
             );
         }
     }
+
+    /**
+     * 生产模式下点名的危险开关直接判违规（不只是放任或告警），每一项都可以具名放行。
+     */
+    @Test
+    void unsafeSwitchesAreViolationsInProductionUnlessAllowedByName() {
+        org.springframework.mock.env.MockEnvironment production = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("chaos.production-safety.production-mode", "true")
+                .withProperty("chaos.mybatis.tenant.missing-tenant-behavior", "ignore")
+                .withProperty("chaos.mybatis.data-scope.empty-condition-behavior", "IGNORE")
+                .withProperty("chaos.mybatis.tenant.enabled", "false")
+                .withProperty("chaos.tenant.fail-closed", "false")
+                .withProperty("chaos.security.token.jwt.revocation-fail-open", "true")
+                .withProperty("chaos.redis.tenant-isolation-enabled", "false");
+
+        assertThat(ProductionSafety.unsafeSwitchViolations(production)).hasSize(6)
+                .anyMatch(violation -> violation.contains("mybatis-missing-tenant-ignore"))
+                .anyMatch(violation -> violation.contains("tenant-fail-open"))
+                .anyMatch(violation -> violation.contains("jwt-revocation-fail-open"));
+
+        production.setProperty("chaos.production-safety.allowed-unsafe-defaults",
+                "mybatis-tenant-disabled,redis-tenant-isolation-disabled");
+        assertThat(ProductionSafety.unsafeSwitchViolations(production)).hasSize(4)
+                .noneMatch(violation -> violation.contains("mybatis-tenant-disabled"));
+
+        org.springframework.mock.env.MockEnvironment development = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("chaos.tenant.fail-closed", "false");
+        development.setActiveProfiles("dev");
+        assertThat(ProductionSafety.unsafeSwitchViolations(development)).isEmpty();
+    }
+
+    /**
+     * 危险开关经由 ProductionSafetyEnforcer 阻止生产启动。
+     */
+    @Test
+    void enforcerBlocksStartupOnUnsafeSwitch() {
+        new ApplicationContextRunner().withUserConfiguration(EnforcerConfiguration.class)
+                .withPropertyValues(
+                        "chaos.production-safety.production-mode=true",
+                        "chaos.tenant.fail-closed=false")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure().hasStackTraceContaining("tenant-fail-open"));
+    }
+
+    /**
+     * 没人登记过的 profile 名（online、release）按生产对待；显式的开发 profile 不是生产；
+     * 完全没有 profile 时默认不按生产（启动时告警），打开 require-explicit-environment 后按生产。
+     */
+    @Test
+    void unrecognizedProfilesAreProductionAndUnmarkedEnvironmentIsConfigurable() {
+        org.springframework.mock.env.MockEnvironment online = new org.springframework.mock.env.MockEnvironment();
+        online.setActiveProfiles("online");
+        org.springframework.mock.env.MockEnvironment dev = new org.springframework.mock.env.MockEnvironment();
+        dev.setActiveProfiles("dev");
+        org.springframework.mock.env.MockEnvironment custom = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("chaos.production-safety.non-production-profiles", "sandbox");
+        custom.setActiveProfiles("sandbox");
+        org.springframework.mock.env.MockEnvironment unmarked = new org.springframework.mock.env.MockEnvironment();
+        org.springframework.mock.env.MockEnvironment strict = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("chaos.production-safety.require-explicit-environment", "true");
+
+        assertThat(ProductionSafety.isProductionEnvironment(online)).isTrue();
+        assertThat(ProductionSafety.isProductionEnvironment(dev)).isFalse();
+        assertThat(ProductionSafety.isProductionEnvironment(custom)).isFalse();
+        assertThat(ProductionSafety.isProductionEnvironment(unmarked)).isFalse();
+        assertThat(ProductionSafety.isUnmarkedEnvironment(unmarked)).isTrue();
+        assertThat(ProductionSafety.isProductionEnvironment(strict)).isTrue();
+    }
 }

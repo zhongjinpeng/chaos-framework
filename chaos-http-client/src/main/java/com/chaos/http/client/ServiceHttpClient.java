@@ -46,6 +46,8 @@ public class ServiceHttpClient {
 
     private final ServiceErrorTranslator errorTranslator;
 
+    private volatile IdentityHeaderTargets identityHeaderTargets = IdentityHeaderTargets.defaults();
+
     /**
      * 创建固定服务地址的客户端。
      *
@@ -165,11 +167,18 @@ public class ServiceHttpClient {
         } else {
             token = null;
         }
-        TraceHeaders.outgoing().forEach((name, value) -> {
+        TraceHeaders.outgoingTrace().forEach((name, value) -> {
             if (!headers.containsHeader(name)) {
                 headers.set(name, value);
             }
         });
+        if (identityHeaderTargets.isInternal(uri)) {
+            TraceHeaders.outgoingIdentity().forEach((name, value) -> {
+                if (!headers.containsHeader(name)) {
+                    headers.set(name, value);
+                }
+            });
+        }
         addIdentityHeaders(headers, tenant, operator);
         for (int attempt = 0; ; attempt++) {
             try {
@@ -242,6 +251,20 @@ public class ServiceHttpClient {
             return com.chaos.core.io.BoundedStreams.read(httpResponse.getBody(), maxResponseBytes,
                     () -> new IllegalStateException("服务响应超过上限"));
         });
+    }
+
+    /**
+     * 设置哪些目标可以收到从当前请求上下文隐式透传的身份请求头（{@code X-User-Id}、{@code X-Tenant-Id}）。
+     *
+     * <p>默认只发给服务发现形式的地址，见 {@link IdentityHeaderTargets}；调用方显式传入的 {@code tenant}、
+     * {@code operator} 不受影响。</p>
+     *
+     * @param identityHeaderTargets 目标规则，为 {@code null} 时恢复默认
+     * @since 4.4.0
+     */
+    protected final void setIdentityHeaderTargets(IdentityHeaderTargets identityHeaderTargets) {
+        this.identityHeaderTargets =
+                identityHeaderTargets == null ? IdentityHeaderTargets.defaults() : identityHeaderTargets;
     }
 
     private URI resolve(String path) {

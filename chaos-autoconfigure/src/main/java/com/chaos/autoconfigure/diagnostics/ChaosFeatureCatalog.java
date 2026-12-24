@@ -99,7 +99,10 @@ public final class ChaosFeatureCatalog {
             entry("redis-cache", "redis.ChaosRedisCacheAsideAutoConfiguration", context -> settings(
                     "cache-manager", beanTypes(context, "org.springframework.cache.CacheManager"))),
             entry("mq", "mq.ChaosMqAutoConfiguration", context -> settings(
-                    "publisher", beanTypes(context, "com.chaos.mq.MessagePublisher"))),
+                    "publisher", beanTypes(context, "com.chaos.mq.MessagePublisher"),
+                    "context-signature", context.hasBeanOfType("com.chaos.mq.context.ContextHeaderSigner")
+                            ? "启用" : "未启用",
+                    "trusted-topics", value(context, "chaos.mq.consumer.trusted-topics", "（未配置）"))),
             entry("mq-outbox", "mq.ChaosMqOutboxAutoConfiguration", context -> settings(
                     "dispatcher", context.hasBeanOfType(
                             "com.chaos.autoconfigure.mq.ChaosMqOutboxAutoConfiguration$OutboxDispatchLifecycle")
@@ -115,7 +118,9 @@ public final class ChaosFeatureCatalog {
                     "engine", value(context, "chaos.process.engine", "MEMORY"),
                     "store", beanTypes(context, "com.chaos.process.ProcessStore"))),
             entry("storage", "storage.ChaosStorageAutoConfiguration", context -> settings(
-                    "provider", value(context, "chaos.storage.provider", "NONE"))),
+                    "provider", value(context, "chaos.storage.provider", "NONE"),
+                    "sniff-content-type", value(context, "chaos.storage.sniff-content-type", "true"),
+                    "presigned-put-enabled", value(context, "chaos.storage.presigned-put-enabled", "false"))),
             entry("ai", "ai.ChaosAiAutoConfiguration", context -> settings(
                     "default-model", value(context, "chaos.ai.default-model", "（未配置）"),
                     "registry", beanTypes(context, "com.chaos.ai.ChatModels"),

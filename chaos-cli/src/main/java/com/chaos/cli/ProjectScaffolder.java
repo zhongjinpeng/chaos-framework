@@ -555,6 +555,10 @@ public final class ProjectScaffolder {
                         consumer:
                           # 幂等键 = 消费组 + topic + messageId；为空时取 spring.application.name
                           group: ""
+                          # 只有这里列出的 topic 才会把消息头里的租户 / 用户还原到消费线程（支持 order.* 前缀）；
+                          # 只列内部服务写入的 topic，外部系统可投递的 topic 不要列入
+                          trusted-topics:
+                            - sample-events
                       redis:
                         key-prefix: ${spring.application.name}
                     """.formatted(template.summary(), appName);
@@ -821,6 +825,13 @@ public final class ProjectScaffolder {
                               audiences:
                                 - chaos-client
 
+                    # 生产环境不暴露接口文档：接口清单与参数结构属于攻击面信息
+                    springdoc:
+                      api-docs:
+                        enabled: false
+                      swagger-ui:
+                        enabled: false
+
                     chaos:
                       production-safety:
                         fail-fast: true
@@ -918,6 +929,13 @@ public final class ProjectScaffolder {
                                 jwt:
                                   issuer-uri: ${CHAOS_AUTH_ISSUER_URI}
                                   jwk-set-uri: ${CHAOS_AUTH_JWK_SET_URI}
+
+                        # 生产环境不暴露接口文档：接口清单与参数结构属于攻击面信息
+                        springdoc:
+                          api-docs:
+                            enabled: false
+                          swagger-ui:
+                            enabled: false
 
                         chaos:
                           production-safety:

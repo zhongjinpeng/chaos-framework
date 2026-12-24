@@ -381,11 +381,15 @@ public class ChaosProcessAutoConfiguration {
         ProcessOpsEndpoint chaosProcessOpsEndpoint(
                 SagaCoordinator sagaCoordinator,
                 ObjectProvider<ProcessEngine> processEngineProvider,
-                ObjectProvider<Clock> clockProvider) {
+                ObjectProvider<Clock> clockProvider,
+                ChaosProcessProperties properties,
+                ObjectProvider<com.chaos.core.ops.OpsAuditRecorder> opsAuditRecorder) {
             return new ProcessOpsEndpoint(
                     sagaCoordinator,
                     processEngineProvider.getIfAvailable(),
-                    clockProvider.getIfAvailable(Clock::systemUTC));
+                    clockProvider.getIfAvailable(Clock::systemUTC),
+                    properties.getOpsEndpoint().getMinRetention())
+                    .setOpsAuditRecorder(opsAuditRecorder.getIfAvailable());
         }
     }
 }

@@ -4,6 +4,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.audit.NoopAuditEventPublisher;
+import com.chaos.autoconfigure.support.AdminTenants;
 import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.autoconfigure.support.UnsafeForProduction;
 import com.chaos.core.diagnostic.ChaosDiagnostic;
@@ -373,6 +374,53 @@ public class ChaosSecurityAutoConfiguration {
                     : OAuth2TokenValidatorResult.failure(new OAuth2Error(
                             OAuth2ErrorCodes.INVALID_TOKEN, "The exp claim is required", null));
         }
+
+        /**
+         * 生产环境要求 Servlet 资源服务器限定 JWT 的签发方和受众，与网关、WebFlux 保持一致。
+         *
+         * <p>只配 {@code jwk-set-uri} 时 Spring Boot 的解码器只验签名和时间，同一 JWKS 为其他客户端或受众签发的
+         * token 都能通过；绕过网关直连内网服务时这是唯一的防线。配置 {@code issuer-uri} 和 {@code audiences} 后
+         * Spring Boot 会自动追加对应校验器。业务自己注册 {@code JwtDecoder}（三个 Boot 属性都没配）时不检查，
+         * 确需放行使用名称 {@code jwt-issuer-audience-unrestricted}。</p>
+         */
+        @Bean
+        @ConditionalOnMissingBean(name = "chaosJwtIssuerAudienceProductionSafetyChecker")
+        SmartInitializingSingleton chaosJwtIssuerAudienceProductionSafetyChecker(Environment environment) {
+            return () -> ProductionSafety.report(environment, jwtIssuerAudienceViolations(environment));
+        }
+    }
+
+    /**
+     * Servlet 资源服务器未限定 JWT 签发方或受众时的生产违规描述。
+     *
+     * @param environment Spring 环境
+     * @return 违规描述；非生产、未使用 JWT 或已限定时为空
+     */
+    static List<String> jwtIssuerAudienceViolations(Environment environment) {
+        String prefix = "spring.security.oauth2.resourceserver.jwt.";
+        if (!ProductionSafety.isProductionEnvironment(environment)
+                || !environment.getProperty("chaos.security.enabled", Boolean.class, true)
+                || !"jwt".equalsIgnoreCase(environment.getProperty("chaos.security.token.type", "jwt").trim())
+                || ProductionSafety.isAllowed(environment, "jwt-issuer-audience-unrestricted")) {
+            return List.of();
+        }
+        String issuer = environment.getProperty(prefix + "issuer-uri", "");
+        boolean bootDecoder = !issuer.isBlank()
+                || !environment.getProperty(prefix + "jwk-set-uri", "").isBlank()
+                || !environment.getProperty(prefix + "public-key-location", "").isBlank();
+        if (!bootDecoder) {
+            return List.of();
+        }
+        boolean noAudience = org.springframework.boot.context.properties.bind.Binder.get(environment)
+                .bind(prefix + "audiences", org.springframework.boot.context.properties.bind.Bindable.listOf(String.class))
+                .orElseGet(List::of)
+                .stream()
+                .allMatch(audience -> audience == null || audience.isBlank());
+        if (!issuer.isBlank() && !noAudience) {
+            return List.of();
+        }
+        return List.of("chaos-security: 生产环境必须配置 spring.security.oauth2.resourceserver.jwt.issuer-uri 与 audiences，"
+                + "否则同一 JWKS 为其他客户端或受众签发的 token 也能通过认证（放行名称：jwt-issuer-audience-unrestricted）");
     }
 
     /**
@@ -448,7 +496,7 @@ public class ChaosSecurityAutoConfiguration {
                     || !tokenProperties.getJwt().isRevocationCheckEnabled()) {
                 return;
             }
-            ProductionSafety.warnUnsafeDefaultBeans(
+            ProductionSafety.checkUnsafeDefaultBeans(
                     environment,
                     beanFactory,
                     Map.of(
@@ -489,13 +537,14 @@ public class ChaosSecurityAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean(RbacAuthorizationPolicy.class)
-    public RbacAuthorizationPolicy rbacAuthorizationPolicy(ChaosSecurityProperties properties) {
+    public RbacAuthorizationPolicy rbacAuthorizationPolicy(ChaosSecurityProperties properties, Environment environment) {
         ChaosSecurityProperties.Access access = properties.getAccess();
         return new RbacAuthorizationPolicy(
                 "rbac",
                 Set.copyOf(access.getAdminRoles()),
                 new MapRoleHierarchy(access.getRoleHierarchy()),
-                access.isWildcardPermissionEnabled());
+                access.isWildcardPermissionEnabled(),
+                AdminTenants.resolve(access.getAdminTenantIds(), environment));
     }
 
     /**

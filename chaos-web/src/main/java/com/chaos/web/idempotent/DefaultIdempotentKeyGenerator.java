@@ -111,6 +111,19 @@ public class DefaultIdempotentKeyGenerator implements IdempotentKeyGenerator {
     }
 
     /**
+     * 请求头里的幂等 key 是否合法：去除首尾空白后为 1~128 位可打印 ASCII（0x21~0x7E）。
+     *
+     * <p>与 WebFlux 的 {@code ReactiveIdempotentWebFilter} 规则相同。空白视为"没有提供"，不算非法。</p>
+     *
+     * @param requestKey 请求头原值
+     * @return 没有提供或格式合法时为 {@code true}
+     * @since 4.4.0
+     */
+    public static boolean isAcceptableRequestKey(String requestKey) {
+        return requestKey == null || requestKey.isBlank() || !normalizeRequestKey(requestKey).isEmpty();
+    }
+
+    /**
      * 请求 key 来自外部，只接受可打印 ASCII 且限制长度，非法值视为缺失。
      */
     private static String normalizeRequestKey(String requestKey) {

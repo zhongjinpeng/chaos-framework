@@ -121,6 +121,25 @@ public final class ApiSignatures {
         return String.join("&", encoded);
     }
 
+    /**
+     * 查询串是否能按 {@code application/x-www-form-urlencoded} 解码。
+     *
+     * <p>{@code %zz} 这类非法转义会让 {@link #canonicalQuery(String)} 抛 {@link IllegalArgumentException}。
+     * 调用方应在验签前先判断：畸形查询串属于请求本身无效（401），不是校验服务不可用（503）。</p>
+     *
+     * @param rawQuery 原始查询串，可为空
+     * @return 可以解码时返回 {@code true}
+     * @since 4.4.0
+     */
+    public static boolean isWellFormedQuery(String rawQuery) {
+        try {
+            canonicalQuery(rawQuery);
+            return true;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
     private static String decode(String value) {
         return URLDecoder.decode(value, StandardCharsets.UTF_8);
     }

@@ -337,4 +337,23 @@ class JdbcAuditEventPublisherTest {
             throw ex.getCause();
         }
     }
+
+    /**
+     * 落库失败时事件完整地降级给兜底发布器；fail-fast 时不降级，异常直接抛出。
+     */
+    @Test
+    void failedWriteFallsBackToTheConfiguredPublisher() {
+        var jdbc = org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcOperations.class);
+        org.mockito.Mockito.when(jdbc.update(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(Object[].class)))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("down"));
+        java.util.List<AuditEvent> fallback = new java.util.ArrayList<>();
+        var publisher = new JdbcAuditEventPublisher(jdbc, new ObjectMapper());
+        publisher.setFailureFallback(fallback::add);
+        AuditEvent event = AuditEvent.builder("auth.login.failure", AuditOutcome.FAILURE).principalId("u1").build();
+
+        assertThat(publisher.publishWithOutcome(event)).isFalse();
+
+        assertThat(fallback).containsExactly(event);
+    }
 }

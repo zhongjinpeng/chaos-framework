@@ -70,6 +70,22 @@ public class ChaosCloudProperties {
          */
         private boolean unwrapResult = true;
 
+        /**
+         * 除服务发现目标外，还允许接收身份请求头（X-User-Id、X-Tenant-Id）的目标主机，对 Feign 客户端和
+         * ServiceRestClients 创建的客户端同时生效。主机名不含端口；以 . 开头表示域名后缀，例如 .corp.example.com。
+         * @FeignClient(url = ...) 指向的其他地址只带链路请求头；ServiceRestClients 另外把不含 . 的主机名、
+         * .svc / .svc.cluster.local 域名和回环、私有网段 IP 视为服务发现目标。
+         */
+        private java.util.List<String> identityHeaderHosts = new java.util.ArrayList<>();
+
+        public java.util.List<String> getIdentityHeaderHosts() {
+            return identityHeaderHosts;
+        }
+
+        public void setIdentityHeaderHosts(java.util.List<String> identityHeaderHosts) {
+            this.identityHeaderHosts = identityHeaderHosts == null ? new java.util.ArrayList<>() : identityHeaderHosts;
+        }
+
         public boolean isUnwrapResult() {
             return unwrapResult;
         }

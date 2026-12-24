@@ -515,6 +515,12 @@ public class ChaosWebProperties {
          */
         private boolean trustGrayHeader = false;
 
+        /**
+         * 是否无条件接受入站 tracestate / baggage 请求头。默认 false：只接受 trusted-proxies 中的对端传入的值，
+         * 其余来源的值丢弃后不再向下游转发。服务间直连且没有配置 trusted-proxies 时，按需开启或把对端网段加入 trusted-proxies。
+         */
+        private boolean trustBaggageHeaders = false;
+
         public List<String> getTrustedProxies() {
             return trustedProxies;
         }
@@ -529,6 +535,14 @@ public class ChaosWebProperties {
 
         public void setTrustIdentityHeaders(boolean trustIdentityHeaders) {
             this.trustIdentityHeaders = trustIdentityHeaders;
+        }
+
+        public boolean isTrustBaggageHeaders() {
+            return trustBaggageHeaders;
+        }
+
+        public void setTrustBaggageHeaders(boolean trustBaggageHeaders) {
+            this.trustBaggageHeaders = trustBaggageHeaders;
         }
 
         public boolean isTrustGrayHeader() {
@@ -608,9 +622,10 @@ public class ChaosWebProperties {
         private int maxLocalKeys = 10_000;
 
         /**
-         * 底层限流存储（如 Redis）异常时是否降级放行，默认开启以保护核心业务可用性。
+         * 底层限流存储（如 Redis）异常时是否降级放行。默认拒绝（返回 429）：放行意味着打挂 Redis 就能关掉防刷。
+         * 4.4.0 之前默认放行；只读接口可以用 @RateLimit(onError = ALLOW) 单独放行。
          */
-        private boolean failOpen = true;
+        private boolean failOpen = false;
 
         public boolean isEnabled() {
             return enabled;

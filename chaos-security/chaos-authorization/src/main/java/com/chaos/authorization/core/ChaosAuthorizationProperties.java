@@ -154,6 +154,46 @@ public class ChaosAuthorizationProperties {
     @NotNull(message = "chaos.authorization.rate-limit must not be null")
     private RateLimit rateLimit = new RateLimit();
 
+    /**
+     * 统一登录页地址。浏览器未登录就访问授权端点（{@code /oauth2/authorize}）时带到这里，并用
+     * {@code login-page-return-parameter} 指定的参数带上原授权地址（只含本服务内的路径与查询串）。
+     * 为空时不配置登录入口，保持原有行为。以 {@code /} 开头的本站路径会自动加入默认过滤器链的放行名单。
+     */
+    private String loginPage = "";
+
+    /**
+     * 带到统一登录页时，原授权地址使用的查询参数名。
+     */
+    @NotBlank(message = "chaos.authorization.login-page-return-parameter must not be blank")
+    private String loginPageReturnParameter = "return_to";
+
+    /**
+     * 自定义授权确认页地址。为空时使用 Spring Authorization Server 自带的确认页。
+     * 确认页收到 {@code client_id}、{@code scope}、{@code state} 三个查询参数，确认后把表单提交回授权端点。
+     */
+    private String consentPage = "";
+
+    /**
+     * 授权码流程（{@code grant_type=authorization_code}）配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.authorization-code must not be null")
+    private AuthorizationCode authorizationCode = new AuthorizationCode();
+
+    /**
+     * 令牌内省端点配置。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.introspection must not be null")
+    private Introspection introspection = new Introspection();
+
+    /**
+     * OIDC 配置：用户信息端点与后端通道登出。
+     */
+    @Valid
+    @NotNull(message = "chaos.authorization.oidc must not be null")
+    private Oidc oidc = new Oidc();
+
     public String getIssuer() {
         return issuer;
     }
@@ -306,6 +346,54 @@ public class ChaosAuthorizationProperties {
         this.rateLimit = rateLimit == null ? new RateLimit() : rateLimit;
     }
 
+    public String getLoginPage() {
+        return loginPage;
+    }
+
+    public void setLoginPage(String loginPage) {
+        this.loginPage = loginPage == null ? "" : loginPage.trim();
+    }
+
+    public String getLoginPageReturnParameter() {
+        return loginPageReturnParameter;
+    }
+
+    public void setLoginPageReturnParameter(String loginPageReturnParameter) {
+        this.loginPageReturnParameter = loginPageReturnParameter;
+    }
+
+    public String getConsentPage() {
+        return consentPage;
+    }
+
+    public void setConsentPage(String consentPage) {
+        this.consentPage = consentPage == null ? "" : consentPage.trim();
+    }
+
+    public AuthorizationCode getAuthorizationCode() {
+        return authorizationCode;
+    }
+
+    public void setAuthorizationCode(AuthorizationCode authorizationCode) {
+        this.authorizationCode = authorizationCode == null ? new AuthorizationCode() : authorizationCode;
+    }
+
+    public Introspection getIntrospection() {
+        return introspection;
+    }
+
+    public void setIntrospection(Introspection introspection) {
+        this.introspection = introspection == null ? new Introspection() : introspection;
+    }
+
+    public Oidc getOidc() {
+        return oidc;
+    }
+
+    public void setOidc(Oidc oidc) {
+        this.oidc = oidc == null ? new Oidc() : oidc;
+    }
+
     /**
      * 判断是否启用基于 Redis 的集群共享 JWK 存储（{@code chaos.authorization.jwk.store-type=redis}）。
      */
@@ -337,6 +425,15 @@ public class ChaosAuthorizationProperties {
          */
         @NotNull(message = "chaos.authorization.login-lock.lock-duration must not be null")
         private Duration lockDuration = Duration.ofMinutes(15);
+
+        /**
+         * 是否同时按不含租户的全局账号键（a:&lt;登录名&gt;）计数，默认开启。
+         *
+         * <p>开启时任一租户下的失败都会累计到同一个登录名上，防止攻击者每次换一个租户值绕过锁定；
+         * 代价是登录名只在租户内唯一时，所有租户的同名账号会被一起锁住。多租户 IAM 应关闭它，
+         * 并确保业务身份服务拒绝不存在的租户。</p>
+         */
+        private boolean globalAccountLockEnabled = true;
 
         /**
          * Redis 存储 key 前缀；存在 StringRedisTemplate 时使用 Redis 实现，否则退化为单实例内存实现。
@@ -380,6 +477,14 @@ public class ChaosAuthorizationProperties {
 
         public void setRedisKeyPrefix(String redisKeyPrefix) {
             this.redisKeyPrefix = redisKeyPrefix;
+        }
+
+        public boolean isGlobalAccountLockEnabled() {
+            return globalAccountLockEnabled;
+        }
+
+        public void setGlobalAccountLockEnabled(boolean globalAccountLockEnabled) {
+            this.globalAccountLockEnabled = globalAccountLockEnabled;
         }
 
         public int getMaxLocalEntries() {
@@ -1633,6 +1738,144 @@ public class ChaosAuthorizationProperties {
     }
 
     /**
+     * 授权码流程配置。
+     *
+     * <p>授权码换出的令牌总是登记到会话索引并写登录审计，这里只控制是否参与互踢。</p>
+     */
+    public static class AuthorizationCode {
+
+        /**
+         * 授权码换出令牌后是否按 {@code chaos.authorization.kickout} 的范围踢掉该用户的旧会话，默认不踢。
+         * 单点登录下同一个用户会依次登录多个应用，开启前确认互踢范围不会让这些应用互相踢下线。
+         */
+        private boolean kickoutEnabled = false;
+
+        public boolean isKickoutEnabled() {
+            return kickoutEnabled;
+        }
+
+        public void setKickoutEnabled(boolean kickoutEnabled) {
+            this.kickoutEnabled = kickoutEnabled;
+        }
+    }
+
+    /**
+     * 令牌内省端点配置。
+     */
+    public static class Introspection {
+
+        /**
+         * 调用内省端点的客户端必须拥有的作用域。为空时不限制，任何通过认证的客户端都能内省。
+         * 内省结果里有用户、租户、角色与权限，建议只给资源服务器、网关的客户端分配该作用域。
+         */
+        private String requiredScope = "";
+
+        public String getRequiredScope() {
+            return requiredScope;
+        }
+
+        public void setRequiredScope(String requiredScope) {
+            this.requiredScope = requiredScope == null ? "" : requiredScope.trim();
+        }
+    }
+
+    /**
+     * OIDC 配置。
+     */
+    public static class Oidc {
+
+        /**
+         * 是否让 {@code /userinfo} 端点可用：为它配置访问令牌校验，并按登录用户返回 claims。
+         * 默认关闭，关闭时该端点与之前一样对所有请求返回 401。
+         */
+        private boolean userInfoEnabled = false;
+
+        /**
+         * 后端通道登出配置。
+         */
+        @Valid
+        @NotNull(message = "chaos.authorization.oidc.back-channel-logout must not be null")
+        private BackChannelLogout backChannelLogout = new BackChannelLogout();
+
+        public boolean isUserInfoEnabled() {
+            return userInfoEnabled;
+        }
+
+        public void setUserInfoEnabled(boolean userInfoEnabled) {
+            this.userInfoEnabled = userInfoEnabled;
+        }
+
+        public BackChannelLogout getBackChannelLogout() {
+            return backChannelLogout;
+        }
+
+        public void setBackChannelLogout(BackChannelLogout backChannelLogout) {
+            this.backChannelLogout = backChannelLogout == null ? new BackChannelLogout() : backChannelLogout;
+        }
+    }
+
+    /**
+     * 后端通道登出（OpenID Connect Back-Channel Logout 1.0）配置。
+     */
+    public static class BackChannelLogout {
+
+        /**
+         * 是否启用后端通道登出通知，默认关闭。启用后统一登录会话结束时，向登记了登出通知地址的客户端发送
+         * {@code logout_token}。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 单次登出通知的连接与响应超时。
+         */
+        @NotNull(message = "chaos.authorization.oidc.back-channel-logout.request-timeout must not be null")
+        private Duration requestTimeout = Duration.ofSeconds(5);
+
+        /**
+         * {@code logout_token} 的有效期。
+         */
+        @NotNull(message = "chaos.authorization.oidc.back-channel-logout.logout-token-ttl must not be null")
+        private Duration logoutTokenTtl = Duration.ofMinutes(2);
+
+        /**
+         * 发送通知后是否同时撤销这些客户端在该会话下拿到的令牌，默认不撤销，由客户端收到通知后自行处理。
+         */
+        private boolean revokeAuthorizations = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getRequestTimeout() {
+            return requestTimeout;
+        }
+
+        public void setRequestTimeout(Duration requestTimeout) {
+            this.requestTimeout = requestTimeout;
+        }
+
+        public Duration getLogoutTokenTtl() {
+            return logoutTokenTtl;
+        }
+
+        public void setLogoutTokenTtl(Duration logoutTokenTtl) {
+            this.logoutTokenTtl = logoutTokenTtl;
+        }
+
+        public boolean isRevokeAuthorizations() {
+            return revokeAuthorizations;
+        }
+
+        public void setRevokeAuthorizations(boolean revokeAuthorizations) {
+            this.revokeAuthorizations = revokeAuthorizations;
+        }
+    }
+
+    /**
      * 授权会话管理 Actuator 端点配置。
      */
     public static class SessionEndpoint {
@@ -1714,6 +1957,13 @@ public class ChaosAuthorizationProperties {
         private int maxLocalKeys = 100_000;
 
         /**
+         * 可以用 {@code user_ip} 参数代终端用户上报 IP 的客户端 ID。名单内的客户端（通常是代用户调用令牌端点的
+         * 业务系统后端）传入的 {@code user_ip} 会作为登录 IP，用于按 IP 的配额、登录上下文与审计；
+         * 名单外的客户端传入时忽略。为空时令牌端点不接受 {@code user_ip}。
+         */
+        private List<String> userIpTrustedClients = new ArrayList<>();
+
+        /**
          * 短信验证码发送配额（只作用于内置发码端点）。
          */
         @Valid
@@ -1755,6 +2005,14 @@ public class ChaosAuthorizationProperties {
 
         public void setFailOpen(boolean failOpen) {
             this.failOpen = failOpen;
+        }
+
+        public List<String> getUserIpTrustedClients() {
+            return userIpTrustedClients;
+        }
+
+        public void setUserIpTrustedClients(List<String> userIpTrustedClients) {
+            this.userIpTrustedClients = userIpTrustedClients == null ? new ArrayList<>() : userIpTrustedClients;
         }
 
         public String getRedisKeyPrefix() {

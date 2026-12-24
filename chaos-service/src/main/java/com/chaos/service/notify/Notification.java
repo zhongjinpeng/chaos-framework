@@ -1,6 +1,5 @@
 package com.chaos.service.notify;
 
-import com.chaos.core.annotation.Beta;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -16,7 +15,6 @@ import java.util.Objects;
  * @author Michael
  * @since 1.0.0
  */
-@Beta
 public record Notification(
         String channel,
         List<String> recipients,

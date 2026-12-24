@@ -172,7 +172,7 @@ final class AuthorizationRedisStores {
 
         /**
          * 配置了 {@code chaos.authorization.jwk.redis-encryption-key} 时使用 AES-256-GCM 加密 Redis 中的 JWKSet，
-         * 否则保持明文（启动诊断给出告警）。
+         * 否则保持明文（启动诊断给出告警，生产模式下由 {@code AuthorizationProductionSafetyChecker} 拦截启动）。
          */
         static JwkSetProtector protector(ChaosAuthorizationProperties properties) {
             String secret = properties.getJwk().getRedisEncryptionKey();

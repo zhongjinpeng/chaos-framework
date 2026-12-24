@@ -39,6 +39,13 @@ public final class MessageHeaders {
      */
     public static final String REPLAY_TARGET_GROUP = "chaos-replay-target-group";
 
+    /**
+     * 上下文消息头签名：发布端对消息 ID、topic、租户、用户做 HMAC-SHA256 签名，消费端验签通过才还原租户 / 用户。
+     *
+     * @since 4.4.0
+     */
+    public static final String CONTEXT_SIGNATURE = "chaos-context-signature";
+
     private MessageHeaders() {
     }
 }

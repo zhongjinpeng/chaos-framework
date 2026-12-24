@@ -24,6 +24,14 @@ spring:
           client-id: ${CHAOS_INTROSPECTION_CLIENT_ID}
           client-secret: ${CHAOS_INTROSPECTION_CLIENT_SECRET}
 
+# 生产环境关闭接口文档：网关 starter 默认不带 springdoc，这里显式关闭是为了在后续引入（如聚合下游文档）时
+# 不会无意中把 /v3/api-docs 与 /swagger-ui 暴露到公网入口。
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 chaos:
   gateway:
     whitelist:

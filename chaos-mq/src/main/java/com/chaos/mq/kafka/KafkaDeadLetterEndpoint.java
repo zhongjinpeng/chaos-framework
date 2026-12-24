@@ -1,5 +1,7 @@
 package com.chaos.mq.kafka;
 
+import com.chaos.core.ops.OpsAuditEvent;
+import com.chaos.core.ops.OpsAuditRecorder;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -49,6 +51,8 @@ public class KafkaDeadLetterEndpoint {
         return result;
     }
 
+    private volatile OpsAuditRecorder auditRecorder = OpsAuditRecorder.noop();
+
     /**
      * 重放死信到原主题。
      *
@@ -62,7 +66,22 @@ public class KafkaDeadLetterEndpoint {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("topic", topic);
         result.put("limit", effectiveLimit);
-        result.put("replayed", replayer.replay(topic, effectiveLimit));
+        int replayed = replayer.replay(topic, effectiveLimit);
+        result.put("replayed", replayed);
+        OpsAuditRecorder.recordQuietly(auditRecorder, OpsAuditEvent.ofCurrentRequest("chaosMqKafkaDlt", "replay",
+                true, OpsAuditEvent.details("topic", topic, "limit", effectiveLimit, "replayed", replayed)));
         return result;
+    }
+
+    /**
+     * 设置运维操作审计出口。
+     *
+     * @param auditRecorder 审计出口，为 {@code null} 时恢复为空实现
+     * @return 当前端点
+     * @since 4.4.0
+     */
+    public KafkaDeadLetterEndpoint setOpsAuditRecorder(OpsAuditRecorder auditRecorder) {
+        this.auditRecorder = auditRecorder == null ? OpsAuditRecorder.noop() : auditRecorder;
+        return this;
     }
 }

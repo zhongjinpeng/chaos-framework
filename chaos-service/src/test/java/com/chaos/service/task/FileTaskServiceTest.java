@@ -210,6 +210,30 @@ class FileTaskServiceTest {
         awaitMetric("chaos.file.tasks:type,order-export,outcome,error");
     }
 
+    /**
+     * 无登录上下文提交的任务没有提交人：匿名调用方不能凭任务 ID 读取（两个空值不算同一个人），只能走内部方法。
+     */
+    @Test
+    void anonymousCallerShouldNotAccessTaskSubmittedWithoutOwner() throws Exception {
+        RequestContext.clear();
+        FileTask submitted = fileTaskService.submitExport("nightly-export", "a.csv",
+                context -> context.output().write(7));
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).until(
+                () -> fileTaskService.findInternal(submitted.taskId()).status() == FileTaskStatus.SUCCEEDED);
+
+        assertThatThrownBy(() -> fileTaskService.find(submitted.taskId())).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> fileTaskService.openResult(submitted.taskId())).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> fileTaskService.downloadUrl(submitted.taskId(), Duration.ofMinutes(5)))
+                .isInstanceOf(BizException.class);
+        RequestContext.setUserId("1001");
+        assertThatThrownBy(() -> fileTaskService.find(submitted.taskId())).isInstanceOf(BizException.class);
+
+        try (java.io.InputStream result = fileTaskService.openResultInternal(submitted.taskId())) {
+            assertThat(result.readAllBytes()).containsExactly(7);
+        }
+        assertThatThrownBy(() -> fileTaskService.findInternal("missing")).isInstanceOf(BizException.class);
+    }
+
     @Test
     void otherUsersShouldNotSeeTheTask() {
         FileTask submitted = fileTaskService.submitExport("order-export", "a.csv", context -> { });

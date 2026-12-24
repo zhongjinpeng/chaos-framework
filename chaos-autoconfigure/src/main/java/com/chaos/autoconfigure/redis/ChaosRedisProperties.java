@@ -30,9 +30,56 @@ public class ChaosRedisProperties {
     private String keyPrefix = "";
 
     /**
-     * 是否开启缓存 key 与两级缓存的多租户作用域隔离（默认开启）。
+     * 是否开启缓存 key 的多租户作用域隔离（默认开启）。对 CacheKeyStrategy、两级缓存和未开两级缓存时的
+     * Spring Cache RedisCacheManager 都生效；生产模式下关闭需要具名放行 redis-tenant-isolation-disabled。
      */
     private boolean tenantIsolationEnabled = true;
+
+    /**
+     * RedisJsonOperations 默认 Bean 的 key 规则。
+     */
+    private Json json = new Json();
+
+    public Json getJson() {
+        return json;
+    }
+
+    public void setJson(Json json) {
+        this.json = json == null ? new Json() : json;
+    }
+
+    /**
+     * RedisJsonOperations 默认 Bean 的 key 规则。两项默认关闭以保持已有 key 可读；在已有数据的服务上开启后，
+     * 旧 key 不再被读到，需要先迁移或等它们过期。
+     */
+    public static class Json {
+
+        /**
+         * 是否给 RedisJsonOperations 默认 Bean 的 key 加上 chaos.redis.key-prefix。
+         */
+        private boolean keyPrefixEnabled = false;
+
+        /**
+         * 是否让 RedisJsonOperations 默认 Bean 的 key 带租户段（t:<租户 ID>:，没有租户上下文时为 global:）。
+         */
+        private boolean tenantScoped = false;
+
+        public boolean isKeyPrefixEnabled() {
+            return keyPrefixEnabled;
+        }
+
+        public void setKeyPrefixEnabled(boolean keyPrefixEnabled) {
+            this.keyPrefixEnabled = keyPrefixEnabled;
+        }
+
+        public boolean isTenantScoped() {
+            return tenantScoped;
+        }
+
+        public void setTenantScoped(boolean tenantScoped) {
+            this.tenantScoped = tenantScoped;
+        }
+    }
 
     /**
      * 跨租户全局共享的缓存命名空间白名单（例如公共字典、行政区划等不区分租户的缓存名）。

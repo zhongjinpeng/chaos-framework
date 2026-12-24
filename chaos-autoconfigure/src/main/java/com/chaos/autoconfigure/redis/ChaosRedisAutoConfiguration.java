@@ -207,17 +207,25 @@ public class ChaosRedisAutoConfiguration {
     static class RedisCachePrefixConfiguration {
 
         /**
-         * 为 Spring Cache 的 {@code RedisCacheManager} 统一追加应用级 Key 前缀。
+         * 为 Spring Cache 的 {@code RedisCacheManager} 统一追加应用级 Key 前缀与租户段。
+         *
+         * <p>未开启两级缓存时 {@code @Cacheable} 走的就是这个缓存管理器。{@code chaos.redis.tenant-isolation-enabled=true}
+         * （默认）时 key 为 {@code <prefix>t:<tenantId>:<cacheName>::<key>}，与两级缓存、{@code CacheKeyStrategy}
+         * 的租户段一致；没有租户上下文或缓存名在 {@code chaos.redis.global-cache-names} 中时保持
+         * {@code <prefix><cacheName>::<key>}。此前这里不带租户段，租户内唯一的 key 会被其他租户读到。</p>
          *
          * @param redisKeyPrefix 应用级 Redis Key 前缀
+         * @param properties {@code chaos.redis.*} 配置
          * @return 缓存管理器构建定制器
          */
         @Bean(name = "chaosRedisCachePrefixCustomizer")
         @ConditionalOnMissingBean(name = "chaosRedisCachePrefixCustomizer")
-        public RedisCacheManagerBuilderCustomizer chaosRedisCachePrefixCustomizer(RedisKeyPrefix redisKeyPrefix) {
+        public RedisCacheManagerBuilderCustomizer chaosRedisCachePrefixCustomizer(
+                RedisKeyPrefix redisKeyPrefix, ChaosRedisProperties properties) {
             return builder -> {
                 String prefix = redisKeyPrefix.value();
-                if (prefix.isEmpty()) {
+                boolean tenantIsolated = properties.isTenantIsolationEnabled();
+                if (prefix.isEmpty() && !tenantIsolated) {
                     return;
                 }
                 org.springframework.data.redis.cache.RedisCacheConfiguration defaults = builder.cacheDefaults();
@@ -225,11 +233,26 @@ public class ChaosRedisAutoConfiguration {
                     return;
                 }
                 CacheKeyPrefix delegate = defaults.getKeyPrefix();
+                java.util.Set<String> globalCacheNames = properties.getGlobalCacheNames().stream()
+                        .filter(name -> name != null && !name.isBlank())
+                        .map(String::trim)
+                        .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                // CacheKeyPrefix 在每次读写时求值，所以租户段取的是调用线程当前的租户。
                 builder.cacheDefaults(defaults.computePrefixWith(cacheName -> {
                     String base = delegate.compute(cacheName);
-                    return base.startsWith(prefix) ? base : prefix + base;
+                    String scoped = tenantIsolated && !globalCacheNames.contains(cacheName)
+                            ? tenantSegment() + base
+                            : base;
+                    return prefix.isEmpty() || base.startsWith(prefix) ? scoped : prefix + scoped;
                 }));
             };
+        }
+
+        private static String tenantSegment() {
+            String tenantId = com.chaos.core.context.RequestContext.tenantId();
+            return tenantId == null || tenantId.isBlank()
+                    ? ""
+                    : "t:" + com.chaos.redis.key.TenantAwareCacheKeyStrategy.escapeTenantId(tenantId.trim()) + ":";
         }
     }
 
@@ -431,6 +454,21 @@ public class ChaosRedisAutoConfiguration {
     static class JsonOperationsConfiguration {
 
         /**
+         * 按 {@code chaos.redis.json.*} 给默认 Bean 加上 key 前缀与租户段；两项默认关闭，key 原样写入。
+         */
+        static RedisJsonOperations applyJsonKeyRules(
+                RedisJsonOperations operations,
+                ChaosRedisProperties properties,
+                ObjectProvider<RedisKeyPrefix> redisKeyPrefix) {
+            RedisJsonOperations result = operations;
+            if (properties.getJson().isKeyPrefixEnabled()) {
+                result = result.withKeyPrefix(redisKeyPrefix.getIfAvailable(
+                        () -> RedisKeyPrefix.of(properties.getKeyPrefix())));
+            }
+            return properties.getJson().isTenantScoped() ? result.withTenantScope() : result;
+        }
+
+        /**
          * 容器中已有 {@link StringRedisTemplate}（包括测试里替换的 Mock）时直接使用它。
          */
         @Configuration(proxyBeanMethods = false)
@@ -440,8 +478,11 @@ public class ChaosRedisAutoConfiguration {
             @Bean
             @ConditionalOnMissingBean
             RedisJsonOperations redisJsonOperationsFromTemplate(
-                    StringRedisTemplate stringRedisTemplate, ObjectProvider<JsonMapper> jsonMapperProvider) {
-                return new RedisJsonOperations(stringRedisTemplate, StorageJson.mapper(jsonMapperProvider));
+                    StringRedisTemplate stringRedisTemplate, ObjectProvider<JsonMapper> jsonMapperProvider,
+                    ChaosRedisProperties properties, ObjectProvider<RedisKeyPrefix> redisKeyPrefix) {
+                return applyJsonKeyRules(
+                        new RedisJsonOperations(stringRedisTemplate, StorageJson.mapper(jsonMapperProvider)),
+                        properties, redisKeyPrefix);
             }
         }
 
@@ -455,10 +496,13 @@ public class ChaosRedisAutoConfiguration {
             @Bean
             @ConditionalOnMissingBean
             RedisJsonOperations redisJsonOperations(
-                    RedisConnectionFactory connectionFactory, ObjectProvider<JsonMapper> jsonMapperProvider) {
+                    RedisConnectionFactory connectionFactory, ObjectProvider<JsonMapper> jsonMapperProvider,
+                    ChaosRedisProperties properties, ObjectProvider<RedisKeyPrefix> redisKeyPrefix) {
                 StringRedisTemplate template = new StringRedisTemplate(connectionFactory);
                 template.afterPropertiesSet();
-                return new RedisJsonOperations(template, StorageJson.mapper(jsonMapperProvider));
+                return applyJsonKeyRules(
+                        new RedisJsonOperations(template, StorageJson.mapper(jsonMapperProvider)),
+                        properties, redisKeyPrefix);
             }
         }
     }
