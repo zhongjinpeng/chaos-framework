@@ -25,6 +25,8 @@ public final class ToolConfirmations {
 
     private static final String CHANNEL = "confirmation";
 
+    private static final Duration OUTCOME_TTL = Duration.ofDays(1);
+
     private final ToolConfirmationStore store;
     private final ToolRegistry registry;
     private final ToolInvoker invoker;
@@ -76,7 +78,12 @@ public final class ToolConfirmations {
         ToolConfirmation confirmation = take(id);
         ToolCallback tool = registry.find(confirmation.tool()).orElseThrow(
                 () -> new NoSuchElementException("tool is no longer available: " + confirmation.tool()));
-        return invoker.invoke(CHANNEL, tool, confirmation.argumentsJson());
+        // 先记下“执行中”：执行过程中服务中断时，调用方看到的是结果未知，而不是可以重来
+        saveOutcome(confirmation, ToolConfirmationOutcome.Status.RUNNING, "");
+        ToolInvoker.Result result = invoker.invoke(CHANNEL, tool, confirmation.argumentsJson());
+        saveOutcome(confirmation, result.error() ? ToolConfirmationOutcome.Status.FAILED
+                : ToolConfirmationOutcome.Status.SUCCEEDED, result.text());
+        return result;
     }
 
     /**
@@ -85,7 +92,33 @@ public final class ToolConfirmations {
      * @throws NoSuchElementException 不存在、已过期、已处理或属于他人
      */
     public void reject(String id) {
-        invoker.publish(CHANNEL, take(id).tool(), ToolCallEvent.Outcome.REJECTED, Duration.ZERO);
+        ToolConfirmation confirmation = take(id);
+        saveOutcome(confirmation, ToolConfirmationOutcome.Status.REJECTED, "");
+        invoker.publish(CHANNEL, confirmation.tool(), ToolCallEvent.Outcome.REJECTED, Duration.ZERO);
+    }
+
+    /**
+     * 查询当前用户发起的调用现在的结果。处理结果至少保留一天。
+     *
+     * @since 4.4.0
+     */
+    public ToolConfirmationOutcome outcome(String id) {
+        CallContext context = CallContext.capture();
+        String userId = context.userId() == null ? "" : context.userId();
+        String tenantId = context.tenantId() == null ? "" : context.tenantId();
+        if (find(id).isPresent()) {
+            return new ToolConfirmationOutcome(id, tenantId, userId, ToolConfirmationOutcome.Status.PENDING, "");
+        }
+        return store.findOutcome(id)
+                .filter(outcome -> outcome.userId().equals(userId) && outcome.tenantId().equals(tenantId))
+                .orElseGet(() -> new ToolConfirmationOutcome(id, tenantId, userId,
+                        ToolConfirmationOutcome.Status.EXPIRED, ""));
+    }
+
+    private void saveOutcome(ToolConfirmation confirmation, ToolConfirmationOutcome.Status status, String text) {
+        Duration keep = ttl.compareTo(OUTCOME_TTL) > 0 ? ttl : OUTCOME_TTL;
+        store.saveOutcome(new ToolConfirmationOutcome(confirmation.id(), confirmation.tenantId(),
+                confirmation.userId(), status, text), keep);
     }
 
     private ToolConfirmation take(String id) {

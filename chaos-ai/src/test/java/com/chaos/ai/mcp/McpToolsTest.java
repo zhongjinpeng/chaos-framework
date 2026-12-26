@@ -9,6 +9,7 @@ import com.chaos.ai.support.ToolConfirmations;
 import com.chaos.ai.support.ToolInvoker;
 import com.chaos.ai.tool.AiTool;
 import com.chaos.ai.tool.AnnotatedTools;
+import com.chaos.ai.tool.ToolArgumentException;
 import com.chaos.ai.tool.ToolCallback;
 import com.chaos.ai.tool.ToolRegistry;
 import com.chaos.core.context.RequestContext;
@@ -61,10 +62,16 @@ class McpToolsTest {
             return RequestContext.tenantId() + "/" + RequestContext.userId();
         }
 
-        @AiTool(description = "取消订单", confirm = true)
+        @AiTool(description = "取消订单", confirm = true, check = "checkCancel")
         public String cancel(String orderNo) {
             cancelled.add(orderNo + " by " + RequestContext.userId());
             return "cancelled";
+        }
+
+        public void checkCancel(String orderNo) {
+            if (orderNo.isBlank()) {
+                throw new ToolArgumentException("orderNo 不能为空");
+            }
         }
 
         @AiTool(description = "失败")
@@ -149,6 +156,49 @@ class McpToolsTest {
         assertThat(tools.cancelled).containsExactly("A1 by alice");
         assertThat(events).extracting(ToolCallEvent::outcome)
                 .containsExactly(ToolCallEvent.Outcome.PENDING, ToolCallEvent.Outcome.SUCCESS);
+    }
+
+    @Test
+    void invalidCallsShouldBeRefusedBeforeAskingTheUser() {
+        try (McpRemoteTools alice = remote("alice", List.of("cancel"), Set.of())) {
+            McpRemoteTools.RemoteResult missing = alice.invoke("cancel", "{}");
+            assertThat(missing.error()).isTrue();
+            assertThat(missing.confirmationId()).isNull();
+            assertThat(missing.text()).contains("orderNo");
+            McpRemoteTools.RemoteResult blank = alice.invoke("cancel", "{\"orderNo\":\" \"}");
+            assertThat(blank.confirmationId()).isNull();
+            assertThat(blank.text()).isEqualTo("orderNo 不能为空");
+        }
+        // 缺少必填参数时 SDK 按 Schema 直接拒绝，不经过工具
+        assertThat(events).extracting(ToolCallEvent::outcome).as("没有登记确认")
+                .containsExactly(ToolCallEvent.Outcome.FAILURE);
+    }
+
+    @Test
+    void callerShouldReadTheOutcomeOfItsOwnConfirmation() {
+        try (McpRemoteTools alice = remote("alice", List.of("whoami", "cancel", "missing"), Set.of());
+                McpRemoteTools bob = remote("bob", List.of("whoami"), Set.of())) {
+            assertThat(alice.availableSpecs()).extracting(spec -> spec.name())
+                    .containsExactlyInAnyOrder("whoami", "cancel");
+            assertThat(alice.invoke("whoami", "{}").confirmationId()).isNull();
+            String rejected = alice.invoke("cancel", "{\"orderNo\":\"A1\"}").confirmationId();
+            String approved = alice.invoke("cancel", "{\"orderNo\":\"A2\"}").confirmationId();
+            assertThat(status(alice, approved)).isEqualTo("PENDING");
+            assertThat(status(bob, approved)).isEqualTo("EXPIRED");
+
+            user("alice");
+            confirmations.reject(rejected);
+            confirmations.approve(approved);
+            assertThat(status(alice, rejected)).isEqualTo("REJECTED");
+            assertThat(status(alice, approved)).isEqualTo("SUCCEEDED");
+            assertThat(status(bob, approved)).as("处理后其他用户仍查不到").isEqualTo("EXPIRED");
+        }
+        assertThat(tools.cancelled).containsExactly("A2 by alice");
+    }
+
+    private static Object status(McpRemoteTools remote, String id) {
+        return remote.invoke(McpToolServer.CONFIRMATION_STATUS_TOOL, "{\"id\":\"" + id + "\"}").structured()
+                .get("status");
     }
 
     @Test

@@ -64,7 +64,7 @@
     {
       "name": "chaos.production-safety.allowed-unsafe-defaults",
       "type": "java.util.List<java.lang.String>",
-      "description": "生产模式下按名称逐项放行的不安全实现。名称为实现类简单类名的 kebab-case（如 in-memory-rate-limiter、noop-jwt-revocation-service，违规提示中会给出），授权服务器另有 generated-jwk、plaintext-redis-jwk、localhost-issuer、memory-authorization-store、memory-client-store、memory-session-registry、noop-audit-publisher、noop-client-secret、noop-kickout-service；定时任务没有分布式锁时为 local-job-runner；危险开关的放行名称为 mybatis-missing-tenant-ignore、mybatis-empty-data-scope-ignore、mybatis-tenant-disabled、tenant-fail-open、jwt-revocation-fail-open、redis-tenant-isolation-disabled、jwt-issuer-audience-unrestricted。"
+      "description": "生产模式下按名称逐项放行的不安全实现。名称为实现类简单类名的 kebab-case（如 in-memory-rate-limiter、noop-jwt-revocation-service，违规提示中会给出），授权服务器另有 generated-jwk、plaintext-redis-jwk、localhost-issuer、memory-authorization-store、memory-client-store、memory-session-registry、noop-audit-publisher、noop-client-secret、noop-kickout-service；定时任务没有分布式锁时为 local-job-runner；危险开关的放行名称为 mybatis-missing-tenant-ignore、mybatis-empty-data-scope-ignore、mybatis-tenant-disabled、tenant-fail-open、jwt-revocation-fail-open、redis-tenant-isolation-disabled、jwt-issuer-audience-unrestricted、ai-mcp-any-client。"
     },
     {
       "name": "chaos.audit.enabled",
@@ -215,6 +215,9 @@
         },
         {
           "value": "jwt-issuer-audience-unrestricted"
+        },
+        {
+          "value": "ai-mcp-any-client"
         },
         {
           "value": "memory-authorization-store"

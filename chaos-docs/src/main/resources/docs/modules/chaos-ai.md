@@ -229,6 +229,9 @@ chaos:
 - 调用前检查当天已用量（输入加输出 token），达到上限抛出 `AI_QUOTA_RATE_LIMITED`（HTTP 429，不可重试）；调用成功后按实际用量累加，
   因此最后一次调用可能略超上限。流式调用被取消，或输出一部分后失败时，按请求与已收到的内容估算用量后计入。
 - 租户、用户取自发起调用时的请求上下文；后台任务等没有上下文的调用不受对应维度限制。
+- 各租户上限不同、或由管理员在页面上维护时，注册一个 `TokenQuotaLimits`，配置里的两个上限不再使用（`enabled`、`zone` 仍然有效）。
+  每次调用都会读取，实现要用本地缓存；抛出异常时按没有上限处理并记录告警。
+- `TokenQuota.usage(tenantId, userId)` 返回当天的用量、上限与重新计数的时间，用于向用户展示。没有上限的维度不计数。
 - 存在 `RedissonClient`（`chaos-redis-starter`）时使用 Redis 计数，多实例共享；否则为进程内计数，生产模式下拒绝启动
   （放行名称 `in-memory-token-usage-store`）。计数存储故障时放行并记录告警。
 
@@ -468,7 +471,35 @@ chaos:
 - 带 `Origin` 头的浏览器请求默认拒绝，用 `allowed-origins` 放行。
 - `confirm = true` 的工具不会直接执行，而是返回确认编号。由业务在已登录的接口中调用 `ToolConfirmations.find` 展示参数，
   再调用 `approve` 或 `reject`；只有发起人本人可以确认，且只执行一次。**不要把确认做成工具**，否则模型可以批准自己。
+- 登记确认之前先检查必填参数与类型，不合格时原因直接返回给模型。取值范围、额度等业务规则写成同一个类上参数相同的
+  检查方法，用 `@AiTool(confirm = true, check = "方法名")` 指定；它不能修改数据，应标注与工具相同的 `@Permission`。
+  等待确认期间数据可能变化，工具方法自身的校验不能省略。
+- 生产环境必须填写 `allowed-clients`；确实要对任意客户端开放时，在 `chaos.production-safety.allowed-unsafe-defaults`
+  中具名放行 `ai-mcp-any-client`。
 - 开启 `chaos.ai.audit.enabled` 后，每次调用写入审计动作 `ai.tool`，不含参数与结果。
+
+#### 供内部智能体平台使用
+
+智能体平台用代表用户的令牌调用工具，写操作由用户在界面上确认：
+
+```yaml
+chaos:
+  ai:
+    mcp:
+      server:
+        enabled: true
+        path: /internal/v1/mcp                     # 只走内网，网关不转发
+        tools: [order_list_orders, order_close_order]
+        allowed-clients: [agent-server]            # 只接受这些客户端的令牌；生产环境为空时拒绝启动
+        confirmation-path: /api/order/admin/tool-confirmations
+        delegated-clients: [agent-server]          # 代表用户持有令牌的客户端，不能调用确认接口；有 confirmation-path 时必填
+```
+
+- 确认接口为 `GET {confirmation-path}/{id}`、`POST …/{id}/approve`、`POST …/{id}/reject`，由浏览器用用户自己的令牌调用。
+- 需要确认的调用返回 `structuredContent`：`{"status": "PENDING_CONFIRMATION", "confirmationId", "expiresAt"}`。
+  用户处理后，调用方用工具 `chaos_confirmation_status`（参数 `id`）取回结果，状态见 `ToolConfirmationOutcome.Status`，至少保留一天。
+  状态长时间停在 `RUNNING` 说明执行过程中服务中断，结果未知，不能当作没有执行而重试。
+- 平台一侧用 `McpRemoteTools`：`availableSpecs()` 读取工具说明，`invoke(工具名, 参数)` 调用；请求头在每次调用时取得，可以按用户传递令牌。
 
 ### 使用外部 MCP 服务
 

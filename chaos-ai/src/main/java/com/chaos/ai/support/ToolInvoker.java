@@ -8,6 +8,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * 在当前用户上下文中执行工具并通知监听器。业务异常与参数错误的信息返回给模型，其它异常只写日志。
@@ -41,11 +43,29 @@ public final class ToolInvoker {
      * 执行工具。
      */
     public Result invoke(String channel, ToolCallback tool, String argumentsJson) {
+        return run(channel, tool, () -> tool.call(argumentsJson), true);
+    }
+
+    /**
+     * 登记确认之前检查一次调用，见 {@link ToolCallback#check}。
+     *
+     * @return 不能执行的原因；检查通过时为空
+     * @since 4.4.0
+     */
+    public Optional<Result> check(String channel, ToolCallback tool, String argumentsJson) {
+        Result result = run(channel, tool, () -> {
+            tool.check(argumentsJson);
+            return "";
+        }, false);
+        return result.error() ? Optional.of(result) : Optional.empty();
+    }
+
+    private Result run(String channel, ToolCallback tool, Supplier<String> action, boolean publishSuccess) {
         long start = System.nanoTime();
         String text;
         boolean error = true;
         try {
-            text = tool.call(argumentsJson);
+            text = action.get();
             text = text == null ? "" : text;
             error = false;
         } catch (ToolArgumentException | BizException e) {
@@ -57,8 +77,11 @@ public final class ToolInvoker {
         if (text.length() > maxResultChars) {
             text = text.substring(0, maxResultChars) + "...(truncated)";
         }
-        publish(channel, tool.spec().name(), error ? ToolCallEvent.Outcome.FAILURE : ToolCallEvent.Outcome.SUCCESS,
-                Duration.ofNanos(System.nanoTime() - start));
+        if (error || publishSuccess) {
+            publish(channel, tool.spec().name(),
+                    error ? ToolCallEvent.Outcome.FAILURE : ToolCallEvent.Outcome.SUCCESS,
+                    Duration.ofNanos(System.nanoTime() - start));
+        }
         return new Result(text, error);
     }
 

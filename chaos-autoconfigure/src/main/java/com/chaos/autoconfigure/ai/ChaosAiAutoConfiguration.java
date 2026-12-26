@@ -19,8 +19,10 @@ import com.chaos.ai.redis.RedisTokenUsageStore;
 import com.chaos.ai.support.AiCallListener;
 import com.chaos.ai.support.InMemoryTokenUsageStore;
 import com.chaos.ai.support.TokenQuota;
+import com.chaos.ai.support.TokenQuotaLimits;
 import com.chaos.ai.support.TokenUsageStore;
 import com.chaos.ai.tool.ToolCallback;
+import com.chaos.ai.support.ToolCallListener;
 import com.chaos.ai.tool.ToolRegistry;
 import com.chaos.ai.tool.ToolSource;
 import com.chaos.audit.AuditEventPublisher;
@@ -51,6 +53,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.util.ClassUtils;
@@ -98,14 +102,30 @@ public class ChaosAiAutoConfiguration {
     }
 
     /**
-     * 每日 token 配额。
+     * 在运行期创建模型。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public ChatModelsFactory chaosChatModelsFactory(ObjectProvider<AiCallListener> listeners,
+                                                    ObjectProvider<TokenQuota> quota) {
+        return properties -> ChaosChatModelsFactory.create(properties, listeners.orderedStream().toList(),
+                quota.getIfAvailable());
+    }
+
+    /**
+     * 每日 token 配额。容器中有 {@link TokenQuotaLimits} 时由它给出各租户的上限，否则使用配置里的。
      */
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = QUOTA_PREFIX, name = "enabled", havingValue = "true")
     public TokenQuota chaosAiTokenQuota(ChaosAiProperties properties, TokenUsageStore store,
-                                        ObjectProvider<Clock> clock) {
+                                        ObjectProvider<Clock> clock, ObjectProvider<TokenQuotaLimits> limits) {
         ChaosAiProperties.Quota quota = properties.getQuota();
+        TokenQuotaLimits custom = limits.getIfAvailable();
+        if (custom != null) {
+            return new TokenQuota(store, custom, quota.getKeyPrefix(), clock.getIfAvailable(Clock::systemUTC),
+                    quota.getZone() == null ? ZoneId.systemDefault() : quota.getZone());
+        }
         if (quota.getTenantDailyTokens() == null && quota.getUserDailyTokens() == null) {
             throw ChaosChatModelsFactory.invalid("chaos.ai.quota.enabled=true 但没有设置任何上限",
                     "tenant-daily-tokens 与 user-daily-tokens 都为空，配额不会生效",
@@ -170,7 +190,8 @@ public class ChaosAiAutoConfiguration {
     @ConditionalOnMissingBean
     public ChatAssistants chaosChatAssistants(ChaosAiProperties properties, ChatModels chatModels,
                                               ChatMemory chatMemory, ToolRegistry toolRegistry,
-                                              Prompts prompts) {
+                                              Prompts prompts,
+                                              ObjectProvider<ToolCallListener> toolCallListeners) {
         Map<String, ChatAssistant> assistants = new LinkedHashMap<>();
         Executor executor = assistantExecutor();
         properties.getAssistants().forEach((name, config) -> {
@@ -182,6 +203,7 @@ public class ChaosAiAutoConfiguration {
                     .maxHistoryMessages(config.getMaxHistoryMessages())
                     .maxToolResultChars(config.getMaxToolResultChars())
                     .maxTokens(config.getMaxTokens())
+                    .toolCallListeners(toolCallListeners.orderedStream().toList())
                     .keyPrefix(properties.getMemory().getKeyPrefix())
                     .executor(executor);
             if (config.getPrompt() != null && !config.getPrompt().isBlank()) {
@@ -291,7 +313,10 @@ public class ChaosAiAutoConfiguration {
 
     /**
      * 存在 {@code RedissonClient} 时用 Redis 共享配额计数。
+     *
+     * <p>内部配置类之间没有固定的处理顺序，必须声明排在进程内实现之前，否则会被它顶替。
      */
+    @Order(Ordered.HIGHEST_PRECEDENCE)
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "org.redisson.api.RedissonClient")
     @ConditionalOnBean(type = "org.redisson.api.RedissonClient")
@@ -343,7 +368,10 @@ public class ChaosAiAutoConfiguration {
 
     /**
      * 存在 {@code RedissonClient} 时用 Redis 保存会话历史。
+     *
+     * <p>内部配置类之间没有固定的处理顺序，必须声明排在进程内实现之前，否则会被它顶替。
      */
+    @Order(Ordered.HIGHEST_PRECEDENCE)
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "org.redisson.api.RedissonClient")
     @ConditionalOnBean(type = "org.redisson.api.RedissonClient")

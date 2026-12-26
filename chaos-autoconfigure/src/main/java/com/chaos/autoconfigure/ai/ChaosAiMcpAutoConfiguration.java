@@ -13,11 +13,13 @@ import com.chaos.ai.tool.ToolRegistry;
 import com.chaos.ai.tool.ToolSource;
 import com.chaos.autoconfigure.support.ProductionSafety;
 import com.chaos.security.auth.SecurityUtils;
+import com.chaos.web.ai.ToolConfirmationController;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
@@ -32,7 +34,13 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.core.OAuth2TokenIntrospectionClaimNames;
+import org.springframework.security.oauth2.server.resource.authentication.AbstractOAuth2TokenAuthenticationToken;
 
 /**
  * MCP 自动装配，需要额外引入 {@code io.modelcontextprotocol.sdk:mcp}。
@@ -131,7 +139,10 @@ public class ChaosAiMcpAutoConfiguration {
 
     /**
      * 存在 {@code RedissonClient} 时用 Redis 保存待确认调用。
+     *
+     * <p>内部配置类之间没有固定的处理顺序，必须声明排在进程内实现之前，否则会被它顶替。
      */
+    @Order(Ordered.HIGHEST_PRECEDENCE)
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "org.redisson.api.RedissonClient")
     @ConditionalOnBean(type = "org.redisson.api.RedissonClient")
@@ -169,6 +180,9 @@ public class ChaosAiMcpAutoConfiguration {
     @ConditionalOnProperty(prefix = SERVER_PREFIX, name = "enabled", havingValue = "true")
     static class ServerConfiguration {
 
+        /** 对外开放给任意客户端时，在 {@code chaos.production-safety.allowed-unsafe-defaults} 里用的名称。 */
+        private static final String ANY_CLIENT = "ai-mcp-any-client";
+
         @Bean
         @ConditionalOnMissingBean
         ToolInvoker chaosAiToolInvoker(ObjectProvider<ToolCallListener> listeners, ChaosAiMcpProperties properties,
@@ -191,10 +205,59 @@ public class ChaosAiMcpAutoConfiguration {
         McpToolServer chaosAiMcpToolServer(ChaosAiMcpProperties properties, ToolInvoker invoker,
                                            ToolConfirmations confirmations, Environment environment) {
             ChaosAiMcpProperties.Server server = properties.getServer();
+            Set<String> allowedClients = server.getAllowedClients().stream()
+                    .filter(client -> client != null && !client.isBlank()).map(String::trim)
+                    .collect(Collectors.toUnmodifiableSet());
+            if (allowedClients.isEmpty() && ProductionSafety.isProductionEnvironment(environment)
+                    && !ProductionSafety.isAllowed(environment, ANY_CLIENT)) {
+                ProductionSafety.report(environment, List.of("chaos.ai.mcp.server.allowed-clients 为空："
+                        + "任何客户端签发的用户令牌都能连接 MCP 端点并批量调用工具，请填写允许连接的客户端 ID"
+                        + "（放行名称：" + ANY_CLIENT + "）"));
+            }
             String name = server.getName() == null
                     ? environment.getProperty("spring.application.name", "chaos-application") : server.getName();
             return new McpToolServer(name, server.getVersion(), server.getPath(), server.getAllowedOrigins(), invoker,
-                    confirmations, () -> SecurityUtils.currentUser().isPresent());
+                    confirmations, () -> SecurityUtils.currentUser().isPresent()
+                    && isAllowed(allowedClients, currentClient()));
+        }
+
+        /**
+         * 用户确认接口，配置了 {@code confirmation-path} 时提供。
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        @ConditionalOnProperty(prefix = SERVER_PREFIX, name = "confirmation-path")
+        ToolConfirmationController chaosAiToolConfirmationController(ToolConfirmations confirmations,
+                                                                     ChaosAiMcpProperties properties) {
+            List<String> delegated = properties.getServer().getDelegatedClients().stream()
+                    .filter(client -> client != null && !client.isBlank()).toList();
+            if (delegated.isEmpty()) {
+                // 漏配时智能体平台可以批准自己发起的操作，确认形同虚设
+                throw new IllegalStateException("chaos.ai.mcp.server.confirmation-path 需要同时配置 "
+                        + "chaos.ai.mcp.server.delegated-clients：填写代表用户持有令牌的客户端 ID");
+            }
+            return new ToolConfirmationController(confirmations, () -> {
+                String client = currentClient();
+                // 认不出客户端时按代持处理，宁可拒绝也不放过
+                return client == null || delegated.contains(client);
+            });
+        }
+
+        private static boolean isAllowed(Set<String> allowedClients, String client) {
+            return allowedClients.isEmpty() || client != null && allowedClients.contains(client);
+        }
+
+        /** 当前令牌签发给哪个客户端，取不到时为 {@code null}。 */
+        private static String currentClient() {
+            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+            Object client = null;
+            if (authentication instanceof AbstractOAuth2TokenAuthenticationToken<?> token) {
+                client = token.getTokenAttributes().get("clientId");
+                if (client == null) {
+                    client = token.getTokenAttributes().get(OAuth2TokenIntrospectionClaimNames.CLIENT_ID);
+                }
+            }
+            return client == null ? null : String.valueOf(client);
         }
 
         @Bean

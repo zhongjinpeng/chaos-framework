@@ -14,6 +14,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.HashMap;
+import java.util.Map;
 import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -67,6 +69,37 @@ class TokenQuotaTest {
         clock.set(Instant.parse("2026-12-10T16:30:00Z"));
 
         assertThatCode(() -> model.chat(ChatRequest.of("2"))).doesNotThrowAnyException();
+    }
+
+    @Test
+    void limitsMayDifferPerTenantAndChangeAtRuntime() {
+        Map<String, TokenQuotaLimits.Limits> limits = new HashMap<>(Map.of("t1",
+                new TokenQuotaLimits.Limits(15L, null)));
+        TokenQuota quota = new TokenQuota(store, tenant -> limits.getOrDefault(tenant,
+                new TokenQuotaLimits.Limits(100L, 50L)), "chaos:ai:quota:", clock, SHANGHAI);
+        QuotaChatModel model = new QuotaChatModel(new StubChatModel("m").thenReply("a").thenReply("b")
+                .thenReply("c"), quota);
+        RequestContext.setTenantId("t1");
+        RequestContext.setUserId("u1");
+        model.chat(ChatRequest.of("1"));
+        assertThatThrownBy(() -> model.chat(ChatRequest.of("2"))).isInstanceOf(AiException.class);
+
+        limits.put("t1", new TokenQuotaLimits.Limits(40L, 40L));
+        model.chat(ChatRequest.of("2"));
+        assertThat(quota.usage("t1", "u1")).isEqualTo(new TokenQuota.Usage(30, 40L, 15, 40L,
+                Instant.parse("2026-12-10T16:00:00Z")));
+        assertThat(quota.usage("t2", null)).isEqualTo(new TokenQuota.Usage(0, 100L, 0, 50L,
+                Instant.parse("2026-12-10T16:00:00Z")));
+    }
+
+    @Test
+    void failingLimitsShouldNotBlockCalls() {
+        RequestContext.setTenantId("t1");
+        QuotaChatModel model = new QuotaChatModel(new StubChatModel("m").thenReply("a"), new TokenQuota(store,
+                tenant -> {
+                    throw new IllegalStateException("database down");
+                }, "chaos:ai:quota:", clock, SHANGHAI));
+        assertThatCode(() -> model.chat(ChatRequest.of("1"))).doesNotThrowAnyException();
     }
 
     @Test

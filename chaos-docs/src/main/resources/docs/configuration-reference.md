@@ -14,7 +14,7 @@ python3 scripts/generate-configuration-reference.py
 
 ## 目录
 
-- [`chaos.ai`](#chaosai)（36 项）
+- [`chaos.ai`](#chaosai)（39 项）
 - [`chaos.audit`](#chaosaudit)（20 项）
 - [`chaos.authorization`](#chaosauthorization)（105 项）
 - [`chaos.cloud`](#chaoscloud)（10 项）
@@ -49,9 +49,12 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.ai.embeddings` | `Map<String,Embedding>` |  | 向量模型，key 为业务使用的名称，通过 `EmbeddingModels.get(name)` 获取，被知识库引用。 |  | `chaos-autoconfigure` |
 | `chaos.ai.masking.rules` | `List<Rule>` |  | 自定义规则，按顺序在内置规则之后应用。 |  | `chaos-autoconfigure` |
 | `chaos.ai.mcp.clients` | `Map<String,Client>` |  | 外部 MCP 服务，key 为连接名称，同时作为工具名前缀 `<名称>_<工具名>`。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.allowed-clients` | `List<String>` |  | 允许连接的客户端，为空时不限制；生产环境为空会拒绝启动，确实要对任意客户端开放时具名放行 `ai-mcp-any-client`。 |  | `chaos-autoconfigure` |
 | `chaos.ai.mcp.server.allowed-origins` | `List<String>` |  | 允许的浏览器来源。默认拒绝所有带 `Origin` 头的请求，桌面与服务端客户端不受影响。 |  | `chaos-autoconfigure` |
 | `chaos.ai.mcp.server.confirmation-key-prefix` | `String` | `chaos:ai:confirmation:` | 待确认调用的 Redis key 前缀。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.confirmation-path` | `String` |  | 用户确认接口的路径，例如 `/api/order/admin/tool-confirmations`；为空时不提供，由业务自己实现。 |  | `chaos-autoconfigure` |
 | `chaos.ai.mcp.server.confirmation-ttl` | `Duration` | `10m` | 待确认调用的有效期。 |  | `chaos-autoconfigure` |
+| `chaos.ai.mcp.server.delegated-clients` | `List<String>` |  | 代表用户持有令牌的客户端（智能体平台）。它们可以调用工具，但不能调用确认接口； 配置了 `confirmation-path` 时必填。 |  | `chaos-autoconfigure` |
 | `chaos.ai.mcp.server.enabled` | `Boolean` | `false` | 是否启用。 |  | `chaos-autoconfigure` |
 | `chaos.ai.mcp.server.max-result-chars` | `Integer` | `20000` | 单个工具结果的最大字符数，超出截断。 |  | `chaos-autoconfigure` |
 | `chaos.ai.mcp.server.name` | `String` |  | 服务名称，默认取 `spring.application.name`。 |  | `chaos-autoconfigure` |

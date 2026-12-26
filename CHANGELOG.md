@@ -26,12 +26,21 @@
 - `chaos-mq` Outbox 并行派发：`chaos.mq.outbox.dispatcher.concurrency`（默认 1，行为不变），相同顺序键的消息仍依次发送。
 - `chaos-redis` 延迟队列死信：无法解码的消息移入死信，不再无限重投或丢失；新增 `deadLetter`、`deadLetters`、`replayDeadLetter`、`deleteDeadLetter`。
 - 单号序列表定期清理：设置 `chaos.number.jdbc.retention` 后自动删除过期周期，默认不清理。
+- `chaos-ai`：新增 `ChatModelsFactory`，可以在运行期按页面维护的配置创建模型，观测、审计、价格与每日配额与配置文件里的模型一致。
+- `chaos-ai`：每日配额的上限可以按租户给出并随时变化，注册 `TokenQuotaLimits` 即可；`TokenQuota.usage` 返回当天的用量与上限。
 - `chaos-ai`：
   - 结构化输出 `StructuredChat`：按 Java 类型返回并校验，不合格自动重试；新增错误码 `AI_OUTPUT_INVALID`。
   - 提示词版本与灰度发布 `chaos.ai.prompts`，支持配置文件与数据库存储，助手通过 `prompt` 引用。
   - 模型单价 `chaos.ai.models.*.price`，费用写入指标 `chaos.ai.cost` 与审计；离线评测 `Evaluation`。
   - 向量模型 `chaos.ai.embeddings` 与知识库 `chaos.ai.rag`：pgvector 存储，按租户与用户、部门、角色过滤，可作为助手工具。
   - MCP：`chaos.ai.mcp.server` 以登录用户身份向外部 AI 客户端开放工具，需要确认的工具由本人在业务系统内批准；`chaos.ai.mcp.clients` 引入外部 MCP 服务的工具。需要引入 `io.modelcontextprotocol.sdk:mcp`。
+  - MCP 供内部智能体平台使用：`allowed-clients` 限制可以连接的客户端；`confirmation-path` 提供用户确认接口，`delegated-clients` 里的客户端不能调用它；
+    工具 `chaos_confirmation_status` 与 `ToolConfirmations.outcome` 查询确认后的结果；`McpRemoteTools` 新增 `availableSpecs`、`invoke`。
+    自行实现 `ToolConfirmationStore` 时重写 `saveOutcome`、`findOutcome` 才能查到结果。
+  - `@AiTool` 新增 `check`、`ToolCallback` 新增 `check(String)`：需要确认的工具先检查参数再登记确认，不合格时直接返回给模型。
+  - 生产环境开启 MCP 服务端时必须填写 `allowed-clients`，否则拒绝启动；放行名称 `ai-mcp-any-client`。
+- `chaos-authorization` 支持派生授权：`ChaosGrantAuthenticationHandler.parentAuthorizationId` 返回来源授权后，来源会话退出、被强制下线
+  或被互踢时，派生的授权一并撤销。
 - `chaos-core` 新增 `SqlIdentifiers` 与 `DatabaseType`，统一框架自有表的表名校验与数据库识别；架构测试固定“框架自有表用 JDBC、业务表用 MyBatis”。
 - `chaos-authorization`：
   - 两步验证 `chaos.authorization.mfa`：第一步返回 `mfa_required` 与 `mfa_token`，第二步使用 `grant_type=mfa`；内置动态口令，业务实现 `TotpSecretSource`。
@@ -90,6 +99,7 @@
 
 ### 修复
 
+- `chaos-ai`：引入 `chaos-redis-starter` 后，MCP 待确认调用、token 配额与会话历史仍可能使用进程内存储，生产环境会因此拒绝启动；现在固定优先使用 Redis。
 - `chaos-redis`：使用 Redisson 时，SSE 推送与两级缓存的失效广播不再停在队列中。`OrderedRedisMessageListenerContainer` 的订阅调用此前占用了唯一的投递线程。
 - `chaos-web`：SSE 建立连接后立即返回响应头，此前要等到第一条消息或心跳（默认 25 秒），与 `chaos-web-reactive` 一致。
 - `chaos-gateway`：`AuthResponseEnvelope` 不再丢失上游响应头（`Set-Cookie`、`Cache-Control`、`Content-Type` 等），非 2xx 响应真正原样透传。

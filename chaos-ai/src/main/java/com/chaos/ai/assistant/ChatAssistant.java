@@ -17,13 +17,14 @@ import com.chaos.ai.memory.ChatMemory;
 import com.chaos.ai.memory.ConversationWindow;
 import com.chaos.ai.memory.InMemoryChatMemory;
 import com.chaos.ai.prompt.PromptTemplate;
-import com.chaos.ai.tool.ToolArgumentException;
+import com.chaos.ai.support.ToolCallListener;
+import com.chaos.ai.support.ToolInvoker;
 import com.chaos.ai.tool.ToolCallback;
 import com.chaos.core.context.ContextPropagation;
 import com.chaos.core.context.RequestContext;
 import com.chaos.core.context.RequestContextSnapshot;
-import com.chaos.core.exception.BizException;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -32,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -49,7 +51,7 @@ import java.util.regex.Pattern;
  *     <li>需要确认的工具（{@code @AiTool(confirm = true)}）不会自动执行：本轮暂停并返回
  *     {@link AssistantReply#pendingToolCalls()}，用户确认后调用 {@link #confirm} 继续。用户没有确认而是直接追问时，
  *     待确认的调用视为取消。</li>
- *     <li>工具出错时把错误信息返回给模型，由模型决定如何回复；参数错误（{@link ToolArgumentException}）
+ *     <li>工具出错时把错误信息返回给模型，由模型决定如何回复；参数错误（{@code ToolArgumentException}）
  *     与业务异常（{@code BizException}）的消息会告诉模型，其它异常只返回通用错误并记录日志。</li>
  *     <li>等待确认的工具调用执行前先通过 {@link ChatMemory#claimToolCall} 原子认领，并发确认只有一个请求会执行，
  *     其余抛出 {@link IllegalStateException}。除此之外同一会话的并发请求不加锁，界面上应在一轮结束前禁止再次发送。</li>
@@ -83,7 +85,7 @@ public final class ChatAssistant {
     private volatile List<ToolSpec> toolSpecs;
     private final int maxToolRounds;
     private final int maxHistoryMessages;
-    private final int maxToolResultChars;
+    private final ToolInvoker toolInvoker;
     private final Integer maxTokens;
     private final String keyPrefix;
     private final Executor executor;
@@ -97,7 +99,8 @@ public final class ChatAssistant {
         this.toolSources = List.copyOf(builder.toolSources);
         this.maxToolRounds = positive(builder.maxToolRounds, "maxToolRounds");
         this.maxHistoryMessages = positive(builder.maxHistoryMessages, "maxHistoryMessages");
-        this.maxToolResultChars = positive(builder.maxToolResultChars, "maxToolResultChars");
+        int maxToolResultChars = positive(builder.maxToolResultChars, "maxToolResultChars");
+        this.toolInvoker = new ToolInvoker(builder.toolCallListeners, maxToolResultChars, Clock.systemUTC());
         this.maxTokens = builder.maxTokens;
         this.keyPrefix = builder.keyPrefix;
         this.executor = builder.executor != null ? builder.executor
@@ -335,7 +338,14 @@ public final class ChatAssistant {
                     if (tool == null) {
                         added.add(ChatMessage.toolResult(call.id(), error("unknown tool '" + call.name() + "'")));
                     } else if (tool.requiresConfirmation()) {
-                        needConfirmation.add(pendingOf(call));
+                        // 参数有误时直接让模型修正，不拿一个必然失败的操作去问用户
+                        Optional<ToolInvoker.Result> refused =
+                                toolInvoker.check("assistant", tool, call.argumentsJson());
+                        if (refused.isPresent()) {
+                            added.add(ChatMessage.toolResult(call.id(), error(refused.get().text())));
+                        } else {
+                            needConfirmation.add(pendingOf(call));
+                        }
                     } else {
                         added.add(execute(call, listener));
                         executedTools = true;
@@ -394,24 +404,8 @@ public final class ChatAssistant {
             return ChatMessage.toolResult(call.id(), error("unknown tool '" + call.name() + "'"));
         }
         listener.onToolCall(call);
-        String result;
-        try {
-            result = tool.call(call.argumentsJson());
-        } catch (ToolArgumentException e) {
-            result = error(e.getMessage());
-        } catch (BizException e) {
-            result = error(e.getMessage());
-        } catch (RuntimeException e) {
-            LOGGER.log(System.Logger.Level.WARNING, "AI tool '" + call.name() + "' failed", e);
-            result = error("tool execution failed");
-        }
-        if (result == null) {
-            result = "";
-        }
-        if (result.length() > maxToolResultChars) {
-            result = result.substring(0, maxToolResultChars) + "...(truncated)";
-        }
-        return ChatMessage.toolResult(call.id(), result);
+        ToolInvoker.Result result = toolInvoker.invoke("assistant", tool, call.argumentsJson());
+        return ChatMessage.toolResult(call.id(), result.error() ? error(result.text()) : result.text());
     }
 
     private PendingToolCall pendingOf(ToolCall call) {
@@ -660,6 +654,7 @@ public final class ChatAssistant {
         private int maxToolRounds = 8;
         private int maxHistoryMessages = 40;
         private int maxToolResultChars = 20_000;
+        private List<ToolCallListener> toolCallListeners = List.of();
         private Integer maxTokens;
         private String keyPrefix = "chaos:ai:chat:";
         private Executor executor;
@@ -746,6 +741,16 @@ public final class ChatAssistant {
          */
         public Builder maxToolResultChars(int maxToolResultChars) {
             this.maxToolResultChars = maxToolResultChars;
+            return this;
+        }
+
+        /**
+         * 每次执行工具后的通知，用于审计与指标，渠道为 {@code assistant}。
+         *
+         * @since 4.4.0
+         */
+        public Builder toolCallListeners(Collection<? extends ToolCallListener> listeners) {
+            this.toolCallListeners = List.copyOf(listeners);
             return this;
         }
 

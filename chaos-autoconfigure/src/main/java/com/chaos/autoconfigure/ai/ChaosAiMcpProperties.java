@@ -109,6 +109,23 @@ public class ChaosAiMcpProperties {
         @NotBlank
         private String confirmationKeyPrefix = "chaos:ai:confirmation:";
 
+        /**
+         * 用户确认接口的路径，例如 {@code /api/order/admin/tool-confirmations}；为空时不提供，由业务自己实现。
+         */
+        private String confirmationPath;
+
+        /**
+         * 代表用户持有令牌的客户端（智能体平台）。它们可以调用工具，但不能调用确认接口；
+         * 配置了 {@code confirmation-path} 时必填。
+         */
+        private List<String> delegatedClients = new ArrayList<>();
+
+        /**
+         * 允许连接的客户端，为空时不限制；生产环境为空会拒绝启动，确实要对任意客户端开放时具名放行
+         * {@code ai-mcp-any-client}。
+         */
+        private List<String> allowedClients = new ArrayList<>();
+
         public boolean isEnabled() {
             return enabled;
         }
@@ -171,6 +188,30 @@ public class ChaosAiMcpProperties {
 
         public void setConfirmationTtl(Duration confirmationTtl) {
             this.confirmationTtl = confirmationTtl;
+        }
+
+        public String getConfirmationPath() {
+            return confirmationPath;
+        }
+
+        public void setConfirmationPath(String confirmationPath) {
+            this.confirmationPath = confirmationPath;
+        }
+
+        public List<String> getDelegatedClients() {
+            return delegatedClients;
+        }
+
+        public void setDelegatedClients(List<String> delegatedClients) {
+            this.delegatedClients = delegatedClients == null ? new ArrayList<>() : delegatedClients;
+        }
+
+        public List<String> getAllowedClients() {
+            return allowedClients;
+        }
+
+        public void setAllowedClients(List<String> allowedClients) {
+            this.allowedClients = allowedClients == null ? new ArrayList<>() : allowedClients;
         }
 
         public String getConfirmationKeyPrefix() {

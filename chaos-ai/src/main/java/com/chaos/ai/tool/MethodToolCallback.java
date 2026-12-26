@@ -37,6 +37,7 @@ public final class MethodToolCallback implements ToolCallback {
     private final Method method;
     private final ToolSpec spec;
     private final boolean confirm;
+    private final Method checkMethod;
     private final List<Argument> arguments;
 
     /**
@@ -51,9 +52,23 @@ public final class MethodToolCallback implements ToolCallback {
         }
         this.method = resolveOnTarget(target, method);
         this.confirm = annotation.confirm();
+        this.checkMethod = annotation.check().isBlank() ? null : checkMethod(target, method, annotation);
         this.arguments = arguments(method);
         String name = annotation.name().isBlank() ? method.getName() : annotation.name();
         this.spec = new ToolSpec(name, annotation.description(), MAPPER.writeValueAsString(schema(arguments)));
+    }
+
+    private static Method checkMethod(Object target, Method method, AiTool annotation) {
+        if (!annotation.confirm()) {
+            throw new IllegalArgumentException(method + ": @AiTool(check) requires confirm = true");
+        }
+        try {
+            return resolveOnTarget(target,
+                    method.getDeclaringClass().getDeclaredMethod(annotation.check(), method.getParameterTypes()));
+        } catch (NoSuchMethodException e) {
+            throw new IllegalArgumentException(method.getDeclaringClass() + " has no method '" + annotation.check()
+                    + "' with the same parameters as " + method.getName(), e);
+        }
     }
 
     /**
@@ -124,11 +139,25 @@ public final class MethodToolCallback implements ToolCallback {
     }
 
     @Override
-    public String call(String argumentsJson) {
+    public void check(String argumentsJson) {
         Object[] values = parse(argumentsJson);
-        Object result;
+        if (checkMethod != null) {
+            invoke(checkMethod, values);
+        }
+    }
+
+    @Override
+    public String call(String argumentsJson) {
+        Object result = invoke(method, parse(argumentsJson));
+        if (result == null) {
+            return OK;
+        }
+        return result instanceof CharSequence text ? text.toString() : MAPPER.writeValueAsString(result);
+    }
+
+    private Object invoke(Method method, Object[] values) {
         try {
-            result = method.invoke(target, values);
+            return method.invoke(target, values);
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause();
             if (cause instanceof RuntimeException runtime) {
@@ -141,10 +170,6 @@ public final class MethodToolCallback implements ToolCallback {
         } catch (IllegalAccessException e) {
             throw new IllegalStateException("AI tool '" + spec.name() + "' is not accessible", e);
         }
-        if (result == null) {
-            return OK;
-        }
-        return result instanceof CharSequence text ? text.toString() : MAPPER.writeValueAsString(result);
     }
 
     private Object[] parse(String argumentsJson) {

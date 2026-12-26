@@ -1,6 +1,7 @@
 package com.chaos.ai.redis;
 
 import com.chaos.ai.support.ToolConfirmation;
+import com.chaos.ai.support.ToolConfirmationOutcome;
 import com.chaos.ai.support.ToolConfirmationStore;
 import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
@@ -42,6 +43,17 @@ public final class RedisToolConfirmationStore implements ToolConfirmationStore {
     @Override
     public boolean remove(String id) {
         return bucket(id).delete();
+    }
+
+    @Override
+    public void saveOutcome(ToolConfirmationOutcome outcome, Duration ttl) {
+        bucket("outcome:" + outcome.confirmationId()).set(MAPPER.writeValueAsString(outcome), ttl);
+    }
+
+    @Override
+    public Optional<ToolConfirmationOutcome> findOutcome(String id) {
+        return Optional.ofNullable(bucket("outcome:" + id).get())
+                .map(json -> MAPPER.readValue(json, ToolConfirmationOutcome.class));
     }
 
     private RBucket<String> bucket(String id) {

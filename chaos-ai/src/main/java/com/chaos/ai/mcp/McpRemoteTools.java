@@ -7,7 +7,9 @@ import com.chaos.ai.tool.ToolSource;
 import com.chaos.core.annotation.Beta;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
@@ -44,13 +46,16 @@ public final class McpRemoteTools implements ToolSource, AutoCloseable {
     private static final TypeReference<Map<String, Object>> ARGUMENTS = new TypeReference<>() {
     };
 
+    private static final String HEADERS = "chaos.headers";
+
     private final Options options;
     private final Supplier<Map<String, String>> headers;
     private McpSyncClient client;
 
     /**
      * @param options 连接参数
-     * @param headers 每次请求附加的请求头，用于鉴权；可以返回会轮换的令牌
+     * @param headers 每次请求附加的请求头，用于鉴权；可以返回会轮换的令牌。在发起调用的线程上求值，
+     *                因此可以从线程绑定的上下文里取当前用户的令牌，多个用户共用一个连接也不会串
      */
     public McpRemoteTools(Options options, Supplier<Map<String, String>> headers) {
         this.options = Objects.requireNonNull(options, "options");
@@ -64,6 +69,38 @@ public final class McpRemoteTools implements ToolSource, AutoCloseable {
      */
     @Override
     public List<ToolCallback> tools() {
+        Map<String, McpSchema.Tool> available = load();
+        List<ToolCallback> tools = new ArrayList<>();
+        for (String name : options.tools()) {
+            McpSchema.Tool tool = available.get(name);
+            if (tool == null) {
+                throw new IllegalStateException("MCP server '" + options.name() + "' has no tool '" + name
+                        + "', available: " + available.keySet());
+            }
+            tools.add(new RemoteTool(tool, !options.trustedTools().contains(name)));
+        }
+        return tools;
+    }
+
+    /**
+     * 读取 {@link Options#tools()} 中外部服务当前提供的工具定义，使用外部服务中的原名；缺少的跳过，由调用方决定如何处理。
+     * 供自行管理确认与重试的编排方使用，配合 {@link #invoke}。
+     *
+     * @throws IllegalStateException 无法连接
+     * @since 4.4.0
+     */
+    public List<ToolSpec> availableSpecs() {
+        Map<String, McpSchema.Tool> available = load();
+        return options.tools().stream().filter(available::containsKey)
+                .map(name -> spec(name, available.get(name))).toList();
+    }
+
+    private static ToolSpec spec(String name, McpSchema.Tool tool) {
+        return new ToolSpec(name, tool.description() == null || tool.description().isBlank() ? tool.name()
+                : tool.description(), MAPPER.writeValueAsString(tool.inputSchema()));
+    }
+
+    private Map<String, McpSchema.Tool> load() {
         Map<String, McpSchema.Tool> available = new LinkedHashMap<>();
         try {
             McpSyncClient current = client();
@@ -78,16 +115,65 @@ public final class McpRemoteTools implements ToolSource, AutoCloseable {
             throw new IllegalStateException("cannot load tools from MCP server '" + options.name() + "' at "
                     + options.url() + ": " + e.getMessage(), e);
         }
-        List<ToolCallback> tools = new ArrayList<>();
-        for (String name : options.tools()) {
-            McpSchema.Tool tool = available.get(name);
-            if (tool == null) {
-                throw new IllegalStateException("MCP server '" + options.name() + "' has no tool '" + name
-                        + "', available: " + available.keySet());
-            }
-            tools.add(new RemoteTool(tool, !options.trustedTools().contains(name)));
+        return available;
+    }
+
+    /**
+     * 直接调用一个外部工具，返回结构化结果。供自行管理确认与重试的编排方使用。
+     *
+     * @param toolName      外部服务中的工具名称
+     * @param argumentsJson 参数（JSON 对象）
+     * @throws ToolArgumentException 参数不是 JSON 对象
+     * @since 4.4.0
+     */
+    public RemoteResult invoke(String toolName, String argumentsJson) {
+        Map<String, Object> arguments;
+        try {
+            arguments = argumentsJson == null || argumentsJson.isBlank() ? Map.of()
+                    : MAPPER.readValue(argumentsJson, ARGUMENTS);
+        } catch (JacksonException e) {
+            throw new ToolArgumentException("arguments must be a JSON object");
         }
-        return tools;
+        McpSchema.CallToolResult result;
+        try {
+            result = client().callTool(new McpSchema.CallToolRequest(toolName, arguments));
+        } catch (McpError e) {
+            // 对方正常应答了一个协议错误（没有这个工具、参数不符），连接仍可用，不影响共用它的其他调用
+            throw e;
+        } catch (RuntimeException e) {
+            // 不自动重试：请求可能已经在外部执行。丢弃连接，下次调用重新建立会话
+            reset();
+            throw e;
+        }
+        StringBuilder text = new StringBuilder();
+        for (McpSchema.Content content : result.content()) {
+            if (content instanceof McpSchema.TextContent value) {
+                text.append(text.isEmpty() ? "" : "\n").append(value.text());
+            }
+        }
+        Map<String, Object> structured = result.structuredContent() == null ? Map.of()
+                : MAPPER.convertValue(result.structuredContent(), ARGUMENTS);
+        if (text.isEmpty() && !structured.isEmpty()) {
+            text.append(MAPPER.writeValueAsString(structured));
+        }
+        return new RemoteResult(text.toString(), Boolean.TRUE.equals(result.isError()), structured);
+    }
+
+    /**
+     * 外部工具的结果。
+     *
+     * @param text       文本
+     * @param error      是否失败
+     * @param structured 结构化内容，没有时为空
+     * @since 4.4.0
+     */
+    public record RemoteResult(String text, boolean error, Map<String, Object> structured) {
+
+        /** 等待用户在业务系统内确认时为确认编号，否则为 {@code null}。 */
+        public String confirmationId() {
+            return McpToolServer.PENDING_CONFIRMATION.equals(structured.get("status"))
+                    ? String.valueOf(structured.get("confirmationId")) : null;
+        }
     }
 
     private synchronized McpSyncClient client() {
@@ -98,10 +184,17 @@ public final class McpRemoteTools implements ToolSource, AutoCloseable {
                     .endpoint(path == null || path.isEmpty() ? "/mcp" : path)
                     .connectTimeout(options.connectTimeout())
                     .customizeClient(builder -> builder.followRedirects(HttpClient.Redirect.NEVER))
-                    .httpRequestCustomizer((builder, method, uri, body, context) ->
-                            headers.get().forEach(builder::setHeader))
+                    .httpRequestCustomizer((builder, method, uri, body, context) -> {
+                        if (context.get(HEADERS) instanceof Map<?, ?> values) {
+                            values.forEach((name, value) ->
+                                    builder.setHeader(String.valueOf(name), String.valueOf(value)));
+                        }
+                    })
                     .build();
             McpSyncClient created = McpClient.sync(transport)
+                    // 请求在 I/O 线程上发送，取不到调用线程的上下文，因此在发起时求值并随调用传递
+                    .transportContextProvider(() -> McpTransportContext.create(
+                            Map.of(HEADERS, Map.copyOf(headers.get()))))
                     .requestTimeout(options.requestTimeout())
                     .initializationTimeout(options.requestTimeout())
                     .clientInfo(new McpSchema.Implementation("chaos-ai", "1.0"))
@@ -174,9 +267,7 @@ public final class McpRemoteTools implements ToolSource, AutoCloseable {
         private RemoteTool(McpSchema.Tool tool, boolean confirm) {
             this.remoteName = tool.name();
             this.confirm = confirm;
-            this.spec = new ToolSpec(options.name() + "_" + tool.name(),
-                    tool.description() == null ? tool.name() : tool.description(),
-                    MAPPER.writeValueAsString(tool.inputSchema()));
+            this.spec = McpRemoteTools.spec(options.name() + "_" + tool.name(), tool);
         }
 
         @Override
@@ -191,32 +282,8 @@ public final class McpRemoteTools implements ToolSource, AutoCloseable {
 
         @Override
         public String call(String argumentsJson) {
-            Map<String, Object> arguments;
-            try {
-                arguments = argumentsJson == null || argumentsJson.isBlank() ? Map.of()
-                        : MAPPER.readValue(argumentsJson, ARGUMENTS);
-            } catch (JacksonException e) {
-                throw new ToolArgumentException("arguments must be a JSON object");
-            }
-            McpSchema.CallToolResult result;
-            try {
-                result = client().callTool(new McpSchema.CallToolRequest(remoteName, arguments));
-            } catch (RuntimeException e) {
-                // 不自动重试：请求可能已经在外部执行。丢弃连接，下次调用重新建立会话
-                reset();
-                throw e;
-            }
-            StringBuilder text = new StringBuilder();
-            for (McpSchema.Content content : result.content()) {
-                if (content instanceof McpSchema.TextContent value) {
-                    text.append(text.isEmpty() ? "" : "\n").append(value.text());
-                }
-            }
-            if (text.isEmpty() && result.structuredContent() != null) {
-                text.append(MAPPER.writeValueAsString(result.structuredContent()));
-            }
-            return Boolean.TRUE.equals(result.isError())
-                    ? MAPPER.writeValueAsString(Map.of("error", text.toString())) : text.toString();
+            RemoteResult result = invoke(remoteName, argumentsJson);
+            return result.error() ? MAPPER.writeValueAsString(Map.of("error", result.text())) : result.text();
         }
     }
 }

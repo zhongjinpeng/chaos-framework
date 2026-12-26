@@ -2,6 +2,7 @@ package com.chaos.ai.support;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -16,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class InMemoryToolConfirmationStore implements ToolConfirmationStore {
 
     private final Map<String, ToolConfirmation> confirmations = new ConcurrentHashMap<>();
+    private final Map<String, StoredOutcome> outcomes = new ConcurrentHashMap<>();
     private final Clock clock;
 
     public InMemoryToolConfirmationStore(Clock clock) {
@@ -36,6 +38,21 @@ public final class InMemoryToolConfirmationStore implements ToolConfirmationStor
     @Override
     public boolean remove(String id) {
         return confirmations.remove(id) != null;
+    }
+
+    @Override
+    public void saveOutcome(ToolConfirmationOutcome outcome, Duration ttl) {
+        outcomes.values().removeIf(stored -> !clock.instant().isBefore(stored.expiresAt()));
+        outcomes.put(outcome.confirmationId(), new StoredOutcome(outcome, clock.instant().plus(ttl)));
+    }
+
+    @Override
+    public Optional<ToolConfirmationOutcome> findOutcome(String id) {
+        return Optional.ofNullable(outcomes.get(id)).filter(stored -> clock.instant().isBefore(stored.expiresAt()))
+                .map(StoredOutcome::outcome);
+    }
+
+    private record StoredOutcome(ToolConfirmationOutcome outcome, Instant expiresAt) {
     }
 
     private boolean expired(ToolConfirmation confirmation) {

@@ -5,6 +5,7 @@ import com.chaos.ai.AiException;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -30,8 +31,7 @@ public final class TokenQuota {
     private static final Duration KEY_TTL = Duration.ofHours(48);
 
     private final TokenUsageStore store;
-    private final Long tenantDailyTokens;
-    private final Long userDailyTokens;
+    private final TokenQuotaLimits limits;
     private final String keyPrefix;
     private final Clock clock;
     private final ZoneId zone;
@@ -46,12 +46,53 @@ public final class TokenQuota {
      */
     public TokenQuota(TokenUsageStore store, Long tenantDailyTokens, Long userDailyTokens, String keyPrefix,
                       Clock clock, ZoneId zone) {
+        this(store, fixed(tenantDailyTokens, userDailyTokens), keyPrefix, clock, zone);
+    }
+
+    /**
+     * @param store     计数存储
+     * @param limits    上限的来源，可以按租户不同，也可以随时变化
+     * @param keyPrefix 计数 key 前缀
+     * @param clock     时钟
+     * @param zone      划分自然日的时区
+     * @since 4.4.0
+     */
+    public TokenQuota(TokenUsageStore store, TokenQuotaLimits limits, String keyPrefix, Clock clock, ZoneId zone) {
         this.store = Objects.requireNonNull(store, "store");
-        this.tenantDailyTokens = positiveOrNull(tenantDailyTokens, "tenantDailyTokens");
-        this.userDailyTokens = positiveOrNull(userDailyTokens, "userDailyTokens");
+        this.limits = Objects.requireNonNull(limits, "limits");
         this.keyPrefix = Objects.requireNonNull(keyPrefix, "keyPrefix");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.zone = Objects.requireNonNull(zone, "zone");
+    }
+
+    /**
+     * 当天的用量与上限，供页面展示。没有上限的维度不计数，用量为 0。
+     *
+     * @param tenantId 租户
+     * @param userId   用户，{@code null} 表示只看租户
+     * @throws RuntimeException 计数存储不可用
+     * @since 4.4.0
+     */
+    public Usage usage(String tenantId, String userId) {
+        LocalDate today = LocalDate.now(clock.withZone(zone));
+        String day = today.format(DAY);
+        TokenQuotaLimits.Limits current = limits(tenantId);
+        return new Usage(used("tenant", tenantId, current.tenantDailyTokens(), day), current.tenantDailyTokens(),
+                used("user", userId, current.userDailyTokens(), day), current.userDailyTokens(),
+                today.plusDays(1).atStartOfDay(zone).toInstant());
+    }
+
+    /**
+     * 当天的用量与上限。
+     *
+     * @param tenantTokens 租户已用
+     * @param tenantLimit  租户上限，{@code null} 表示不限
+     * @param userTokens   用户已用
+     * @param userLimit    用户上限，{@code null} 表示不限
+     * @param resetsAt     重新计数的时间
+     * @since 4.4.0
+     */
+    public record Usage(long tenantTokens, Long tenantLimit, long userTokens, Long userLimit, Instant resetsAt) {
     }
 
     /**
@@ -61,8 +102,9 @@ public final class TokenQuota {
      */
     void check(CallContext context, String provider) {
         String day = today();
-        exceeded("tenant", context.tenantId(), tenantDailyTokens, day, provider);
-        exceeded("user", context.userId(), userDailyTokens, day, provider);
+        TokenQuotaLimits.Limits current = limits(context.tenantId());
+        exceeded("tenant", context.tenantId(), current.tenantDailyTokens(), day, provider);
+        exceeded("user", context.userId(), current.userDailyTokens(), day, provider);
     }
 
     /**
@@ -73,8 +115,22 @@ public final class TokenQuota {
             return;
         }
         String day = today();
-        add("tenant", context.tenantId(), tenantDailyTokens, day, tokens);
-        add("user", context.userId(), userDailyTokens, day, tokens);
+        TokenQuotaLimits.Limits current = limits(context.tenantId());
+        add("tenant", context.tenantId(), current.tenantDailyTokens(), day, tokens);
+        add("user", context.userId(), current.userDailyTokens(), day, tokens);
+    }
+
+    private TokenQuotaLimits.Limits limits(String tenantId) {
+        try {
+            return limits.of(tenantId);
+        } catch (RuntimeException e) {
+            LOGGER.log(System.Logger.Level.WARNING, "token quota limits unavailable, allowing the call", e);
+            return TokenQuotaLimits.Limits.NONE;
+        }
+    }
+
+    private long used(String dimension, String id, Long limit, String day) {
+        return limit == null || id == null ? 0 : store.get(key(dimension, id, day));
     }
 
     private void exceeded(String dimension, String id, Long limit, String day, String provider) {
@@ -113,10 +169,8 @@ public final class TokenQuota {
         return LocalDate.now(clock.withZone(zone)).format(DAY);
     }
 
-    private static Long positiveOrNull(Long value, String name) {
-        if (value != null && value <= 0) {
-            throw new IllegalArgumentException(name + " must be positive");
-        }
-        return value;
+    private static TokenQuotaLimits fixed(Long tenantDailyTokens, Long userDailyTokens) {
+        TokenQuotaLimits.Limits same = new TokenQuotaLimits.Limits(tenantDailyTokens, userDailyTokens);
+        return tenantId -> same;
     }
 }

@@ -43,4 +43,15 @@ public @interface AiTool {
      * 是否需要用户确认后才执行。
      */
     boolean confirm() default false;
+
+    /**
+     * 登记确认之前执行的检查方法：同一个类上的方法名，参数类型与工具方法完全相同，不能修改数据。
+     *
+     * <p>检查不通过时抛出 {@link ToolArgumentException} 或 {@code BizException}，原因直接返回给模型，不打扰用户。
+     * 它经代理调用，应标注与工具方法相同的权限。只在 {@link #confirm()} 为 {@code true} 时有意义；
+     * 不设置时仍会检查必填参数与类型。等待确认期间数据可能变化，工具方法自身的校验不能省略。</p>
+     *
+     * @since 4.4.0
+     */
+    String check() default "";
 }

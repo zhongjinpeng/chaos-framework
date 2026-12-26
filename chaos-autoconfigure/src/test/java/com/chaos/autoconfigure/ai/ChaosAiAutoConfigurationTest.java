@@ -17,6 +17,7 @@ import com.chaos.ai.support.MaskingChatModel;
 import com.chaos.ai.support.ObservedChatModel;
 import com.chaos.ai.support.QuotaChatModel;
 import com.chaos.ai.support.TokenQuota;
+import com.chaos.ai.support.TokenQuotaLimits;
 import com.chaos.ai.support.TokenUsageStore;
 import com.chaos.audit.AuditEventPublisher;
 import com.chaos.core.diagnostic.ChaosDiagnosticException;
@@ -234,6 +235,19 @@ class ChaosAiAutoConfigurationTest {
                 });
         contextRunner.withPropertyValues(TWO_MODELS)
                 .run(context -> assertThat(context).doesNotHaveBean(TokenQuota.class));
+    }
+
+    @Test
+    void customLimitsShouldReplaceTheConfiguredOnes() {
+        contextRunner.withPropertyValues(TWO_MODELS)
+                .withPropertyValues("chaos.ai.quota.enabled=true")
+                .withBean(TokenQuotaLimits.class, () -> tenant -> new TokenQuotaLimits.Limits(
+                        "vip".equals(tenant) ? 900L : 100L, null))
+                .run(context -> {
+                    TokenQuota quota = context.getBean(TokenQuota.class);
+                    assertThat(quota.usage("vip", "u").tenantLimit()).isEqualTo(900L);
+                    assertThat(quota.usage("other", "u").tenantLimit()).isEqualTo(100L);
+                });
     }
 
     @Test
