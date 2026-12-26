@@ -28,6 +28,7 @@
 - 单号序列表定期清理：设置 `chaos.number.jdbc.retention` 后自动删除过期周期，默认不清理。
 - `chaos-ai`：新增 `ChatModelsFactory`，可以在运行期按页面维护的配置创建模型，观测、审计、价格与每日配额与配置文件里的模型一致。
 - `chaos-ai`：每日配额的上限可以按租户给出并随时变化，注册 `TokenQuotaLimits` 即可；`TokenQuota.usage` 返回当天的用量与上限。
+- `chaos-ai`：新增 `TokenEstimator`。厂商没有返回用量，或同步调用等待时被中断，每日配额按估算计入，不再记为 0。
 - `chaos-ai`：
   - 结构化输出 `StructuredChat`：按 Java 类型返回并校验，不合格自动重试；新增错误码 `AI_OUTPUT_INVALID`。
   - 提示词版本与灰度发布 `chaos.ai.prompts`，支持配置文件与数据库存储，助手通过 `prompt` 引用。

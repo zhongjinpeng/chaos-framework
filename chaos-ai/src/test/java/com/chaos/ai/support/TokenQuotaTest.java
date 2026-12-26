@@ -7,6 +7,10 @@ import com.chaos.ai.ChatStreamHandle;
 import com.chaos.ai.testing.RecordingListener;
 import com.chaos.ai.testing.StubChatModel;
 import com.chaos.core.context.RequestContext;
+import com.chaos.ai.ChatModel;
+import com.chaos.ai.ChatResponse;
+import com.chaos.ai.FinishReason;
+import com.chaos.ai.TokenUsage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -18,10 +22,15 @@ import java.util.HashMap;
 import java.util.Map;
 import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class TokenQuotaTest {
 
@@ -227,5 +236,48 @@ class TokenQuotaTest {
 
         model.stream(ChatRequest.of("你好"), new RecordingListener());
         assertThat(store.get("chaos:ai:quota:tenant:t1:20261210")).isEqualTo(4);
+    }
+
+    @Test
+    void missingUsageShouldBeEstimated() {
+        RequestContext.setTenantId("t1");
+        ChatResponse silent = new ChatResponse("你好", "", List.of(), FinishReason.STOP, TokenUsage.EMPTY, "m");
+        ChatModel model = mock(ChatModel.class);
+        when(model.info()).thenReturn(new StubChatModel("m").info());
+        when(model.chat(any())).thenReturn(silent);
+        when(model.stream(any(), any())).thenReturn(new ChatStreamHandle() {
+            @Override
+            public void cancel() {
+            }
+
+            @Override
+            public CompletableFuture<ChatResponse> completion() {
+                return CompletableFuture.completedFuture(silent);
+            }
+        });
+        QuotaChatModel quotaModel = new QuotaChatModel(model, quota(100L, null));
+
+        quotaModel.chat(ChatRequest.of("你好abcd"));
+        assertThat(store.get("chaos:ai:quota:tenant:t1:20261210")).as("请求 3，回复 2").isEqualTo(5);
+        quotaModel.stream(ChatRequest.of("你好abcd"), new RecordingListener());
+        assertThat(store.get("chaos:ai:quota:tenant:t1:20261210")).isEqualTo(10);
+    }
+
+    @Test
+    void interruptedCallShouldBeRecordedByEstimate() {
+        RequestContext.setTenantId("t1");
+        ChatModel model = mock(ChatModel.class);
+        when(model.info()).thenReturn(new StubChatModel("m").info());
+        when(model.chat(any())).thenAnswer(call -> {
+            Thread.currentThread().interrupt();
+            throw new AiException(AiErrorCode.AI_UNAVAILABLE, "p", 0, "interrupted", null);
+        });
+        try {
+            assertThatThrownBy(() -> new QuotaChatModel(model, quota(100L, null)).chat(ChatRequest.of("你好abcd")))
+                    .isInstanceOf(AiException.class);
+        } finally {
+            Thread.interrupted();
+        }
+        assertThat(store.get("chaos:ai:quota:tenant:t1:20261210")).isEqualTo(3);
     }
 }
