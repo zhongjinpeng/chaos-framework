@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.chaos.storage.FileObject;
+import com.chaos.storage.ObjectStat;
 import com.chaos.storage.ObjectStorageClient;
 import com.chaos.storage.PolicyEnforcingObjectStorageClient;
 import com.chaos.storage.StoragePolicy;
@@ -80,7 +81,7 @@ class MinioObjectStorageClientIT {
         assertThat(stored.bucket()).isEqualTo(BUCKET);
         assertThat(stored.objectKey()).isEqualTo(key);
 
-        FileObject stat = minioStorageClient.stat(BUCKET, key);
+        ObjectStat stat = minioStorageClient.stat(BUCKET, key);
         assertThat(stat.size()).isEqualTo(content.length);
 
         try (InputStream in = policyClient.get(BUCKET, key)) {
