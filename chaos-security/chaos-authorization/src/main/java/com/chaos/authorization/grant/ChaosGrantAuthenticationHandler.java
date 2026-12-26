@@ -52,4 +52,18 @@ public interface ChaosGrantAuthenticationHandler {
     default boolean createsSession() {
         return true;
     }
+
+    /**
+     * 签发的授权由哪个授权派生。来源会话退出、被强制下线或被互踢时，派生的授权一并撤销。
+     *
+     * <p>在 {@link #authenticate(Map, String)} 成功之后调用。签发后会复查来源是否仍然存在，不存在时撤回并拒绝。
+     * 定位派生的授权依赖会话索引。</p>
+     *
+     * @param parameters 不包含客户端认证信息的 token 请求参数
+     * @return 来源授权的 ID；不是派生的授权返回 {@code null}
+     * @since 4.4.0
+     */
+    default String parentAuthorizationId(Map<String, Object> parameters) {
+        return null;
+    }
 }

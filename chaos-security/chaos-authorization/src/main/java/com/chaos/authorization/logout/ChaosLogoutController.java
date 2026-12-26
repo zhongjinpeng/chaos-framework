@@ -7,6 +7,7 @@ import com.chaos.audit.AuditSupport;
 import com.chaos.audit.NoopAuditEventPublisher;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.AuthorizationTokenRevoker;
+import com.chaos.authorization.kickout.DerivedAuthorizations;
 import com.chaos.core.context.RequestContext;
 import com.chaos.security.api.auth.ChaosJwtClaims;
 import java.util.Map;
@@ -99,6 +100,7 @@ public class ChaosLogoutController {
             sessionRegistry.remove(authorization);
         }
         authorizationService.remove(authorization);
+        DerivedAuthorizations.revoke(authorization, authorizationService, sessionRegistry, tokenRevoker);
         auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_TOKEN_REVOKE, AuditOutcome.SUCCESS)
                 .tenantId(resolveTenantId(authorization))
                 .principalId(authorization.getPrincipalName())

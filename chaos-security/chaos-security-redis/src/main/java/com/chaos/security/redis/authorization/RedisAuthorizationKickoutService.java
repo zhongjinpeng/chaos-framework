@@ -11,6 +11,7 @@ import com.chaos.authorization.kickout.AuthorizationRecency;
 import com.chaos.authorization.kickout.AuthorizationSession;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.AuthorizationTokenRevoker;
+import com.chaos.authorization.kickout.DerivedAuthorizations;
 import com.chaos.authorization.kickout.InMemoryAuthorizationSessionRegistry;
 import com.chaos.authorization.session.AuthorizationLoginContext;
 import com.chaos.security.api.auth.LoginUser;
@@ -175,6 +176,7 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
         tokenRevoker.revokeAccessToken(authorization);
         authorizationService.remove(authorization);
         sessionRegistry.remove(authorization);
+        DerivedAuthorizations.revoke(authorization, authorizationService, sessionRegistry, tokenRevoker);
         AuthorizationSession session = AuthorizationSession.from(authorization);
         auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_SESSION_KICKOUT, AuditOutcome.SUCCESS)
                 .principalId(user.userId())

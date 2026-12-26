@@ -342,6 +342,51 @@ class ChaosGrantAuthenticationProviderTest {
     }
 
     /**
+     * 派生的授权记下来源；换取期间来源已经退出时撤回，不能留下没人会撤销的令牌。
+     */
+    @Test
+    void derivedAuthorizationShouldRecordItsSourceAndRequireItToBeAlive() {
+        InMemoryOAuth2AuthorizationService authService = new InMemoryOAuth2AuthorizationService();
+        InMemoryAuthorizationSessionRegistry sessionRegistry = new InMemoryAuthorizationSessionRegistry();
+        java.util.concurrent.atomic.AtomicReference<String> source =
+                new java.util.concurrent.atomic.AtomicReference<>("ended");
+        ChaosGrantAuthenticationHandler handler = new ChaosGrantAuthenticationHandler() {
+            @Override
+            public AuthorizationGrantType grantType() {
+                return ChaosAuthorizationGrantTypes.PASSWORD;
+            }
+
+            @Override
+            public LoginUser authenticate(Map<String, Object> parameters) {
+                return alice();
+            }
+
+            @Override
+            public String parentAuthorizationId(Map<String, Object> parameters) {
+                return source.get();
+            }
+        };
+        ChaosGrantAuthenticationProvider provider = new ChaosGrantAuthenticationProvider(List.of(handler),
+                authService, accessTokenGenerator(), mock(AuthorizationKickoutService.class), sessionRegistry,
+                event -> { });
+        useAuthorizationServerContext();
+
+        assertThatThrownBy(() -> provider.authenticate(passwordRequest()))
+                .isInstanceOf(org.springframework.security.oauth2.core.OAuth2AuthenticationException.class);
+        assertThat(sessionRegistry.findByPrincipal("1001")).isEmpty();
+
+        source.set(null);
+        provider.authenticate(passwordRequest());
+        String parent = sessionRegistry.findByPrincipal("1001").iterator().next().authorizationId();
+        source.set(parent);
+        provider.authenticate(passwordRequest());
+        assertThat(sessionRegistry.findByPrincipal("1001")).hasSize(2)
+                .extracting(session -> com.chaos.authorization.session.AuthorizationSessionAttributes
+                        .parentAuthorizationId(authService.findById(session.authorizationId())).orElse(""))
+                .containsExactlyInAnyOrder("", parent);
+    }
+
+    /**
      * 可信客户端上报的 user_ip 作为登录 IP，其他客户端上报的忽略。
      */
     @Test

@@ -38,6 +38,13 @@ public final class AuthorizationSessionAttributes {
      */
     public static final String AUTH_TIME = "chaos.authorization.authTime";
 
+    /**
+     * 来源授权 ID 属性名：这个授权由另一个会话派生（例如换来的委托令牌），来源会话结束时一并撤销。
+     *
+     * @since 4.4.0
+     */
+    public static final String PARENT_AUTHORIZATION_ID = "chaos.authorization.parentAuthorizationId";
+
     private AuthorizationSessionAttributes() {
     }
 
@@ -67,6 +74,21 @@ public final class AuthorizationSessionAttributes {
             return Optional.empty();
         }
         Object value = authorization.getAttribute(SSO_SESSION_ID);
+        return value instanceof String text && !text.isBlank() ? Optional.of(text) : Optional.empty();
+    }
+
+    /**
+     * 读取来源授权 ID。
+     *
+     * @param authorization 授权对象，可为 {@code null}
+     * @return 来源授权 ID；不是派生的授权返回空
+     * @since 4.4.0
+     */
+    public static Optional<String> parentAuthorizationId(OAuth2Authorization authorization) {
+        if (authorization == null) {
+            return Optional.empty();
+        }
+        Object value = authorization.getAttribute(PARENT_AUTHORIZATION_ID);
         return value instanceof String text && !text.isBlank() ? Optional.of(text) : Optional.empty();
     }
 

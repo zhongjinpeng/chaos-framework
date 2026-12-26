@@ -208,6 +208,7 @@ public class AuthorizationSessionOperations {
         tokenRevoker.revokeAccessToken(authorization);
         authorizationService.remove(authorization);
         sessionRegistry.remove(authorization);
+        DerivedAuthorizations.revoke(authorization, authorizationService, sessionRegistry, tokenRevoker);
         publishRevokeAudit(session, reason);
         return true;
     }

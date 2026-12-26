@@ -162,6 +162,7 @@ public class IndexedAuthorizationKickoutService implements AuthorizationKickoutS
         tokenRevoker.revokeAccessToken(authorization);
         authorizationService.remove(authorization);
         sessionRegistry.remove(authorization);
+        DerivedAuthorizations.revoke(authorization, authorizationService, sessionRegistry, tokenRevoker);
         auditKickout(session);
     }
 

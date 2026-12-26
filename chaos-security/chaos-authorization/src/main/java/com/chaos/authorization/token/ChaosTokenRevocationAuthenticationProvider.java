@@ -7,6 +7,7 @@ import com.chaos.audit.AuditSupport;
 import com.chaos.authorization.kickout.AuthorizationSession;
 import com.chaos.authorization.kickout.AuthorizationSessionRegistry;
 import com.chaos.authorization.kickout.AuthorizationTokenRevoker;
+import com.chaos.authorization.kickout.DerivedAuthorizations;
 import com.chaos.security.api.token.JwtRevocationService;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.core.Authentication;
@@ -67,6 +68,7 @@ public class ChaosTokenRevocationAuthenticationProvider implements Authenticatio
             tokenRevoker.revokeAccessToken(AuthorizationSession.from(authorization));
             if (!canStillRefresh(authorization.getId())) {
                 sessionRegistry.remove(authorization);
+                DerivedAuthorizations.revoke(authorization, authorizationService, sessionRegistry, tokenRevoker);
             }
             auditEventPublisher.publish(AuditSupport.event(AuditAction.AUTH_TOKEN_REVOKE, AuditOutcome.SUCCESS)
                     .principalId(authorization.getPrincipalName())

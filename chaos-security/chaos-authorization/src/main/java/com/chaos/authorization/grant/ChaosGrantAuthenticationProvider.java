@@ -213,6 +213,11 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
                 .attribute(ChaosJwtClaims.TENANT_ID, loginUser.tenantId() == null ? "" : loginUser.tenantId())
                 .attribute(AuthorizationSessionAttributes.LOGIN_CONTEXT, loginContext)
                 .attribute(AuthorizationSessionAttributes.SESSION_STARTED_AT, System.currentTimeMillis());
+        String parentAuthorizationId = handler.parentAuthorizationId(loginParameters);
+        if (parentAuthorizationId != null) {
+            authorizationBuilder.attribute(
+                    AuthorizationSessionAttributes.PARENT_AUTHORIZATION_ID, parentAuthorizationId);
+        }
 
         OAuth2AccessToken accessToken = generateAccessToken(
                 registeredClient, userPrincipal, grantAuthentication, authorizedScopes, authorizationBuilder);
@@ -228,6 +233,14 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
             sessionRegistry.save(authorization);
         }
         kickoutService.record(loginUser, registeredClient, authorization, loginContext);
+        if (parentAuthorizationId != null && authorizationService.findById(parentAuthorizationId) == null) {
+            // 换取期间来源会话已经退出：退出时还看不到这个授权，由这里撤回。令牌没有返回给客户端，不需要拉黑
+            authorizationService.remove(authorization);
+            if (sessionRegistry != null && !sessionRegistry.isNoop()) {
+                sessionRegistry.remove(authorization);
+            }
+            throw oauth2(OAuth2ErrorCodes.INVALID_GRANT, "the source session has ended");
+        }
         publishLoginSuccess(registeredClient, loginUser, loginContext);
         return new OAuth2AccessTokenAuthenticationToken(
                 registeredClient, clientPrincipal, accessToken, refreshToken, additionalParameters(loginUser));
