@@ -7,6 +7,7 @@ import com.chaos.authorization.external.ExternalGrantAuthenticationHandler;
 import com.chaos.authorization.external.ExternalIdentityProvider;
 import com.chaos.authorization.external.ExternalLoginProperties;
 import com.chaos.authorization.external.LdapIdentityProvider;
+import com.chaos.authorization.external.WebOAuthIdentityProvider;
 import com.chaos.authorization.external.WeComIdentityProvider;
 import com.chaos.authorization.mfa.InMemoryMfaChallengeStore;
 import com.chaos.authorization.mfa.MfaChallengeStore;
@@ -114,6 +115,7 @@ public class ChaosAuthorizationIdentityAutoConfiguration {
             case WECOM -> new WeComIdentityProvider(name, config.getTenant(), config.getBaseUrl(),
                     config.getClientId(), config.getClientSecret(), config.getConnectTimeout(),
                     config.getReadTimeout(), clock);
+            case WECHAT, FEISHU -> new WebOAuthIdentityProvider(name, config);
             case DINGTALK -> new DingTalkIdentityProvider(name, config.getTenant(), config.getBaseUrl(),
                     config.getClientId(), config.getClientSecret(), config.getConnectTimeout(),
                     config.getReadTimeout());

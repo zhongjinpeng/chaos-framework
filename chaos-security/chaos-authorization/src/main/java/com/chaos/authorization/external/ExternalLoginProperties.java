@@ -57,7 +57,11 @@ public class ExternalLoginProperties {
         /** 企业微信。 */
         WECOM,
         /** 钉钉。 */
-        DINGTALK
+        DINGTALK,
+        /** 微信开放平台网站应用。 */
+        WECHAT,
+        /** 飞书网站应用。 */
+        FEISHU
     }
 
     /**
@@ -97,6 +101,16 @@ public class ExternalLoginProperties {
          * 企业微信的企业 ID，或钉钉应用的 Client ID。
          */
         private String clientId;
+
+        private URI redirectUri;
+
+        public URI getRedirectUri() {
+            return redirectUri;
+        }
+
+        public void setRedirectUri(URI redirectUri) {
+            this.redirectUri = redirectUri;
+        }
 
         /**
          * 企业微信应用的 Secret，或钉钉应用的 Client Secret。请通过环境变量或密钥管理注入。

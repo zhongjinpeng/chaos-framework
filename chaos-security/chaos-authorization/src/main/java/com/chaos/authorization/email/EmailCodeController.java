@@ -8,6 +8,7 @@ import com.chaos.core.net.ForwardedClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import java.util.Objects;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -35,6 +36,13 @@ public class EmailCodeController {
     private final ForwardedClientIpResolver clientIpResolver;
 
     private final SendCodeClientAuthenticator clientAuthenticator;
+
+    private EmailCodeSendPolicy policy = (clientId, tenant) -> true;
+
+    @Autowired(required = false)
+    public void setSendPolicy(EmailCodeSendPolicy policy) {
+        this.policy = Objects.requireNonNull(policy);
+    }
 
     /**
      * 创建邮箱验证码发送控制器。
@@ -78,9 +86,13 @@ public class EmailCodeController {
         if (client.status() != SendCodeClientAuthenticator.Status.AUTHENTICATED) {
             return SendCodeResponses.clientRejected(client.status());
         }
+        String tenant = SendCodeResponses.tenant(tenantId, tenantCode);
+        if (!policy.allowEmailCode(client.client().getClientId(), tenant)) {
+            return SendCodeResponses.sent(emailCodeService.ttlSeconds());
+        }
         String quotaIp = SendCodeResponses.quotaIp(true, userIp, ServletClientIps.resolve(clientIpResolver, request));
         DefaultEmailCodeService.SendResult result = emailCodeService.sendCode(
-                SendCodeResponses.tenant(tenantId, tenantCode), email, captchaId, captchaCode, quotaIp, client.client());
+                tenant, email, captchaId, captchaCode, quotaIp, client.client());
         return switch (result) {
             case SENT -> SendCodeResponses.sent(emailCodeService.ttlSeconds());
             case INVALID_EMAIL -> SendCodeResponses.badRequest("invalid_email");

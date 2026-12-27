@@ -53,6 +53,14 @@ class EmailCodeControllerTest {
     }
 
     @Test
+    void disabledTenantShouldNotReceiveMail() {
+        controller.setSendPolicy((client, tenant) -> !"t1".equals(tenant));
+        var result = controller.send("a@example.com", null, "t1", null, null, null, basic("tianyan"));
+        assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(sent).isEmpty();
+    }
+
+    @Test
     void shouldRejectAnonymousRequest() {
         var response = controller.send("a@example.com", "", null, null, null, null, new MockHttpServletRequest());
 
