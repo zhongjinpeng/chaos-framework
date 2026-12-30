@@ -32,13 +32,12 @@ chaos-docs/src/main/resources/docs/
 ├── modules/                     与 Maven 模块一一对应的参考手册
 ├── checklists/                  生产检查清单（web-service / gateway / auth-server）
 ├── templates/                   开发 / 生产配置模板（与 archetype 一致，受架构测试校验）
-├── decisions/                   已落地的技术决策记录
-└── proposals/                   尚未落地的设计提案
+└── decisions/                   已落地的技术决策记录
 ```
 
 ## 维护治理规则
 
-1. **真实模块一一对应**：`modules/` 下只放仓库真实存在的模块手册；规划中尚未落地的方案放入 `proposals/`，已落地的技术选型记录放入 `decisions/`；会话过程中的审计与交付报告不入库，结论写入 `CHANGELOG.md` 与 `optimization-roadmap.md`。
+1. **真实模块一一对应**：`modules/` 下只放仓库真实存在的模块手册；有待评审的框架提案时按需创建 `proposals/`，已落地的技术选型记录放入 `decisions/`；会话过程中的审计与交付报告不入库，结论写入 `CHANGELOG.md` 与 `optimization-roadmap.md`。
 2. **自动生成文档禁手改**：修改 `@ConfigurationProperties` 或其字段 JavaDoc 后，必须先编译再执行 `python3 scripts/generate-configuration-reference.py` 重新生成 `configuration-reference.md`。
 3. **配置模板双向同步**：修改 `templates/<scenario>/application*.yml` 后必须同步 `chaos-archetypes`，由 `ArchetypeArchitectureTest` 与 `ConfigurationTemplatesTest` 自动校验。
 4. **零断链约束**：新增、移动或重命名文档时，同步更新 `index.md` 与根 `README.md`，确保所有仓库内相对路径链接可解析。

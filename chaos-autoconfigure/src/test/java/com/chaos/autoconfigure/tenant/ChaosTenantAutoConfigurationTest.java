@@ -243,7 +243,7 @@ class ChaosTenantAutoConfigurationTest {
         new WebApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(ChaosTenantAutoConfiguration.class))
                 .withPropertyValues(
-                        "chaos.tenant.platform-tenant-id=gongcelian",
+                        "chaos.tenant.platform-tenant-id=root-tenant",
                         "chaos.tenant.policy.enforce=true",
                         "chaos.tenant.policy.denied-error-code=COMMON_TENANT_ACCESS_FORBIDDEN",
                         "chaos.tenant.policy.denied-message=当前租户无权访问该接口",
@@ -257,17 +257,17 @@ class ChaosTenantAutoConfigurationTest {
                     assertThat(context).hasNotFailed();
                     com.chaos.tenant.PlatformTenantContext tenantContext =
                             context.getBean(com.chaos.tenant.PlatformTenantContext.class);
-                    assertThat(tenantContext.platformTenantId()).isEqualTo("gongcelian");
-                    assertThat(tenantContext.isPlatformTenant("gongcelian")).isTrue();
+                    assertThat(tenantContext.platformTenantId()).isEqualTo("root-tenant");
+                    assertThat(tenantContext.isPlatformTenant("root-tenant")).isTrue();
                     assertThat(tenantContext.isPlatformTenant("org-a")).isFalse();
 
                     TenantAccessAuthorizer authorizer = context.getBean(TenantAccessAuthorizer.class);
                     assertThat(authorizer)
                             .isInstanceOf(com.chaos.tenant.access.ConfigurableTenantAccessAuthorizer.class);
-                    assertThat(authorizer.isAllowed("PLATFORM", "gongcelian")).isTrue();
+                    assertThat(authorizer.isAllowed("PLATFORM", "root-tenant")).isTrue();
                     assertThat(authorizer.isAllowed("PLATFORM", "org-a")).isFalse();
                     assertThat(authorizer.isAllowed("PUBLIC_SUBMIT", "org-a")).isTrue();
-                    assertThat(authorizer.isAllowed("PUBLIC_SUBMIT", "gongcelian")).isFalse();
+                    assertThat(authorizer.isAllowed("PUBLIC_SUBMIT", "root-tenant")).isFalse();
                     assertThat(authorizer.isAllowed("PUBLIC_READ", "org-a")).isTrue();
                     assertThat(authorizer.isAllowed("PUBLIC", "")).isTrue();
 
@@ -284,14 +284,14 @@ class ChaosTenantAutoConfigurationTest {
     @Test
     void shouldUseLoginUserProviderForPlatformTenantContextWhenPresent() {
         com.chaos.security.api.auth.LoginUser user = new com.chaos.security.api.auth.LoginUser(
-                "u1", "alice", "gongcelian", java.util.Set.of(), java.util.Set.of());
+                "u1", "alice", "root-tenant", java.util.Set.of(), java.util.Set.of());
         contextRunner
                 .withBean(com.chaos.security.api.auth.LoginUserProvider.class, () -> () -> java.util.Optional.of(user))
-                .withPropertyValues("chaos.tenant.platform-tenant-id=gongcelian")
+                .withPropertyValues("chaos.tenant.platform-tenant-id=root-tenant")
                 .run(context -> {
                     com.chaos.tenant.PlatformTenantContext tenantContext =
                             context.getBean(com.chaos.tenant.PlatformTenantContext.class);
-                    assertThat(tenantContext.currentTenantId()).isEqualTo("gongcelian");
+                    assertThat(tenantContext.currentTenantId()).isEqualTo("root-tenant");
                     assertThat(tenantContext.isPlatformTenant()).isTrue();
                 });
     }

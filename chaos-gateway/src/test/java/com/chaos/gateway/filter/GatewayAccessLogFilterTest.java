@@ -20,7 +20,7 @@ class GatewayAccessLogFilterTest {
     void coversGatewayChainAndAggregatesDownstreamStage() {
         GatewayAccessLogFilter accessLogFilter = new GatewayAccessLogFilter("gateway", "test");
         GatewayDownstreamTimingFilter downstreamTimingFilter = new GatewayDownstreamTimingFilter();
-        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/quant/api").build());
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/store/api").build());
         exchange.getAttributes().put(ChaosHeaders.TRACE_ID, "trace-1");
 
         accessLogFilter.filter(

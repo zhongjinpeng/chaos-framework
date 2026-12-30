@@ -83,4 +83,4 @@ CLI 模板通过 `scripts/chaos create project <name> --template <模板>` 使�
 - [升级指南](upgrade.md)：表结构变更、自定义 SPI 需要覆盖的新方法和升级前要确认的配置。
 - [优化路线](optimization-roadmap.md)：未闭环事项与已知设计边界。
 - 决策记录（`decisions/`）：[chaos-excel 采用 POI 单引擎](decisions/chaos-excel-poi-engine.md)。
-- 提案（`proposals/`，未落地）：[chaos-iam 统一权限中心](proposals/chaos-iam.md)。
+- 统一身份与权限中心由独立仓库 `chaos-iam` 提供。服务、领域模型和网关协议见该仓库的 `docs/README.md`。框架侧的令牌签发能力见 [chaos-authorization](modules/chaos-authorization.md)。

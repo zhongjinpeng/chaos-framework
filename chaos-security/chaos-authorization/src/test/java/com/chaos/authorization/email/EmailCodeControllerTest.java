@@ -38,24 +38,25 @@ class EmailCodeControllerTest {
     private final EmailCodeController controller;
 
     EmailCodeControllerTest() {
-        RegisteredClient tianyan = client("tianyan", ChaosAuthorizationGrantTypes.EMAIL_CODE, ClientSettings.builder()
+        RegisteredClient sandbox = client("sandbox", ChaosAuthorizationGrantTypes.EMAIL_CODE, ClientSettings.builder()
                 .setting(ClientCodeSettings.EMAIL_REQUIRE_CAPTCHA, false)
-                .setting(ClientCodeSettings.EMAIL_SUBJECT, "【天眼】登录验证码")
+                .setting(ClientCodeSettings.EMAIL_SUBJECT, "【示例商城】登录验证码")
                 .build());
-        RegisteredClient xisu = client("xisu", ChaosAuthorizationGrantTypes.EMAIL_CODE, ClientSettings.builder().build());
+        RegisteredClient defaultPolicy = client("default-policy", ChaosAuthorizationGrantTypes.EMAIL_CODE,
+                ClientSettings.builder().build());
         RegisteredClient admin = client("admin", AuthorizationGrantType.REFRESH_TOKEN, ClientSettings.builder().build());
         DefaultEmailCodeService service = new DefaultEmailCodeService(
                 new InMemoryEmailCodeStore(100), sent::add, captchaService, 6, Duration.ofMinutes(5), Duration.ZERO,
                 true, null);
         controller = new EmailCodeController(service, new ForwardedClientIpResolver(),
-                new SendCodeClientAuthenticator(new InMemoryRegisteredClientRepository(tianyan, xisu, admin),
+                new SendCodeClientAuthenticator(new InMemoryRegisteredClientRepository(sandbox, defaultPolicy, admin),
                         PasswordEncoderFactories.createDelegatingPasswordEncoder()));
     }
 
     @Test
     void disabledTenantShouldNotReceiveMail() {
         controller.setSendPolicy((client, tenant) -> !"t1".equals(tenant));
-        var result = controller.send("a@example.com", null, "t1", null, null, null, basic("tianyan"));
+        var result = controller.send("a@example.com", null, "t1", null, null, null, basic("sandbox"));
         assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(sent).isEmpty();
     }
@@ -80,16 +81,16 @@ class EmailCodeControllerTest {
 
     @Test
     void shouldApplyClientSettings() {
-        var tianyan = controller.send("a@example.com", "t1", null, null, null, "203.0.113.9", basic("tianyan"));
-        var xisu = controller.send("b@example.com", "t1", null, null, null, null, basic("xisu"));
+        var sandbox = controller.send("a@example.com", "t1", null, null, null, "203.0.113.9", basic("sandbox"));
+        var defaultPolicy = controller.send("b@example.com", "t1", null, null, null, null, basic("default-policy"));
 
-        assertThat(tianyan.getStatusCode()).as("天眼关闭了图形验证码").isEqualTo(HttpStatus.OK);
-        assertThat(xisu.getStatusCode()).as("析溯沿用全局 require-captcha=true").isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(xisu.getBody()).containsEntry("error", "invalid_captcha");
+        assertThat(sandbox.getStatusCode()).as("示例商城关闭了图形验证码").isEqualTo(HttpStatus.OK);
+        assertThat(defaultPolicy.getStatusCode()).as("未单独配置的客户端沿用全局 require-captcha=true").isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(defaultPolicy.getBody()).containsEntry("error", "invalid_captcha");
         assertThat(sent).singleElement().satisfies(message -> {
-            assertThat(message.clientId()).isEqualTo("tianyan");
+            assertThat(message.clientId()).isEqualTo("sandbox");
             assertThat(message.tenant()).isEqualTo("t1");
-            assertThat(message.subject()).isEqualTo("【天眼】登录验证码");
+            assertThat(message.subject()).isEqualTo("【示例商城】登录验证码");
             assertThat(message.from()).isNull();
         });
     }

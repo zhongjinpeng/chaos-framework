@@ -42,10 +42,10 @@ class SmsCodeControllerClientAuthTest {
 
     @Test
     void shouldPassClientIdToSenderWhenAuthenticated() {
-        var response = controller(true).send("13800138000", "", null, null, null, null, basic("tianyan-secret"));
+        var response = controller(true).send("13800138000", "", null, null, null, null, basic("sandbox-secret"));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(sent).singleElement().satisfies(message -> assertThat(message.clientId()).isEqualTo("tianyan"));
+        assertThat(sent).singleElement().satisfies(message -> assertThat(message.clientId()).isEqualTo("sandbox"));
     }
 
     @Test
@@ -77,22 +77,22 @@ class SmsCodeControllerClientAuthTest {
         List<String> legacy = new ArrayList<>();
         SmsSender sender = (tenant, mobile, code, ttl) -> legacy.add(mobile);
 
-        sender.send(new SmsCodeMessage("t1", "tianyan", "13800138000", "123456", Duration.ofMinutes(5)));
+        sender.send(new SmsCodeMessage("t1", "sandbox", "13800138000", "123456", Duration.ofMinutes(5)));
 
         assertThat(legacy).containsExactly("13800138000");
     }
 
     private SmsCodeController controller(boolean allowAnonymous) {
-        RegisteredClient tianyan = RegisteredClient.withId("tianyan")
-                .clientId("tianyan")
-                .clientSecret("{noop}tianyan-secret")
+        RegisteredClient sandbox = RegisteredClient.withId("sandbox")
+                .clientId("sandbox")
+                .clientSecret("{noop}sandbox-secret")
                 .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
                 .authorizationGrantType(ChaosAuthorizationGrantTypes.SMS_CODE)
                 .build();
         DefaultSmsCodeService service = new DefaultSmsCodeService(
                 new InMemorySmsCodeStore(100), recordingSender, null, 6, Duration.ofMinutes(5), Duration.ZERO, false);
         return new SmsCodeController(service, new ForwardedClientIpResolver(),
-                new SendCodeClientAuthenticator(new InMemoryRegisteredClientRepository(tianyan),
+                new SendCodeClientAuthenticator(new InMemoryRegisteredClientRepository(sandbox),
                         PasswordEncoderFactories.createDelegatingPasswordEncoder()),
                 allowAnonymous);
     }
@@ -100,7 +100,7 @@ class SmsCodeControllerClientAuthTest {
     private static MockHttpServletRequest basic(String secret) {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Basic " + Base64.getEncoder()
-                .encodeToString(("tianyan:" + secret).getBytes(StandardCharsets.UTF_8)));
+                .encodeToString(("sandbox:" + secret).getBytes(StandardCharsets.UTF_8)));
         return request;
     }
 }

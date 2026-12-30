@@ -409,7 +409,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.mybatis.id-generator.namespace` | `String` |  | Redis 节点租约命名空间：同一命名空间内的实例共享 1024 个节点槽位。 |  | `chaos-mybatis` |
 | `chaos.mybatis.id-generator.node-allocation` | `NodeAllocation` | `auto` | 节点分配方式。 |  | `chaos-mybatis` |
 | `chaos.mybatis.id-generator.node-id` | `Integer` |  | 统一 10 位雪花节点编号（0-1023），等价于 `workerId = nodeId & 31` 与 `datacenterId = nodeId >> 5`； 与 `worker-id`/`datacenter-id` 互斥，不能同时配置。 |  | `chaos-mybatis` |
-| `chaos.mybatis.id-generator.required-prod-env-property` | `String` | `""` | 生产环境（激活 `prod`/`production`/`prd` profile 或开启生产安全模式）强制要求显式存在的 环境属性或环境变量名（例如 `GONGCELIAN_SNOWFLAKE_NODE_ID`）；留空时不额外校验特定环境变量名。 |  | `chaos-mybatis` |
+| `chaos.mybatis.id-generator.required-prod-env-property` | `String` | `""` | 生产环境（激活 `prod`/`production`/`prd` profile 或开启生产安全模式）强制要求显式存在的 环境属性或环境变量名（例如 `APP_SNOWFLAKE_NODE_ID`）；留空时不额外校验特定环境变量名。 |  | `chaos-mybatis` |
 | `chaos.mybatis.id-generator.worker-id` | `Long` |  | 工作机器 ID，取值范围 0-31；生产多节点建议显式指定且保持唯一组合。 |  | `chaos-mybatis` |
 | `chaos.mybatis.pagination.max-limit` | `Long` | `500` | 单页最大条数。 |  | `chaos-mybatis` |
 | `chaos.mybatis.pagination.overflow` | `Boolean` | `false` | 页码超过总页数时是否回到第一页。 |  | `chaos-mybatis` |

@@ -150,7 +150,12 @@ flowchart TB
 | chaos-transaction | 已合并入 `chaos-service`（`TransactionExecutor`、`TransactionalSideEffects`） |
 | chaos-job | 已合并入 `chaos-service`（`com.chaos.service.job.DistributedJobRunner`） |
 | chaos-storage-document | 已合并入 `chaos-excel`（`FileSignatures`、`OfficeDocuments`） |
-| chaos-iam | 未落地，仓库中不存在（规划见 `proposals/chaos-iam.md`） |
+
+### 同名服务与框架模块
+
+- 独立仓库 `chaos-iam` 包含 `iam-api`、`iam-client-starter`、`iam-server` 和 `iam-auth-server`。租户、用户、角色和客户端管理归 IAM。框架提供[令牌签发](modules/chaos-authorization.md)和[资源服务安全能力](modules/chaos-security.md)。
+- 独立仓库 `chaos-job` 负责集中调度和执行器管理。上表的历史名称指框架内部的分布式任务工具。
+- 独立仓库 `chaos-gateway` 负责平台路由与部署配置，依赖框架的 [chaos-gateway 模块](modules/chaos-gateway.md)。
 
 ## 2. Module Responsibilities
 

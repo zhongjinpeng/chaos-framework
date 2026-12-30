@@ -911,7 +911,7 @@ public class ChaosMybatisProperties {
 
         /**
          * 生产环境（激活 {@code prod}/{@code production}/{@code prd} profile 或开启生产安全模式）强制要求显式存在的
-         * 环境属性或环境变量名（例如 {@code GONGCELIAN_SNOWFLAKE_NODE_ID}）；留空时不额外校验特定环境变量名。
+         * 环境属性或环境变量名（例如 {@code APP_SNOWFLAKE_NODE_ID}）；留空时不额外校验特定环境变量名。
          */
         private String requiredProdEnvProperty = "";
 

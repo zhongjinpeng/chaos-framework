@@ -23,7 +23,7 @@ class SendCodeClientAuthenticatorTest {
 
     private final SendCodeClientAuthenticator authenticator = new SendCodeClientAuthenticator(
             new InMemoryRegisteredClientRepository(
-                    client("tianyan", "{noop}tianyan-secret", ChaosAuthorizationGrantTypes.EMAIL_CODE,
+                    client("sandbox", "{noop}sandbox-secret", ChaosAuthorizationGrantTypes.EMAIL_CODE,
                             ClientAuthenticationMethod.CLIENT_SECRET_BASIC, ClientAuthenticationMethod.CLIENT_SECRET_POST),
                     client("admin", "{noop}admin-secret", AuthorizationGrantType.REFRESH_TOKEN,
                             ClientAuthenticationMethod.CLIENT_SECRET_BASIC),
@@ -39,17 +39,17 @@ class SendCodeClientAuthenticatorTest {
 
     @Test
     void shouldAuthenticateWithHttpBasic() {
-        SendCodeClientAuthenticator.Result result = authenticate(basic("tianyan", "tianyan-secret"));
+        SendCodeClientAuthenticator.Result result = authenticate(basic("sandbox", "sandbox-secret"));
 
         assertThat(result.status()).isEqualTo(SendCodeClientAuthenticator.Status.AUTHENTICATED);
-        assertThat(result.client().getClientId()).isEqualTo("tianyan");
+        assertThat(result.client().getClientId()).isEqualTo("sandbox");
     }
 
     @Test
     void shouldAuthenticateWithFormParameters() {
         MockHttpServletRequest request = new MockHttpServletRequest();
-        request.addParameter("client_id", "tianyan");
-        request.addParameter("client_secret", "tianyan-secret");
+        request.addParameter("client_id", "sandbox");
+        request.addParameter("client_secret", "sandbox-secret");
 
         assertThat(authenticate(request).status()).isEqualTo(SendCodeClientAuthenticator.Status.AUTHENTICATED);
     }
@@ -57,14 +57,14 @@ class SendCodeClientAuthenticatorTest {
     @Test
     void shouldRejectInvalidCredentials() {
         MockHttpServletRequest missingSecret = new MockHttpServletRequest();
-        missingSecret.addParameter("client_id", "tianyan");
+        missingSecret.addParameter("client_id", "sandbox");
         MockHttpServletRequest postNotAllowed = new MockHttpServletRequest();
         postNotAllowed.addParameter("client_id", "basic-only");
         postNotAllowed.addParameter("client_secret", "basic-secret");
         MockHttpServletRequest malformed = new MockHttpServletRequest();
         malformed.addHeader("Authorization", "Basic not-base64!");
 
-        assertThat(authenticate(basic("tianyan", "wrong")).status())
+        assertThat(authenticate(basic("sandbox", "wrong")).status())
                 .isEqualTo(SendCodeClientAuthenticator.Status.INVALID_CLIENT);
         assertThat(authenticate(basic("unknown", "secret")).status())
                 .isEqualTo(SendCodeClientAuthenticator.Status.INVALID_CLIENT);

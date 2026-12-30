@@ -41,14 +41,14 @@ class MailEmailSenderTest {
         MailSender mailSender = mock(MailSender.class);
         MailEmailSender sender = new MailEmailSender(mailSender, "noreply@example.com", "登录验证码", "验证码 {code}");
 
-        sender.send(new EmailCodeMessage("t1", "tianyan", "alice@example.com", "123456", Duration.ofMinutes(5),
-                "noreply@tianyan.example.com", "【天眼】登录验证码", "【天眼】验证码 {code}，{minutes} 分钟内有效"));
+        sender.send(new EmailCodeMessage("t1", "sandbox", "alice@example.com", "123456", Duration.ofMinutes(5),
+                "noreply@sandbox.example.com", "【示例商城】登录验证码", "【示例商城】验证码 {code}，{minutes} 分钟内有效"));
 
         ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mailSender).send(captor.capture());
         SimpleMailMessage message = captor.getValue();
-        assertThat(message.getFrom()).isEqualTo("noreply@tianyan.example.com");
-        assertThat(message.getSubject()).isEqualTo("【天眼】登录验证码");
-        assertThat(message.getText()).isEqualTo("【天眼】验证码 123456，5 分钟内有效");
+        assertThat(message.getFrom()).isEqualTo("noreply@sandbox.example.com");
+        assertThat(message.getSubject()).isEqualTo("【示例商城】登录验证码");
+        assertThat(message.getText()).isEqualTo("【示例商城】验证码 123456，5 分钟内有效");
     }
 }

@@ -234,14 +234,14 @@ chaos:
   authorization:
     client:
       registrations:
-        tianyan:
-          secret: ${TIANYAN_CLIENT_SECRET_HASH}
+        sandbox:
+          secret: ${SANDBOX_CLIENT_SECRET_HASH}
           grant-types: [password, email_code, refresh_token]
           email:
-            require-captcha: false          # 天眼后端自己做了人机校验
-            from: noreply@tianyan.example.com
-            subject: 【天眼】登录验证码
-            text-template: 【天眼】您的验证码是 {code}，{minutes} 分钟内有效。
+            require-captcha: false          # 示例商城后端自己做了人机校验
+            from: noreply@sandbox.example.com
+            subject: 【示例商城】登录验证码
+            text-template: 【示例商城】您的验证码是 {code}，{minutes} 分钟内有效。
           sms:
             require-captcha: true
 ```
