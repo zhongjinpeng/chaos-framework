@@ -1,4 +1,4 @@
-"""Tests for scripts/migrate-config.py (chaos 1.0.x -> 2.0.0 configuration migration).
+"""Tests for scripts/migrate-config.py.
 
 Run with: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 """

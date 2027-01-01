@@ -93,7 +93,7 @@ public final class LocalObjectStorage {
      *
      * @param key 符合本存储格式的相对键
      * @return 存在返回 {@code true}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public boolean exists(String key) {
         return Files.isRegularFile(resolve(key));
@@ -107,7 +107,7 @@ public final class LocalObjectStorage {
      * @param olderThan 残留判定时长，必须为正
      * @return 删除的文件数
      * @throws IOException 遍历存储目录失败时抛出；单个文件删除失败会被跳过
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public int purgeStaleTemporaryFiles(Duration olderThan) throws IOException {
         if (olderThan == null || olderThan.isNegative() || olderThan.isZero()) {

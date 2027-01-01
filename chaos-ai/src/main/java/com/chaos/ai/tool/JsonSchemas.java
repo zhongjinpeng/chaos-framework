@@ -28,7 +28,7 @@ import java.util.UUID;
  * record 与普通类（非静态字段）。字段说明与是否必填由 {@link AiField} 声明。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class JsonSchemas {
 

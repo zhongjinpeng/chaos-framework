@@ -7,7 +7,7 @@ package com.chaos.core.ops;
  * 由装配层把它接到审计事件发布器上。没有注册实现时使用 {@link #noop()}，端点自身的 WARN 日志仍然保留。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface OpsAuditRecorder {

@@ -19,7 +19,7 @@ import org.springframework.security.web.authentication.AuthenticationConverter;
  * 设备号取 {@code X-Device-Id} 请求头，未传请求头时保留表单参数，与自定义 grant_type 的处理一致。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class ChaosAuthorizationCodeAuthenticationConverter implements AuthenticationConverter {
 

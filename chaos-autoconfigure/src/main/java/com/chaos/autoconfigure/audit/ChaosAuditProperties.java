@@ -92,7 +92,7 @@ public class ChaosAuditProperties {
     /**
      * 审计属性脱敏配置：在内置关键字之上追加业务关键字，日志审计与 JDBC 审计共用。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static class Sanitizer {
 

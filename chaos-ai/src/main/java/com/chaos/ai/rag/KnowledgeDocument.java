@@ -14,7 +14,7 @@ import java.util.Set;
  * @param readers  允许检索的标识，见 {@link KnowledgeReaders}；不能为空，全员可见须显式写 {@link KnowledgeReaders#EVERYONE}
  * @param metadata 自定义属性，可在检索时按等值过滤
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record KnowledgeDocument(String id, String title, String content, String source, Set<String> readers,
                                 Map<String, String> metadata) {

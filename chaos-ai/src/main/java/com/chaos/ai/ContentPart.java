@@ -10,7 +10,7 @@ import java.util.Set;
  * 多模态消息中的单个内容片段。当前仅用于用户消息，支持文本、Base64 编码图片与 HTTPS 图片地址。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public sealed interface ContentPart permits ContentPart.TextPart, ContentPart.ImageDataPart, ContentPart.ImageUrlPart {
 

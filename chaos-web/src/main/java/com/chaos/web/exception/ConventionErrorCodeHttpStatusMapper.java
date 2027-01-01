@@ -52,7 +52,7 @@ public final class ConventionErrorCodeHttpStatusMapper implements ErrorCodeHttpS
      * @param exactStatuses 精确错误码到 HTTP 状态的覆写映射（最高优先级），可为空
      * @param suffixStatuses 自定义错误码后缀到 HTTP 状态的覆写映射（优先于内置后缀约定），可为空
      * @param defaultStatus 命中业务范围但未匹配任何规则时的默认状态，为空时取 400
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public ConventionErrorCodeHttpStatusMapper(
             Predicate<String> applies,
@@ -75,7 +75,7 @@ public final class ConventionErrorCodeHttpStatusMapper implements ErrorCodeHttpS
      * @param exactStatuses 精确错误码到 HTTP 状态的覆写映射，可为空
      * @param suffixStatuses 自定义错误码后缀到 HTTP 状态的覆写映射，可为空
      * @param defaultStatus 命中前缀但未匹配任何规则时的默认状态，为空时取 400
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public ConventionErrorCodeHttpStatusMapper(
             Set<String> prefixes,

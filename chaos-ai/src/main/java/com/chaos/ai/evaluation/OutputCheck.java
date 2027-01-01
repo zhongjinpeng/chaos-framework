@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
  * 对模型输出的一项检查。能用确定性规则判断的优先用规则，只有语义判断才用 {@link #judgedBy}。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface OutputCheck {

@@ -7,7 +7,7 @@ import java.time.Duration;
  * {@link InMemoryTokenUsageStore} 只适用于单实例开发环境。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public interface TokenUsageStore {
 

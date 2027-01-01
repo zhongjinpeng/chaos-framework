@@ -7,7 +7,7 @@ package com.chaos.security.token;
  * @param checkEnabled 是否检查撤销黑名单
  * @param failOpen 撤销服务异常时是否放行；{@code false} 时返回 503
  * @author Michael
- * @since 2.0.0
+ * @since 1.0.0
  */
 public record TokenRevocationPolicy(boolean checkEnabled, boolean failOpen) {
 

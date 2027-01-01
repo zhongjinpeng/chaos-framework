@@ -42,7 +42,7 @@ public interface SnowflakeNodeLease extends AutoCloseable {
      * 从单个原子字段返回。</p>
      *
      * @return 节点组合编号
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default long nodeId() {
         return datacenterId() * 32 + workerId();

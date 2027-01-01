@@ -7,7 +7,7 @@ package com.chaos.storage;
  * @param etag 后端返回的分片标签，完成上传时原样传回
  * @param size 分片实际字节数
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record UploadedPart(int partNumber, String etag, long size) {
 }

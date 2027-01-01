@@ -148,7 +148,7 @@ public class ReliableMessageConsumerFactory {
      *
      * @param inbox Inbox 模板，不能为 {@code null}
      * @return 使用 Inbox 的工厂
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public ReliableMessageConsumerFactory withInbox(InboxTemplate inbox) {
         return new ReliableMessageConsumerFactory(idempotentRepository, idempotentRequired, consumerGroup, appName,

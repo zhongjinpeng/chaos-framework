@@ -7,7 +7,7 @@ import java.math.BigInteger;
  * Excel 数字单元格只保留 15 位有效数字，超出的长整数与高精度小数必须按文本写入，否则末尾几位会被静默改掉。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 final class NumberPrecision {
 

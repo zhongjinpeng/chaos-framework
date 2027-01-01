@@ -14,7 +14,7 @@ import java.util.Objects;
  * </pre>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Beta
 public final class Prompts {

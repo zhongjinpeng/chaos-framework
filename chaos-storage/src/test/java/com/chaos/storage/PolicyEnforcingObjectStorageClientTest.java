@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * 策略装饰器对 4.4.0 新增写入口（元数据上传、复制、分片、预签名 PUT）的约束测试。
+ * 策略装饰器对各写入口（元数据上传、复制、分片、预签名 PUT）的约束测试。
  */
 class PolicyEnforcingObjectStorageClientTest {
 

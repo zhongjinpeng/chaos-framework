@@ -27,7 +27,7 @@ import java.util.StringJoiner;
  * 因此默认开启 pgvector 0.8 的迭代扫描；使用更低版本时必须关闭。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Beta
 public class PgVectorStore implements VectorStore {

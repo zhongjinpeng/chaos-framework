@@ -9,7 +9,7 @@ package com.chaos.storage;
  * {@link UnsupportedOperationException}。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class ObjectStorageException extends RuntimeException {
 

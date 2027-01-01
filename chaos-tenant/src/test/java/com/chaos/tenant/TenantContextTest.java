@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
  * {@link TenantContext} 测试。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 class TenantContextTest {
 

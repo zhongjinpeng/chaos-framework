@@ -16,7 +16,7 @@ import javax.crypto.spec.SecretKeySpec;
  * RFC 6238 动态口令：HMAC-SHA1、6 位、30 秒，与常见的身份验证器 App 兼容。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class Totp {
 

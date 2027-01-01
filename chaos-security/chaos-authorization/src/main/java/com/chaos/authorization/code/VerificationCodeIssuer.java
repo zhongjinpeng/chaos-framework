@@ -17,7 +17,7 @@ import java.util.function.Predicate;
  * 存储只保存 {@code SHA-256(tenant:target:code)} 摘要，不保存明文验证码。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public final class VerificationCodeIssuer {
 

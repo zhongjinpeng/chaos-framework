@@ -15,7 +15,7 @@ import java.util.TreeSet;
  * 代码渲染共用的列筛选、import 输出与转义工具（由 {@link CodeGenerator} 及各渲染类调用）。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 final class CodeGeneratorSupport {
 

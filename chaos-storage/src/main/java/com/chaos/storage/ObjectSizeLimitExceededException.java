@@ -9,7 +9,7 @@ import java.io.IOException;
  * 最终以 {@link IllegalArgumentException} 抛给调用方。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class ObjectSizeLimitExceededException extends IOException {
 

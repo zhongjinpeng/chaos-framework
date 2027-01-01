@@ -129,7 +129,7 @@ public final class ApiSignatures {
      *
      * @param rawQuery 原始查询串，可为空
      * @return 可以解码时返回 {@code true}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static boolean isWellFormedQuery(String rawQuery) {
         try {

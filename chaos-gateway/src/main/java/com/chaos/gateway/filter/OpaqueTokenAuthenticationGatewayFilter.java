@@ -238,6 +238,10 @@ public class OpaqueTokenAuthenticationGatewayFilter implements GlobalFilter, Ord
         if (!tenantId.isBlank()) {
             exchange.getAttributes().put(GatewayExchangeAttributes.AUTHENTICATED_TENANT_ID, tenantId);
         }
+        String clientId = claim(principal, ChaosJwtClaims.CLIENT_ID);
+        if (!clientId.isBlank()) {
+            exchange.getAttributes().put(GatewayExchangeAttributes.AUTHENTICATED_CLIENT_ID, clientId);
+        }
         GatewayExchangeAttributes.putAuthenticatedAuthorities(
                 exchange,
                 ChaosJwtClaims.asStringSet(principal.getAttributes().get(ChaosJwtClaims.ROLES)),

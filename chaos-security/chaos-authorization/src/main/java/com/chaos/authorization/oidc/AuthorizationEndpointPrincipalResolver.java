@@ -14,7 +14,7 @@ import org.springframework.security.oauth2.server.authorization.oidc.authenticat
  * 没有注册 Bean 时过滤器链不做任何改动。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public interface AuthorizationEndpointPrincipalResolver {
 

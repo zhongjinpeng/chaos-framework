@@ -13,7 +13,7 @@ import java.util.Objects;
  * @param email       邮箱，可以为空
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record ExternalIdentity(String provider, String subject, String username, String displayName, String mobile,
                                String email) {

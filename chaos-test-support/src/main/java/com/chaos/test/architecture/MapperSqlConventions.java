@@ -88,7 +88,7 @@ public final class MapperSqlConventions {
      * 识别同一标记。</p>
      *
      * @param javaSourceRoot Maven 主源码目录，例如 {@code src/main/java}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static void assertNoJdbcAccess(Path javaSourceRoot) {
         List<String> violations = new ArrayList<>();

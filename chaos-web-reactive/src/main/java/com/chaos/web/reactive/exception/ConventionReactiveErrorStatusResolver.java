@@ -17,7 +17,7 @@ import org.springframework.http.HttpStatus;
  * 内置后缀约定，都没命中时取默认状态码。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class ConventionReactiveErrorStatusResolver implements Function<String, HttpStatus> {
 

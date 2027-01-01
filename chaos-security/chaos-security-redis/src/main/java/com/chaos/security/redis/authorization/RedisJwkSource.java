@@ -46,9 +46,9 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
  *     {@link #setMigratePlaintext(boolean)} 显式开启迁移，由下一次加载或轮换以 CAS 原子替换为密文。</li>
  * </ul>
  *
- * <p><strong>升级要求</strong>：两阶段轮换期间集合中同时存在两把私钥（当前签名密钥与待启用的新密钥）。
- * 2.0.0 及更早版本的实例只按"带私钥"挑选签名密钥，会因匹配到多把密钥而签发失败。调用 {@link #rotate(RSAKey)}
- * 之前，必须确认所有授权服务器实例都已升级到支持 {@link SigningKeySource} 的版本。</p>
+ * <p><strong>轮换前提</strong>：两阶段轮换期间集合中同时存在两把私钥（当前签名密钥与待启用的新密钥）。
+ * 只按"带私钥"挑选签名密钥的实例会因匹配到多把密钥而签发失败。调用 {@link #rotate(RSAKey)}
+ * 之前，必须确认所有授权服务器实例都支持 {@link SigningKeySource}。</p>
  *
  * @author Michael
  * @since 1.0.0

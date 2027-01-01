@@ -9,7 +9,7 @@ import org.springframework.security.oauth2.core.OAuth2Error;
  * 第一步验证已通过，需要提交第二步验证码。token 端点返回 {@code mfa_required} 与 {@code mfa_token}。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class MfaRequiredException extends OAuth2AuthenticationException {
 

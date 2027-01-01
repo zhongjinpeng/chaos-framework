@@ -92,7 +92,7 @@ public class OutboxDispatchScheduler implements AutoCloseable {
      * 已发送消息清理的周期任务；未开启清理时为空。配置了分布式锁时每轮仅持锁实例执行。
      *
      * @return 清理任务，由调用方启动和停止
-     * @since 3.0.0
+     * @since 1.0.0
      */
     public Optional<PeriodicTask> cleanupTask() {
         return settings.cleanupEnabled() ? Optional.of(cleanupTask) : Optional.empty();

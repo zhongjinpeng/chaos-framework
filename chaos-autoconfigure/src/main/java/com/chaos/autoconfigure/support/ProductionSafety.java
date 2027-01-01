@@ -101,7 +101,7 @@ public final class ProductionSafety {
      * @deprecated 名字与行为不符，请改用 {@link #checkUnsafeDefaultBeans}；
      *             只需告警时配置 {@code chaos.production-safety.fail-fast=false}。
      */
-    @Deprecated(since = "4.4.0")
+    @Deprecated(since = "1.0.0")
     public static void warnUnsafeDefaultBeans(
             Environment environment,
             ConfigurableListableBeanFactory beanFactory,
@@ -114,7 +114,7 @@ public final class ProductionSafety {
      *
      * @deprecated 同义方法，请改用 {@link #checkUnsafeDefaultBeans}。
      */
-    @Deprecated(since = "4.4.0")
+    @Deprecated(since = "1.0.0")
     public static void rejectUnsafeDefaultBeans(
             Environment environment,
             ConfigurableListableBeanFactory beanFactory,
@@ -299,7 +299,7 @@ public final class ProductionSafety {
      *
      * @param environment Spring 环境
      * @return 未标记时返回 {@code true}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static boolean isUnmarkedEnvironment(Environment environment) {
         return environment.getProperty(PRODUCTION_MODE_PROPERTY, Boolean.class) == null
@@ -310,7 +310,7 @@ public final class ProductionSafety {
      * 未标记环境按非生产运行时输出一次显著告警，避免忘记激活生产 profile 的部署静默跳过全部检查。
      *
      * @param environment Spring 环境
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static void warnIfUnmarkedEnvironment(Environment environment) {
         if (isEnabled(environment) && isUnmarkedEnvironment(environment) && !isProductionMode(environment)) {
@@ -332,7 +332,7 @@ public final class ProductionSafety {
      *
      * @param environment Spring 环境
      * @return 违规描述；非生产模式或没有危险开关时为空
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static List<String> unsafeSwitchViolations(Environment environment) {
         if (!isProductionEnvironment(environment)) {

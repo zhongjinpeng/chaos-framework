@@ -42,7 +42,7 @@ import org.springframework.util.ClassUtils;
  * 脱敏与观测包在具体模型上，回退时按实际调用的模型生效；配额包在最外层，无论由哪个模型完成都计入。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 final class ChaosChatModelsFactory {
 

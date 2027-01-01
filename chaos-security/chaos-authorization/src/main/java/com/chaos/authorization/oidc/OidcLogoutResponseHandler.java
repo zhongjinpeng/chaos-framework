@@ -20,7 +20,7 @@ import org.springframework.security.web.authentication.AuthenticationSuccessHand
  * 通知其他应用交给 {@link OidcBackChannelLogoutService}，任何一步失败只记录日志。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class OidcLogoutResponseHandler implements AuthenticationSuccessHandler {
 

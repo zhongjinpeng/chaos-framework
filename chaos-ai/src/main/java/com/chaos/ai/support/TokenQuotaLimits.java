@@ -7,7 +7,7 @@ package com.chaos.ai.support;
  * <p>每次调用模型都会读取，实现应使用本地缓存。抛出异常时按没有上限处理并记录告警。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface TokenQuotaLimits {

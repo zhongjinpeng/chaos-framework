@@ -17,7 +17,7 @@ import java.util.Objects;
  * 不记录提示词与回复内容。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class AuditAiCallListener implements AiCallListener {
 

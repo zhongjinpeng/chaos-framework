@@ -17,7 +17,7 @@ import java.util.Set;
  * <p>{@link #close()} 会关闭所有实现了 {@link AutoCloseable} 的模型（释放连接池），由容器在关闭时调用。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class ChatModels implements AutoCloseable {
 

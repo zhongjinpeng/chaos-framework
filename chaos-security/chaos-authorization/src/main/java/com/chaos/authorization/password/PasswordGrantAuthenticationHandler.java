@@ -92,7 +92,7 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
      * @param captchaService 图形验证码服务，可为空
      * @param loginFailureLimiter 登录失败限制器，可为空（不锁定）
      * @param globalAccountLockEnabled 是否同时按不含租户的全局账号键计数
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public PasswordGrantAuthenticationHandler(
             ChaosAuthorizationUserService userService,
@@ -221,7 +221,7 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
      * @param username 登录名
      * @param includeGlobal 是否同时清除全局账号键
      * @param tenants 登录时可能提交的租户标识（租户 ID、租户编码），可为空
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static void unlock(
             LoginFailureLimiter limiter, String username, boolean includeGlobal, String... tenants) {
@@ -249,7 +249,7 @@ public class PasswordGrantAuthenticationHandler implements ChaosGrantAuthenticat
      * @param username 登录名
      * @param includeGlobal 是否同时清除全局账号键
      * @param tenants 登录时可能提交的租户标识
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public void unlock(String username, boolean includeGlobal, String... tenants) {
         unlock(loginFailureLimiter, username, includeGlobal, tenants);

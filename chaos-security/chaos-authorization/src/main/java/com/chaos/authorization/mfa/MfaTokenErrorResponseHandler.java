@@ -17,7 +17,7 @@ import org.springframework.security.web.authentication.AuthenticationFailureHand
  * 其余错误交给原处理器。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class MfaTokenErrorResponseHandler implements AuthenticationFailureHandler {
 

@@ -261,8 +261,8 @@ public class ChaosGatewayProperties {
         private List<AccessRuleProperties> rules = List.of();
 
         /**
-         * 具备这些角色时直接放行（超级管理员）。默认 platform:super-admin；4.4.0 之前默认 admin，
-         * 容易和业务自建角色撞名，仍要使用时请显式配置。
+         * 具备这些角色时直接放行（超级管理员）。默认 platform:super-admin。
+         * 不用 admin 作默认值，因为它容易和业务自建角色撞名；确实要用时请显式配置。
          */
         private List<String> adminRoles = new ArrayList<>(List.of(RbacAuthorizationPolicy.DEFAULT_SUPER_ADMIN_ROLE));
 
@@ -664,7 +664,7 @@ public class ChaosGatewayProperties {
 
         /**
          * 限流器（如 Redis）异常时是否放行。默认拒绝（返回 429）：放行意味着打挂限流存储就能关掉网关限流。
-         * 4.4.0 之前默认放行；更看重可用性时显式设为 true。
+         * 更看重可用性时显式设为 true。
          */
         private boolean failOpen = false;
 

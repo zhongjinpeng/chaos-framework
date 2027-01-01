@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rewrite chaos 1.0.x configuration keys to the 2.0.0 layout.
+"""Rewrite renamed or removed chaos configuration keys to the current layout.
 
 Reads the same rename table the framework uses for its startup check
 (chaos-autoconfigure/src/main/resources/META-INF/chaos/renamed-properties.properties)
@@ -36,7 +36,7 @@ DEFAULT_MAPPING = (
     / "chaos-autoconfigure/src/main/resources/META-INF/chaos/renamed-properties.properties"
 )
 
-# 1.0.x defaults of the authorization rate-limit quotas, used when only one half of a pair is configured.
+# Original defaults of the authorization rate-limit quotas, used when only one half of a pair is configured.
 QUOTA_DEFAULTS = {
     "chaos.authorization.rate-limit.sms-send.per-ip": ("10", "1m"),
     "chaos.authorization.rate-limit.sms-send.per-mobile": ("10", "1h"),
@@ -622,7 +622,7 @@ def migrate_text(name: str, text: str, rules: RuleSet, report: Report) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Migrate chaos 1.0.x configuration keys to 2.0.0.")
+    parser = argparse.ArgumentParser(description="Migrate renamed or removed chaos configuration keys.")
     parser.add_argument("paths", nargs="+", help="configuration files or directories")
     parser.add_argument("--dry-run", action="store_true", help="print the changes without writing files")
     parser.add_argument("--mapping", default=str(DEFAULT_MAPPING), help="rename table (renamed-properties.properties)")

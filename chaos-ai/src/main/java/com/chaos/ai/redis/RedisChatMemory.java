@@ -16,7 +16,7 @@ import java.util.Objects;
  * 基于 Redis 列表的对话历史，每条消息一个 JSON 元素，只保留最近 {@code maxMessages} 条。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class RedisChatMemory implements ChatMemory {
 

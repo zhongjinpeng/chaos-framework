@@ -13,7 +13,7 @@ import java.util.Objects;
  *                  不能是 Cookie 里的会话凭据本身，应使用它的摘要或另行生成的标识
  * @param authenticatedAt 用户完成认证的时间，写入 {@code id_token} 的 {@code auth_time}，可为 {@code null}
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record AuthorizationEndpointPrincipal(LoginUser user, String sessionId, Instant authenticatedAt) {
 

@@ -22,15 +22,15 @@ import org.springframework.boot.origin.Origin;
 import org.springframework.core.env.Environment;
 
 /**
- * 2.0.0 配置精简后的旧配置键检测。
+ * 旧配置键检测：已改名或删除的配置键仍然存在时阻断启动。
  *
  * <p>改名映射来自 {@value #RESOURCE}。检测基于 Spring Boot 的 {@link ConfigurationPropertyName}，
  * 因此 kebab-case、camelCase、环境变量（如 {@code CHAOS_WEB_REACTIVE_XSSENABLED}）以及列表 / Map 子键
- * （如旧列表键的 {@code audiences[0]} 元素）都会被识别。2.0.0 不再兼容旧键：只要存在任何旧键就阻断启动，
+ * （如旧列表键的 {@code audiences[0]} 元素）都会被识别。旧键不再兼容：只要存在任何旧键就阻断启动，
  * 并逐条给出新键或删除说明，避免旧配置静默失效。</p>
  *
  * @author Michael
- * @since 2.0.0
+ * @since 1.0.0
  */
 public final class ChaosRenamedProperties {
 
@@ -110,12 +110,12 @@ public final class ChaosRenamedProperties {
             return;
         }
         throw new ChaosDiagnosticException(new ChaosDiagnostic(
-                "检测到 " + findings.size() + " 个 chaos 2.0.0 已改名或删除的配置项，旧配置不再生效",
+                "检测到 " + findings.size() + " 个已改名或删除的 chaos 配置项，旧配置不再生效",
                 findings,
                 List.of(
                         "按上面每一项改为新配置键（值的写法不变，除非另有说明）",
                         "批量迁移：python3 scripts/migrate-config.py --dry-run <配置文件或目录>，确认后去掉 --dry-run 就地改写",
-                        "完整对照表见 docs/upgrade.md 的“1.0.x → 2.0.0 配置迁移”")));
+                        "完整对照表见 docs/upgrade.md 的“旧配置键迁移”")));
     }
 
     /**

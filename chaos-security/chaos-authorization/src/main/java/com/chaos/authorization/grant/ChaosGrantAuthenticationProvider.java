@@ -127,7 +127,7 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
      * 创建带两步验证的自定义 grant_type 认证提供者。
      *
      * @param mfaLoginGate 两步验证，可为 {@code null}（不启用）
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public ChaosGrantAuthenticationProvider(
             List<ChaosGrantAuthenticationHandler> handlers,
@@ -156,7 +156,7 @@ public class ChaosGrantAuthenticationProvider implements AuthenticationProvider 
      * 用于按 IP 的登录配额、登录上下文、审计以及传给登录处理器的 {@code ip} 参数。名单外的客户端传入时忽略。</p>
      *
      * @param clientIds 客户端 ID，可为 {@code null}（不接受 {@code user_ip}）
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public void setUserIpTrustedClients(Collection<String> clientIds) {
         this.userIpTrustedClients = TrustedUserIps.normalize(clientIds);

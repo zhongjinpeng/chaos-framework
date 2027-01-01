@@ -14,7 +14,7 @@ import java.util.Map;
  * @param etag 后端给出的实体标签（Local 为内容 SHA-256，MinIO / OSS 为服务端 ETag），未知时为 {@code null}
  * @param userMetadata 用户元数据，key 为小写；没有时为空 Map
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record ObjectStat(
         String bucket,

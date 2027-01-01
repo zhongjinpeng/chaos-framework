@@ -6,7 +6,7 @@ import java.util.Locale;
  * 框架自有表支持的数据库，按 {@code DatabaseMetaData#getDatabaseProductName()} 识别。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public enum DatabaseType {
 

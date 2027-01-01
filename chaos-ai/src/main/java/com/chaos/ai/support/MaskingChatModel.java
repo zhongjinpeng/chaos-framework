@@ -21,7 +21,7 @@ import java.util.Objects;
  * 注意脱敏后模型看不到原始值，需要模型原样回填这些值的工具调用（例如按手机号查询）会拿到脱敏后的值。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class MaskingChatModel implements ChatModel {
 

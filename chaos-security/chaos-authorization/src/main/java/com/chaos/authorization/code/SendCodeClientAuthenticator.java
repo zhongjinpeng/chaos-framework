@@ -21,7 +21,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * 请求不带客户端凭据时视为匿名，由调用方决定是否允许。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class SendCodeClientAuthenticator {
 

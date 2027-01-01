@@ -19,12 +19,12 @@ public class RbacAuthorizationPolicy implements AuthorizationPolicy {
     /**
      * 默认超级管理员角色编码。
      *
-     * <p>4.4.0 之前默认是 {@code admin}：token 的 roles 里只要有 {@code admin} 就跳过全部权限判断，而这个名字太容易和
-     * 业务自建角色撞名（租户管理员建一个编码为 admin 的角色即可越权）。新编码带冒号，常见的角色编码规则
+     * <p>不用 {@code admin} 作默认值：否则 token 的 roles 里只要有 {@code admin} 就跳过全部权限判断，而这个名字太容易和
+     * 业务自建角色撞名（租户管理员建一个编码为 admin 的角色即可越权）。默认编码带冒号，常见的角色编码规则
      * （字母、数字、下划线、连字符）建不出同名角色。仍要使用 {@code admin} 时显式配置
      * {@code chaos.security.access.admin-roles} / {@code chaos.gateway.access.admin-roles}。</p>
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final String DEFAULT_SUPER_ADMIN_ROLE = "platform:super-admin";
 
@@ -77,7 +77,7 @@ public class RbacAuthorizationPolicy implements AuthorizationPolicy {
      * @param wildcardPermissionEnabled 是否允许主体权限编码使用 {@code *} 通配
      * @param adminTenantIds 管理员角色放行只对这些租户的主体生效（通常是平台租户）；为空时不限制租户。
      *                       多租户部署应当配置：否则任何租户里拿到管理员角色编码的主体都会跳过全部权限判断
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public RbacAuthorizationPolicy(
             String id,

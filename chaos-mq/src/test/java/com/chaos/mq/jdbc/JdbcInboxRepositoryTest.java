@@ -23,7 +23,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * 数据库识别失败后的行为。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 class JdbcInboxRepositoryTest {
 

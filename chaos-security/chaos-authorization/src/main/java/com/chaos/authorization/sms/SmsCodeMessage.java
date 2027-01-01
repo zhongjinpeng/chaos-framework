@@ -12,7 +12,7 @@ import java.util.Objects;
  * @param code 明文数字验证码
  * @param ttl 验证码有效期
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public record SmsCodeMessage(String tenant, String clientId, String mobile, String code, Duration ttl) {
 

@@ -27,7 +27,7 @@ import org.springframework.security.oauth2.server.authorization.settings.ClientS
  * 邮箱发码接口：必须认证客户端，按客户端配置发码。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 class EmailCodeControllerTest {
 

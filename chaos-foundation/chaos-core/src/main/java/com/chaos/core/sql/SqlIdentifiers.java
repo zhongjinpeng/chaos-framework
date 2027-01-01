@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
  * <p>只接受字母、数字、下划线，不支持带引号的标识符。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class SqlIdentifiers {
 

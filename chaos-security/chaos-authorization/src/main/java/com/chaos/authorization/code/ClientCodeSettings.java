@@ -11,7 +11,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * 动态注册的客户端可在构建 {@code ClientSettings} 时用这里的键名设置。值只使用字符串与布尔值。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public final class ClientCodeSettings {
 

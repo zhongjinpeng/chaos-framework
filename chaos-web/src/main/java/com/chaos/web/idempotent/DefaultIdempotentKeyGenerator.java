@@ -117,7 +117,7 @@ public class DefaultIdempotentKeyGenerator implements IdempotentKeyGenerator {
      *
      * @param requestKey 请求头原值
      * @return 没有提供或格式合法时为 {@code true}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static boolean isAcceptableRequestKey(String requestKey) {
         return requestKey == null || requestKey.isBlank() || !normalizeRequestKey(requestKey).isEmpty();

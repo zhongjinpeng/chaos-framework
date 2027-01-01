@@ -74,7 +74,7 @@ import org.springframework.util.ClassUtils;
  * </ul>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 @AutoConfiguration(afterName = {
         "org.springframework.boot.micrometer.metrics.autoconfigure.MetricsAutoConfiguration",

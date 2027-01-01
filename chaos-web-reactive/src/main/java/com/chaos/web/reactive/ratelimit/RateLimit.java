@@ -15,7 +15,7 @@ import java.lang.annotation.Target;
  * 匿名按客户端 IP。函数式路由（RouterFunction）没有处理方法，不支持本注解。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Documented
 @Target({ElementType.METHOD, ElementType.TYPE})

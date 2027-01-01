@@ -25,7 +25,7 @@ public @interface RateLimit {
      * 统计窗口内允许的请求数，与 {@link #window()} 搭配表达“每分钟 5 次”“每小时 20 次”这类配额；
      * 小于等于 0 时取 {@link #permitsPerSecond()}，再取全局默认值。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     int permits() default -1;
 
@@ -33,7 +33,7 @@ public @interface RateLimit {
      * 统计窗口，例如 {@code 30s}、{@code 5m}、{@code 1h} 或 ISO-8601 的 {@code PT1M}；为空时按 1 秒。
      * 最长 1 天。发短信验证码这类接口应写成 {@code @RateLimit(permits = 5, window = "1m")}。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     String window() default "";
 
@@ -41,7 +41,7 @@ public @interface RateLimit {
      * 限流存储（如 Redis）不可用时本接口放行还是拒绝；默认跟随 {@code chaos.web.rate-limit.fail-open}。
      * 登录、验证码、支付等防刷接口应设为 {@link RateLimitFailurePolicy#REJECT}。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     RateLimitFailurePolicy onError() default RateLimitFailurePolicy.DEFAULT;
 

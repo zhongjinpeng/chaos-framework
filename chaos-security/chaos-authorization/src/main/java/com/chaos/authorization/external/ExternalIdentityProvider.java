@@ -6,7 +6,7 @@ import java.util.Map;
  * 外部身份源，例如 LDAP、企业微信、钉钉。业务可以注册自己的实现。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public interface ExternalIdentityProvider {
 

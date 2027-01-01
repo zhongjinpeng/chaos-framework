@@ -20,7 +20,7 @@ import org.springframework.http.client.ClientHttpResponse;
  * 未超限时将已读取的字节缓存为可消费的 {@link ClientHttpResponse} 交给后续消息转换器解析。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public final class BoundedClientHttpResponseInterceptor implements ClientHttpRequestInterceptor {
 

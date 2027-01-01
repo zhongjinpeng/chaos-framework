@@ -6,7 +6,7 @@ import java.time.Instant;
  * 消费端 Inbox 存储端口：记录“某消费组已处理某条消息”，必须与业务数据写在同一个数据库事务里。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public interface InboxRepository {
 

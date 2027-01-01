@@ -13,7 +13,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * 进程内向量存储，逐条计算相似度；重启后丢失，只适用于开发与测试。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class InMemoryVectorStore implements VectorStore {
 

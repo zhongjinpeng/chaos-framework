@@ -29,7 +29,7 @@ import org.testcontainers.utility.DockerImageName;
  * 真实 pgvector 上的建表脚本、租户与权限过滤、替换与删除，以及提示词表。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Testcontainers
 class PgVectorStoreIT {

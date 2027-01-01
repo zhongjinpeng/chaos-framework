@@ -50,7 +50,7 @@ public @interface OperationLog {
      * 操作对象类型，如 {@code order}，用于按对象查询日志。
      *
      * @return 对象类型
-     * @since 4.4.0
+     * @since 1.0.0
      */
     String targetType() default "";
 
@@ -59,7 +59,7 @@ public @interface OperationLog {
      * 求值失败或结果为空时不记录。原样写入、不脱敏，不要引用手机号等敏感信息。
      *
      * @return 对象标识模板
-     * @since 4.4.0
+     * @since 1.0.0
      */
     String targetId() default "";
 

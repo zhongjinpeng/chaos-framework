@@ -26,7 +26,7 @@ import java.util.Objects;
  * </ul>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class MethodToolCallback implements ToolCallback {
 

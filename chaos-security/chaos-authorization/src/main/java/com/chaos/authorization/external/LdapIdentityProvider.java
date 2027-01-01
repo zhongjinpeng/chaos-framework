@@ -22,7 +22,7 @@ import org.springframework.security.authentication.BadCredentialsException;
  * LDAP / Active Directory：用服务账号查找用户，再以用户的 DN 与密码绑定验证。请求参数 {@code username}、{@code password}。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class LdapIdentityProvider implements ExternalIdentityProvider {
 

@@ -12,7 +12,7 @@
 #   scripts/verify-api-compatibility.sh <上一个已发布版本>
 #
 # 基线制品从哪里来：japicmp 通过 Maven 解析 com.chaos:<模块>:<基线版本>，先查本地仓库，再查 settings 里配置的远程仓库。
-# 基线没有发布到任何可访问的仓库时（当前 4.2.0 就不在 Maven Central 上），先执行
+# 基线没有发布到任何可访问的仓库时，先执行
 #   scripts/install-api-baseline.sh <基线版本>
 # 它会从 git 标签 v<基线版本> 构建并安装到本地仓库。
 #

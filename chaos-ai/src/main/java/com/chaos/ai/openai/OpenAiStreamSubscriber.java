@@ -23,7 +23,7 @@ import tools.jackson.databind.JsonNode;
  * {@code index} 分片到达，在这里拼接。流在 {@code [DONE]} 之前断开、且尚未收到停止原因时视为异常截断。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 final class OpenAiStreamSubscriber implements Flow.Subscriber<String> {
 

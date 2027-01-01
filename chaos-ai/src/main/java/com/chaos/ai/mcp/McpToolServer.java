@@ -35,7 +35,7 @@ import java.util.function.BooleanSupplier;
  * 而是登记到 {@link ToolConfirmations}，返回确认编号。带 {@code Origin} 头的浏览器请求只接受白名单来源，防止 DNS 重绑定。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Beta
 public final class McpToolServer extends HttpServlet {

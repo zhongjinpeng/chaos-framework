@@ -17,7 +17,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * 发码接口客户端认证测试。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 class SendCodeClientAuthenticatorTest {
 

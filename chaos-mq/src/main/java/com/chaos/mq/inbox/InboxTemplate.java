@@ -15,7 +15,7 @@ import java.util.Objects;
  * <p>保证范围只限同一数据源内的写入。业务里的远程调用、发短信、直接发 MQ 不受事务保护，应改为写 outbox。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Beta
 public class InboxTemplate {

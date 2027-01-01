@@ -4,7 +4,7 @@ package com.chaos.ai;
  * 模型停止生成的原因。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public enum FinishReason {
     /** 正常结束。 */

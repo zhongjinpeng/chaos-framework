@@ -51,9 +51,9 @@ public class ChaosDiagnosticsAutoConfiguration {
     private static final String HEALTH_DEFAULTS_PROPERTY_SOURCE = "chaosHealthDefaults";
 
     /**
-     * 启动最早期检查 2.0.0 已改名或删除的旧配置键（含列表 / Map 子键与环境变量写法），存在即阻断启动。
+     * 启动最早期检查已改名或删除的旧配置键（含列表 / Map 子键与环境变量写法），存在即阻断启动。
      *
-     * <p>2.0.0 不再兼容旧键：旧键静默失效比启动失败更难排查，例如旧的网关 JWT 地址失效后会变成全站 401。
+     * <p>不兼容旧键：旧键静默失效比启动失败更难排查，例如旧的网关 JWT 地址失效后会变成全站 401。
      * 映射见 {@code META-INF/chaos/renamed-properties.properties}，迁移脚本为 {@code scripts/migrate-config.py}。</p>
      */
     @Bean

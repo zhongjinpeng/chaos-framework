@@ -30,7 +30,7 @@ import org.springframework.context.annotation.Bean;
  * 发布器会重试并进入死信，因此不要与只写不发的集成事件混用。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @AutoConfiguration(
         afterName = "com.chaos.autoconfigure.mq.ChaosMqAutoConfiguration",

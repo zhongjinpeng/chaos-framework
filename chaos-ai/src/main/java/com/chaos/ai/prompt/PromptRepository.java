@@ -7,7 +7,7 @@ import java.util.Optional;
  * 提示词存储端口。版本内容不可修改，改动内容必须发布新版本，否则评测结果与历史调用无法对应。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public interface PromptRepository {
 

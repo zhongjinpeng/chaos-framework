@@ -43,7 +43,7 @@ import reactor.core.publisher.Mono;
  * </ul>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class OAuth2GrantTypeRestrictionGatewayFilterFactory
         extends AbstractGatewayFilterFactory<OAuth2GrantTypeRestrictionGatewayFilterFactory.Config> {

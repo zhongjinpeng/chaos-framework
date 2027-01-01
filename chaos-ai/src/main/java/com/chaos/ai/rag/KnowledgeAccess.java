@@ -11,7 +11,7 @@ import java.util.Set;
  * @param readers      访问者持有的可见标识，总是包含 {@link KnowledgeReaders#EVERYONE}
  * @param unrestricted 是否可见租户内全部文档，仍受租户隔离约束
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record KnowledgeAccess(String tenantId, Set<String> readers, boolean unrestricted) {
 

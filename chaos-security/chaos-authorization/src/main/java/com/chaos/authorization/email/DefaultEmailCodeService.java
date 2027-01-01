@@ -15,7 +15,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * {@link EmailSender}。发码不查询邮箱是否已注册，未注册的邮箱同样返回成功，接口不会泄露账号是否存在。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class DefaultEmailCodeService implements EmailCodeVerifier {
 

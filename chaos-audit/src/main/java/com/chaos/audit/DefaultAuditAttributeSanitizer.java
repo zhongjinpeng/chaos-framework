@@ -72,7 +72,7 @@ public class DefaultAuditAttributeSanitizer implements AuditAttributeSanitizer {
      *
      * <p>这类值在审计里有定位价值（哪个手机号在登录），整体打码会让审计失去意义，所以只打中间部分。</p>
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final List<String> DEFAULT_PERSONAL_IDENTIFIER_KEYWORDS = List.of(
             "phone", "mobile", "idcard", "idno", "idnumber", "identityno", "identitycard", "certno", "bankcard",
@@ -132,7 +132,7 @@ public class DefaultAuditAttributeSanitizer implements AuditAttributeSanitizer {
      * @param exactSensitiveKeys 精确匹配属性名，命中后整体打码
      * @param personalIdentifierKeywords 个人标识属性名关键字，命中后保留前 3 位和后 4 位；传空集合关闭
      * @param maskValue 脱敏占位值
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public DefaultAuditAttributeSanitizer(
             Collection<String> sensitiveKeywords,
@@ -152,7 +152,7 @@ public class DefaultAuditAttributeSanitizer implements AuditAttributeSanitizer {
      *
      * @param text 原始文本，可为 {@code null}
      * @return 打码后的文本
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static String maskLongDigitRuns(String text) {
         if (text == null || text.isEmpty()) {

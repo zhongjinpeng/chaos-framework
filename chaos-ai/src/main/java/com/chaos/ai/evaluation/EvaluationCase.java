@@ -10,7 +10,7 @@ import java.util.Objects;
  * @param input  交给被测程序的输入
  * @param checks 对输出的检查，全部通过才算通过
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record EvaluationCase(String id, String input, List<OutputCheck> checks) {
 

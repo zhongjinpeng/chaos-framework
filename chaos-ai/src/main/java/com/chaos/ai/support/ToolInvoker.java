@@ -15,7 +15,7 @@ import java.util.function.Supplier;
  * 在当前用户上下文中执行工具并通知监听器。业务异常与参数错误的信息返回给模型，其它异常只写日志。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class ToolInvoker {
 
@@ -50,7 +50,7 @@ public final class ToolInvoker {
      * 登记确认之前检查一次调用，见 {@link ToolCallback#check}。
      *
      * @return 不能执行的原因；检查通过时为空
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public Optional<Result> check(String channel, ToolCallback tool, String argumentsJson) {
         Result result = run(channel, tool, () -> {

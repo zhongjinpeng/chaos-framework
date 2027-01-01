@@ -46,7 +46,7 @@ import org.slf4j.LoggerFactory;
  * 租户列为数值类型时按数值比较（{@code "001"} 与 {@code 1L} 视为相同）。手写 XML 的 SQL 不在检查范围内。</p>
  *
  * @author Michael
- * @since 3.0.0
+ * @since 1.0.0
  */
 public class TenantColumnGuardInnerInterceptor implements InnerInterceptor {
 

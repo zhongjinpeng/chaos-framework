@@ -12,7 +12,7 @@ import java.util.List;
  * 可信代理读 {@code chaos.web.forwarding.trusted-proxies}，由自动装配组装后挂在 {@link ChaosGatewayProperties#shared()} 上。</p>
  *
  * @author Michael
- * @since 2.0.0
+ * @since 1.0.0
  */
 public class GatewaySharedSettings {
 

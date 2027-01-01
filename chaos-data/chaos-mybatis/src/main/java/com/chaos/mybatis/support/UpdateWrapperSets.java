@@ -18,7 +18,7 @@ import org.apache.ibatis.mapping.MappedStatement;
  * <p>供需要在执行前检查"某列被 SET 成什么值"的拦截器复用（盲索引同步、租户列校验）。</p>
  *
  * @author Michael
- * @since 3.0.0
+ * @since 1.0.0
  */
 public final class UpdateWrapperSets {
 

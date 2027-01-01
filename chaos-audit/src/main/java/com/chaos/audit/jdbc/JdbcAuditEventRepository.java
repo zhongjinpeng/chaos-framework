@@ -98,7 +98,7 @@ public class JdbcAuditEventRepository {
      * @param limit 返回条数上限，1 到 500
      * @return 事件列表；条数小于 {@code limit} 表示已到末尾
      * @throws BizException 租户条件不满足
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public List<StoredAuditEvent> findBefore(AuditEventQuery query, Instant beforeOccurredAt, String beforeId,
             int limit) {
@@ -126,12 +126,12 @@ public class JdbcAuditEventRepository {
     /**
      * 设置租户上下文和查询条件都没有租户时 {@link #find(AuditEventQuery)} 是否拒绝，默认拒绝。
      *
-     * <p>4.4.0 之前这种情况会返回全部租户的审计：定时任务、消息消费者、漏了租户解析的接口里调用一次
+     * <p>不这样做就会返回全部租户的审计：定时任务、消息消费者、漏了租户解析的接口里调用一次
      * {@code find} 就是跨租户读取。单租户应用（没有租户概念）可以关闭；确实要跨租户时调用
      * {@link #findAcrossTenants(AuditEventQuery)}。</p>
      *
      * @param tenantRequired 是否要求租户条件
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public void setTenantRequired(boolean tenantRequired) {
         this.tenantRequired = tenantRequired;
@@ -141,7 +141,7 @@ public class JdbcAuditEventRepository {
      * 设置分页语法，默认 {@link Pagination#LIMIT_OFFSET}。
      *
      * @param pagination 分页语法
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public void setPagination(Pagination pagination) {
         this.pagination = pagination == null ? Pagination.LIMIT_OFFSET : pagination;
@@ -177,7 +177,7 @@ public class JdbcAuditEventRepository {
     /**
      * 分页语法。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public enum Pagination {
 

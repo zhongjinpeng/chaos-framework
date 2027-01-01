@@ -11,7 +11,7 @@ import java.util.Objects;
  * <p>不支持 {@code mark/reset}：厂商 SDK 重试时回退流会让计数失真，因此直接声明不支持。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class CountingInputStream extends FilterInputStream {
 

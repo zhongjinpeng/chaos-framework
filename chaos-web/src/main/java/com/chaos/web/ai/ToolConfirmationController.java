@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  * {@code chaos.ai.mcp.server.confirmation-path} 开启。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @RestController
 @RequestMapping("${chaos.ai.mcp.server.confirmation-path}")

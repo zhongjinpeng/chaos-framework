@@ -4,7 +4,7 @@ package com.chaos.ai;
  * 模型支持的结构化输出方式。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public enum StructuredOutputMode {
 

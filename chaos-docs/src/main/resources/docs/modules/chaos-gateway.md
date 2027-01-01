@@ -54,7 +54,7 @@ chaos:
     reject-ambiguous-path: true
     rate-limit:
       enabled: true
-      fail-open: false          # 默认 false（4.4.0 起）：限流存储故障时返回 429
+      fail-open: false          # 默认 false：限流存储故障时返回 429
       default-permits-per-second: 100
       max-local-keys: 10000
       # 鉴权之前按客户端 IP 限流（每秒许可数），0 关闭（默认）；防止随机 token 洪水打到授权服务器
@@ -264,7 +264,7 @@ curl -H 'Authorization: Bearer eyJ...' \
 - 网关只依赖 `chaos-security-api`（claim 名称、JWT 撤销 SPI），不再依赖 Servlet 版 chaos-security。
 - 覆盖 `GatewayRateLimitKeyResolver` 可自定义 route、租户、用户、IP、路径等 key 生成策略。
 - 覆盖 `TenantStatusProvider` 可接入租户中心、数据库或配置中心。
-- 由下游资源服务验签、网关不验签的部署在网关设置 `chaos.security.enabled=false`（2.0.0 删除了只校验 Authorization 头存在性的 `validation-enabled` 模式）。
+- 由下游资源服务验签、网关不验签的部署在网关设置 `chaos.security.enabled=false`（没有“只检查 Authorization 头、不验签”的模式）。
 - 网关与业务服务共用令牌配置：`chaos.security.token.type=opaque` 加 `spring.security.oauth2.resourceserver.opaquetoken.*`
   即通过授权服务器 introspection 校验 Redis/reference token；JWT 模式读 `spring.security.oauth2.resourceserver.jwt.*`。
 - 引入 `chaos-cloud-nacos-starter` 并设置 `chaos.gateway.nacos-routes.enabled=true` 后，Gateway 从 Nacos `dataId` 读取动态路由。

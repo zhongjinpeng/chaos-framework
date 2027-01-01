@@ -20,7 +20,7 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
  * <p>尝试次数同时按单次登录与用户限制：知道密码的攻击者反复重新登录也不能无限猜测验证码。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class MfaLoginGate {
 

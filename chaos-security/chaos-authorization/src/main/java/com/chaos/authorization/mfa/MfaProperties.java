@@ -13,7 +13,7 @@ import org.springframework.validation.annotation.Validated;
  * 两步验证配置。启用后，绑定了第二验证因子的用户在第一步通过后得到 {@code mfa_token}，提交验证码后才签发令牌。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.authorization.mfa")

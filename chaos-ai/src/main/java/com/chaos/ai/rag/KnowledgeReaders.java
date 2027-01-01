@@ -4,7 +4,7 @@ package com.chaos.ai.rag;
  * 文档可见范围的标识。文档声明允许哪些标识读取，访问者持有其中任意一个即可检索到。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class KnowledgeReaders {
 

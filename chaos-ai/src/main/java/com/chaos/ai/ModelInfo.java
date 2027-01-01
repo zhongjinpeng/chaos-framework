@@ -10,7 +10,7 @@ import java.util.Objects;
  * @param modelId      厂商侧的模型 ID，例如 {@code qwen-max}、{@code deepseek-chat}
  * @param capabilities 能力声明
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record ModelInfo(String name, String provider, String modelId, ModelCapabilities capabilities) {
 

@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 基于本地内存的验证码存储实现（单实例开发与测试环境；多实例部署时各实例不共享验证码）。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class InMemoryVerificationCodeStore implements VerificationCodeStore {
 

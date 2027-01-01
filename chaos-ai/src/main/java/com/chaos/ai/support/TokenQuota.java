@@ -22,7 +22,7 @@ import java.util.Objects;
  * </ul>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class TokenQuota {
 
@@ -55,7 +55,7 @@ public final class TokenQuota {
      * @param keyPrefix 计数 key 前缀
      * @param clock     时钟
      * @param zone      划分自然日的时区
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public TokenQuota(TokenUsageStore store, TokenQuotaLimits limits, String keyPrefix, Clock clock, ZoneId zone) {
         this.store = Objects.requireNonNull(store, "store");
@@ -71,7 +71,7 @@ public final class TokenQuota {
      * @param tenantId 租户
      * @param userId   用户，{@code null} 表示只看租户
      * @throws RuntimeException 计数存储不可用
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public Usage usage(String tenantId, String userId) {
         LocalDate today = LocalDate.now(clock.withZone(zone));
@@ -90,7 +90,7 @@ public final class TokenQuota {
      * @param userTokens   用户已用
      * @param userLimit    用户上限，{@code null} 表示不限
      * @param resetsAt     重新计数的时间
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public record Usage(long tenantTokens, Long tenantLimit, long userTokens, Long userLimit, Instant resetsAt) {
     }

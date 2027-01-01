@@ -118,7 +118,7 @@ public class ChaosMqAutoConfiguration {
             + "或用 chaos.mq.consumer.trusted-topics 只列出仅内部服务写入的 topic（支持 order.* 前缀）。";
 
     static final String NO_TRUSTED_SOURCE_PROBLEM = "chaos-mq: 消费端不会还原消息头里的租户和用户："
-            + "没有配置签名密钥，chaos.mq.consumer.trusted-topics 也为空（4.4.0 起为空表示不信任任何 topic）。";
+            + "没有配置签名密钥，chaos.mq.consumer.trusted-topics 也为空（为空表示不信任任何 topic）。";
 
     static final String NO_TRUSTED_SOURCE_FIX = "收发双方配置同一个 chaos.mq.context-signature.secret（推荐），"
             + "或用 chaos.mq.consumer.trusted-topics 列出仅内部服务写入的 topic；"
@@ -185,7 +185,7 @@ public class ChaosMqAutoConfiguration {
 
     /**
      * 启动诊断：生产模式下消费端信任全部 topic 的无签名消息时告警；既没有签名密钥也没有受信 topic 时提示
-     * 租户 / 用户不会被还原（4.4.0 起的安全默认）。
+     * 租户 / 用户不会被还原（安全默认）。
      */
     @Bean
     @ConditionalOnMissingBean(name = "chaosMqContextHeaderTrustDiagnosticRule")

@@ -13,7 +13,7 @@ import java.util.function.Predicate;
  * 分配次数必须有限，避免号段耗尽时无限循环。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public final class CodeAllocator {
 

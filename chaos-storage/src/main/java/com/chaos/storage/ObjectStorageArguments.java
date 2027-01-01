@@ -39,14 +39,14 @@ public final class ObjectStorageArguments {
     /**
      * 分片号上限（S3 / MinIO / OSS 均为 10000）。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final int MAX_PART_NUMBER = 10_000;
 
     /**
      * 单个用户元数据值的最大长度。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final int MAX_USER_METADATA_VALUE_LENGTH = 1024;
 
@@ -59,7 +59,7 @@ public final class ObjectStorageArguments {
      * @param prefix 列表前缀，可为空
      * @return 规范化后的前缀，不为 {@code null}
      * @throws IllegalArgumentException 前缀以 / 开头、包含反斜杠、控制字符或 . / .. 路径段
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static String requirePrefix(String prefix) {
         if (prefix == null || prefix.isEmpty()) {
@@ -79,7 +79,7 @@ public final class ObjectStorageArguments {
      * @param limit 单页条数
      * @return 原值
      * @throws IllegalArgumentException 不在 1 到 {@link ObjectStorageClient#MAX_LIST_LIMIT} 之间
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static int requireListLimit(int limit) {
         if (limit < 1 || limit > ObjectStorageClient.MAX_LIST_LIMIT) {
@@ -95,7 +95,7 @@ public final class ObjectStorageArguments {
      * @param uploadId 分片上传 ID
      * @return 原值
      * @throws IllegalArgumentException ID 为空或包含非法字符
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static String requireUploadId(String uploadId) {
         if (uploadId == null || uploadId.isBlank()) {
@@ -119,7 +119,7 @@ public final class ObjectStorageArguments {
      * @param partNumber 分片号
      * @return 原值
      * @throws IllegalArgumentException 不在 1 到 {@link #MAX_PART_NUMBER} 之间
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static int requirePartNumber(int partNumber) {
         if (partNumber < 1 || partNumber > MAX_PART_NUMBER) {
@@ -134,7 +134,7 @@ public final class ObjectStorageArguments {
      * @param parts 分片列表
      * @return 按分片号升序排列的不可变列表
      * @throws IllegalArgumentException 列表为空、含空元素、分片号非法或重复
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static List<UploadedPart> requireParts(List<UploadedPart> parts) {
         if (parts == null || parts.isEmpty()) {
@@ -166,7 +166,7 @@ public final class ObjectStorageArguments {
      * @param userMetadata 用户元数据，可为空
      * @return 规范化后的可变 Map（保持插入顺序），不为 {@code null}
      * @throws IllegalArgumentException key 或 value 不合法
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static Map<String, String> requireUserMetadata(Map<String, String> userMetadata) {
         Map<String, String> normalized = new LinkedHashMap<>();

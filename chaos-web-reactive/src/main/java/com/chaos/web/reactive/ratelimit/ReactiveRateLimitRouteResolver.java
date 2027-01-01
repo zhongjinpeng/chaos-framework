@@ -31,7 +31,7 @@ public interface ReactiveRateLimitRouteResolver {
      *
      * @param exchange 当前请求
      * @return 控制器方法；函数式路由或无法解析时为空
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default Mono<HandlerMethod> resolveHandlerMethod(ServerWebExchange exchange) {
         return Mono.empty();

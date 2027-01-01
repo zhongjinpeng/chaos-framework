@@ -17,7 +17,7 @@ import org.springframework.data.redis.core.RedisTemplate;
  * 只供读取合并与删除，最迟在原 TTL 到期后由 Redis 自动删除。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 final class ExpiringRedisIndex {
 

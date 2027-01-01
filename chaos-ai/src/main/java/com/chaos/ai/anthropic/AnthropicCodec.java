@@ -47,7 +47,7 @@ import java.util.concurrent.ExecutionException;
  * 统一模型与 Anthropic SDK 模型之间的转换，以及 SDK 异常到 {@link AiException} 的映射。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 final class AnthropicCodec {
 

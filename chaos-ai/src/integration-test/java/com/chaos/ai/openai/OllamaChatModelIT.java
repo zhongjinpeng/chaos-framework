@@ -37,7 +37,7 @@ import org.testcontainers.utility.DockerImageName;
  * 小模型是否发起工具调用不稳定，只断言链路完整。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 @Testcontainers
 @EnabledIfEnvironmentVariable(named = "CHAOS_IT_OLLAMA", matches = "true")

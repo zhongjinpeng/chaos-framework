@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
  * {@link DefaultEmailCodeService} 单元测试。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 class DefaultEmailCodeServiceTest {
 

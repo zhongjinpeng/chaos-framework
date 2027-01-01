@@ -8,7 +8,7 @@ import java.util.List;
  *
  * @param approvedToolCallIds 同意执行的工具调用 ID
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record AssistantConfirmDTO(
         @NotNull(message = "approvedToolCallIds 不能为空，全部拒绝时传空数组")

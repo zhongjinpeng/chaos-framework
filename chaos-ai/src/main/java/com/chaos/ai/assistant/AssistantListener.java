@@ -7,7 +7,7 @@ import com.chaos.ai.ToolCall;
  * 取消后都不再调用。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public interface AssistantListener {
 
@@ -19,7 +19,7 @@ public interface AssistantListener {
     /**
      * 收到一段推理过程（思考链）增量文本；非推理模型或未开启推理展示时不会触发。默认忽略。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default void onReasoning(String delta) {
     }

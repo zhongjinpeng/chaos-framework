@@ -23,7 +23,7 @@ import java.util.concurrent.TimeoutException;
  * 调用 OpenAI 兼容的 {@code /embeddings} 接口（通义千问、智谱、vLLM、Ollama、Xinference 等）。不做重试。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class OpenAiCompatibleEmbeddingModel implements EmbeddingModel, AutoCloseable {
 

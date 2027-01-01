@@ -41,7 +41,7 @@ public record TracePropagationContext(
      * @param baggage 入站 baggage
      * @param trusted 直连对端是否可信
      * @return 传播上下文
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static TracePropagationContext inbound(
             W3cTraceContext w3cTraceContext, String traceState, String baggage, boolean trusted) {

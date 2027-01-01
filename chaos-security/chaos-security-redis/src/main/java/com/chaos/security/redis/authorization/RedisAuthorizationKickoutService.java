@@ -65,7 +65,7 @@ public class RedisAuthorizationKickoutService implements AuthorizationKickoutSer
      * 创建 Redis 互踢服务，被踢的授权同时从会话注册表移除。
      *
      * @param sessionRegistry 在线会话查询与强制下线使用的会话注册表
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public RedisAuthorizationKickoutService(
             RedisOAuth2AuthorizationService authorizationService,

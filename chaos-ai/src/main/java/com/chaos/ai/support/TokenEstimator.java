@@ -14,7 +14,7 @@ import com.chaos.ai.ToolSpec;
  * <p>ASCII 每 4 个字符、其它字符每个计 1 个 token，每张图片计 1000 个。与厂商账单会有出入，只用于避免漏记。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class TokenEstimator {
 

@@ -14,7 +14,7 @@ import org.apache.rocketmq.common.message.MessageQueue;
  * 也便于接入云厂商的管控 API。每次查询或重放创建一个实例，用完关闭。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public interface RocketMqDeadLetterQueue extends AutoCloseable {
 

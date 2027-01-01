@@ -23,7 +23,7 @@ import tools.jackson.databind.ObjectMapper;
  * {@link BoundedClientHttpResponseInterceptor} 有界响应读取，消除各消费服务重复编写客户端支撑类的样板代码。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public final class ServiceExchangeClientFactory {
 

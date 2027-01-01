@@ -163,7 +163,7 @@ public class JdbcOutboxMessageRepository implements OutboxMessageRepository {
      *
      * @param packages 受信包前缀，如 {@code com.acme.order}；为 {@code null} 或空表示不限制（兼容默认）
      * @return 当前仓储
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public JdbcOutboxMessageRepository setTrustedPayloadPackages(Collection<String> packages) {
         if (packages == null) {

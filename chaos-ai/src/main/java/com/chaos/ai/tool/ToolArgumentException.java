@@ -5,7 +5,7 @@ package com.chaos.ai.tool;
  * 因此不要包含敏感信息。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public class ToolArgumentException extends RuntimeException {
 

@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
  * 表名校验与数据库识别。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 class SqlSupportTest {
 

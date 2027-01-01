@@ -18,7 +18,7 @@ import java.util.function.Supplier;
  * {@link AuditOutcome#DENIED}。操作参数与结果写入审计属性。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class AuditEventOpsAuditRecorder implements OpsAuditRecorder {
 

@@ -29,7 +29,7 @@ import javax.crypto.spec.SecretKeySpec;
  * <p>密钥轮换：新密钥放在签名密钥位置，旧密钥列入验签用的历史密钥；待在途消息消费完后再移除旧密钥。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class ContextHeaderSigner {
 

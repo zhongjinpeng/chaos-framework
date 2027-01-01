@@ -144,7 +144,7 @@ public class FileTaskOpsEndpoint {
      *
      * @param auditRecorder 审计出口，为 {@code null} 时恢复为空实现
      * @return 当前端点
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public FileTaskOpsEndpoint setOpsAuditRecorder(OpsAuditRecorder auditRecorder) {
         this.auditRecorder = auditRecorder == null ? OpsAuditRecorder.noop() : auditRecorder;

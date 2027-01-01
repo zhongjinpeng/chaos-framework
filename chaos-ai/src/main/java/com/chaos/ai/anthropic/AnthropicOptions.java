@@ -24,7 +24,7 @@ import java.util.Objects;
  * @param readTimeout       同步调用（{@code chat}）等待完整结果的超时
  * @param streamIdleTimeout 两次数据之间的最大间隔，超过即视为超时并断开
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record AnthropicOptions(
         String provider,

@@ -59,7 +59,7 @@ import tools.jackson.databind.json.JsonMapper;
  * {@link #onMessage} 立即清掉本地缓存，不必等 {@code cacheTtl} 过期。发布 {@link #INVALIDATE_ALL} 清空全部。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class RedisTenantStatusProvider implements TenantStatusProvider, MessageListener {
 

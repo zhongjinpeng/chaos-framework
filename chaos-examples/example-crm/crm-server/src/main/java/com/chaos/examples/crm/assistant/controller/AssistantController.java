@@ -31,7 +31,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * </pre>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 @Validated
 @RestController

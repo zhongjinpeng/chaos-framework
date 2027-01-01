@@ -157,7 +157,7 @@ SmsCodeVerifier smsCodeVerifier() {
 ## 多租户短信验证码与 `SmsSender` SPI
 
 除自行实现 `SmsCodeVerifier` 外，框架内置了按“租户 + 手机号”隔离的短信验证码生成、冷却防刷、Redis 存储与核销闭环。
-与 password 一样，`sms_code` 处理器与验证码服务始终注册，客户端在 grant-types 中声明 `sms_code` 即可使用（`sms.enabled` 自 4.3.0 废弃）：
+与 password 一样，`sms_code` 处理器与验证码服务始终注册，客户端在 grant-types 中声明 `sms_code` 即可使用（`sms.enabled` 已废弃，没有作用）：
 
 ```yaml
 chaos:
@@ -184,7 +184,7 @@ SmsSender smsSender(CloudSmsClient cloudSmsClient) {
 }
 ```
 
-## 邮箱验证码登录（`grant_type=email_code`，4.3.0+）
+## 邮箱验证码登录（`grant_type=email_code`）
 
 与 password 一样：`email_code` 处理器默认注册，客户端在 grant-types 中声明 `email_code` 才能使用，没有声明的项目不受影响。
 与短信验证码共用同一套规则（`com.chaos.authorization.code`）：重发冷却、按 IP / 邮箱 / 全局的发码配额、只存 SHA-256 摘要、
@@ -216,7 +216,7 @@ chaos:
           grant-types: [password, email_code, refresh_token]   # 声明 email_code 即可使用邮箱验证码登录
 ```
 
-### 发码接口的客户端认证与按客户端配置（4.3.0+）
+### 发码接口的客户端认证与按客户端配置
 
 邮箱发码接口要求认证客户端，方式与令牌端点相同（HTTP Basic 或表单参数 `client_id` / `client_secret`），且客户端声明了 `email_code`；
 短信发码接口带了客户端凭据时同样校验，不带凭据的匿名请求由 `chaos.authorization.sms.allow-anonymous-send`（默认 `true`）决定。
@@ -277,7 +277,7 @@ curl -u web:<secret> -X POST http://localhost:9000/oauth2/token \
 - 需要 HTML 邮件或第三方邮件服务时注册自己的 `EmailSender`；完全自定义核验时注册 `EmailCodeVerifier`。
 - 生产模式下邮箱验证码在用（有客户端声明 `email_code`）时，本地内存存储 `InMemoryEmailCodeStore` 会被拒绝启动，引入 `chaos-redis-starter` 后自动使用 `RedisEmailCodeStore`（key 前缀 `chaos.authorization.email.redis-key-prefix`）。
 
-## 两步验证（4.4.0+）
+## 两步验证
 
 ```yaml
 chaos:
@@ -309,7 +309,7 @@ chaos:
 
 第一步通过时写入审计动作 `auth.login.mfa_required`；只有这个动作而没有后续成功，可能说明密码已经泄露。
 
-## 外部身份登录：LDAP、企业微信、钉钉（4.4.0+）
+## 外部身份登录：LDAP、企业微信、钉钉
 
 ```yaml
 chaos:
@@ -552,7 +552,7 @@ JWT 自包含 token 在资源服务器本地验签，只删除授权记录不会
 
 ## 登录失败锁定
 
-默认用户名密码 grant 同时按"租户 + 用户名"（key `t:<tenant>:<user>`）与"用户名"（key `a:<user>`）两个维度统计连续认证失败次数，用户名忽略大小写，任一维度达到阈值即锁定；租户来自客户端参数，只按租户计数时攻击者每次换一个租户值就能绕过锁定。3.0.0 起两类 key 使用不同前缀（此前 `tenant_id=*` 时两类 key 重合，一次失败计两次），**升级后现有失败计数与锁定状态重置**：
+默认用户名密码 grant 同时按"租户 + 用户名"（key `t:<tenant>:<user>`）与"用户名"（key `a:<user>`）两个维度统计连续认证失败次数，用户名忽略大小写，任一维度达到阈值即锁定；租户来自客户端参数，只按租户计数时攻击者每次换一个租户值就能绕过锁定。两类 key 使用不同前缀，`tenant_id=*` 时也不会重合：
 
 - 达到 `login-lock.max-failures` 后，在 `lock-duration` 内直接返回 `invalid_grant`（`too many failed login attempts`），不再调用业务身份服务；
 - 登录成功清零计数；
@@ -625,7 +625,7 @@ chaos:
   经过 `chaos.authorization.jwk.rotation-activation-delay`（默认 `cache-ttl + 30s`）后才用于签发，到期前仍用原密钥签名。
   启用时间保存在 JWKSet 中，各实例按本地时钟判定，不依赖缓存刷新。新密钥启用后，旧密钥的私钥被移除、降级为仅验签的公钥，
   保留到旧 token 全部过期。延迟必须覆盖其他实例的本地 JWK 缓存（`cache-ttl`）与资源服务对未知 `kid` 的 JWKS 拉取节流（30 秒），
-  调得过小会让新 token 在资源服务拿到新公钥前被判为签名无效。执行轮换前，所有授权服务器实例必须已升级到 3.0.0：
+  调得过小会让新 token 在资源服务拿到新公钥前被判为签名无效。执行轮换前，所有授权服务器实例都必须支持两阶段轮换：
   旧版本实例只按"带私钥"挑选签名密钥，遇到两把带私钥的密钥会签发失败。
 - **生产环境务必配置加密密钥** `chaos.authorization.jwk.redis-encryption-key`（`openssl rand -base64 32`，所有节点相同，建议通过环境变量
   `CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY` 注入）：JWKSet 含签名私钥，配置后以 AES-256-GCM 密文（`chaos-jwk-enc:v1:` 前缀）写入 Redis，
@@ -714,7 +714,7 @@ Refresh token 刷新成功会记录审计事件：
 auth.refresh.success
 ```
 
-## 授权码流程、OIDC 与单点登录（4.4.0+）
+## 授权码流程、OIDC 与单点登录
 
 标准的 `authorization_code + PKCE`、发现文档、JWKS、`/connect/logout` 由 Spring Authorization Server 提供。框架在此之上补了下面几件事。
 所有开关默认关闭，不配置时过滤器链与之前相同；`password`、`email_code`、`sms_code`、`external`、`mfa`、`refresh_token` 不受影响。

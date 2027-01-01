@@ -6,7 +6,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * 写在 {@code ClientSettings} 里的 OIDC 自定义项，随客户端持久化。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class ClientOidcSettings {
 

@@ -116,7 +116,7 @@ public class DefaultSmsCodeService implements SmsCodeVerifier {
      * @param clientIp 用户的客户端 IP，为空时跳过 IP 维度
      * @param client 已认证的发码客户端，可为 {@code null}（匿名，按全局配置）
      * @return 发送结果状态
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public SendResult sendCode(
             String tenant, String mobile, String captchaId, String captchaCode, String clientIp, RegisteredClient client) {

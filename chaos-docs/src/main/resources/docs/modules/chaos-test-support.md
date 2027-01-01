@@ -146,12 +146,12 @@ class ServiceArchitectureTest {
 | `LayeredArchitectureAssertions.assertFourTierStructure` | 各目录后缀（含 `model/query` 的 `*Query`）、Controller 不依赖 Mapper/Entity、`@Configuration` 只在本业务包 `config` |
 | `LayeredArchitectureAssertions.assertSiblingModuleBoundaries` | 兄弟业务包只依赖 `service` 接口与 `model.*` |
 
-按需（opt-in）规则，更严格，新服务建议全部启用（2.0.0 起）：
+按需（opt-in）规则，更严格，新服务建议全部启用：
 
 ```java
 // DDD：业务包之间只经 facade；facade 不暴露内部类型；*FacadeImpl 在 interfaces/facade
 DddArchitectureAssertions.assertCrossModuleAccessOnlyViaFacade(mainJava, "com.acme.mall", List.of("inventory", "checkout"));
-// DDD（4.4.0+）：shared 不依赖业务包、业务包不依赖根 config；每个业务包四层完整；不使用 Spring JDBC
+// DDD：shared 不依赖业务包、业务包不依赖根 config；每个业务包四层完整；不使用 Spring JDBC
 DddArchitectureAssertions.assertRootPackagesDoNotCoupleModules(mainJava, "com.acme.mall", List.of("inventory", "checkout"));
 DddArchitectureAssertions.assertModulesHaveFourLayers(mainJava, "com.acme.mall", List.of("inventory", "checkout"));
 MapperSqlConventions.assertNoJdbcAccess(mainJava);
@@ -159,12 +159,12 @@ MapperSqlConventions.assertNoJdbcAccess(mainJava);
 DddArchitectureAssertions.assertExternalApiConfinedToAdapters(mainJava, "com.acme.mall.checkout", List.of("com.acme.order.api"));
 // DDD：infrastructure/client 下禁止 @Primary，按配置属性 + @ConditionalOnProperty 选择实现
 DddArchitectureAssertions.assertRemoteAdaptersSelectedByProperty(mainJava, "com.acme.mall.checkout");
-// DDD（4.3.0+）：严格包收口、应用服务单构造器/禁返领域模型/协作者字段命名对齐
+// DDD：严格包收口、应用服务单构造器/禁返领域模型/协作者字段命名对齐
 DddArchitectureAssertions.assertStrictPackageConventions(mainJava, "com.acme.mall");
 DddArchitectureAssertions.assertApplicationServicesHaveSingleConstructor(mainJava, "com.acme.mall");
 DddArchitectureAssertions.assertApplicationServicesDoNotReturnDomainModels(mainJava, "com.acme.mall");
 DddArchitectureAssertions.assertCollaboratorFieldsMatchTypeName(mainJava, "com.acme.mall");
-// DDD（4.3.0+）：端口仅在 infrastructure（非 Mapper）实现、写端口禁收 *Result（仅校验入参，纯界面读查询仍须放 *Queries 而非 *Store/*Log）、契约禁反依赖 service、service 辅助类须包私有、Result 禁暴露 domain.model.*
+// DDD：端口仅在 infrastructure（非 Mapper）实现、写端口禁收 *Result（仅校验入参，纯界面读查询仍须放 *Queries 而非 *Store/*Log）、契约禁反依赖 service、service 辅助类须包私有、Result 禁暴露 domain.model.*
 DddArchitectureAssertions.assertApplicationPortsImplementedOnlyInInfrastructure(mainJava, "com.acme.mall");
 DddArchitectureAssertions.assertWritePortsDoNotAcceptApplicationResults(mainJava, "com.acme.mall");
 DddArchitectureAssertions.assertApplicationContractsDoNotDependOnServices(mainJava, "com.acme.mall");

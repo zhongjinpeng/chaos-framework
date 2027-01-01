@@ -74,7 +74,7 @@ public final class DddArchitectureAssertions {
     /**
      * 协作者字段命名对齐校验的默认类型后缀集合。
      *
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static final Set<String> DEFAULT_COLLABORATOR_SUFFIXES = Set.of(
             "Queries",
@@ -266,7 +266,7 @@ public final class DddArchitectureAssertions {
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程根包，例如 {@code com.example.mall}
      * @param moduleNames 业务包名列表，例如 {@code List.of("inventory", "checkout")}
-     * @since 1.0.1
+     * @since 1.0.0
      */
     public static void assertCrossModuleAccessOnlyViaFacade(
             Path javaSourceRoot, String basePackage, List<String> moduleNames) {
@@ -341,7 +341,7 @@ public final class DddArchitectureAssertions {
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程根包，例如 {@code com.example.mall}
      * @param moduleNames 业务包名列表，例如 {@code List.of("inventory", "checkout")}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static void assertRootPackagesDoNotCoupleModules(
             Path javaSourceRoot, String basePackage, List<String> moduleNames) {
@@ -370,7 +370,7 @@ public final class DddArchitectureAssertions {
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程根包，例如 {@code com.example.mall}
      * @param moduleNames 业务包名列表，例如 {@code List.of("inventory", "checkout")}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static void assertModulesHaveFourLayers(Path javaSourceRoot, String basePackage, List<String> moduleNames) {
         Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
@@ -405,7 +405,7 @@ public final class DddArchitectureAssertions {
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 业务包根包，例如 {@code com.example.mall.checkout}
      * @param externalApiPackages 外部契约包前缀，例如 {@code List.of("com.example.order.api")}
-     * @since 1.0.1
+     * @since 1.0.0
      */
     public static void assertExternalApiConfinedToAdapters(
             Path javaSourceRoot, String basePackage, List<String> externalApiPackages) {
@@ -429,7 +429,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 业务包根包
-     * @since 1.0.1
+     * @since 1.0.0
      */
     public static void assertRemoteAdaptersSelectedByProperty(Path javaSourceRoot, String basePackage) {
         Path client = javaSourceRoot.resolve(basePackage.replace('.', '/')).resolve("infrastructure/client");
@@ -445,7 +445,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static void assertApplicationServicesDoNotReturnDomainModels(Path javaSourceRoot, String basePackage) {
         Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
@@ -484,7 +484,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static void assertApplicationServicesHaveSingleConstructor(Path javaSourceRoot, String basePackage) {
         Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
@@ -519,7 +519,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static void assertCollaboratorFieldsMatchTypeName(Path javaSourceRoot, String basePackage) {
         assertCollaboratorFieldsMatchTypeName(javaSourceRoot, basePackage, DEFAULT_COLLABORATOR_SUFFIXES);
@@ -531,7 +531,7 @@ public final class DddArchitectureAssertions {
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
      * @param collaboratorSuffixes 识别协作者类型的简单类名后缀集合
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static void assertCollaboratorFieldsMatchTypeName(
             Path javaSourceRoot, String basePackage, Set<String> collaboratorSuffixes) {
@@ -597,7 +597,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static void assertStrictPackageConventions(Path javaSourceRoot, String basePackage) {
         Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));
@@ -651,7 +651,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static void assertApplicationPortsImplementedOnlyInInfrastructure(
             Path javaSourceRoot, String basePackage) {
@@ -698,7 +698,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static void assertWritePortsDoNotAcceptApplicationResults(
             Path javaSourceRoot, String basePackage) {
@@ -747,7 +747,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static void assertApplicationContractsDoNotDependOnServices(
             Path javaSourceRoot, String basePackage) {
@@ -778,7 +778,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static void assertApplicationServiceHelpersArePackagePrivate(
             Path javaSourceRoot, String basePackage) {
@@ -811,7 +811,7 @@ public final class DddArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 工程或限界上下文根包
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static void assertResultsDoNotExposeDomainModels(Path javaSourceRoot, String basePackage) {
         Path root = javaSourceRoot.resolve(basePackage.replace('.', '/'));

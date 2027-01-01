@@ -21,7 +21,7 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
  * {@link EmailCodeGrantAuthenticationHandler} 单元测试。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 class EmailCodeGrantAuthenticationHandlerTest {
 

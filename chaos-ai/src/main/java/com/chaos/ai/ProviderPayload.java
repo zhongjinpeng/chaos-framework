@@ -15,7 +15,7 @@ import java.util.Objects;
  * @param format 格式标识，由产生它的适配器定义，例如 {@code anthropic.message.v1}
  * @param data   原始内容
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record ProviderPayload(String format, String data) {
 

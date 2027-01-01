@@ -20,7 +20,7 @@ import org.springframework.security.oauth2.server.authorization.authentication.O
  * 这两个属性找回会话。只包装“授权请求”与“确认授权”两个提供者，其余行为原样委托。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class AuthorizationEndpointSessionBindingProvider implements AuthenticationProvider {
 

@@ -17,7 +17,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
  * （{@code LoginUser.permissions()} 里仍然保留，{@code @Permission} 的精确匹配不受影响），并对每个编码告警一次。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 final class PermissionAuthorities {
 

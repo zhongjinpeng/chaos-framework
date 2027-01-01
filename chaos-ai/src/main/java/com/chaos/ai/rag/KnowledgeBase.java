@@ -14,7 +14,7 @@ import java.util.Objects;
  * <p>索引会调用向量模型，不要放在数据库事务内；文档权限变化后需要重新索引该文档。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Beta
 public final class KnowledgeBase {

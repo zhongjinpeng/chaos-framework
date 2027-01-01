@@ -9,7 +9,7 @@ import com.chaos.mq.MessageEnvelope;
  * 投递语义是至少一次；开启并发派发时会被并发调用，实现必须线程安全。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public interface OutboxMessageRoute {
 

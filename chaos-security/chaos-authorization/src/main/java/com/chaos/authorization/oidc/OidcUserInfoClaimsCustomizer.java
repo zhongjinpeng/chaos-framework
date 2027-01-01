@@ -12,7 +12,7 @@ import org.springframework.security.oauth2.server.authorization.OAuth2Authorizat
  * {@code preferred_username}。姓名、邮箱、手机号等资料由应用注册该类型的 Bean 按授权范围补充。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface OidcUserInfoClaimsCustomizer {

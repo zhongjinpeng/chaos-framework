@@ -12,7 +12,7 @@ import org.springframework.core.env.Environment;
  * 使用同一条规则：显式配置优先；没有配置时取 {@code chaos.tenant.platform-tenant-id}；两者都为空则不限制租户。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class AdminTenants {
 

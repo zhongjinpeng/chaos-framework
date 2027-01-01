@@ -14,7 +14,7 @@ import org.springframework.mail.SimpleMailMessage;
  * {@link MailEmailSender} 单元测试。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 class MailEmailSenderTest {
 

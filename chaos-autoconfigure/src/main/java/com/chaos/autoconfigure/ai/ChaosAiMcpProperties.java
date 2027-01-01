@@ -18,7 +18,7 @@ import org.springframework.validation.annotation.Validated;
  * MCP 配置：{@code server} 把本系统的工具开放给外部 AI 客户端，{@code clients} 引入外部 MCP 服务的工具。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.ai.mcp")

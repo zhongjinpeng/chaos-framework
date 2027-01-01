@@ -112,7 +112,7 @@ public final class TenantContext {
      * @param action 执行逻辑
      * @param <T> 返回值类型
      * @return 执行结果
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static <T> T callAs(String tenantId, Supplier<T> action) {
         Objects.requireNonNull(action, "action must not be null");
@@ -129,7 +129,7 @@ public final class TenantContext {
      *
      * @param tenantId 目标租户 ID，不能为空
      * @param action 执行逻辑
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static void runAs(String tenantId, Runnable action) {
         Objects.requireNonNull(action, "action must not be null");

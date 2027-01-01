@@ -10,7 +10,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * PostgreSQL 16 上的消费端 Inbox 契约。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Testcontainers
 class JdbcInboxPostgreSqlIT extends JdbcInboxDatabaseIT {

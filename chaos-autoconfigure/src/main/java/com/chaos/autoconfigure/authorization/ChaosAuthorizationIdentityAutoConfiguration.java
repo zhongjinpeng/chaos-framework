@@ -47,7 +47,7 @@ import org.springframework.util.ClassUtils;
  * 授权服务器的两步验证与外部身份源。两者都默认关闭，不影响已有登录方式。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @AutoConfiguration(before = ChaosAuthorizationAutoConfiguration.class)
 @ConditionalOnClass(value = OAuth2AuthorizationServerConfigurer.class,

@@ -16,7 +16,7 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
  * {@link ChaosAuthorizationUserService#loadByEmail(String, String)} 加载用户；失败锁定与错误映射与 {@code sms_code} 一致。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class EmailCodeGrantAuthenticationHandler implements ChaosGrantAuthenticationHandler {
 

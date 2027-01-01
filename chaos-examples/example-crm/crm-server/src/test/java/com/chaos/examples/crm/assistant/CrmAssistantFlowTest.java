@@ -43,7 +43,7 @@ import org.junit.jupiter.api.Test;
  * 坐席助手的工具与确认流程：模型用脚本代替，验证工具结果不含手机号、建工单必须经坐席确认。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 class CrmAssistantFlowTest {
 

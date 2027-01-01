@@ -70,7 +70,7 @@ public class AuthorizationManagerBuilder {
      *
      * @param adminTenantIds 允许使用管理员角色的租户 ID
      * @return 当前构造器
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public AuthorizationManagerBuilder adminTenantIds(Collection<String> adminTenantIds) {
         this.adminTenantIds = AccessCollections.copyStrings(adminTenantIds);

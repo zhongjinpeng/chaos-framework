@@ -64,7 +64,7 @@ public record StoragePolicy(long maxObjectSize, Set<String> allowedContentTypes,
      * @param head 文件开头的字节（建议 {@link ContentTypeSniffer#PROBE_BYTES} 字节）
      * @param length {@code head} 中有效的字节数
      * @return 允许上传时返回 {@code true}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public boolean allowsContent(String contentType, String objectKey, byte[] head, int length) {
         if (!allowsUpload(contentType, objectKey)) {
@@ -127,7 +127,7 @@ public record StoragePolicy(long maxObjectSize, Set<String> allowedContentTypes,
      * @param contentType 声明的 contentType，可为空
      * @param objectKey 对象 key，可为空
      * @return 允许上传时返回 {@code true}
-     * @since 3.0.0
+     * @since 1.0.0
      */
     public boolean allowsUpload(String contentType, String objectKey) {
         if ((contentType == null || contentType.isBlank()) && objectKey != null) {

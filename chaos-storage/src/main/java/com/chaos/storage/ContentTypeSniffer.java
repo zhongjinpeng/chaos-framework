@@ -14,7 +14,7 @@ import java.util.Set;
  * 识别不了的内容返回 {@code null}，不代表安全，只代表无法判断。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class ContentTypeSniffer {
 

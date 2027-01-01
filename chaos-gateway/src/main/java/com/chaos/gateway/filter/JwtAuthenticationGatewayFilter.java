@@ -196,6 +196,8 @@ public class JwtAuthenticationGatewayFilter implements GlobalFilter, Ordered {
         GatewayExchangeAttributes.markAuthenticated(exchange);
         putAttributeIfNotBlank(exchange, GatewayExchangeAttributes.AUTHENTICATED_USER_ID, userId);
         putAttributeIfNotBlank(exchange, GatewayExchangeAttributes.AUTHENTICATED_TENANT_ID, tenantId);
+        putAttributeIfNotBlank(exchange, GatewayExchangeAttributes.AUTHENTICATED_CLIENT_ID,
+                jwt.getClaimAsString(ChaosJwtClaims.CLIENT_ID));
         GatewayExchangeAttributes.putAuthenticatedAuthorities(
                 exchange,
                 ChaosJwtClaims.asStringSet(jwt.getClaims().get(ChaosJwtClaims.ROLES)),

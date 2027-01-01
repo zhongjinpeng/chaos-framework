@@ -23,7 +23,7 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
  * {@link ChaosAuthorizationUserService#loadByExternalIdentity} 找到绑定的本系统账号。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class ExternalGrantAuthenticationHandler implements ChaosGrantAuthenticationHandler {
 

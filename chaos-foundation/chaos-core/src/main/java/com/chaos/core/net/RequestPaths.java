@@ -12,7 +12,7 @@ import java.util.Locale;
  * <p>此前各过滤器各有一份拷贝，规则已经分叉（有的不查空段，有的不查 {@code .} 段）。本类取各拷贝的并集。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class RequestPaths {
 

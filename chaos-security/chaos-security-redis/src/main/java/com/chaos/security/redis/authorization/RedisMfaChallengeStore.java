@@ -14,7 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
  * 两步验证状态的 Redis 存储。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class RedisMfaChallengeStore implements MfaChallengeStore {
 

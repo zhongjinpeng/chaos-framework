@@ -19,7 +19,7 @@ import java.util.TreeSet;
  * DDD 风格与两种风格共用的持久化、请求、分页代码渲染（由 {@link CodeGenerator} 调用）。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 final class CodeGeneratorDddRenderers {
 
@@ -230,7 +230,7 @@ final class CodeGeneratorDddRenderers {
                         .append("}（v2 格式，解密时校验表名与列名，密文挪到其他列无法解密）时，\n")
                         .append("     * 新建 {@code EncryptedStringTypeHandler} 子类并在无参构造中调用 {@code super(\"")
                         .append(doc(table.tableName())).append("\", \"").append(doc(col.columnName()))
-                        .append("\")}，\n     * 再替换此处与 Mapper XML 中的 typeHandler。低于 3.0.0 的实例无法读取 v2 密文。\n")
+                        .append("\")}，\n     * 再替换此处与 Mapper XML 中的 typeHandler。读写该表的所有服务都要使用同样的 typeHandler。\n")
                         .append("     */\n");
                 sb.append("    @TableField(typeHandler = EncryptedStringTypeHandler.class)\n");
             }

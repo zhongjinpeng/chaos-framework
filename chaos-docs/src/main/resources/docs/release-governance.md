@@ -8,15 +8,13 @@
 
 | chaos-framework | JDK | Spring Boot | Spring Cloud | Spring Cloud Alibaba | Maven | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `4.0.x`–`4.4.x` | `21` | `4.2.x`（当前 `4.2.0`） | `2026.0.x`（当前 `2026.0.0`） | `2025.1.0.0` | `3.9+` | 当前开发线 |
-| `1.0.x`–`3.0.x` | `21` | `3.5.x`（最终 `3.5.16`） | `2025.0.x`（`2025.0.3`） | `2025.0.0.0` | `3.9+` | Spring Boot 3.5 已于 2026-06-30 结束开源支持，仅做安全修复 |
+| `1.0.x` | `21` | `4.2.x`（当前 `4.2.0`） | `2026.0.x`（当前 `2026.0.0`） | `2025.1.0.0` | `3.9+` | 当前版本线 |
 
 说明：
 
 - Spring Cloud `2026.0.x` 与 Spring Boot `4.2.x` 对齐。补丁版本（含安全修复）应及时跟进，由维护者在规划版本时检查。
 - Spring Cloud Alibaba 尚无面向 Boot 4.2 的版本，暂用面向 Boot 4.0 的 `2025.1.0.0`；其 `2026.0.x` 发布后升级。
-- 跳过 Spring Boot 4.0：其开源支持在 2026-12-31 结束。
-- 如果业务系统必须固定在 Spring Boot `3.4.x`，应切换到 Spring Cloud `2024.0.x`，并在独立兼容分支验证。
+- 不支持 Spring Boot 3.x。
 - JDK 范围由 Maven Enforcer 固定为 `[21,22)`，避免编译产物误用更高版本 API。
 
 ## 版本号管理
@@ -24,7 +22,7 @@
 整个工程使用 Maven CI friendly 版本：
 
 - 所有 POM 的版本（含 `<parent>` 中的版本）写作 `${revision}`。
-- 默认值位于 `.mvn/maven.config`：`-Drevision=4.4.0`。发布新版本只需修改这一处，或临时 `-Drevision=<版本>` 覆盖。
+- 默认值位于 `.mvn/maven.config`：`-Drevision=1.0.0`。发布新版本只需修改这一处，或临时 `-Drevision=<版本>` 覆盖。
 - `flatten-maven-plugin`（`resolveCiFriendliesOnly`）在 `process-resources` 阶段生成 `.flattened-pom.xml`，
   install/deploy 出去的 POM 中 `${revision}` 已被替换为真实版本，下游可以正常解析 parent 和 BOM。
 
@@ -69,9 +67,8 @@ pom.xml (chaos-parent)       parent 为 chaos-dependencies，只维护构建插�
 
 本地手工发布到私服等价于 `mvn -Pchaos-release deploy -DaltDeploymentRepository=...`。
 
-> **4.4.0 起的变化**：`central-publishing-maven-plugin` 从 `chaos-release` 移到了独立的 `chaos-publish-central` profile。
-> 该插件以 extension 方式接管 `deploy` 阶段并禁用 `maven-deploy-plugin`，留在 `chaos-release` 里就无法把同一批制品发布到私服。
-> 以前用 `-Pchaos-release deploy` 发布到 Central 的命令需要加上 `,chaos-publish-central`。
+> `central-publishing-maven-plugin` 放在独立的 `chaos-publish-central` profile：该插件以 extension 方式接管 `deploy` 阶段并禁用
+> `maven-deploy-plugin`，放在 `chaos-release` 里就无法把同一批制品发布到私服。
 > 私服地址统一走 `altDeploymentRepository`：`chaos-dependencies` 没有 parent，继承不到根 POM 的 `distributionManagement`。
 
 发布前提：
@@ -88,13 +85,14 @@ API 兼容检查使用 `japicmp-maven-plugin`，绑定在 `chaos-release` profil
 
 ```bash
 ./mvnw -B -Pchaos-release \
-  -Dchaos.release.compareVersion=1.0.1 \
+  -Dchaos.release.compareVersion=1.0.0 \
   -Dgpg.skip=true \
   verify
 ```
 
-- **1.0.0 是首个对外发布版本，没有可比基线**，当时 `chaos.api.check.skip` 为 `true`。从 1.0.1 起检查已启用
-  （`chaos.api.check.skip=false`），每次发布前把 `chaos.release.compareVersion` 设为上一个已发布版本。
+- **1.0.0 是首个发布版本，没有可比基线**：`chaos.api.check.skip` 为 `true`，CI 与发布流水线据此跳过基线安装和对比。
+- **从 1.0.1 起必须启用**：把 `chaos.api.check.skip` 改为 `false`，每次发布前把 `chaos.release.compareVersion` 设为上一个已发布版本。
+  漏改时 `scripts/check-release-versions.py` 和 `chaos-release` 的 enforcer 都会失败。
 - 按语义化版本判定是否阻断（`breakBuildBasedOnSemanticVersioning=true`）：插件比较基线版本与当前 `revision`，
   `PATCH` 升级出现任何 API 变化、`MINOR` 升级出现不兼容变更时阻断；`MAJOR` 升级允许不兼容变更。
 - 基线制品在仓库中不存在（新模块、首次发布、私服未同步）时 japicmp 自动跳过（`ignoreMissingOldVersion=true`），不会阻断构建；
@@ -138,8 +136,8 @@ enforcer 管不到第三种：基线制品在仓库中不存在时 `ignoreMissin
 
 ```bash
 ./mvnw -B -Pchaos-release -Dchaos.api.check.skip=false \
-       -Dchaos.release.compareVersion=1.0.1 -Dgpg.skip=true verify
-scripts/verify-api-compatibility.sh 1.0.1
+       -Dchaos.release.compareVersion=1.0.0 -Dgpg.skip=true verify
+scripts/verify-api-compatibility.sh 1.0.0
 ```
 
 脚本统计有多少个发布模块产出了兼容性报告：
@@ -152,14 +150,14 @@ scripts/verify-api-compatibility.sh 1.0.1
 #### 基线制品从哪里来
 
 japicmp 通过 Maven 解析 `com.chaos:<模块>:<基线版本>`：先查本地仓库，再查 settings 中配置的远程仓库。
-框架的历史版本**目前不在 Maven Central 上**（`com.chaos:chaos-core:4.2.0` 返回 404），直接跑只会全部跳过。
+基线没有发布到这些仓库时，直接跑只会全部跳过。
 所以 CI 和发布流水线先执行：
 
 ```bash
-scripts/install-api-baseline.sh 4.2.0
+scripts/install-api-baseline.sh 1.0.0
 ```
 
-它在本地仓库没有基线时，从标签 `v4.2.0` 检出一份工作区，不跑测试地 `install` 到本地仓库。
+它在本地仓库没有基线时，从标签 `v1.0.0` 检出一份工作区，不跑测试地 `install` 到本地仓库。
 基线发布到私服或 Central 之后，这一步会因为本地仓库已有制品（或可改为直接解析）而变成空操作。
 
 #### CI 中的执行位置
@@ -263,7 +261,7 @@ BOM 不包含：`chaos-architecture-tests`（仓库内部架构测试，不发�
 - `./mvnw -B test` 通过。
 - `./mvnw -B -Pchaos-integration-test verify` 通过。
 - `./mvnw -B -Pchaos-release -Dgpg.skip=true verify` 通过（含 API 兼容检查）。
-- `.mvn/maven.config` 中的 `revision` 与 `CHANGELOG.md` 顶部版本、`chaos-tracing` 版本一致，`chaos.release.compareVersion` 指向上一个已发布版本（`python3 scripts/check-release-versions.py`，CI 的 structure 作业每次执行）。
+- `.mvn/maven.config` 中的 `revision` 与 `CHANGELOG.md` 顶部版本、`chaos-tracing` 版本一致，`chaos.release.compareVersion` 指向上一个已发布版本（首发版本除外，`python3 scripts/check-release-versions.py`，CI 的 structure 作业每次执行）。
 - 每个已发布版本都有对应的 `vX.Y.Z` 标签。
 - `chaos-dependencies` 覆盖全部对外 artifact，且不含不存在的 artifact（架构测试保证）。
 - 所有 autoconfigure 都存在 `AutoConfiguration.imports`。
@@ -282,7 +280,7 @@ BOM 不包含：`chaos-architecture-tests`（仓库内部架构测试，不发�
 | `.mvn/maven.config` | `-Drevision=<版本>`，所有 POM 的版本来源 |
 | `CHANGELOG.md` | 顶部的 `## <版本> — <日期>` |
 | `chaos-python/chaos-tracing/pyproject.toml` | `version`（`scripts/check-python-version.py --fix` 可同步） |
-| `pom.xml` | `chaos.release.compareVersion`：上一个已发布版本，即早于当前版本的最高 git 标签 |
+| `pom.xml` | `chaos.release.compareVersion`：上一个已发布版本，即早于当前版本的最高 git 标签；首发版本 1.0.0 不使用 |
 
 `scripts/check-release-versions.py` 校验这四处：
 
@@ -291,7 +289,7 @@ BOM 不包含：`chaos-architecture-tests`（仓库内部架构测试，不发�
 - `--expect <版本>`：额外要求 revision 等于给定版本，发布流水线用它核对标签。
 
 发布一个版本的顺序：改 `revision`、CHANGELOG、pyproject → 合并 → 在该提交上打 `v<版本>` 标签并推送 →
-下一个开发周期开始时把 `chaos.release.compareVersion` 改为刚发布的版本。
+下一个开发周期开始时把 `chaos.release.compareVersion` 改为刚发布的版本；从 1.0.0 进入 1.0.1 时，同时把 `chaos.api.check.skip` 改为 `false`。
 
 ## 发布流水线
 

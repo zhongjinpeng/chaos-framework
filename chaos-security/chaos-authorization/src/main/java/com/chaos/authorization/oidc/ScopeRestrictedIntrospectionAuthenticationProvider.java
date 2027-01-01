@@ -19,7 +19,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * 不满足时以 {@code insufficient_scope} 拒绝，满足时原样委托。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class ScopeRestrictedIntrospectionAuthenticationProvider implements AuthenticationProvider {
 

@@ -4,7 +4,7 @@ package com.chaos.core.text;
  * 字符串取值的小工具。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class TextValues {
 

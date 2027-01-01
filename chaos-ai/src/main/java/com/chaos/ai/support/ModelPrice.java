@@ -15,7 +15,7 @@ import java.util.Objects;
  * @param outputPerMillion 输出单价
  * @param cachedInputPerMillion 命中缓存的输入单价，{@code null} 表示与输入单价相同
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record ModelPrice(String currency, BigDecimal inputPerMillion, BigDecimal outputPerMillion,
                          BigDecimal cachedInputPerMillion) {

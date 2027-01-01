@@ -20,7 +20,7 @@ import java.util.concurrent.CompletionException;
  * 调用结束后通知 {@link AiCallListener}（指标、审计等）。包装在具体厂商模型外层，回退时每次尝试都会被记录。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class ObservedChatModel implements ChatModel {
 
@@ -41,7 +41,7 @@ public final class ObservedChatModel implements ChatModel {
 
     /**
      * @param price 模型单价，用于计算每次调用的费用；{@code null} 表示不计算
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public ObservedChatModel(ChatModel delegate, List<? extends AiCallListener> listeners, Clock clock,
                              ModelPrice price) {

@@ -243,7 +243,7 @@ return ReactiveRequestContext.current()
 | Testcontainers | 2.0.5 |
 
 所有版本定义在 `chaos-dependencies/pom.xml`。Spring Cloud 2026.0.x 与 Spring Boot 4.2.x 对齐。Spring Cloud Alibaba 暂无面向 Boot 4.2 的版本，
-目前使用面向 Boot 4.0 的 2025.1.0.0（框架只用到其 Nacos 发现/配置 starter），SCA 发布 2026.0.x 后跟进。需要停留在 Spring Boot 3.5 的项目请使用 chaos-framework 3.0.x。
+目前使用面向 Boot 4.0 的 2025.1.0.0（框架只用到其 Nacos 发现/配置 starter），SCA 发布 2026.0.x 后跟进。不支持 Spring Boot 3.x。
 
 Detailed release rules, BOM governance, starter dependency trees and API compatibility checks are documented in [release-governance.md](release-governance.md).
 

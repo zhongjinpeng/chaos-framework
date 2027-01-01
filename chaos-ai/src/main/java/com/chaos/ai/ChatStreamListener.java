@@ -4,7 +4,7 @@ package com.chaos.ai;
  * 流式对话监听器。回调在 I/O 线程上按顺序执行，不要阻塞。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public interface ChatStreamListener {
 

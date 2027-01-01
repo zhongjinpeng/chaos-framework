@@ -4,19 +4,19 @@
 为什么需要：
     框架版本散落在四处——.mvn/maven.config 的 -Drevision、CHANGELOG.md 顶部的版本标题、
     chaos-python/chaos-tracing/pyproject.toml，以及 pom.xml 里 japicmp 的对比基线 chaos.release.compareVersion。
-    它们曾经各走各的：默认构建产出 4.3.0，CHANGELOG 顶部是 4.4.0，标签只打到 v4.2.0。
-    下游按 CHANGELOG 依赖 4.4.0 时，解析到的是本机仓库里一个来历不明的旧 jar。
+    任何一处漏改，下游按 CHANGELOG 声明的版本依赖时，就会解析到本机仓库里来历不明的旧 jar。
 
 校验内容：
     1. revision == CHANGELOG 顶部版本 == pyproject 版本（不一致直接失败）；
     2. chaos.release.compareVersion 必须小于 revision，且等于“小于 revision 的最高 git 标签”（不一致直接失败）；
+       首发版本 1.0.0 没有基线：此时要求 chaos.api.check.skip 为 true，不核对 compareVersion；之后的版本要求它为 false；
     3. CHANGELOG 里已经写了发布日期、却没有对应 git 标签的版本：默认只告警，--strict-tags 时失败。
        之所以默认不失败：补打历史标签需要维护者确认对应的提交，脚本无法代劳。
 
 用法：
     python3 scripts/check-release-versions.py                 # 校验
     python3 scripts/check-release-versions.py --strict-tags   # 缺标签也视为失败（发布流水线使用）
-    python3 scripts/check-release-versions.py --expect 4.4.0  # 额外要求 revision 等于给定版本（标签触发的发布使用）
+    python3 scripts/check-release-versions.py --expect 1.0.0  # 额外要求 revision 等于给定版本（标签触发的发布使用）
 
 需要完整的标签信息：CI 中 checkout 要设置 fetch-depth: 0。
 """
@@ -32,6 +32,9 @@ MAVEN_CONFIG = ROOT / ".mvn/maven.config"
 CHANGELOG = ROOT / "CHANGELOG.md"
 PYPROJECT = ROOT / "chaos-python/chaos-tracing/pyproject.toml"
 ROOT_POM = ROOT / "pom.xml"
+
+# 首个发布版本，没有可以对比的 API 基线。
+FIRST_RELEASE = (1, 0, 0)
 
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
@@ -74,6 +77,14 @@ def compare_version() -> str:
     if not match:
         raise SystemExit(f"在 {ROOT_POM} 中找不到 chaos.release.compareVersion")
     return match.group(1).strip()
+
+
+def api_check_skipped() -> bool:
+    """根 pom.xml 里 chaos.api.check.skip 的默认值。"""
+    match = re.search(r"<chaos\.api\.check\.skip>(true|false)</chaos\.api\.check\.skip>", ROOT_POM.read_text(encoding="utf-8"))
+    if not match:
+        raise SystemExit(f"在 {ROOT_POM} 中找不到 chaos.api.check.skip")
+    return match.group(1) == "true"
 
 
 def release_tags() -> list[str] | None:
@@ -123,13 +134,26 @@ def main() -> int:
 
     baseline = compare_version()
     baseline_key = parse(baseline)
+    first_release = current_key == FIRST_RELEASE
+    if first_release != api_check_skipped():
+        errors.append(
+            "首发版本 1.0.0 没有 API 基线，chaos.api.check.skip 应为 true"
+            if first_release
+            else f"revision {current} 已有可比基线，请把 pom.xml 中的 chaos.api.check.skip 改为 false"
+        )
     if baseline_key is None:
         errors.append(f"chaos.release.compareVersion={baseline} 不是 MAJOR.MINOR.PATCH 形式")
-    elif baseline_key >= current_key:
+    elif not first_release and baseline_key >= current_key:
         errors.append(f"chaos.release.compareVersion={baseline} 必须小于 revision {current}")
 
     tags = release_tags()
-    if tags is None or not tags:
+    if first_release:
+        newer = [f"v{tag}" for tag in tags or [] if (parse(tag) or FIRST_RELEASE) > current_key]
+        if newer:
+            warnings.append(
+                f"仓库里存在高于 {current} 的旧标签：" + "、".join(newer) + "。它们不属于当前版本线，请由维护者确认后删除"
+            )
+    elif tags is None or not tags:
         message = (
             "读不到任何 vX.Y.Z 标签，无法核对 chaos.release.compareVersion 是否指向上一个已发布版本"
             "（CI 中 checkout 需要 fetch-depth: 0）"
@@ -171,7 +195,7 @@ def main() -> int:
         return 1
     print(
         f"版本一致：revision={current}，CHANGELOG 顶部={released[0]}，chaos-tracing={python_version}，"
-        f"API 对比基线={baseline}"
+        f"API 对比基线={'无（首发版本）' if first_release else baseline}"
     )
     return 0
 

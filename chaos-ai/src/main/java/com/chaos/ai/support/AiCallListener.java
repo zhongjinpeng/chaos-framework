@@ -5,7 +5,7 @@ package com.chaos.ai.support;
  * 抛出的异常会被记录并忽略，不影响调用结果。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface AiCallListener {

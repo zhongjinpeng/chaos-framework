@@ -114,7 +114,7 @@ public class ReliableMessageDispatcher {
      *
      * @param metrics 治理指标上报端口，可为 {@code null}
      * @param concurrency 批内并发发送数，小于 1 时按 1 处理；1 表示逐条发送
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public ReliableMessageDispatcher(
             OutboxMessageRepository repository,

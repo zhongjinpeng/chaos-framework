@@ -17,7 +17,7 @@ import java.util.List;
  * 厂商原始内容（{@link ProviderPayload}）一并保存。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class ChatMessageJson {
 

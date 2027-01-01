@@ -27,7 +27,7 @@ import org.testcontainers.containers.JdbcDatabaseContainer;
  * 消费端 Inbox 在真实数据库上的契约：并发重复投递只生效一次，业务失败时去重记录一起回滚。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 abstract class JdbcInboxDatabaseIT {
 

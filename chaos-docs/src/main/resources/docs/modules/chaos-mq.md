@@ -231,7 +231,7 @@ public class OrderPaidConsumer implements RocketMQListener<MessageExt> {
 - 消费失败必须抛出异常，由 Kafka 容器错误处理器 / RocketMQ 重投；吞掉异常会提交 offset，消息丢失。
 - `IdempotentMessageConsumer`：通过 `acquire` 先写短 TTL 的 PROCESSING 持有者令牌标记，失败时通过 `release(key, ownerToken)` 安全释放，业务成功后写 DONE。进程崩溃时 PROCESSING 很快过期，重投可以重新处理；并发重复投递抛 `MessageRetryLaterException`，让 MQ 稍后重投，而不是 ack。幂等 key 为 `mq:[{group}:]{topic}:{messageId}:processing|done`。
 - `ContextRestoringMessageConsumer`：从 `X-Trace-Id`、`traceparent`、`X-Tenant-Id`、`X-User-Id`、`X-Gray-Tag` 等消息头还原上下文，消费结束恢复原上下文。MyBatis 租户插件在 `missing-tenant-behavior=deny` 下依赖该上下文。
-- **信任边界**：`X-Tenant-Id` / `X-User-Id` 会驱动 MyBatis 租户改写与数据权限，任何能向 topic 投递消息的一方都可以伪造。Kafka 自动拦截器与 `ReliableMessageConsumerFactory`（含 RocketMQ 自动织入）**默认不还原租户与用户**（4.4.0 起），只有受信的消息才还原，trace 与灰度标签始终还原：
+- **信任边界**：`X-Tenant-Id` / `X-User-Id` 会驱动 MyBatis 租户改写与数据权限，任何能向 topic 投递消息的一方都可以伪造。Kafka 自动拦截器与 `ReliableMessageConsumerFactory`（含 RocketMQ 自动织入）**默认不还原租户与用户**，只有受信的消息才还原，trace 与灰度标签始终还原：
 
 ```yaml
 chaos:
@@ -253,7 +253,7 @@ chaos:
 - 开启幂等但没有 `IdempotentRepository` 时，`wrap` 抛出 `ChaosDiagnosticException`（通常在启动阶段）；只发送不消费的服务不受影响。
 - `scripts/chaos create project <name> --template mq-consumer` 生成的工程包含一个可运行的 Kafka 消费者示例。
 
-### 消费端 Inbox（4.4.0+）
+### 消费端 Inbox
 
 **写数据库的消费者推荐开启 Inbox。** 默认的消费幂等（`chaos.mq.consumer.idempotent-enabled=true`，Redis 标记）
 只是“尽力去重”，不是事务性的，有两个边界：
@@ -288,7 +288,7 @@ public void onMessage(ConsumerRecord<String, OrderPaidEvent> record) {
 - 只覆盖同一数据源内的写入。HTTP 调用、Redis 写入、发送消息不在事务内：对外发消息请写 Outbox，外部调用请使用幂等键。
 - 业务方法不能用 `REQUIRES_NEW` 另开事务，否则两者不再同时提交。
 
-### 并行派发（4.4.0+）
+### 并行派发
 
 `chaos.mq.outbox.dispatcher.concurrency` 大于 1 时，一批消息用虚拟线程并行发送，适合 broker 确认延迟较高的场景。
 相同顺序键的消息在同一组内依次发送；没有顺序键的消息不保证先后。认领超时过半仍未开始发送的消息会放回队列，避免被其它实例重复发送。

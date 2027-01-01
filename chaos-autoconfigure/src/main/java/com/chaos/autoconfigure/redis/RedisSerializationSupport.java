@@ -44,8 +44,8 @@ public final class RedisSerializationSupport {
      *
      * <p>JDK 部分只放行授权对象图实际用到的包：基础类型与字符串（{@code java.lang}，不含 reflect / invoke 子包）、
      * 集合（{@code java.util} 及并发子包）、时间、数值、URL / URI（issuer claim）与 {@code java.security}（Principal、证书）。
-     * 4.4.0 之前是 {@code java.**}，连 {@code java.rmi}、{@code java.lang.reflect}、{@code java.beans}、
-     * {@code java.awt} 等反序列化利用链常用的包也一并放行。</p>
+     * 不使用 {@code java.**}：那样会把 {@code java.rmi}、{@code java.lang.reflect}、{@code java.beans}、
+     * {@code java.awt} 等反序列化利用链常用的包一并放行。</p>
      */
     public static final String AUTHORIZATION_FILTER_PATTERN =
             "maxdepth=32;maxarray=100000;maxrefs=50000;"

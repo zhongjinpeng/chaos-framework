@@ -36,7 +36,7 @@ import java.util.function.Function;
  * 订阅取消时取消模型调用。助手内部是阻塞调用，运行在它自己的虚拟线程上，不占用事件循环。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class AssistantFlux {
 
@@ -54,7 +54,7 @@ public final class AssistantFlux {
     /**
      * 发送多模态用户消息。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static Flux<ServerSentEvent<Object>> stream(ChatAssistant assistant, String conversationId,
                                                        List<ContentPart> parts) {
@@ -64,7 +64,7 @@ public final class AssistantFlux {
     /**
      * 发送带可选前缀文本的多模态用户消息。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static Flux<ServerSentEvent<Object>> stream(ChatAssistant assistant, String conversationId,
                                                        String message, List<ContentPart> parts) {

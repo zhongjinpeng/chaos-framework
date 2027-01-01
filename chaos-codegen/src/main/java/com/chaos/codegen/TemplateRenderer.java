@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
  * 不做静默兜底，避免模板写错后生成出残缺代码。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 final class TemplateRenderer {
 

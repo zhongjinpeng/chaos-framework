@@ -22,7 +22,7 @@ name: chaos-framework-publish
 #     MAVEN_GPG_PASSPHRASE                私钥口令
 #     PYPI_API_TOKEN                      可选；不填时使用 PyPI Trusted Publishing（OIDC），需先在 PyPI 上登记本工作流
 #
-# 标签必须等于 .mvn/maven.config 的 revision（v4.4.0 ↔ 4.4.0），否则第一步就失败。
+# 标签必须等于 .mvn/maven.config 的 revision（v1.0.0 ↔ 1.0.0），否则第一步就失败。
 # 发布到 Central 时 autoPublish=false：制品上传后仍需在 Portal 上人工确认。
 
 on:
@@ -58,6 +58,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       baseline: ${{ steps.version.outputs.baseline }}
+      api-check-skip: ${{ steps.version.outputs.api-check-skip }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
       - name: Checkout
@@ -89,6 +90,8 @@ jobs:
             echo "::error::无法从 pom.xml 读取 chaos.release.compareVersion"
             exit 1
           fi
+          # 首发版本没有基线，pom.xml 中为 true；下一步的版本一致性校验保证之后的版本必须为 false。
+          api_check_skip="$(sed -n 's:.*<chaos.api.check.skip>\(.*\)</chaos.api.check.skip>.*:\1:p' pom.xml | head -n 1)"
           publish=false
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             if [[ "${GITHUB_REF#refs/tags/v}" != "${version}" ]]; then
@@ -103,6 +106,7 @@ jobs:
           {
             echo "version=${version}"
             echo "baseline=${baseline}"
+            echo "api-check-skip=${api_check_skip}"
             echo "publish=${publish}"
           } >> "$GITHUB_OUTPUT"
 
@@ -117,6 +121,7 @@ jobs:
           scripts/verify-structure.sh
 
       - name: Install API baseline
+        if: steps.version.outputs.api-check-skip != 'true'
         env:
           BASELINE: ${{ steps.version.outputs.baseline }}
         run: scripts/install-api-baseline.sh "${BASELINE}"
@@ -126,16 +131,17 @@ jobs:
       - name: Release verify
         run: >-
           ./mvnw -B ${CHAOS_MAVEN_SETTINGS} -Pchaos-release -Dgpg.skip=true
-          -Dchaos.api.check.skip=false verify
+          -Dchaos.api.check.skip=${{ steps.version.outputs.api-check-skip }} verify
           -Dtest='!OptionalDependencyIsolationTest' -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: Confirm the API gate actually ran
+        if: steps.version.outputs.api-check-skip != 'true'
         env:
           BASELINE: ${{ steps.version.outputs.baseline }}
         run: scripts/verify-api-compatibility.sh --strict "${BASELINE}"
 
       - name: Upload API compatibility reports
-        if: always()
+        if: always() && steps.version.outputs.api-check-skip != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: api-compatibility-reports
@@ -215,7 +221,7 @@ jobs:
 
       # 这里只传 -gs（全局 settings）：-s 会覆盖 setup-java 生成的用户 settings，凭据就读不到了。
       # 测试与 API 兼容检查已在 verify 作业执行并确认；这里重新打包、签名并上传。
-      # 不能传 -Dchaos.api.check.skip=true：chaos-release 的 enforcer 会拒绝在跳过 API 检查的情况下发布。
+      # 不能传 -Dchaos.api.check.skip=true：除首发版本 1.0.0 外，chaos-release 的 enforcer 会拒绝在跳过 API 检查的情况下发布。
       # 本作业的 runner 上没有安装基线，japicmp 在这里会因基线缺失自行跳过，不影响 verify 作业已得出的结论。
       - name: Deploy
         env:

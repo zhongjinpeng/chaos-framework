@@ -13,7 +13,7 @@ import java.util.Objects;
  * @param userId        发起用户，只有本人可以确认
  * @param expiresAt     过期时间
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record ToolConfirmation(String id, String tool, String argumentsJson, String tenantId, String userId,
                                Instant expiresAt) {

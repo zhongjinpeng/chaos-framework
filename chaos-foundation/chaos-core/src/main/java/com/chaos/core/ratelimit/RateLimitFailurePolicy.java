@@ -3,12 +3,12 @@ package com.chaos.core.ratelimit;
 /**
  * 限流存储（如 Redis）不可用时，单个接口的处理策略。
  *
- * <p>全局默认由 {@code chaos.web.rate-limit.fail-open} 决定（4.4.0 起默认拒绝）。两类接口需要各自表态：
+ * <p>全局默认由 {@code chaos.web.rate-limit.fail-open} 决定（默认拒绝）。两类接口需要各自表态：
  * 登录、发验证码、支付这类防刷接口必须 {@link #REJECT}，否则打挂 Redis 就等于关掉限流；
  * 只读查询、健康探测这类接口可以 {@link #ALLOW}，避免限流存储故障放大成全站不可用。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public enum RateLimitFailurePolicy {
 

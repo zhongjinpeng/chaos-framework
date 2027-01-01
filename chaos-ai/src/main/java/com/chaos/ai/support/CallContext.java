@@ -7,7 +7,7 @@ import com.chaos.core.context.RequestContextSnapshot;
  * 发起调用时的请求上下文。流式回调在 I/O 线程上执行，取不到调用方线程的上下文，因此在发起时捕获。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 record CallContext(String tenantId, String userId, String traceId) {
 

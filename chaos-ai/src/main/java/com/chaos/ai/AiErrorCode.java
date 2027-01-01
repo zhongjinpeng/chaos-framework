@@ -9,7 +9,7 @@ import com.chaos.core.exception.ErrorCode;
  * <p>默认消息只描述错误类别，不包含厂商返回的原始信息；原始信息见 {@link AiException#providerDetail()}，只写日志。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public enum AiErrorCode implements ErrorCode {
 

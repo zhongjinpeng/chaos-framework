@@ -16,7 +16,7 @@ import java.util.Objects;
  * 把外部 AI 客户端的工具调用写入审计（动作 {@value #ACTION}），不记录参数与结果。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class AuditToolCallListener implements ToolCallListener {
 

@@ -30,7 +30,7 @@ public final class ProductionProfiles {
      * <p>激活的 profile 既不在生产列表、也不在本列表时（例如 {@code online}、{@code release}、{@code live}、
      * {@code staging}），按生产对待：宁可多做一次检查，也不让改了名字的生产环境静默跳过全部安全检查。</p>
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final List<String> NON_PRODUCTION_DEFAULTS = List.of(
             "dev", "development", "local", "test", "testing", "ci", "it", "integration-test", "default");
@@ -54,7 +54,7 @@ public final class ProductionProfiles {
      * @param nonProductionProfiles 视为开发、测试的 profile
      * @param unmarkedIsProduction 没有激活任何 profile 时是否按生产对待
      * @return 是否按生产模式执行安全检查
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static boolean isProduction(
             String[] activeProfiles,

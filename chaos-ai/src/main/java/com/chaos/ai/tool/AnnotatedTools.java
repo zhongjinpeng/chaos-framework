@@ -8,7 +8,7 @@ import java.util.List;
  * 从对象上收集 {@link AiTool} 方法。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class AnnotatedTools {
 

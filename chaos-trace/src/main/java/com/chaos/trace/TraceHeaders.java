@@ -36,7 +36,7 @@ public final class TraceHeaders {
      * <p>只应发给内网服务：发给第三方等于把当前用户和租户标识泄露出去。</p>
      *
      * @return 身份请求头，可修改
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static Map<String, String> outgoingIdentity() {
         Map<String, String> headers = new LinkedHashMap<>();
@@ -53,7 +53,7 @@ public final class TraceHeaders {
      * <p>调用外部地址（第三方 API）时使用本方法。每次调用创建一个新的子 span。</p>
      *
      * @return 链路请求头，可修改
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static Map<String, String> outgoingTrace() {
         Map<String, String> headers = new LinkedHashMap<>();

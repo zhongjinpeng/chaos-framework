@@ -8,7 +8,7 @@ import tools.jackson.databind.ObjectMapper;
  * 从应用的 {@link ObjectMapper} 派生用于持久化的实例：保留全部模块与配置，只跳过面向 HTTP 响应的值改写。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class StorageJson {
 

@@ -9,7 +9,7 @@ import java.util.List;
  * @param maxChars     片段最大字符数
  * @param overlapChars 相邻片段的重叠字符数，必须小于 {@code maxChars} 的一半
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record TextSplitter(int maxChars, int overlapChars) {
 

@@ -17,7 +17,7 @@ import org.springframework.security.authentication.AuthenticationServiceExceptio
  * 访问外部身份源的 HTTP 客户端。异常信息不包含请求地址，地址参数中有凭证。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 final class HttpIdentityClient {
 

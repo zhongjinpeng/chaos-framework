@@ -27,7 +27,7 @@ import java.util.concurrent.CompletableFuture;
  * 对话仍可继续，但首选模型的推理内容不会带过去。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class FallbackChatModel implements ChatModel {
 

@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * </ul>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class AnthropicChatModel implements ChatModel, AutoCloseable {
 

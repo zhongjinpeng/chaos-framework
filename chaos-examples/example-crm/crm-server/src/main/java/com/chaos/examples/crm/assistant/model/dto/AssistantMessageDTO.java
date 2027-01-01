@@ -8,7 +8,7 @@ import jakarta.validation.constraints.Size;
  *
  * @param message 消息内容
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record AssistantMessageDTO(
         @NotBlank(message = "消息不能为空")

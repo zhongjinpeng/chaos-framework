@@ -58,7 +58,7 @@ import java.util.regex.Pattern;
  * </ul>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class ChatAssistant {
 
@@ -687,7 +687,7 @@ public final class ChatAssistant {
          * 可直接用作 {@code Prompts.get(name, rolloutKey)} 的分流键，使同一会话始终使用同一版本。
          * 返回的内容原样作为系统提示词，变量需事先填充。
          *
-         * @since 4.4.0
+         * @since 1.0.0
          */
         public Builder prompt(Function<String, PromptTemplate> prompt) {
             this.prompt = prompt;
@@ -747,7 +747,7 @@ public final class ChatAssistant {
         /**
          * 每次执行工具后的通知，用于审计与指标，渠道为 {@code assistant}。
          *
-         * @since 4.4.0
+         * @since 1.0.0
          */
         public Builder toolCallListeners(Collection<? extends ToolCallListener> listeners) {
             this.toolCallListeners = List.copyOf(listeners);

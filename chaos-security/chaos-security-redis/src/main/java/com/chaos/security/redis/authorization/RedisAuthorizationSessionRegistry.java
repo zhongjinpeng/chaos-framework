@@ -21,7 +21,7 @@ import org.springframework.security.oauth2.server.authorization.OAuth2Authorizat
  * <p>JWT token 模式下，授权对象可能存储在 JDBC 或内存中，Redis 索引用于跨实例定位旧授权 ID，
  * 从而实现多授权服务器实例下的登录互踢以及按用户/租户批量强制下线。</p>
  *
- * <p>各维度索引使用 {@link ExpiringRedisIndex}，已过期会话在写入与读取时清除；4.4.0 之前写入的 SET 索引读取时仍会合并。</p>
+ * <p>各维度索引使用 {@link ExpiringRedisIndex}，已过期会话在写入与读取时清除；以 SET 格式写入的旧索引读取时仍会合并。</p>
  *
  * @author Michael
  * @since 1.0.0

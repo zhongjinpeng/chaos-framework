@@ -7,7 +7,7 @@ package com.chaos.ai;
  * 实现必须线程安全。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public interface ChatModel {
 

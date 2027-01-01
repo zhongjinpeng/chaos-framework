@@ -15,7 +15,7 @@ import java.util.Objects;
  * 标签只用配置中的逻辑名称、厂商名称和提示词版本，基数可控；按租户、用户统计请用审计记录。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class MicrometerAiCallListener implements AiCallListener {
 

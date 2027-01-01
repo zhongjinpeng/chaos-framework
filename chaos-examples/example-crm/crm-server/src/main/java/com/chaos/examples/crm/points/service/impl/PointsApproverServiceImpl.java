@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
  * <p>真实业务应按租户从组织架构查询，替换本实现即可。</p>
  *
  * @author Michael
- * @since 3.0.0
+ * @since 1.0.0
  */
 @Service
 public class PointsApproverServiceImpl implements PointsApproverService {

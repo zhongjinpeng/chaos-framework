@@ -10,7 +10,7 @@ import java.lang.annotation.Target;
  * 说明工具参数对象或结构化输出类型中的一个字段，写入生成的 JSON Schema 供模型理解。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)

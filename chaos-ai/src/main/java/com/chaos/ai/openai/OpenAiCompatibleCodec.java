@@ -31,7 +31,7 @@ import tools.jackson.databind.node.ObjectNode;
  * 智谱的 {@code sensitive} 停止原因。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 final class OpenAiCompatibleCodec {
 

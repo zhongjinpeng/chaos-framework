@@ -18,7 +18,7 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
  * 验证码错误时名额保留（计为一次失败），核验通过后清零。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public final class VerificationCodeLoginSupport {
 

@@ -8,7 +8,7 @@
 # 不跑测试地 install 到本地仓库，之后的 -Pchaos-release verify 就能真正对比。
 #
 # 用法：
-#   scripts/install-api-baseline.sh <基线版本>     例如 scripts/install-api-baseline.sh 4.2.0
+#   scripts/install-api-baseline.sh <基线版本>     例如 scripts/install-api-baseline.sh 1.0.0
 #
 # 环境变量：
 #   CHAOS_MAVEN_SETTINGS  传给 Maven 的 settings 参数（CI 中为 "-gs .mvn/settings-central.xml -s .mvn/settings-central.xml"）
@@ -21,7 +21,7 @@ cd "$(dirname "$0")/.."
 
 readonly BASELINE="${1:-}"
 if [[ ! "${BASELINE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "用法: $0 <基线版本>   例如: $0 4.2.0" >&2
+    echo "用法: $0 <基线版本>   例如: $0 1.0.0" >&2
     exit 2
 fi
 

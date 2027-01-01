@@ -23,11 +23,11 @@ import javax.crypto.spec.SecretKeySpec;
  * <p>密文格式 {@code <keyId>:<Base64(iv(12) | 密文 | tag(16))>}。每次加密使用随机 IV，同一明文的密文不同，
  * 因此不能用密文列做等值查询；需要按手机号、身份证号查询时，另建一列保存 {@link #blindIndex(String)} 的结果并建索引。</p>
  *
- * <p>列绑定密文（v2，3.0.0 起）：{@link #encrypt(String, String, String)} 生成 {@code v2:<keyId>:<Base64(...)>}，
+ * <p>列绑定密文（v2）：{@link #encrypt(String, String, String)} 生成 {@code v2:<keyId>:<Base64(...)>}，
  * 附加认证数据为 keyId 加 {@code 表名.列名}。把一列的密文复制到另一列或另一张表（例如把别人的身份证号密文贴到自己的
  * 手机号列）时解密会失败；AAD 不含行主键，同一列内把密文复制到另一行仍能解密。v1 密文不带列绑定，
  * 存量 v1 数据迁移完成前，向 v2 列贴入任意 v1 密文同样能解密。v2 格式的值不走 {@code plaintextFallback}。v2 只对显式声明了表名和列名的字段生效（见 {@link EncryptedStringTypeHandler} 的子类用法），
- * v1 密文仍按原格式解密，存量数据不受影响；低于 3.0.0 的实例无法解密 v2 密文，所有实例升级后再启用。</p>
+ * v1 密文仍按原格式解密，存量数据不受影响；只支持 v1 的实例无法解密 v2 密文，滚动发布时所有实例都支持后再启用。</p>
  *
  * <p>密钥轮换：新增密钥并把 {@code primaryKeyId} 指向它，新写入使用新密钥；旧数据按密文中的 keyId 用旧密钥解密，
  * 在下次更新时自然转为新密钥。旧密钥在全部数据重写前不能删除。盲索引密钥不能轮换（轮换后需要重算整列）。</p>
@@ -138,7 +138,7 @@ public class FieldEncryptor {
      * @param table 表名（大小写不敏感）
      * @param column 列名（大小写不敏感）
      * @return v2 密文
-     * @since 3.0.0
+     * @since 1.0.0
      */
     public String encrypt(String plaintext, String table, String column) {
         return encrypt(plaintext, columnContext(table, column));
@@ -152,7 +152,7 @@ public class FieldEncryptor {
      * @param column 列名（大小写不敏感）
      * @return 明文
      * @throws IllegalStateException 格式错误、密钥不存在、密文被篡改或绑定的表名列名不一致
-     * @since 3.0.0
+     * @since 1.0.0
      */
     public String decrypt(String stored, String table, String column) {
         return decrypt(stored, columnContext(table, column));
@@ -163,7 +163,7 @@ public class FieldEncryptor {
      *
      * @param stored 数据库原始列值
      * @return v2 密文返回 {@code true}
-     * @since 3.0.0
+     * @since 1.0.0
      */
     public static boolean isColumnBound(String stored) {
         // v1 的 keyId 不含冒号且 Base64 部分不含冒号，所以只有 v2 形如 "v2:<keyId>:<payload>"（keyId 恰好为 v2 的 v1 密文只有一个冒号）

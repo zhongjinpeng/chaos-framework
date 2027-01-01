@@ -17,7 +17,7 @@ import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
  * 第二步验证：参数 {@code mfa_token}、{@code code}，可选 {@code mfa_method}（默认 {@code totp}）。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class MfaGrantAuthenticationHandler implements ChaosGrantAuthenticationHandler {
 

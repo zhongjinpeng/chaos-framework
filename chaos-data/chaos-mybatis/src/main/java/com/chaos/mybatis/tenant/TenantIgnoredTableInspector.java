@@ -17,7 +17,7 @@ import java.util.TreeSet;
  * 结果是跨租户读写。本类只负责找出这些表，由自动装配在启动完成后输出告警。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class TenantIgnoredTableInspector {
 

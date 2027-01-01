@@ -8,7 +8,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  * 同一验证码核验失败达到上限后立即作废。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class RedisEmailCodeStore extends RedisVerificationCodeStore implements EmailCodeStore {
 

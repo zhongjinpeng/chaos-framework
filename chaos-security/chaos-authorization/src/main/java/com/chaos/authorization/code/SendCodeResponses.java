@@ -10,7 +10,7 @@ import org.springframework.http.ResponseEntity;
  * 发码接口的统一响应：成功 {@code {"sent":true,"expiresIn":秒}}，失败 {@code {"sent":false,"error":...}}。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public final class SendCodeResponses {
 

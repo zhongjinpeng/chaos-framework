@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
  * 令牌端点对 {@code user_ip} 参数的处理：只有可信客户端可以代终端用户上报 IP。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 final class TrustedUserIps {
 

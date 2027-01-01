@@ -50,7 +50,7 @@ public final class AttachmentResponses {
      *
      * <p>HTML、SVG、XML 等能执行脚本的类型不在其中：以站点自己的源内嵌展示用户上传的这类文件就是存储型 XSS。</p>
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final Set<String> SAFE_INLINE_TYPES = Set.of(
             "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif",

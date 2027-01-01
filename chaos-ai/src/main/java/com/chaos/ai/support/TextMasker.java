@@ -4,7 +4,7 @@ package com.chaos.ai.support;
  * 发送给模型前对文本做脱敏。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface TextMasker {

@@ -39,7 +39,7 @@ public class TraceFeignRequestInterceptor implements RequestInterceptor {
      * 创建拦截器并登记额外允许接收身份请求头的主机。
      *
      * @param identityHosts 主机名（不含端口，忽略大小写）；以 {@code .} 开头表示域名后缀，例如 {@code .svc.cluster.local}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public TraceFeignRequestInterceptor(Collection<String> identityHosts) {
         Set<String> hosts = new LinkedHashSet<>();

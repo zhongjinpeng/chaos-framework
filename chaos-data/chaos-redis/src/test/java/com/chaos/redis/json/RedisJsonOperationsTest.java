@@ -23,7 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
  * {@link RedisJsonOperations} 测试：用 Map 模拟 Redis 字符串值。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 class RedisJsonOperationsTest {
 

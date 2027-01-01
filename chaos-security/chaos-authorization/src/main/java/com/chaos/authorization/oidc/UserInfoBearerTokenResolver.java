@@ -12,7 +12,7 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
  * {@code Authorization: Bearer} 而改变行为。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class UserInfoBearerTokenResolver implements BearerTokenResolver {
 

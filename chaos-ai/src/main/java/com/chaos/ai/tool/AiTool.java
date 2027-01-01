@@ -22,7 +22,7 @@ import java.lang.annotation.Target;
  * 有副作用的操作（下单、退款、删除、发消息）应设置 {@link #confirm()}，由用户确认后才执行。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)
@@ -51,7 +51,7 @@ public @interface AiTool {
      * 它经代理调用，应标注与工具方法相同的权限。只在 {@link #confirm()} 为 {@code true} 时有意义；
      * 不设置时仍会检查必填参数与类型。等待确认期间数据可能变化，工具方法自身的校验不能省略。</p>
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     String check() default "";
 }

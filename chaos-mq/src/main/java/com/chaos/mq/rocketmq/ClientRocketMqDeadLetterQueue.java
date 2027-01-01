@@ -29,7 +29,7 @@ import org.apache.rocketmq.remoting.protocol.ResponseCode;
  * 给 {@code %DLQ%消费组} 加上读权限；5.x 默认可读。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @SuppressWarnings("deprecation")
 public class ClientRocketMqDeadLetterQueue implements RocketMqDeadLetterQueue {

@@ -10,7 +10,7 @@ import java.util.Objects;
  *
  * @param <T> 消息体类型
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Beta
 public class InboxMessageConsumer<T> implements MessageConsumer<T> {

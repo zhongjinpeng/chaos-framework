@@ -70,7 +70,7 @@ class ContextRestoringMessageConsumerTest {
 
         assertThat(observed).containsExactly("external.topic:", "trusted.topic:tenant-x");
         assertThat(ContextHeaderTrustPolicy.trustAll().trusts("anything")).isTrue();
-        // 4.4.0 起白名单为空表示不信任任何 topic
+        // 白名单为空表示不信任任何 topic
         assertThat(ContextHeaderTrustPolicy.of(true, List.of()).trusts("anything")).isFalse();
     }
 

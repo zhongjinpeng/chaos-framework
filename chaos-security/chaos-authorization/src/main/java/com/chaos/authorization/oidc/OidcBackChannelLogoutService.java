@@ -47,7 +47,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * （用户在登录页登出、管理员强制下线、会话到期清理）时由业务系统调用 {@link #logoutSession}。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class OidcBackChannelLogoutService {
 

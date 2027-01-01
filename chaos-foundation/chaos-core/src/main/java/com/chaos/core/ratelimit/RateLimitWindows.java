@@ -11,7 +11,7 @@ import java.util.Locale;
  * 注解属性只能是常量字符串，所以窗口用文本表达。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class RateLimitWindows {
 

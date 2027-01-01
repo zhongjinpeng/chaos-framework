@@ -34,6 +34,11 @@ public final class GatewayExchangeAttributes {
     public static final String AUTHENTICATED_TENANT_ID = GatewayExchangeAttributes.class.getName() + ".tenantId";
 
     /**
+     * 认证成功后 token 中携带的 OAuth2 客户端 ID，即用户从哪个客户端登录。
+     */
+    public static final String AUTHENTICATED_CLIENT_ID = GatewayExchangeAttributes.class.getName() + ".clientId";
+
+    /**
      * 未认证请求通过请求头选定、并已通过租户状态校验的租户 ID。
      *
      * <p>与 {@link #AUTHENTICATED_TENANT_ID} 分开记录：该值由客户端决定，只能用于日志、按租户限流等非授权用途，
@@ -104,6 +109,14 @@ public final class GatewayExchangeAttributes {
      */
     public static String authenticatedUserId(ServerWebExchange exchange) {
         String value = exchange.getAttribute(AUTHENTICATED_USER_ID);
+        return value == null ? "" : value;
+    }
+
+    /**
+     * 读取认证成功后的 OAuth2 客户端 ID；未认证或 token 不含该信息时返回空字符串。
+     */
+    public static String authenticatedClientId(ServerWebExchange exchange) {
+        String value = exchange.getAttribute(AUTHENTICATED_CLIENT_ID);
         return value == null ? "" : value;
     }
 

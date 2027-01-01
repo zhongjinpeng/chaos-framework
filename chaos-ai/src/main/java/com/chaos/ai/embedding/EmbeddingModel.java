@@ -8,7 +8,7 @@ import java.util.List;
  * 向量模型端口：把文本转换为向量，用于语义检索。实现必须线程安全。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public interface EmbeddingModel {
 

@@ -14,7 +14,7 @@ import org.springframework.util.ClassUtils;
  * 从容器中收集 {@code @AiTool} 方法：按 Bean 类型（CGLIB 代理取原始类）判断，调用经代理对象，切面照常生效。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 final class AiToolBeans {
 

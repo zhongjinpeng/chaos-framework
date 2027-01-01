@@ -342,7 +342,7 @@ public class DelayQueueTemplate implements DisposableBean {
      * @param reason 原因，超过 1024 字符会截断
      * @return {@code false} 表示消息已被其他消费者重新取出或已确认，本次操作无效
      * @throws IllegalArgumentException 消息来自升级前的旧队列（取出即删除，没有消息 ID）
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public boolean deadLetter(DelayedMessage<?> message, String reason) {
         Objects.requireNonNull(message, "message must not be null");
@@ -360,7 +360,7 @@ public class DelayQueueTemplate implements DisposableBean {
      * @param offset 跳过条数
      * @param limit 最大返回条数
      * @return 死信列表，不含消息内容（可能无法解码）
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public List<DelayQueueDeadLetter> deadLetters(String queueName, int offset, int limit) {
         if (offset < 0 || limit < 1) {
@@ -385,7 +385,7 @@ public class DelayQueueTemplate implements DisposableBean {
      * @param id 死信消息 ID
      * @param delay 重新投递前的延迟
      * @return 死信不存在时返回 {@code false}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public boolean replayDeadLetter(String queueName, String id, Duration delay) {
         requireId(id);
@@ -402,7 +402,7 @@ public class DelayQueueTemplate implements DisposableBean {
      * 永久删除一条死信。
      *
      * @return 死信不存在时返回 {@code false}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public boolean deleteDeadLetter(String queueName, String id) {
         requireId(id);

@@ -12,7 +12,7 @@ import com.chaos.core.exception.CommonErrorCode;
  * {@link CommonErrorCode#SERVICE_UNAVAILABLE} 返回 503。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class TenantStatusUnavailableException extends ChaosException {
 

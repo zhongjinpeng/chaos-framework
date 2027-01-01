@@ -6,7 +6,7 @@ package com.chaos.service.notify;
  * <p>通知没有发出，调用方可以稍后重试、降级为同步发送，或改用可靠发送。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class NotificationRejectedException extends NotificationException {
 

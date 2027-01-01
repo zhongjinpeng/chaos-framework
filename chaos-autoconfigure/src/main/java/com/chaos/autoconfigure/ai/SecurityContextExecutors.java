@@ -8,7 +8,7 @@ import org.springframework.security.concurrent.DelegatingSecurityContextRunnable
  * 只在 Spring Security 存在时调用。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 final class SecurityContextExecutors {
 

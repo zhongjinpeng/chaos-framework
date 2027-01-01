@@ -11,7 +11,7 @@ import org.springframework.boot.convert.DurationStyle;
  * 表示关闭该维度。Spring 通过静态 {@link #valueOf(String)} 完成字符串到配额的转换。</p>
  *
  * @author Michael
- * @since 2.0.0
+ * @since 1.0.0
  */
 public final class RateQuota {
 

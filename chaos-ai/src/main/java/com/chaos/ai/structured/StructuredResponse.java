@@ -14,7 +14,7 @@ import java.util.Objects;
  * @param attempts 调用模型的次数
  * @param <T>      结果类型
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record StructuredResponse<T>(T value, ChatResponse response, TokenUsage usage, int attempts) {
 

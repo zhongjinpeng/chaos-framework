@@ -6,7 +6,7 @@ package com.chaos.service.notify;
  * <p>引入 {@code chaos-mq} 并设置 {@code chaos.service.notify.outbox-enabled=true} 时由框架提供实现。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface NotificationOutbox {

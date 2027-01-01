@@ -18,7 +18,7 @@ import java.util.Objects;
  * <p>不跟随重定向：重定向目标不在配置的端点内。非 2xx 响应视为失败。线程安全。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class SignedWebhookClient implements AutoCloseable {
 

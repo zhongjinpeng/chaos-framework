@@ -18,7 +18,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * 因此使用 {@code on conflict do nothing}；其他数据库捕获唯一键冲突，冲突只回滚该语句，不影响事务。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class JdbcInboxRepository implements InboxRepository {
 

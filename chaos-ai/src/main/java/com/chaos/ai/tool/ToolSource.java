@@ -6,7 +6,7 @@ import java.util.Collection;
  * 工具来源扩展点：除 {@code @AiTool} 方法外，向 {@link ToolRegistry} 提供工具（知识库检索、外部 MCP 服务等）。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface ToolSource {

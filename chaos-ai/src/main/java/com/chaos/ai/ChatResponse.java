@@ -14,7 +14,7 @@ import java.util.Objects;
  * @param modelId      厂商实际使用的模型 ID
  * @param providerPayload 厂商原始内容，需要回放时由适配器填充，见 {@link ProviderPayload}
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record ChatResponse(String text, String reasoning, List<ToolCall> toolCalls, FinishReason finishReason,
                            TokenUsage usage, String modelId, ProviderPayload providerPayload) {

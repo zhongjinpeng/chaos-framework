@@ -9,7 +9,7 @@ import com.chaos.ai.anthropic.AnthropicOptions;
  * 创建 Claude 模型。单独成类，只有在 classpath 上存在 Anthropic SDK 时才会被加载。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 final class AnthropicChatModels {
 

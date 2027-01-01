@@ -50,7 +50,7 @@ public class EncryptedStringTypeHandler extends BaseTypeHandler<String> {
      *
      * @param table 表名
      * @param column 列名
-     * @since 3.0.0
+     * @since 1.0.0
      */
     protected EncryptedStringTypeHandler(String table, String column) {
         if (table == null || table.isBlank() || column == null || column.isBlank()) {

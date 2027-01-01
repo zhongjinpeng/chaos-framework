@@ -33,7 +33,7 @@ public class ReliableMessagePublisher implements OutboxPublisher {
      *
      * @param contextHeaderSigner 签名器；为 {@code null} 时不签名
      * @return 当前发布器
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public ReliableMessagePublisher setContextHeaderSigner(ContextHeaderSigner contextHeaderSigner) {
         this.contextHeaderSigner = contextHeaderSigner;

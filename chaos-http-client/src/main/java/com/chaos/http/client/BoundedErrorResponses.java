@@ -17,7 +17,7 @@ import org.springframework.web.client.UnknownHttpStatusCodeException;
  * {@value #MAX_ERROR_BODY_BYTES} 字节，超出部分丢弃；状态码、响应头与异常类型与 Spring 默认处理一致。
  *
  * @author Michael
- * @since 4.0.0
+ * @since 1.0.0
  */
 final class BoundedErrorResponses {
 

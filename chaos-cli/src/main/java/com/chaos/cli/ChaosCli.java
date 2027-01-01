@@ -230,10 +230,24 @@ public final class ChaosCli {
         return 0;
     }
 
-    private static int handleDoctor(String[] args, PrintWriter out, PrintWriter err) {
+    private static int handleDoctor(String[] args, PrintWriter out, PrintWriter err) throws IOException {
         Map<String, String> opts = parseOptions(args);
         Path dir = Path.of(opts.getOrDefault("dir", "."));
         List<String> issues = ProjectDoctor.inspect(dir);
+        if (opts.containsKey("write-baseline")) {
+            Path baseline = Path.of(opts.get("write-baseline"));
+            DoctorBaseline.write(issues, baseline);
+            out.println("已把 " + issues.size() + " 项存量问题写入 " + baseline);
+            return 0;
+        }
+        if (opts.containsKey("baseline")) {
+            Path baseline = Path.of(opts.get("baseline"));
+            int fixed = DoctorBaseline.countFixed(issues, baseline);
+            if (fixed > 0) {
+                out.println("清单中有 " + fixed + " 项已经修复，请用 --write-baseline 更新 " + baseline);
+            }
+            issues = DoctorBaseline.filterNew(issues, baseline);
+        }
         if (issues.isEmpty()) {
             out.println("Chaos Doctor 检查通过：未发现工程结构或生产安全隐患 (" + dir + ")");
             return 0;
@@ -325,7 +339,8 @@ public final class ChaosCli {
                          [--overwrite preserve|skip|force] [--template-dir <dir>] [--output <dir>] [--dry-run] [--diff]
                          [--service-name <name>]  api 契约中 @FeignClient 的服务名，默认取包名最后一段加 -service
                   chaos generate <docker|k8s> --name <service-name> [--port <port>] [--management-port <port>] [--namespace <ns>] [--image <img:tag>] [--output <dir>] [--dry-run]
-                  chaos doctor [--dir <project-dir>]
+                  chaos doctor [--dir <project-dir>] [--baseline <file> | --write-baseline <file>]
+                         --write-baseline 把现有问题写入清单；--baseline 只报告清单之外新增的问题
 
                 内置工程模板 (--template，默认 ddd):
                   monolith | microservice | gateway | auth-server | api-service | reactive-service | job-worker | mq-consumer | ddd | layered | multi-tenant

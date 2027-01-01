@@ -14,7 +14,7 @@ import org.springframework.core.env.Environment;
  * 令牌地址与凭据读 {@code spring.security.oauth2.resourceserver.*}，Chaos 扩展读 {@code chaos.security.token.*}。</p>
  *
  * @author Michael
- * @since 2.0.0
+ * @since 1.0.0
  */
 final class ReactiveResourceServerSettingsFactory {
 

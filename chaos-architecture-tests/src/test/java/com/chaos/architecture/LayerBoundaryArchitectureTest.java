@@ -1559,7 +1559,7 @@ class LayerBoundaryArchitectureTest {
                         && checkerSource.contains("NoopAuditEventPublisher"),
                 "生产安全检查器必须检查 localhost issuer、noop secret、memory client、临时 JWK、内存授权仓储、Noop JWT 撤销、Noop 互踢和空审计"
         );
-        // 2.0.0 起授权服务器与业务服务共用 chaos.production-safety.*，逐项放行写入 allowed-unsafe-defaults
+        // 授权服务器与业务服务共用 chaos.production-safety.*，逐项放行写入 allowed-unsafe-defaults
         assertTrue(
                 checkerSource.contains("chaos.production-safety")
                         && checkerSource.contains("allowed-unsafe-defaults")

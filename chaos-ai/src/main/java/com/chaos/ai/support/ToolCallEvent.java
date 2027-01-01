@@ -16,7 +16,7 @@ import java.util.Objects;
  * @param traceId    链路 ID，没有时为 {@code null}
  * @param occurredAt 结束时间
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record ToolCallEvent(String tool, String channel, Outcome outcome, Duration duration, String tenantId,
                             String userId, String traceId, Instant occurredAt) {

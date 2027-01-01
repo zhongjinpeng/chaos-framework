@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
  * 由模型告诉坐席。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 @Component
 public class CrmAssistantTools {

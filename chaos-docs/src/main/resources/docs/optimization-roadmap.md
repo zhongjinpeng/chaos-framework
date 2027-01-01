@@ -40,14 +40,14 @@
 
 | 事项 | 现状 |
 | --- | --- |
-| API 兼容检查在 CI 中执行 | 从 1.0.1 起已启用（`chaos.api.check.skip=false`）；`chaos-release` profile 的 enforcer 校验基线不为空转且与当前版本同一主版本。但 CI 只跑到 `validate`/`package`，japicmp 绑定在 `verify`，且基线制品不在 Maven Central 时会被 `ignoreMissingOldVersion` 静默跳过：目前只有本地手工发布并运行 `scripts/verify-api-compatibility.sh` 才真正执行。需要发布流水线或在 CI 中准备基线制品 |
+| API 兼容检查在 CI 中执行 | 首发版本 1.0.0 没有可比基线，从 1.0.1 起启用（把 `chaos.api.check.skip` 改为 `false`）；`chaos-release` profile 的 enforcer 校验基线不为空转且与当前版本同一主版本。但 CI 只跑到 `validate`/`package`，japicmp 绑定在 `verify`，且基线制品不在 Maven Central 时会被 `ignoreMissingOldVersion` 静默跳过：目前只有本地手工发布并运行 `scripts/verify-api-compatibility.sh` 才真正执行。需要发布流水线或在 CI 中准备基线制品 |
 | 依赖漏洞扫描 | 移除 Dependabot 后，`dependency-review` 只检查 PR 增量，BOM 中已有依赖后来披露的 CVE 不会被发现；CycloneDX SBOM 已生成但未扫描。传递依赖的安全版本目前在 `chaos-dependencies` 中手工钉住 |
 
 ### 已实现但缺少真实环境验证
 
 | 事项 | 现状 |
 | --- | --- |
-| 4.4.0 新增的数据库与 Redis 实现 | `PgVectorStoreIT`、`JdbcInbox*IT`、`RedisAuthorizationStoresIT`（两步验证）、`RedisAiStoresIT`（待确认调用）、`RedisInfrastructureIT`（延迟队列死信）已编写，需要在有 Docker 的环境运行一次 |
+| 数据库与 Redis 实现的集成测试 | `PgVectorStoreIT`、`JdbcInbox*IT`、`RedisAuthorizationStoresIT`（两步验证）、`RedisAiStoresIT`（待确认调用）、`RedisInfrastructureIT`（延迟队列死信）已编写，需要在有 Docker 的环境运行一次 |
 | 企业微信、钉钉、MCP | 只对模拟服务验证过接口交互，需要用真实企业应用与常用 AI 客户端联调 |
 
 ### 待业务确认后再做
@@ -57,7 +57,7 @@ RabbitMQ 适配、TCC / Seata 分布式事务、短信云服务商通道（框�
 ### 已知设计边界
 
 - 分布式定时任务（`com.chaos.service.job`）只做分布式锁互斥与上下文传播，没有分片、失败重试、执行记录与手动触发；需要完整调度台时接入 XXL-Job / PowerJob，并关闭 `chaos.job.scheduling-enabled`。
-- 网关限流 `chaos.gateway.rate-limit.fail-open` 默认 `false`（4.4.0 起）：Redis 不可用时被限流的接口返回 429；更看重可用性而设回 `true` 时，需在监控中对 `chaos.ratelimit.errors{outcome="fail-open"}` 告警（规则示例见 [chaos-gateway](modules/chaos-gateway.md)）。
+- 网关限流 `chaos.gateway.rate-limit.fail-open` 默认 `false`：Redis 不可用时被限流的接口返回 429；更看重可用性而设回 `true` 时，需在监控中对 `chaos.ratelimit.errors{outcome="fail-open"}` 告警（规则示例见 [chaos-gateway](modules/chaos-gateway.md)）。
 - 熔断、舱壁与超时使用 `chaos-core` 自带的弹性内核，没有接入 Resilience4j。
 - 开放 API 签名只在业务服务内校验，网关不校验（避免 nonce 被网关与服务重复消费）；网关把签名路径加入白名单直接转发。
 - 异步导入导出任务在进程内执行，不跨实例调度、不自动重试；进程重启会中断任务。

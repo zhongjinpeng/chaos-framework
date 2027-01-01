@@ -7,7 +7,7 @@ package com.chaos.ai;
  * @param outputTokens    输出 token 数（含推理过程）
  * @param cacheReadTokens 输入中命中提示词缓存的 token 数
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record TokenUsage(long inputTokens, long outputTokens, long cacheReadTokens) {
 

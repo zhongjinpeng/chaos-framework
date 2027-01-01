@@ -6,7 +6,7 @@ import com.chaos.ai.ToolSpec;
  * 可被模型调用的工具。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public interface ToolCallback {
 
@@ -29,7 +29,7 @@ public interface ToolCallback {
      *
      * @param argumentsJson 模型生成的参数（JSON 对象），不可信
      * @throws ToolArgumentException 参数不合法；错误信息会返回给模型，让它修正后重试
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default void check(String argumentsJson) {
     }

@@ -6,7 +6,7 @@ import java.util.concurrent.CompletableFuture;
  * 流式对话的控制句柄。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public interface ChatStreamHandle {
 

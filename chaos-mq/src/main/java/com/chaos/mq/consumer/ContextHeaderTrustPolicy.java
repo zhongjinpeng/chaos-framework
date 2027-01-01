@@ -23,7 +23,7 @@ import org.slf4j.LoggerFactory;
  *     单独一个 {@code *} 表示全部 topic。</li>
  * </ol>
  *
- * <p>{@code trustedTopics} 为空表示不信任任何 topic（4.4.0 起的安全默认；此前为空表示信任全部）。</p>
+ * <p>{@code trustedTopics} 为空表示不信任任何 topic（安全默认）。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -62,7 +62,7 @@ public final class ContextHeaderTrustPolicy {
      * 不信任任何 topic 的策略（未指定策略时的默认值）。
      *
      * @return 不还原租户 / 用户的策略
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static ContextHeaderTrustPolicy trustNone() {
         return TRUST_NONE;
@@ -87,7 +87,7 @@ public final class ContextHeaderTrustPolicy {
      * @param trustedTopics 无签名消息的受信 topic 列表，为空表示无签名消息一律不受信
      * @param signer 上下文消息头签名器；为 {@code null} 时不验签
      * @return 信任策略
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static ContextHeaderTrustPolicy of(boolean trustContextHeaders, Collection<String> trustedTopics,
             ContextHeaderSigner signer) {
@@ -105,7 +105,7 @@ public final class ContextHeaderTrustPolicy {
      * <p>自动装配在生产模式下据此给出告警：存在外部系统可直接投递的 topic 时，这是一个可被伪造消息头利用的配置。</p>
      *
      * @return 信任全部 topic 返回 {@code true}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public boolean trustsEveryTopic() {
         return trustContextHeaders && trustedTopics.contains("*");
@@ -116,7 +116,7 @@ public final class ContextHeaderTrustPolicy {
      *
      * @param message 收到的消息
      * @return 受信返回 {@code true}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public boolean trusts(MessageEnvelope<?> message) {
         if (!trustContextHeaders) {

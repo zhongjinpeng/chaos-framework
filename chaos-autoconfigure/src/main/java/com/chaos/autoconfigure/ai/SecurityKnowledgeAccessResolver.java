@@ -17,7 +17,7 @@ import java.util.function.Function;
  * 没有登录用户，或要求租户但用户没有租户时拒绝检索。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 final class SecurityKnowledgeAccessResolver implements KnowledgeAccessResolver {
 

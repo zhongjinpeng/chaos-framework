@@ -17,7 +17,7 @@ import org.springframework.security.authentication.BadCredentialsException;
  * <p>前端必须生成并核对 {@code state}，防止登录被替换为他人账号。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class WeComIdentityProvider implements ExternalIdentityProvider {
 

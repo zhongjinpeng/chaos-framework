@@ -12,7 +12,7 @@ import com.chaos.examples.crm.customer.model.vo.CustomerVO;
  * @param level 客户等级
  * @param status 客户状态
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record CustomerBriefVO(Long id, String customerCode, String name, String level, String status) {
 

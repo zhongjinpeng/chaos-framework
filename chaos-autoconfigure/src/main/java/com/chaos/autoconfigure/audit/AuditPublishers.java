@@ -43,7 +43,7 @@ public final class AuditPublishers {
      * @param metrics 治理指标上报端口，可为 {@code null}
      * @param overflowFallback 队列满时接收被丢弃事件的发布器（通常是日志发布器），可为 {@code null}
      * @return 开启异步时返回包装后的发布器，否则原样返回
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static AuditEventPublisher wrap(
             AuditEventPublisher delegate, ChaosAuditProperties properties, ChaosMetrics metrics,
@@ -62,7 +62,7 @@ public final class AuditPublishers {
      * @param maskValue 脱敏占位值
      * @param sanitizer 脱敏配置
      * @return 脱敏器
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static DefaultAuditAttributeSanitizer sanitizer(
             Collection<String> baseKeywords, String maskValue, ChaosAuditProperties.Sanitizer sanitizer) {

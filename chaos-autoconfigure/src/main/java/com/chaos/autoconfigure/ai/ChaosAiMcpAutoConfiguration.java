@@ -51,7 +51,7 @@ import org.springframework.security.oauth2.server.resource.authentication.Abstra
  * </ul>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @AutoConfiguration(afterName = {
         "com.chaos.autoconfigure.ai.ChaosAiAutoConfiguration",

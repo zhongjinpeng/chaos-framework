@@ -11,7 +11,7 @@ import java.util.Objects;
  * @param status         状态
  * @param text           执行结果，未执行时为空串
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record ToolConfirmationOutcome(String confirmationId, String tenantId, String userId, Status status,
                                       String text) {

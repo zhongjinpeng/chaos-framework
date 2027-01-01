@@ -129,7 +129,7 @@ public class ChaosMqProperties {
 
         /**
          * 无签名消息允许还原租户、用户消息头的 topic 白名单，以 * 结尾的条目按前缀匹配（如 order.*），单独的 * 表示全部
-         * topic。为空表示不信任任何 topic（4.4.0 起；此前为空表示全部受信），此时只有签名有效的消息才还原。
+         * topic。为空表示不信任任何 topic，此时只有签名有效的消息才还原。
          */
         private List<String> trustedTopics = new ArrayList<>();
 

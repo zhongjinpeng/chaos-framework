@@ -16,7 +16,7 @@ import java.util.function.Supplier;
  * 单元测试骨架的代码渲染（由 {@link CodeGenerator} 调用）。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 final class CodeGeneratorTestRenderers {
 

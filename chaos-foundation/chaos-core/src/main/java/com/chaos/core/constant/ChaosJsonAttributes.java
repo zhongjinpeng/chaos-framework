@@ -4,7 +4,7 @@ package com.chaos.core.constant;
  * 框架 JSON 序列化上下文属性名。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class ChaosJsonAttributes {
 

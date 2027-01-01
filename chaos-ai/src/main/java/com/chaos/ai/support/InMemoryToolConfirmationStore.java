@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 进程内存储，只适用于单实例：多实例时确认请求可能落到没有该记录的实例。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class InMemoryToolConfirmationStore implements ToolConfirmationStore {
 

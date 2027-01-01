@@ -18,7 +18,7 @@ import java.util.Objects;
  * 超过 {@code maxConversations} 时淘汰最久未使用的会话。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class InMemoryChatMemory implements ChatMemory {
 

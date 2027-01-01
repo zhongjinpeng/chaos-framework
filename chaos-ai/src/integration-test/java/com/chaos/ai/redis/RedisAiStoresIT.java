@@ -24,7 +24,7 @@ import org.testcontainers.utility.DockerImageName;
  * 真实 Redis 上的会话历史（列表裁剪、过期、厂商原始内容往返）与 token 配额计数。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 @Testcontainers
 class RedisAiStoresIT {

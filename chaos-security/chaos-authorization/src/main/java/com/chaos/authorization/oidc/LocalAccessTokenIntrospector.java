@@ -24,7 +24,7 @@ import org.springframework.security.oauth2.server.resource.introspection.OpaqueT
  * 只用于授权服务器自身的 {@code /userinfo} 端点。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class LocalAccessTokenIntrospector implements OpaqueTokenIntrospector {
 

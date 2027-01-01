@@ -10,7 +10,7 @@ import java.time.Instant;
  * @param deadAt 进入死信的时间（Redis 服务端时间）
  * @param reason 原因
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record DelayQueueDeadLetter(String queueName, String id, Instant deadAt, String reason) {
 }

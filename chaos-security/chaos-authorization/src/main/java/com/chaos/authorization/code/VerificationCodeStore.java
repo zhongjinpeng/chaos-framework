@@ -9,7 +9,7 @@ import java.time.Duration;
  * 同一地址在不同渠道的验证码互不影响。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public interface VerificationCodeStore {
 

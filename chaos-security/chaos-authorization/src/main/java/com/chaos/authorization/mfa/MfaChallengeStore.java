@@ -7,7 +7,7 @@ import java.util.Optional;
  * 两步验证的短期状态。集群部署必须使用共享存储。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public interface MfaChallengeStore {
 

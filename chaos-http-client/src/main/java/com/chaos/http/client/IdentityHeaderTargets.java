@@ -21,7 +21,7 @@ import java.util.Set;
  * <p>其余主机（例如 {@code iam.corp.example.com}）需要显式登记后才会收到身份请求头。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class IdentityHeaderTargets {
 

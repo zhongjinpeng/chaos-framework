@@ -7,7 +7,7 @@ import com.chaos.authorization.code.VerificationCodeStore;
  * 单独的类型让短信与邮件两个渠道的存储 Bean 可以按类型区分注入。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public interface EmailCodeStore extends VerificationCodeStore {
 }

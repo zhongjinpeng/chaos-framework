@@ -9,7 +9,7 @@ import java.util.Objects;
  * 转换前先脱敏。索引与查询必须使用同一个模型实例，否则脱敏方式不同会降低命中率。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class MaskingEmbeddingModel implements EmbeddingModel {
 

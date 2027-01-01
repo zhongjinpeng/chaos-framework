@@ -8,7 +8,7 @@ import java.util.Map;
  * 后者会让无权访问的内容离开存储，并使返回条数不足。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public interface VectorStore {
 

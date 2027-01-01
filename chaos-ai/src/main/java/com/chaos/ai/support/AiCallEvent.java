@@ -29,7 +29,7 @@ import java.util.Objects;
  * @param cost         估算费用；没有配置单价或厂商未返回用量时为 {@code null}
  * @param promptRef    所用提示词模板的 {@code 名称@版本}，没有时为 {@code null}
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record AiCallEvent(String model, String provider, String modelId, boolean stream, Outcome outcome,
                           AiErrorCode errorCode, FinishReason finishReason, TokenUsage usage, Duration duration,

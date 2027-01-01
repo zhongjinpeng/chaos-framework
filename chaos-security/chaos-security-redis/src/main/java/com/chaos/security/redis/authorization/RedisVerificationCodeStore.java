@@ -13,7 +13,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
  * <p>与渠道无关：短信与邮箱各用一个实例，通过不同的 key 前缀隔离。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class RedisVerificationCodeStore implements VerificationCodeStore {
 

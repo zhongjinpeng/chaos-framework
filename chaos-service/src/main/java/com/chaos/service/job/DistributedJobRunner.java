@@ -114,7 +114,7 @@ public class DistributedJobRunner {
      * 是否配置了分布式锁；为 {@code false} 时任务只在本地执行，多实例部署会重复执行。
      *
      * @return 配置了分布式锁返回 {@code true}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public boolean hasDistributedLock() {
         return distributedLock != null;

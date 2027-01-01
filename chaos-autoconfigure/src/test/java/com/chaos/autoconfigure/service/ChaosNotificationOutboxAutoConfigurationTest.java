@@ -37,7 +37,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 可靠通知端到端测试：真实 outbox 表、真实派发器，手动触发派发。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 class ChaosNotificationOutboxAutoConfigurationTest {
 

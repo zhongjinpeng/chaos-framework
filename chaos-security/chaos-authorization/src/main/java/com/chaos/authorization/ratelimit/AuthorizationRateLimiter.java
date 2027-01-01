@@ -90,7 +90,7 @@ public class AuthorizationRateLimiter {
      *
      * @param clientIp 客户端 IP，为空时跳过该维度
      * @return 未超限时返回 {@code true}
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public boolean tryAcquireEmailSendByIp(String clientIp) {
         return acquire("email-send:ip:", clientIp, config.getEmailSend().getPerIp());
@@ -101,7 +101,7 @@ public class AuthorizationRateLimiter {
      *
      * @param normalizedEmail 规范化后的邮箱
      * @return 未超限时返回 {@code true}
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public boolean tryAcquireEmailSendByAddressAndGlobal(String normalizedEmail) {
         ChaosAuthorizationProperties.EmailSendRateLimit emailSend = config.getEmailSend();

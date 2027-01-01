@@ -24,11 +24,11 @@
 | `assistant.ChatAssistant` / `ChatAssistants` | 对话助手：会话历史、工具调用循环、敏感操作确认、流式输出 |
 | `tool.AiTool` / `AiToolParam` / `ToolCallback` / `ToolRegistry` | 把 Bean 方法暴露为工具，参数 JSON Schema 由方法签名生成 |
 | `memory.ChatMemory` | 会话历史存储；`InMemoryChatMemory`（开发）与 `redis.RedisChatMemory`（多实例） |
-| `structured.StructuredChat` | 让模型按 Java 类型返回结果，本地校验并自动重试（4.4.0+） |
-| `prompt.Prompts` / `PromptRepository` | 提示词版本与灰度发布（4.4.0+） |
-| `support.ModelPrice` / `evaluation.Evaluation` | 调用费用统计；提示词与模型的离线评测（4.4.0+） |
-| `embedding.EmbeddingModels` / `rag.KnowledgeBases` | 向量模型与带租户、权限过滤的知识库（4.4.0+） |
-| `mcp.McpToolServer` / `McpRemoteTools` | 向外部 AI 客户端开放工具，或引入外部 MCP 服务的工具（4.4.0+） |
+| `structured.StructuredChat` | 让模型按 Java 类型返回结果，本地校验并自动重试 |
+| `prompt.Prompts` / `PromptRepository` | 提示词版本与灰度发布 |
+| `support.ModelPrice` / `evaluation.Evaluation` | 调用费用统计；提示词与模型的离线评测 |
+| `embedding.EmbeddingModels` / `rag.KnowledgeBases` | 向量模型与带租户、权限过滤的知识库 |
+| `mcp.McpToolServer` / `McpRemoteTools` | 向外部 AI 客户端开放工具，或引入外部 MCP 服务的工具 |
 
 ## 支持的厂商
 
@@ -364,7 +364,7 @@ public SseEmitter confirm(@PathVariable String id, @RequestBody ConfirmRequest r
 - `OllamaChatModelIT`：对接真实 Ollama 的同步、流式与助手工具循环冒烟测试，需要下载模型，默认跳过；
   `CHAOS_IT_OLLAMA=true` 启用，`CHAOS_IT_OLLAMA_MODEL` / `CHAOS_IT_OLLAMA_IMAGE` 覆盖模型与镜像。
 
-## 结构化输出（4.4.0+）
+## 结构化输出
 
 ```java
 record Ticket(@AiField(description = "问题分类") Category category, @AiField(description = "一句话摘要") String summary) { }
@@ -377,7 +377,7 @@ Ticket ticket = StructuredChat.of(chatModels.getDefault())
 - `chaos.ai.models.<名称>.structured-output` 声明模型的支持方式：`json-schema`、`json-object`（默认）或 `prompt`。
 - 格式正确不代表内容正确：金额、单号等关键字段仍要用业务数据核对。
 
-## 提示词版本与灰度（4.4.0+）
+## 提示词版本与灰度
 
 ```yaml
 chaos:
@@ -402,7 +402,7 @@ chaos:
   `db/chaos-ai-prompt-schema-*.sql`；新版本最迟在 `release-cache-ttl`（默认 30 秒）后生效。
 - 不要把终端用户的输入作为变量填进系统提示词，否则用户可以改写系统指令。
 
-## 费用与评测（4.4.0+）
+## 费用与评测
 
 配置单价后，每次调用的费用写入指标 `chaos.ai.cost`（标签 `model`、`provider`、`currency`）与审计：
 
@@ -418,7 +418,7 @@ chaos:
 
 `Evaluation` 用一组固定用例比较不同提示词或模型，建议放在单独的测试任务中运行，因为会真实调用模型并产生费用。
 
-## 知识库（RAG，4.4.0+）
+## 知识库（RAG）
 
 ```yaml
 chaos:
@@ -452,7 +452,7 @@ knowledgeBases.get("handbook").index(new KnowledgeDocument("doc-1", "差旅制�
 - 只接收纯文本或 Markdown，PDF、Word 需要先提取文本。检索到的内容会发送给模型厂商，也可能包含诱导模型的文字，
   因此能修改数据的工具应设置 `confirm = true`。
 
-## MCP（4.4.0+）
+## MCP
 
 需要在业务应用中引入 `io.modelcontextprotocol.sdk:mcp`（版本由 `chaos-dependencies` 管理）。
 

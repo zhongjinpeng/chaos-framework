@@ -33,7 +33,7 @@ public final class AuditAction {
     /**
      * 第一步验证通过，等待第二步验证。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final String AUTH_LOGIN_MFA_REQUIRED = "auth.login.mfa_required";
 

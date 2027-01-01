@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  * <p>正则脱敏只能覆盖格式固定的数据，姓名、地址等自由文本识别不了；数据不能出域的场景应使用私有化部署的模型。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class RegexTextMasker implements TextMasker {
 

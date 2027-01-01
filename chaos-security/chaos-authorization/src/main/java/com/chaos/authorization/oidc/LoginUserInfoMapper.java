@@ -22,7 +22,7 @@ import org.springframework.security.oauth2.server.authorization.oidc.authenticat
  * 角色与权限不在其中，需要的应用用 {@link OidcUserInfoClaimsCustomizer} 自行补充。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class LoginUserInfoMapper implements Function<OidcUserInfoAuthenticationContext, OidcUserInfo> {
 

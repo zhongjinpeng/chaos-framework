@@ -313,8 +313,8 @@ public class ChaosSecurityProperties {
     public static class Access {
 
         /**
-         * 具备这些角色时 RBAC 直接放行（超级管理员）。默认 platform:super-admin；4.4.0 之前默认 admin，
-         * 容易和业务自建角色撞名，仍要使用时请显式配置。
+         * 具备这些角色时 RBAC 直接放行（超级管理员）。默认 platform:super-admin。
+         * 不用 admin 作默认值，因为它容易和业务自建角色撞名；确实要用时请显式配置。
          */
         private List<String> adminRoles = List.of(RbacAuthorizationPolicy.DEFAULT_SUPER_ADMIN_ROLE);
 

@@ -19,7 +19,7 @@ import java.util.Objects;
  * @param subject 客户端覆盖的主题模板，可为 {@code null}
  * @param textTemplate 客户端覆盖的正文模板，可为 {@code null}
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public record EmailCodeMessage(
         String tenant,

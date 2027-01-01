@@ -15,7 +15,7 @@ import java.util.concurrent.Flow;
  * 否则超过上限以 {@link ResponseTooLargeException} 失败。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 final class BoundedBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
 

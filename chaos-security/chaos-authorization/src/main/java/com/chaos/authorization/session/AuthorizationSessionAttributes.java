@@ -20,28 +20,28 @@ public final class AuthorizationSessionAttributes {
     /**
      * 会话起始时间属性名，值为毫秒时间戳。首次签发令牌时写入，刷新令牌时原样保留。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final String SESSION_STARTED_AT = "chaos.authorization.sessionStartedAt";
 
     /**
      * 统一登录会话标识属性名，授权码流程下由授权端点写入，对应 {@code id_token} 的 {@code sid}。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final String SSO_SESSION_ID = "chaos.authorization.ssoSessionId";
 
     /**
      * 用户完成认证的时间属性名，值为秒级时间戳，对应 {@code id_token} 的 {@code auth_time}。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final String AUTH_TIME = "chaos.authorization.authTime";
 
     /**
      * 来源授权 ID 属性名：这个授权由另一个会话派生（例如换来的委托令牌），来源会话结束时一并撤销。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final String PARENT_AUTHORIZATION_ID = "chaos.authorization.parentAuthorizationId";
 
@@ -55,7 +55,7 @@ public final class AuthorizationSessionAttributes {
      *
      * @param authorization 授权对象，可为 {@code null}
      * @return 会话起始时间
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static Optional<Instant> sessionStartedAt(OAuth2Authorization authorization) {
         Long millis = longAttribute(authorization, SESSION_STARTED_AT);
@@ -67,7 +67,7 @@ public final class AuthorizationSessionAttributes {
      *
      * @param authorization 授权对象，可为 {@code null}
      * @return 统一登录会话标识；不是经统一登录会话签发的授权返回空
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static Optional<String> ssoSessionId(OAuth2Authorization authorization) {
         if (authorization == null) {
@@ -82,7 +82,7 @@ public final class AuthorizationSessionAttributes {
      *
      * @param authorization 授权对象，可为 {@code null}
      * @return 来源授权 ID；不是派生的授权返回空
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static Optional<String> parentAuthorizationId(OAuth2Authorization authorization) {
         if (authorization == null) {
@@ -97,7 +97,7 @@ public final class AuthorizationSessionAttributes {
      *
      * @param authorization 授权对象，可为 {@code null}
      * @return 认证时间
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static Optional<Instant> authTime(OAuth2Authorization authorization) {
         Long seconds = longAttribute(authorization, AUTH_TIME);

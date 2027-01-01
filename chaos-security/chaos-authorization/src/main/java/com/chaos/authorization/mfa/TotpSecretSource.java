@@ -6,7 +6,7 @@ import java.util.Optional;
  * 读取用户的动态口令密钥，由业务实现；密钥应加密保存，在这里解密后返回。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface TotpSecretSource {

@@ -14,7 +14,7 @@ import java.util.Objects;
  * @param expiresAt 过期时间
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record MfaChallenge(String id, LoginUser user, String clientId, String grantType, Instant expiresAt) {
 

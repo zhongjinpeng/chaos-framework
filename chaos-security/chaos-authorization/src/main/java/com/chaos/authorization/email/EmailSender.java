@@ -9,7 +9,7 @@ package com.chaos.authorization.email;
  * <p>在发码请求中同步调用；抛出异常时请求失败，重发冷却会被释放。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface EmailSender {

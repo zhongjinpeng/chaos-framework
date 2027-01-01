@@ -13,7 +13,7 @@ import org.springframework.mail.SimpleMailMessage;
  * 与 {@code {tenant}}（租户标识）。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class MailEmailSender implements EmailSender {
 

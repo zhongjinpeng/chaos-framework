@@ -207,7 +207,7 @@ public class MinioObjectStorageClient implements ObjectStorageClient {
     /**
      * 查询对象元数据。
      *
-     * <p>4.4.0 起返回 {@link ObjectStat}（此前返回 {@link FileObject}），并成为端口方法。</p>
+     * <p>返回后端记录的 {@link ObjectStat}。</p>
      */
     @Override
     public ObjectStat stat(String bucket, String objectKey) {

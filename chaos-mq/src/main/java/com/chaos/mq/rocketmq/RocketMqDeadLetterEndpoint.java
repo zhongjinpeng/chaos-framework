@@ -21,7 +21,7 @@ import org.springframework.boot.actuate.endpoint.annotation.WriteOperation;
  * 重放会让消息被再次消费，每次调用都会打一条 WARN 日志（含操作人与结果）；只应在内部管理端口暴露并单独授权。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Endpoint(id = "chaosMqRocketDlq")
 public class RocketMqDeadLetterEndpoint {
@@ -96,7 +96,7 @@ public class RocketMqDeadLetterEndpoint {
      *
      * @param auditRecorder 审计出口，为 {@code null} 时恢复为空实现
      * @return 当前端点
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public RocketMqDeadLetterEndpoint setOpsAuditRecorder(OpsAuditRecorder auditRecorder) {
         this.auditRecorder = auditRecorder == null ? OpsAuditRecorder.noop() : auditRecorder;

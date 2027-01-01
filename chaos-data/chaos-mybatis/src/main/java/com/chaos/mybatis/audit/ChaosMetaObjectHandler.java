@@ -59,7 +59,7 @@ public class ChaosMetaObjectHandler implements MetaObjectHandler {
      * 数据迁移、历史数据导入需要保留原始时间时设为 {@code true}（{@code chaos.mybatis.preserve-insert-time=true}）。</p>
      *
      * @param preserveInsertTime 是否保留已有的新增时间
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public void setPreserveInsertTime(boolean preserveInsertTime) {
         this.preserveInsertTime = preserveInsertTime;

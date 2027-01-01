@@ -30,7 +30,7 @@ public interface SmsSender {
      * 覆盖本方法（此时四参数方法可以直接抛出 {@link UnsupportedOperationException}）。</p>
      *
      * @param message 投递内容
-     * @since 4.3.0
+     * @since 1.0.0
      */
     default void send(SmsCodeMessage message) {
         send(message.tenant(), message.mobile(), message.code(), message.ttl());

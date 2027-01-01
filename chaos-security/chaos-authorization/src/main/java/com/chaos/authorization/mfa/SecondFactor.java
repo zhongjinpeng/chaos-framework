@@ -6,7 +6,7 @@ import com.chaos.security.api.auth.LoginUser;
  * 一种第二验证因子，例如动态口令、恢复码。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public interface SecondFactor {
 

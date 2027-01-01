@@ -105,7 +105,7 @@ jobs:
       - name: Configuration reference is up to date
         run: python3 scripts/generate-configuration-reference.py --check
 
-      # 1.0.x → 2.0.0 配置迁移脚本读取 chaos-autoconfigure 的改名映射表，映射表变化后脚本行为必须仍然正确。
+      # 旧配置键迁移脚本读取 chaos-autoconfigure 的改名映射表，映射表变化后脚本行为必须仍然正确。
       - name: Configuration migration script tests
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 
@@ -183,27 +183,38 @@ jobs:
             echo "::error::无法从 pom.xml 读取 chaos.release.compareVersion"
             exit 1
           fi
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          # 首发版本没有基线，pom.xml 中 chaos.api.check.skip 为 true；check-release-versions.py 保证之后的版本必须为 false。
+          skip="$(sed -n 's:.*<chaos.api.check.skip>\(.*\)</chaos.api.check.skip>.*:\1:p' pom.xml | head -n 1)"
+          if [[ "${skip}" == "true" ]]; then
+            echo "::notice::首发版本没有 API 基线，跳过兼容检查"
+          fi
+          {
+            echo "version=${version}"
+            echo "skip=${skip}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Install API baseline
+        if: steps.baseline.outputs.skip != 'true'
         env:
           BASELINE: ${{ steps.baseline.outputs.version }}
         run: scripts/install-api-baseline.sh "${BASELINE}"
 
       # 只构建可发布的框架模块；测试已在 build 作业执行。
       - name: API compatibility check (japicmp)
+        if: steps.baseline.outputs.skip != 'true'
         run: >-
           ./mvnw -B ${CHAOS_MAVEN_SETTINGS} -Pchaos-release -Dgpg.skip=true -DskipTests
           -Dchaos.api.check.skip=false verify
           -pl '!chaos-docs,!chaos-architecture-tests,!chaos-benchmarks,!chaos-examples,!chaos-examples/example-gateway,!chaos-examples/example-auth-server,!chaos-examples/example-order,!chaos-examples/example-order/order-api,!chaos-examples/example-order/order-server,!chaos-examples/example-mall,!chaos-examples/example-mall/mall-server,!chaos-examples/example-crm,!chaos-examples/example-crm/crm-api,!chaos-examples/example-crm/crm-server'
 
       - name: Confirm the API gate actually ran
+        if: steps.baseline.outputs.skip != 'true'
         env:
           BASELINE: ${{ steps.baseline.outputs.version }}
         run: scripts/verify-api-compatibility.sh "${BASELINE}"
 
       - name: Upload API compatibility reports
-        if: always()
+        if: always() && steps.baseline.outputs.skip != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: api-compatibility-reports

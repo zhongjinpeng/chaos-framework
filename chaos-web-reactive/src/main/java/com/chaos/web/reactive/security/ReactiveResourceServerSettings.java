@@ -12,7 +12,7 @@ import java.util.List;
  * 以及 Spring Boot 标准的 {@code spring.security.oauth2.resourceserver.*}，Servlet、WebFlux 与网关共用同一组配置键。</p>
  *
  * @author Michael
- * @since 2.0.0
+ * @since 1.0.0
  */
 public class ReactiveResourceServerSettings {
 

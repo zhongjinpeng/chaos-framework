@@ -7,7 +7,7 @@ package com.chaos.http.client;
  * 避免业务服务在多处重复定义相同的属性类或散落 {@code @Value}。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class ServiceClientProperties {
 

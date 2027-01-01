@@ -427,7 +427,7 @@ public class ChaosMybatisProperties {
 
         /**
          * 忽略多租户改写的表名前缀。默认为空：命中的表不追加租户条件也不受写入防护，
-         * 4.4.0 之前默认的 sys_ 会让 sys_user 这类表跨租户可见，确实需要时请显式配置。
+         * 例如忽略 sys_ 会让 sys_user 这类表跨租户可见，确实需要时请显式配置。
          */
         private List<String> ignoreTablePrefixes = new ArrayList<>();
 
@@ -549,7 +549,7 @@ public class ChaosMybatisProperties {
         private boolean enabled = true;
 
         /**
-         * 忽略数据权限改写的表名前缀。默认为空（4.4.0 之前默认 sys_），确实需要时请显式配置。
+         * 忽略数据权限改写的表名前缀。默认为空，确实需要时请显式配置。
          */
         private List<String> ignoreTablePrefixes = new ArrayList<>();
 
@@ -1065,7 +1065,7 @@ public class ChaosMybatisProperties {
     /**
      * 访问"必须带数据权限"的表却没有声明数据权限时的处理策略。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public enum MissingScopeBehavior {
         /**

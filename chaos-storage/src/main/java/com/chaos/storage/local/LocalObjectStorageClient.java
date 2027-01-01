@@ -302,7 +302,7 @@ public final class LocalObjectStorageClient implements ObjectStorageClient {
      * @param olderThan 残留判定时长，必须为正；应明显大于单次上传可能持续的时间
      * @return 删除的暂存文件数与放弃的分片上传数之和
      * @throws ObjectStorageException 遍历存储目录失败
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public int purgeStaleUploads(Duration olderThan) {
         try {

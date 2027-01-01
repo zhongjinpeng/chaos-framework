@@ -47,7 +47,7 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Toke
  * <p>登记失败时撤回刚签发的授权并让本次换令牌失败，不留下索引之外的令牌。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class ChaosAuthorizationCodeAuthenticationProvider implements AuthenticationProvider {
 

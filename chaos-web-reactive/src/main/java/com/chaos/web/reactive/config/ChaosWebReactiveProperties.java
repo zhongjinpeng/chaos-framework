@@ -69,18 +69,18 @@ public class ChaosWebReactiveProperties {
     /**
      * 是否把超过 JavaScript 安全整数范围（{@code ±(2^53 - 1)}）的 Long 序列化为字符串，避免前端精度丢失。
      *
-     * <p>默认开启（Servlet 与 WebFlux 一致，自 4.2.0 起）：雪花 ID 等大整数以字符串输出，范围内的数值仍是数字。
-     * 需要保持旧 JSON 契约（大 Long 输出为数字）时显式配置 {@code false}。</p>
+     * <p>默认开启（Servlet 与 WebFlux 一致）：雪花 ID 等大整数以字符串输出，范围内的数值仍是数字。
+     * 需要把大 Long 输出为数字时显式配置 {@code false}。</p>
      */
     private Boolean safeLongSerialization;
 
     /**
      * 是否在 JSON 反序列化时拒绝缺失或 {@code null} 的 Java 原生类型字段（{@code boolean}/{@code int}/{@code long}）。
      *
-     * <p>默认关闭（Servlet 与 WebFlux 一致，自 4.3.0 起）以兼容 Jackson 2 与既有 JSON 契约；
+     * <p>默认关闭（Servlet 与 WebFlux 一致）以兼容 Jackson 2 与既有 JSON 契约；
      * 需要严格校验时显式配置 {@code true} 或通过 {@code spring.jackson.deserialization.fail-on-null-for-primitives} 覆盖。</p>
      *
-     * @since 4.3.0
+     * @since 1.0.0
      */
     private Boolean failOnNullForPrimitives;
 
@@ -224,7 +224,7 @@ public class ChaosWebReactiveProperties {
     /**
      * WebFlux 栈实际生效的原生类型 null 反序列化失败开关（未配置时为 {@code false}）。
      *
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public boolean failOnNullForPrimitivesEnabled() {
         return Boolean.TRUE.equals(failOnNullForPrimitives);
@@ -354,7 +354,7 @@ public class ChaosWebReactiveProperties {
 
         /**
          * 底层限流存储（如 Redis）异常时是否降级放行。默认拒绝（返回 429）：放行意味着打挂 Redis 就能关掉防刷。
-         * 4.4.0 之前默认放行；只读接口可以用 @RateLimit(onError = ALLOW) 单独放行。
+         * 只读接口可以用 @RateLimit(onError = ALLOW) 单独放行。
          */
         private boolean failOpen = false;
 

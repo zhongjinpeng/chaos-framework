@@ -11,7 +11,7 @@ import org.springframework.jdbc.core.JdbcOperations;
  * 启动时检查 inbox 表是否可访问，缺表时给出对应数据库的建表脚本路径。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class InboxSchemaVerifier {
 

@@ -14,7 +14,7 @@ import java.util.function.Supplier;
  * 工具注册表，按名称查找。支持延迟加载：Spring 环境下工具 Bean 可能依赖助手本身，首次使用时才收集，避免循环依赖。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class ToolRegistry {
 

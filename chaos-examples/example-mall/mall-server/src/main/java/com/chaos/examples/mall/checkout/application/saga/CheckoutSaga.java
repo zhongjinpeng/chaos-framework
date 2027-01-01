@@ -17,7 +17,7 @@ import java.util.function.Function;
  * 否则只在内存中执行并立即补偿。步骤无状态，输入输出都在 {@link CheckoutSagaContext} 中。</p>
  *
  * @author Michael
- * @since 3.0.0
+ * @since 1.0.0
  */
 public final class CheckoutSaga {
 

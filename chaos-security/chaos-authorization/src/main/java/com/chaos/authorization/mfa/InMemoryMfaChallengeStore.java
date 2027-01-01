@@ -12,7 +12,7 @@ import java.util.Optional;
  * 进程内存储，只适用于单实例开发与测试环境。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class InMemoryMfaChallengeStore implements MfaChallengeStore {
 

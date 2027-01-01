@@ -212,7 +212,7 @@ public class ReactiveGlobalExceptionHandler {
      * 设置业务错误码到 HTTP 状态码的映射器（{@code chaos.web.error-status.*}）。
      *
      * @param statusResolver 映射器，返回 {@code null} 表示交给框架默认约定；可为 {@code null}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public void setStatusResolver(Function<String, HttpStatus> statusResolver) {
         this.statusResolver = statusResolver;

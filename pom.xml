@@ -85,16 +85,16 @@
         <!--
             API 兼容检查：默认对比上一个已发布版本；基线不存在时跳过而不是失败。
             按语义化版本判定：PATCH 不允许任何 API 变化，MINOR 只允许兼容新增，MAJOR 允许不兼容变更。
-            1.0.0 是首个对外发布版本，没有可比基线；从 1.0.1 起启用检查，compareVersion 设为上一个已发布版本。
+            1.0.0 是首个发布版本，没有可比基线，所以 chaos.api.check.skip 为 true。
+            从 1.0.1 起必须启用：把 chaos.api.check.skip 改为 false，compareVersion 设为上一个已发布版本。
 
             compareVersion 必须对应一个真实存在的 git 标签（scripts/check-release-versions.py 在 CI 中校验它等于
-            "早于当前 revision 的最高标签"）。当前指向 4.2.0：CHANGELOG 里的 4.3.0 没有打标签，也没有可解析的制品，
-            无法作为基线；补打 v4.3.0 后把这里改为 4.3.0。
+            "早于当前 revision 的最高标签"）。首发版本不使用它，预先填 1.0.0，供 1.0.1 直接使用。
             基线制品不在 Maven Central 上，CI 通过 scripts/install-api-baseline.sh 从标签构建后再对比，
             并由 scripts/verify-api-compatibility.sh 确认没有模块被 ignoreMissingOldVersion 静默跳过。
         -->
-        <chaos.api.check.skip>false</chaos.api.check.skip>
-        <chaos.release.compareVersion>4.2.0</chaos.release.compareVersion>
+        <chaos.api.check.skip>true</chaos.api.check.skip>
+        <chaos.release.compareVersion>1.0.0</chaos.release.compareVersion>
         <gpg.skip>true</gpg.skip>
         <!-- 覆盖率门槛：全局默认保持报告模式，核心模块可在各自 pom.xml 中覆盖指令/分支门槛；CI 可用 -Dchaos.coverage.minimum 提高全局线门槛。 -->
         <chaos.coverage.minimum>0.00</chaos.coverage.minimum>

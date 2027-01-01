@@ -70,7 +70,7 @@ public class NotificationService {
      *
      * @param maxConcurrency 同时发送的通知数上限，至少为 1
      * @param queueCapacity 等待发送的通知数上限，0 表示不排队（并发已满时直接拒绝）
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public record AsyncLimits(int maxConcurrency, int queueCapacity) {
 
@@ -135,7 +135,7 @@ public class NotificationService {
      * @param retryExecutor 可选重试执行器；为 {@code null} 时单次直发
      * @param asyncExecutor 异步发送执行器；为 {@code null} 时每次发送使用一个虚拟线程
      * @param outbox 可靠通知的保存端口；为 {@code null} 时不能调用 {@link #sendReliably(Notification)}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public NotificationService(
             List<NotificationChannel> channels,
@@ -155,7 +155,7 @@ public class NotificationService {
      * @param asyncExecutor 异步发送执行器；为 {@code null} 时每次发送使用一个虚拟线程
      * @param outbox 可靠通知的保存端口；为 {@code null} 时不能调用 {@link #sendReliably(Notification)}
      * @param asyncLimits 异步发送的并发与排队上限；为 {@code null} 时使用 {@link AsyncLimits#DEFAULT}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public NotificationService(
             List<NotificationChannel> channels,
@@ -301,7 +301,7 @@ public class NotificationService {
      * @param notification 通知
      * @throws IllegalArgumentException 渠道未注册
      * @throws IllegalStateException 没有启用可靠发送
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public void sendReliably(Notification notification) {
         resolveChannel(notification);

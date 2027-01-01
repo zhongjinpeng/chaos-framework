@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 可选的短信验证码发送端点（默认关闭，由 {@code chaos.authorization.sms.send-endpoint-enabled=true} 显式开启）。
  *
- * <p>4.3.0 起支持客户端认证（HTTP Basic 或表单参数 {@code client_id} / {@code client_secret}）：带了客户端凭据时，
+ * <p>支持客户端认证（HTTP Basic 或表单参数 {@code client_id} / {@code client_secret}）：带了客户端凭据时，
  * 凭据必须有效且客户端声明了 {@code sms_code}，发码按该客户端的配置执行，客户端 ID 传给 {@link SmsSender}，
  * 并可用 {@code user_ip} 传入终端用户 IP。不带凭据的匿名请求只在 {@code chaos.authorization.sms.allow-anonymous-send=true}
  * （默认，兼容旧版本）时接受。</p>
@@ -37,7 +37,7 @@ public class SmsCodeController {
     private final boolean allowAnonymousSend;
 
     /**
-     * 创建只接受匿名请求的短信验证码发送控制器（4.3.0 之前的行为）。
+     * 创建只接受匿名请求的短信验证码发送控制器。
      *
      * @param smsCodeService 短信验证码服务
      */
@@ -46,7 +46,7 @@ public class SmsCodeController {
     }
 
     /**
-     * 创建只接受匿名请求、按可信代理解析客户端 IP 的短信验证码发送控制器（4.3.0 之前的行为）。
+     * 创建只接受匿名请求、按可信代理解析客户端 IP 的短信验证码发送控制器。
      *
      * @param smsCodeService 短信验证码服务
      * @param clientIpResolver 客户端 IP 解析器，用于按 IP 的发码配额
@@ -62,7 +62,7 @@ public class SmsCodeController {
      * @param clientIpResolver 客户端 IP 解析器，用于按 IP 的发码配额
      * @param clientAuthenticator 发码客户端认证器，为 {@code null} 时只接受匿名请求
      * @param allowAnonymousSend 是否接受不带客户端凭据的请求
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public SmsCodeController(
             DefaultSmsCodeService smsCodeService,
@@ -129,7 +129,7 @@ public class SmsCodeController {
      * @param userIp 终端用户 IP（已认证客户端代用户调用时传入），用于按 IP 的配额
      * @param request 当前请求，用于客户端认证与解析请求 IP
      * @return 发送结果
-     * @since 4.3.0
+     * @since 1.0.0
      */
     @PostMapping("${chaos.authorization.sms.send-path:/api/v1/auth/sms/send}")
     public ResponseEntity<Map<String, Object>> send(

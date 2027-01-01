@@ -16,7 +16,7 @@ import java.util.Optional;
  * Redis 存储，多实例共享。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class RedisToolConfirmationStore implements ToolConfirmationStore {
 

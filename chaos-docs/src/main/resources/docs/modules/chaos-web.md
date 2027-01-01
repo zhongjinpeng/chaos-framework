@@ -161,7 +161,7 @@ public CaptchaDTO captcha() { ... }
 
 - 幂等 key 格式：`idem:{method}:{path}:t={tenantId}:u={userId}:{key}`，不同用户、租户使用相同 key 不会互相阻塞；开启 `chaos.web.idempotent.include-payload-digest=true` 时，还会校验请求查询参数与请求体的 SHA-256 指纹：同一 `Idempotency-Key` 携带不同请求内容返回 `422`（`COMMON_IDEMPOTENT_PAYLOAD_MISMATCH`）。
 - 不再使用 traceId 兜底（traceId 每个请求都不同，等于没有保护）。
-- 请求头 key 允许 1-128 个非空格可打印 ASCII 字符。带了 key 但格式非法（超长、含空白或非 ASCII）时返回 400（4.4.0 起，与 WebFlux 一致；此前当作没带 key，`requireKey = false` 的接口会悄悄失去幂等保护）。自定义 `IdempotentKeyGenerator` 不受这条约束。
+- 请求头 key 允许 1-128 个非空格可打印 ASCII 字符。带了 key 但格式非法（超长、含空白或非 ASCII）时返回 400，与 WebFlux 一致：当作没带 key 会让 `requireKey = false` 的接口悄悄失去幂等保护。自定义 `IdempotentKeyGenerator` 不受这条约束。
 - 引入 springdoc 时，Chaos 会在 Swagger 中为 `@Idempotent` 接口自动添加 `Idempotency-Key` 请求头输入框；
   `requireKey` 决定是否必填，配置了注解固定 `key` 的接口不要求调用方传入。
 - 每个新的业务操作使用新 key；网络重试或超时重发同一次操作时复用原 key。Swagger 不会自动生成随机值，
@@ -269,7 +269,7 @@ curl -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' \
 
 ## 长整型 JSON 精度
 
-`chaos.web.safe-long-serialization=true` 将绝对值超过 JavaScript 安全整数边界 9007199254740991 的 Long 序列化为十进制字符串（包括 Long.MIN_VALUE/Long.MAX_VALUE）。范围内计数及其他数值类型保持数字，null 不变。默认开启（自 4.2.0 起，Servlet 与 WebFlux 一致）；需要保持旧契约的项目显式配置 `false`。
+`chaos.web.safe-long-serialization=true` 将绝对值超过 JavaScript 安全整数边界 9007199254740991 的 Long 序列化为十进制字符串（包括 Long.MIN_VALUE/Long.MAX_VALUE）。范围内计数及其他数值类型保持数字，null 不变。默认开启（Servlet 与 WebFlux 一致）；需要输出为数字的项目显式配置 `false`。
 
 使用雪花 ID 的浏览器客户端必须把 ID 视为不透明字符串，兼容历史小 ID 的数字值，不执行 Number/parseInt 或算术。该选项是响应精度保护，不会恢复已经被浏览器舍入的请求数字；客户端应传原始字符串。
 

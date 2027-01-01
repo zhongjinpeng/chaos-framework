@@ -18,7 +18,7 @@ import java.util.UUID;
  * {@link #find} 展示参数，再调用 {@link #approve} 或 {@link #reject}。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Beta
 public final class ToolConfirmations {
@@ -100,7 +100,7 @@ public final class ToolConfirmations {
     /**
      * 查询当前用户发起的调用现在的结果。处理结果至少保留一天。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public ToolConfirmationOutcome outcome(String id) {
         CallContext context = CallContext.capture();

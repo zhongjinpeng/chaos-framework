@@ -940,7 +940,7 @@ public class ChaosAuthorizationProperties {
          * 延迟必须覆盖其他实例的本地 JWK 缓存（{@code cache-ttl}）与资源服务对未知 kid 的 JWKS 拉取节流（30 秒），
          * 否则新 token 在资源服务拿到新公钥之前会被判为签名无效。新密钥启用后，旧签名私钥在下一次加载时退化为公钥。</p>
          *
-         * <p>轮换期间集合中有两把私钥，2.0.0 及更早版本的实例会签发失败：所有实例升级完成后再轮换。</p>
+         * <p>轮换期间集合中有两把私钥，只按“带私钥”挑选签名密钥的实例会签发失败：所有实例都支持两阶段轮换后再执行。</p>
          */
         private Duration rotationActivationDelay;
 
@@ -1287,7 +1287,7 @@ public class ChaosAuthorizationProperties {
     }
 
     /**
-     * 单个客户端的邮箱验证码配置（4.3.0+），写入客户端的 ClientSettings，随客户端一起持久化。
+     * 单个客户端的邮箱验证码配置，写入客户端的 ClientSettings，随客户端一起持久化。
      */
     public static class ClientEmailCode {
 
@@ -1346,7 +1346,7 @@ public class ChaosAuthorizationProperties {
     }
 
     /**
-     * 单个客户端的短信验证码配置（4.3.0+），写入客户端的 ClientSettings，随客户端一起持久化。
+     * 单个客户端的短信验证码配置，写入客户端的 ClientSettings，随客户端一起持久化。
      */
     public static class ClientSmsCode {
 
@@ -1434,7 +1434,7 @@ public class ChaosAuthorizationProperties {
     /**
      * 邮箱验证码存储、可选发码端点与 SMTP 邮件内容配置。
      *
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static class Email {
 
@@ -1583,12 +1583,12 @@ public class ChaosAuthorizationProperties {
     public static class Sms {
 
         /**
-         * 4.3.0 起没有作用：短信验证码服务与 password 一样始终注册，客户端在 grant-types 中声明 sms_code 即可使用。
+         * 没有作用：短信验证码服务与 password 一样始终注册，客户端在 grant-types 中声明 sms_code 即可使用。
          */
         private boolean enabled = false;
 
         /**
-         * 短信发码接口是否接受不带客户端凭据的匿名请求（默认 {@code true}，兼容 4.3.0 之前的调用方式）。
+         * 短信发码接口是否接受不带客户端凭据的匿名请求（默认 {@code true}，兼容不带凭据的调用方）。
          * 建议关闭：关闭后调用方必须像令牌端点一样用 client_secret_basic / client_secret_post 认证，
          * 且客户端声明了 sms_code，发码按该客户端的配置执行。
          */
@@ -1644,9 +1644,9 @@ public class ChaosAuthorizationProperties {
          * 已废弃，没有作用。
          *
          * @return 配置值
-         * @deprecated 4.3.0 起短信验证码服务始终注册，由客户端 grant-types 决定能否使用
+         * @deprecated 短信验证码服务始终注册，由客户端 grant-types 决定能否使用
          */
-        @Deprecated(since = "4.3.0")
+        @Deprecated(since = "1.0.0")
         public boolean isEnabled() {
             return enabled;
         }
@@ -1655,9 +1655,9 @@ public class ChaosAuthorizationProperties {
          * 已废弃，没有作用。
          *
          * @param enabled 配置值
-         * @deprecated 4.3.0 起短信验证码服务始终注册，由客户端 grant-types 决定能否使用
+         * @deprecated 短信验证码服务始终注册，由客户端 grant-types 决定能否使用
          */
-        @Deprecated(since = "4.3.0")
+        @Deprecated(since = "1.0.0")
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
         }
@@ -2115,7 +2115,7 @@ public class ChaosAuthorizationProperties {
     /**
      * 邮箱验证码发送配额。
      *
-     * @since 4.3.0
+     * @since 1.0.0
      */
     public static class EmailSendRateLimit {
 

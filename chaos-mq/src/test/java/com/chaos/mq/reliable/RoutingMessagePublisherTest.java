@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
  * 本地路由与真实发布器的分流测试。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 class RoutingMessagePublisherTest {
 

@@ -258,7 +258,7 @@ ChaosDiagnosticRule orderTimeoutRule() {
 | 场景 | 何时出现 | 行为 |
 | --- | --- | --- |
 | 生产安全检查未通过 | 生产模式下容器中存在开发用实现 | 阻断启动；列出每个违规实现、替换建议、**Bean 名称**与放行名称，以及 `fail-fast` / `allow-unsafe-defaults` / `allowed-unsafe-defaults` 放行开关 |
-| 使用了 2.0.0 已改名或删除的配置项 | Environment 中存在映射表 `META-INF/chaos/renamed-properties.properties` 里的旧键（含列表/Map 子键与环境变量写法） | 阻断启动，逐条列出“旧键 → 新键”或删除说明及来源；可用 `scripts/migrate-config.py` 批量改写，对照表见 [upgrade.md](upgrade.md) |
+| 使用了已改名或删除的配置项 | Environment 中存在映射表 `META-INF/chaos/renamed-properties.properties` 里的旧键（含列表/Map 子键与环境变量写法） | 阻断启动，逐条列出“旧键 → 新键”或删除说明及来源；可用 `scripts/migrate-config.py` 批量改写，对照表见 [upgrade.md](upgrade.md) |
 | 授权服务器生产安全检查未通过 | 生产模式下授权服务器使用默认密钥、临时 JWK、localhost issuer、内存存储等 | 阻断启动；列出违规项和对应的放行名称（与业务服务共用 `chaos.production-safety.fail-fast` / `allowed-unsafe-defaults`） |
 | Servlet 与 WebFlux 运行栈混用 | Servlet 应用的类路径中存在 chaos-gateway（通常是同时引入了网关与业务服务 starter） | 阻断启动；说明网关/业务服务分别应移除哪个 starter；`chaos.diagnostics.enabled=false` 可关闭 |
 | 网关缺少 JWT 解码器 | `chaos.security.enabled=true`、token 类型 JWT、开启验签，但未配置 `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` 也没有自定义 `ReactiveJwtDecoder` | 阻断启动（此前会在运行期对所有请求返回 401） |

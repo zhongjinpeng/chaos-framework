@@ -8,7 +8,7 @@ import java.util.List;
  * 截取最近的对话。截取后必须从用户消息开始，否则会出现缺少发起方的工具结果或助手回复，厂商会拒绝请求。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class ConversationWindow {
 

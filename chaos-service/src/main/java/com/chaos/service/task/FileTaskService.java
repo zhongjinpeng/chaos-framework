@@ -276,7 +276,7 @@ public class FileTaskService {
      * @param taskId 任务 ID
      * @return 任务
      * @throws BizException 任务不存在（{@link FileTaskErrorCode#FILE_TASK_NOT_FOUND}）
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public FileTask findInternal(String taskId) {
         return repository.findById(taskId)
@@ -289,7 +289,7 @@ public class FileTaskService {
      * @param taskId 任务 ID
      * @return 结果文件内容，调用方负责关闭
      * @throws BizException 任务不存在，或尚未成功产出结果
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public InputStream openResultInternal(String taskId) {
         FileTask task = findInternal(taskId);

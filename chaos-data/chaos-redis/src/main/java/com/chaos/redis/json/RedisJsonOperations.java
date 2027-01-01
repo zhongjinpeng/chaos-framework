@@ -33,7 +33,7 @@ import tools.jackson.databind.ObjectMapper;
  * 记录 WARN 日志（只含 key 与目标类型，不含值）并按不存在处理，调用方可以回源重建。写入时序列化失败属于编程错误，直接抛出。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class RedisJsonOperations {
 
@@ -74,7 +74,7 @@ public class RedisJsonOperations {
      * 与缓存 key（{@code TenantAwareCacheKeyStrategy}）的写法一致；key 前缀仍加在最外层。
      *
      * @return 带租户段的 JSON 操作
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public RedisJsonOperations withTenantScope() {
         return new RedisJsonOperations(redisTemplate, objectMapper, keyPrefix, true);

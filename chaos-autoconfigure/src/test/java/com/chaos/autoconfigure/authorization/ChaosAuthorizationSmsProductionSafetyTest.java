@@ -16,7 +16,7 @@ import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
  * 生产模式拒绝内存存储，未使用短信的授权服务器不受影响。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 class ChaosAuthorizationSmsProductionSafetyTest {
 

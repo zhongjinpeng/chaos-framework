@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>版本内容不可修改，读取后一直缓存；发布状态缓存 {@code releaseCacheTtl}，其他实例的切换在此时间后生效。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Beta
 public class JdbcPromptRepository implements PromptRepository {

@@ -122,7 +122,7 @@ public class TraceFilter extends OncePerRequestFilter {
      * 设置是否无条件接受入站 {@code tracestate} / {@code baggage}，默认只接受可信代理传入的值。
      *
      * @param trustBaggageHeaders 是否无条件接受
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public void setTrustBaggageHeaders(boolean trustBaggageHeaders) {
         this.trustBaggageHeaders = trustBaggageHeaders;

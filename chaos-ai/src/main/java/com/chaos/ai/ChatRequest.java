@@ -20,7 +20,7 @@ import java.util.Objects;
  *                        {@code com.chaos.ai.structured.StructuredChat} 设置
  * @param promptRef       所用提示词模板的 {@code 名称@版本}，只用于成本统计与审计，不发送给厂商；没有时为 {@code null}
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record ChatRequest(String system, List<ChatMessage> messages, List<ToolSpec> tools, Integer maxTokens,
                           Map<String, Object> providerOptions, ResponseFormat responseFormat, String promptRef) {

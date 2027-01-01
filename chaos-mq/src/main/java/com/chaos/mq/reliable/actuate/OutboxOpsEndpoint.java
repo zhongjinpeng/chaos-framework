@@ -46,7 +46,7 @@ public class OutboxOpsEndpoint {
     /**
      * 清理死信时默认的最小保留期。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final Duration DEFAULT_MINIMUM_RETENTION = Duration.ofHours(1);
 
@@ -83,7 +83,7 @@ public class OutboxOpsEndpoint {
      * @param repository Outbox 仓储
      * @param clock 时钟
      * @param minimumRetention 清理死信允许的最小保留期；为 {@code null} 或负数时使用 {@link #DEFAULT_MINIMUM_RETENTION}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public OutboxOpsEndpoint(OutboxMessageRepository repository, Clock clock, Duration minimumRetention) {
         this.repository = Objects.requireNonNull(repository, "repository must not be null");
@@ -232,7 +232,7 @@ public class OutboxOpsEndpoint {
      *
      * @param auditRecorder 审计出口，为 {@code null} 时恢复为空实现
      * @return 当前端点
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public OutboxOpsEndpoint setOpsAuditRecorder(OpsAuditRecorder auditRecorder) {
         this.auditRecorder = auditRecorder == null ? OpsAuditRecorder.noop() : auditRecorder;

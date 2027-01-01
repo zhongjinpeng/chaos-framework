@@ -25,7 +25,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * 请求里已有其他方式建立的登录身份时不覆盖。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class AuthorizationEndpointPrincipalFilter extends OncePerRequestFilter {
 

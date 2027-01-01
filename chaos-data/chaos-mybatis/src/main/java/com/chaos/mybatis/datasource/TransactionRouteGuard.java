@@ -20,7 +20,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * “开启事务后、执行任何 SQL 之前就切换租户”的写法检测不到，仍应把租户切换放在事务边界之外。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class TransactionRouteGuard {
 

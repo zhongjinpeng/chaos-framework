@@ -68,7 +68,7 @@ public final class ProjectDoctor {
         }
         try (Stream<Path> walk = Files.walk(projectDir)) {
             for (Path file : walk.filter(Files::isRegularFile)
-                    .filter(p -> !p.toString().contains("/target/") && !p.toString().contains("/.git/"))
+                    .filter(p -> !isExcluded(projectDir.relativize(p)))
                     .toList()) {
                 String name = file.getFileName().toString();
                 String normalized = file.toString().replace('\\', '/');
@@ -93,6 +93,17 @@ public final class ProjectDoctor {
             issues.add("扫描工程目录失败: " + ex.getMessage());
         }
         return List.copyOf(issues);
+    }
+
+    /** 构建产物，以及以点开头的目录：版本库数据、CI 检出到工程内的其他仓库（如 {@code .framework}）。 */
+    private static boolean isExcluded(Path relative) {
+        for (Path part : relative) {
+            String name = part.toString();
+            if ("target".equals(name) || name.startsWith(".")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void inspectPom(Path pomFile, String displayPath, boolean isRootPom, List<String> issues) {

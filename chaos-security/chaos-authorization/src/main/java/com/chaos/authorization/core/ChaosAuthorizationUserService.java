@@ -71,7 +71,7 @@ public interface ChaosAuthorizationUserService {
      * @param tenant 租户标识，可为空字符串
      * @param email 规范化后的邮箱（小写、去除首尾空格）
      * @return 登录用户
-     * @since 4.3.0
+     * @since 1.0.0
      */
     default LoginUser loadByEmail(String tenant, String email) {
         throw new AuthenticationServiceException(
@@ -88,7 +88,7 @@ public interface ChaosAuthorizationUserService {
      * @param tenant   租户标识，可为空字符串
      * @param identity 外部身份
      * @return 登录用户
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default LoginUser loadByExternalIdentity(String tenant, ExternalIdentity identity) {
         throw new AuthenticationServiceException(
@@ -124,7 +124,7 @@ public interface ChaosAuthorizationUserService {
      * @param userId 用户主体 ID
      * @param authorization 正在刷新的授权对象（刷新前的状态）
      * @return 最新登录用户快照；为空时沿用原授权中的主体信息
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default Optional<LoginUser> loadByUserId(String tenantId, String userId, OAuth2Authorization authorization) {
         return loadByUserId(tenantId, userId);

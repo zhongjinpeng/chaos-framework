@@ -36,7 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 检索先按租户隔离，再按当前用户、部门、角色过滤。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @AutoConfiguration(afterName = {
         "com.chaos.autoconfigure.ai.ChaosAiAutoConfiguration",

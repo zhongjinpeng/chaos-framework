@@ -11,7 +11,7 @@ import java.lang.annotation.Target;
  * 视为必填且没有说明。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)

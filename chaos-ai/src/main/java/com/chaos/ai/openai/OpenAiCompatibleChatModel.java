@@ -42,7 +42,7 @@ import java.util.concurrent.TimeoutException;
  * 实例持有连接池，不再使用时调用 {@link #close()}。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public class OpenAiCompatibleChatModel implements ChatModel, AutoCloseable {
 

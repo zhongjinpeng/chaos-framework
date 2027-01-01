@@ -34,7 +34,7 @@ import java.util.function.Supplier;
  * 当前用户的令牌不会转发给外部服务。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Beta
 public final class McpRemoteTools implements ToolSource, AutoCloseable {
@@ -87,7 +87,7 @@ public final class McpRemoteTools implements ToolSource, AutoCloseable {
      * 供自行管理确认与重试的编排方使用，配合 {@link #invoke}。
      *
      * @throws IllegalStateException 无法连接
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public List<ToolSpec> availableSpecs() {
         Map<String, McpSchema.Tool> available = load();
@@ -124,7 +124,7 @@ public final class McpRemoteTools implements ToolSource, AutoCloseable {
      * @param toolName      外部服务中的工具名称
      * @param argumentsJson 参数（JSON 对象）
      * @throws ToolArgumentException 参数不是 JSON 对象
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public RemoteResult invoke(String toolName, String argumentsJson) {
         Map<String, Object> arguments;
@@ -165,7 +165,7 @@ public final class McpRemoteTools implements ToolSource, AutoCloseable {
      * @param text       文本
      * @param error      是否失败
      * @param structured 结构化内容，没有时为空
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public record RemoteResult(String text, boolean error, Map<String, Object> structured) {
 

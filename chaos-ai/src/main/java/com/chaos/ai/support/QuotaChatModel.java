@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 此时按请求与已收到的内容用 {@link TokenEstimator} 估算后计入，避免绕过配额。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class QuotaChatModel implements ChatModel {
 

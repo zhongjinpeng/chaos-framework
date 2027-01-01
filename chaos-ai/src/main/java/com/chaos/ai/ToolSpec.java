@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
  * @param description          工具用途说明，模型据此决定何时调用，应写清楚适用场景与参数含义
  * @param parametersJsonSchema 参数的 JSON Schema（对象类型），原样发送给厂商
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record ToolSpec(String name, String description, String parametersJsonSchema) {
 

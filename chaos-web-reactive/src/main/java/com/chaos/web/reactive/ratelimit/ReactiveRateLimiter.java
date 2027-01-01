@@ -31,7 +31,7 @@ public interface ReactiveRateLimiter {
      * @param permits 窗口内允许通过的请求数
      * @param window 统计窗口
      * @return {@code true} 表示放行，{@code false} 表示触发限流
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default Mono<Boolean> tryAcquire(String key, int permits, Duration window) {
         return tryAcquire(key, permits);

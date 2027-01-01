@@ -47,7 +47,7 @@ public class ProcessOpsEndpoint {
     /**
      * 清理终态记录时默认的最小保留期。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final Duration DEFAULT_MINIMUM_RETENTION = Duration.ofDays(1);
 
@@ -84,7 +84,7 @@ public class ProcessOpsEndpoint {
      * @param processEngine 流程引擎，可为 {@code null}
      * @param clock 时钟
      * @param minimumRetention 清理允许的最小保留期；为 {@code null} 或负数时使用 {@link #DEFAULT_MINIMUM_RETENTION}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public ProcessOpsEndpoint(
             SagaCoordinator sagaCoordinator,
@@ -242,7 +242,7 @@ public class ProcessOpsEndpoint {
      *
      * @param auditRecorder 审计出口，为 {@code null} 时恢复为空实现
      * @return 当前端点
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public ProcessOpsEndpoint setOpsAuditRecorder(OpsAuditRecorder auditRecorder) {
         this.auditRecorder = auditRecorder == null ? OpsAuditRecorder.noop() : auditRecorder;

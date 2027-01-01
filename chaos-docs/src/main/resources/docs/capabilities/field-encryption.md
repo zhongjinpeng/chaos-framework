@@ -57,7 +57,7 @@ public class UserPhoneTypeHandler extends EncryptedStringTypeHandler {
 
 - 存量 v1 密文仍可读取，下次写入时转为 v2；v1 数据迁移完成前，向该列贴入任意 v1 密文同样能解密，需要尽快用 `FieldReencryptionService` 重写存量数据。
 - `FieldReencryptionService` 按 `ReencryptionSpec` 的表名和列名处理 v2 密文（v2 保持 v2、v1 保持 v1），表名列名必须与类型处理器一致。
-- **低于 3.0.0 的实例无法读取 v2 密文**：启用 v2 前所有读写该表的服务都要升级到 3.0.0，且启用后不能再回滚到旧版本。
+- **只支持 v1 的实例无法读取 v2 密文**：启用 v2 前，所有读写该表的服务都要先支持 v2；启用后不能再回滚到只支持 v1 的构建。
 
 ## 使用
 

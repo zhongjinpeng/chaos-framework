@@ -260,7 +260,7 @@ public class ServiceHttpClient {
      * {@code operator} 不受影响。</p>
      *
      * @param identityHeaderTargets 目标规则，为 {@code null} 时恢复默认
-     * @since 4.4.0
+     * @since 1.0.0
      */
     protected final void setIdentityHeaderTargets(IdentityHeaderTargets identityHeaderTargets) {
         this.identityHeaderTargets =

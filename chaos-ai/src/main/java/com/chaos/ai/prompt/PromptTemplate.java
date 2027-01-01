@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  * @param version 版本号
  * @param content 模板内容
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record PromptTemplate(String name, String version, String content) {
 

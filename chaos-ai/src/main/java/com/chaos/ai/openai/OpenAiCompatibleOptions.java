@@ -30,7 +30,7 @@ import java.util.Set;
  * @param contentFilterCodes 厂商错误码中表示“内容审核未通过”的取值，命中时抛出
  *                           {@link com.chaos.ai.AiErrorCode#AI_CONTENT_FORBIDDEN}
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record OpenAiCompatibleOptions(
         String provider,

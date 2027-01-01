@@ -10,7 +10,7 @@ import java.util.stream.Collectors;
  * @param name    评测名称，建议使用 {@code PromptTemplate.ref()}
  * @param results 每个用例的结果，顺序与输入一致
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record EvaluationReport(String name, List<Result> results) {
 

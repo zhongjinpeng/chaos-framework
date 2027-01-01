@@ -15,7 +15,7 @@ import org.springframework.security.web.authentication.AuthenticationFailureHand
  * 内省端点的错误响应：客户端缺少内省作用域时返回 403，其余错误沿用 Spring Authorization Server 的默认响应。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class IntrospectionErrorResponseHandler implements AuthenticationFailureHandler {
 

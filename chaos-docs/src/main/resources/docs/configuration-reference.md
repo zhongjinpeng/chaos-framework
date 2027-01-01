@@ -154,7 +154,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.authorization.jwk.redis-encryption-key` | `String` |  | Redis JWK 存储的 AES-256-GCM 加密密钥（store-type=redis 时生效）。 取值为 Base64 编码的 32 字节随机密钥（推荐，`openssl rand -base64 32`），或至少 32 个字符的口令； 建议通过环境变量注入，例如 `CHAOS_AUTHORIZATION_JWK_REDIS_ENCRYPTION_KEY`。所有授权服务器实例必须相同。 配置后新建的 JWKSet 以密文写入 Redis；Redis 中已有的明文 JWKSet 默认保持明文读写（含密钥轮换）， 需要开启 `chaos.authorization.jwk.redis-encryption-migrate` 才迁移为密文。为空时保持明文存储 （兼容旧版本），启动诊断会给出告警。 |  | `chaos-authorization` |
 | `chaos.authorization.jwk.redis-encryption-migrate` | `Boolean` | `false` | 是否把 Redis 中已有的明文 JWKSet 迁移为密文（需同时配置 `redis-encryption-key`），默认关闭。 滚动升级分两步：先让所有实例升级并配置相同的 `redis-encryption-key`（此时明文保持明文， 旧实例仍可读取）；全部实例完成后再开启本开关并重启，下一次加载或密钥轮换时以 CAS 原子迁移为密文。 迁移后未配置密钥的实例将无法读取 JWKSet。 |  | `chaos-authorization` |
 | `chaos.authorization.jwk.redis-key` | `String` | `chaos:authorization:jwk:set` | Redis JWK 存储 key（当 store-type=redis 时生效）。 |  | `chaos-authorization` |
-| `chaos.authorization.jwk.rotation-activation-delay` | `Duration` |  | Redis JWK 在线轮换时新签名密钥的启用延迟；为空时取 `cache-ttl` 加 30 秒。 轮换分两步：新密钥立即写入 Redis 并通过 `/oauth2/jwks` 发布（只用于验签），延迟到期后才用于签发。 延迟必须覆盖其他实例的本地 JWK 缓存（`cache-ttl`）与资源服务对未知 kid 的 JWKS 拉取节流（30 秒）， 否则新 token 在资源服务拿到新公钥之前会被判为签名无效。新密钥启用后，旧签名私钥在下一次加载时退化为公钥。 轮换期间集合中有两把私钥，2.0.0 及更早版本的实例会签发失败：所有实例升级完成后再轮换。 |  | `chaos-authorization` |
+| `chaos.authorization.jwk.rotation-activation-delay` | `Duration` |  | Redis JWK 在线轮换时新签名密钥的启用延迟；为空时取 `cache-ttl` 加 30 秒。 轮换分两步：新密钥立即写入 Redis 并通过 `/oauth2/jwks` 发布（只用于验签），延迟到期后才用于签发。 延迟必须覆盖其他实例的本地 JWK 缓存（`cache-ttl`）与资源服务对未知 kid 的 JWKS 拉取节流（30 秒）， 否则新 token 在资源服务拿到新公钥之前会被判为签名无效。新密钥启用后，旧签名私钥在下一次加载时退化为公钥。 轮换期间集合中有两把私钥，只按“带私钥”挑选签名密钥的实例会签发失败：所有实例都支持两阶段轮换后再执行。 |  | `chaos-authorization` |
 | `chaos.authorization.jwk.store-type` | `JwkStoreType` | `local` | JWK 存储方式：LOCAL 使用本地 PEM 或启动生成密钥；REDIS 通过 Redis 共享与动态轮换 JWK 集合。 |  | `chaos-authorization` |
 | `chaos.authorization.kickout.enabled` | `Boolean` | `false` | 是否启用互踢。 |  | `chaos-authorization` |
 | `chaos.authorization.kickout.max-local-sessions` | `Integer` | `10000` | 本地内存授权会话索引最多保留的会话数。 |  | `chaos-authorization` |
@@ -205,9 +205,9 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.authorization.refresh-token.security-enabled` | `Boolean` | `true` | 是否启用 refresh token 安全增强。 |  | `chaos-authorization` |
 | `chaos.authorization.reuse-refresh-tokens` | `Boolean` | `false` | 是否复用 refresh token。 |  | `chaos-authorization` |
 | `chaos.authorization.session-endpoint.enabled` | `Boolean` | `false` | 是否暴露 `chaosAuthSessions` Actuator 会话查询与强制下线端点，默认关闭。 |  | `chaos-authorization` |
-| `chaos.authorization.sms.allow-anonymous-send` | `Boolean` | `true` | 短信发码接口是否接受不带客户端凭据的匿名请求（默认 `true`，兼容 4.3.0 之前的调用方式）。 建议关闭：关闭后调用方必须像令牌端点一样用 client_secret_basic / client_secret_post 认证， 且客户端声明了 sms_code，发码按该客户端的配置执行。 |  | `chaos-authorization` |
+| `chaos.authorization.sms.allow-anonymous-send` | `Boolean` | `true` | 短信发码接口是否接受不带客户端凭据的匿名请求（默认 `true`，兼容不带凭据的调用方）。 建议关闭：关闭后调用方必须像令牌端点一样用 client_secret_basic / client_secret_post 认证， 且客户端声明了 sms_code，发码按该客户端的配置执行。 |  | `chaos-authorization` |
 | `chaos.authorization.sms.code-length` | `Integer` | `6` | 随机生成的数字验证码位数（最少 4 位）。 |  | `chaos-authorization` |
-| `chaos.authorization.sms.enabled` | `Boolean` | `false` | **已废弃**。4.3.0 起没有作用：短信验证码服务与 password 一样始终注册，客户端在 grant-types 中声明 sms_code 即可使用。 |  | `chaos-authorization` |
+| `chaos.authorization.sms.enabled` | `Boolean` | `false` | **已废弃**。没有作用：短信验证码服务与 password 一样始终注册，客户端在 grant-types 中声明 sms_code 即可使用。 |  | `chaos-authorization` |
 | `chaos.authorization.sms.max-local-entries` | `Integer` | `10000` | 本地内存短信验证码存储最大条目数。 |  | `chaos-authorization` |
 | `chaos.authorization.sms.redis-key-prefix` | `String` | `chaos:authorization:sms-code` | Redis 短信验证码存储 key 前缀。 |  | `chaos-authorization` |
 | `chaos.authorization.sms.require-captcha` | `Boolean` | `false` | 发送短信前是否强制要求通过图形验证码挑战。 |  | `chaos-authorization` |
@@ -252,7 +252,7 @@ python3 scripts/generate-configuration-reference.py
 
 | 配置项 | 类型 | 默认值 | 说明 | 可选值 | 所属 artifact |
 | --- | --- | --- | --- | --- | --- |
-| `chaos.gateway.access.admin-roles` | `List<String>` |  | 具备这些角色时直接放行（超级管理员）。默认 platform:super-admin；4.4.0 之前默认 admin， 容易和业务自建角色撞名，仍要使用时请显式配置。 |  | `chaos-gateway` |
+| `chaos.gateway.access.admin-roles` | `List<String>` |  | 具备这些角色时直接放行（超级管理员）。默认 platform:super-admin。 不用 admin 作默认值，因为它容易和业务自建角色撞名；确实要用时请显式配置。 |  | `chaos-gateway` |
 | `chaos.gateway.access.admin-tenant-ids` | `List<String>` |  | 超级管理员角色只对这些租户的用户生效（通常是平台租户）。为空时取 chaos.tenant.platform-tenant-id； 两者都没配置则不限制租户。 |  | `chaos-gateway` |
 | `chaos.gateway.access.combining-algorithm` | `PolicyCombiningAlgorithm` | `deny-overrides` | policies 之间的合并算法；配置策略与 RBAC 之间恒为拒绝优先。 | `deny-overrides`, `allow-overrides`, `first-applicable` | `chaos-gateway` |
 | `chaos.gateway.access.enabled` | `Boolean` | `false` | 是否启用网关粗粒度鉴权；默认关闭，避免升级后原有路由突然 403。 |  | `chaos-gateway` |
@@ -290,7 +290,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.gateway.oauth2-clients` | `Map<String,OAuth2Client>` |  | 由 Gateway 代理 OAuth2 token 请求时使用的保密客户端注册。 注册名称由路由上的 `OAuth2ClientAuthentication` 过滤器引用。这里必须配置原始客户端密钥， 不能配置授权服务器保存的 BCrypt 摘要。 |  | `chaos-gateway` |
 | `chaos.gateway.rate-limit.default-permits-per-second` | `Integer` | `100` | 默认每秒许可数。 |  | `chaos-gateway` |
 | `chaos.gateway.rate-limit.enabled` | `Boolean` | `false` | 是否启用网关全局限流。 |  | `chaos-gateway` |
-| `chaos.gateway.rate-limit.fail-open` | `Boolean` | `false` | 限流器（如 Redis）异常时是否放行。默认拒绝（返回 429）：放行意味着打挂限流存储就能关掉网关限流。 4.4.0 之前默认放行；更看重可用性时显式设为 true。 |  | `chaos-gateway` |
+| `chaos.gateway.rate-limit.fail-open` | `Boolean` | `false` | 限流器（如 Redis）异常时是否放行。默认拒绝（返回 429）：放行意味着打挂限流存储就能关掉网关限流。 更看重可用性时显式设为 true。 |  | `chaos-gateway` |
 | `chaos.gateway.rate-limit.key-types` | `List<KeyType>` |  | 默认限流 key 维度。 | `route`, `path`, `ip`, `user`, `tenant` | `chaos-gateway` |
 | `chaos.gateway.rate-limit.max-local-keys` | `Integer` | `10000` | 默认内存限流器最多保留的 key 数。 |  | `chaos-gateway` |
 | `chaos.gateway.rate-limit.pre-auth-permits-per-second` | `Integer` | `0` | 鉴权前按客户端 IP 的每秒许可数，0 表示关闭（默认）。 全局限流排在鉴权之后，鉴权失败（401）的请求不计数；开启后在验签与 introspection 之前先按 IP 限流， 防止随机 token 洪水打到授权服务器。与 `enabled` 相互独立，同样跳过 `skip-paths`，不计 OPTIONS 预检。 网关位于负载均衡或 Ingress 之后时必须同时配置 `chaos.web.forwarding.trusted-proxies`： 否则客户端 IP 全部解析为代理地址，所有用户共用一个桶。 |  | `chaos-gateway` |
@@ -346,7 +346,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.mq.consumer.rocketmq-dead-letter.replay-endpoint-enabled` | `Boolean` | `false` | 是否启用死信查看与重放端点 `chaosMqRocketDlq`，默认关闭，只应在内部管理端口暴露。 |  | `chaos-autoconfigure` |
 | `chaos.mq.consumer.rocketmq-dead-letter.replay-group` | `String` | `""` | 保存重放进度的消费组，不能与业务消费组相同；为空时使用 应用名-dlq-replay。 |  | `chaos-autoconfigure` |
 | `chaos.mq.consumer.trust-context-headers` | `Boolean` | `true` | 是否允许把消息头中的租户、用户还原到消费线程的请求上下文（驱动 MyBatis 租户改写与数据权限）。 消息头可被任何能向 topic 投递消息的一方伪造，因此开启后也只还原受信消息：上下文签名有效 （chaos.mq.context-signature.secret），或 topic 列入 trusted-topics。trace 与灰度标签不受影响。 |  | `chaos-autoconfigure` |
-| `chaos.mq.consumer.trusted-topics` | `List<String>` |  | 无签名消息允许还原租户、用户消息头的 topic 白名单，以 * 结尾的条目按前缀匹配（如 order.*），单独的 * 表示全部 topic。为空表示不信任任何 topic（4.4.0 起；此前为空表示全部受信），此时只有签名有效的消息才还原。 |  | `chaos-autoconfigure` |
+| `chaos.mq.consumer.trusted-topics` | `List<String>` |  | 无签名消息允许还原租户、用户消息头的 topic 白名单，以 * 结尾的条目按前缀匹配（如 order.*），单独的 * 表示全部 topic。为空表示不信任任何 topic，此时只有签名有效的消息才还原。 |  | `chaos-autoconfigure` |
 | `chaos.mq.context-signature.previous-secrets` | `List<String>` |  | 仅用于验签的历史密钥，密钥轮换期间保留旧密钥，待在途消息消费完后移除。 |  | `chaos-autoconfigure` |
 | `chaos.mq.context-signature.secret` | `String` |  | 签名密钥，至少 32 字节，收发同一消息的所有服务必须一致。配置后发布端自动签名、消费端自动验签； 为空时不签名也不验签，消费端只按 chaos.mq.consumer.trusted-topics 判定。应通过环境变量或密钥管理服务注入。 |  | `chaos-autoconfigure` |
 | `chaos.mq.outbox.claim-strategy` | `ClaimStrategy` | `auto` | 抢占到期消息的方式：auto 在存在管理 outbox 数据源的事务管理器且数据库为 PostgreSQL 9.5+ 时使用 FOR UPDATE SKIP LOCKED，否则使用条件 UPDATE；skip-locked 强制使用（没有匹配的事务管理器时启动失败）； conditional-update 始终使用条件 UPDATE。MySQL/MariaDB 不会被 auto 选中：抢占查询同时匹配待发送与超时的 SENDING 消息并按 next_retry_at、created_at 排序，无法按索引顺序读取，InnoDB 会锁住所有匹配行（REPEATABLE READ 下含间隙锁）直到事务提交，阻塞其他实例、结果回写和业务插入；在 MySQL 上显式配置 skip-locked 前请评估锁范围。 |  | `chaos-autoconfigure` |
@@ -382,7 +382,7 @@ python3 scripts/generate-configuration-reference.py
 | --- | --- | --- | --- | --- | --- |
 | `chaos.mybatis.data-scope.empty-condition-behavior` | `EmptyConditionBehavior` | `deny` | 空数据权限条件处理策略。 | `deny`, `ignore` | `chaos-mybatis` |
 | `chaos.mybatis.data-scope.enabled` | `Boolean` | `true` | 是否启用数据权限扩展点。 |  | `chaos-mybatis` |
-| `chaos.mybatis.data-scope.ignore-table-prefixes` | `List<String>` |  | 忽略数据权限改写的表名前缀。默认为空（4.4.0 之前默认 sys_），确实需要时请显式配置。 |  | `chaos-mybatis` |
+| `chaos.mybatis.data-scope.ignore-table-prefixes` | `List<String>` |  | 忽略数据权限改写的表名前缀。默认为空，确实需要时请显式配置。 |  | `chaos-mybatis` |
 | `chaos.mybatis.data-scope.ignore-tables` | `List<String>` |  | 忽略数据权限改写的精确表名。 |  | `chaos-mybatis` |
 | `chaos.mybatis.data-scope.missing-scope-behavior` | `MissingScopeBehavior` | `warn` | 访问 required-tables 中的表却没有声明数据权限时的处理策略，默认只告警。 |  | `chaos-mybatis` |
 | `chaos.mybatis.data-scope.numeric-columns` | `List<String>` |  | 在 PostgreSQL 同系方言下以数值字面量输出的列名白名单（忽略大小写）。 默认留空，保持单引号 SQL 字面量以同时兼容 `VARCHAR`（如 `created_by`）与 `BIGINT` 列。 |  | `chaos-mybatis` |
@@ -426,7 +426,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.mybatis.tenant.default-schema` | `String` | `""` | 独立 Schema 模式下连接归还连接池时恢复的默认 Schema（为空时自动读取连接初始 Schema）。 |  | `chaos-mybatis` |
 | `chaos.mybatis.tenant.enabled` | `Boolean` | `true` | 是否启用多租户 SQL 改写。 |  | `chaos-mybatis` |
 | `chaos.mybatis.tenant.id-pattern` | `String` | `[A-Za-z0-9_.:@-]{1,128}` | 租户 ID 白名单正则。租户 ID 会拼入 SQL 字面量，不匹配时拒绝执行 SQL。 默认值与 chaos-core RequestContextSnapshot 的校验规则保持一致。 |  | `chaos-mybatis` |
-| `chaos.mybatis.tenant.ignore-table-prefixes` | `List<String>` |  | 忽略多租户改写的表名前缀。默认为空：命中的表不追加租户条件也不受写入防护， 4.4.0 之前默认的 sys_ 会让 sys_user 这类表跨租户可见，确实需要时请显式配置。 |  | `chaos-mybatis` |
+| `chaos.mybatis.tenant.ignore-table-prefixes` | `List<String>` |  | 忽略多租户改写的表名前缀。默认为空：命中的表不追加租户条件也不受写入防护， 例如忽略 sys_ 会让 sys_user 这类表跨租户可见，确实需要时请显式配置。 |  | `chaos-mybatis` |
 | `chaos.mybatis.tenant.ignore-tables` | `List<String>` |  | 忽略多租户改写的精确表名。 |  | `chaos-mybatis` |
 | `chaos.mybatis.tenant.missing-tenant-behavior` | `MissingTenantBehavior` | `deny` | 当前租户 ID 缺失时的处理策略。 | `deny`, `ignore` | `chaos-mybatis` |
 | `chaos.mybatis.tenant.routing-enabled` | `Boolean` | `false` | 是否自动将主数据源包装为支持 `DATABASE` / `SCHEMA` 多租户物理隔离切换的动态路由数据源。 |  | `chaos-mybatis` |
@@ -542,7 +542,7 @@ python3 scripts/generate-configuration-reference.py
 
 | 配置项 | 类型 | 默认值 | 说明 | 可选值 | 所属 artifact |
 | --- | --- | --- | --- | --- | --- |
-| `chaos.security.access.admin-roles` | `List<String>` |  | 具备这些角色时 RBAC 直接放行（超级管理员）。默认 platform:super-admin；4.4.0 之前默认 admin， 容易和业务自建角色撞名，仍要使用时请显式配置。 |  | `chaos-security` |
+| `chaos.security.access.admin-roles` | `List<String>` |  | 具备这些角色时 RBAC 直接放行（超级管理员）。默认 platform:super-admin。 不用 admin 作默认值，因为它容易和业务自建角色撞名；确实要用时请显式配置。 |  | `chaos-security` |
 | `chaos.security.access.admin-tenant-ids` | `List<String>` |  | 超级管理员角色只对这些租户的用户生效（通常是平台租户）。为空时取 chaos.tenant.platform-tenant-id； 两者都没配置则不限制租户。 |  | `chaos-security` |
 | `chaos.security.access.combining-algorithm` | `PolicyCombiningAlgorithm` | `deny-overrides` | policies 之间的合并算法；配置策略与 RBAC 之间恒为拒绝优先，DENY 策略始终可以否决 RBAC 放行。 | `deny-overrides`, `allow-overrides`, `first-applicable` | `chaos-security` |
 | `chaos.security.access.policies` | `List<AccessPolicyProperties>` |  | ABAC 授权策略。 |  | `chaos-security` |
@@ -671,7 +671,7 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.web.error-status.exact-statuses` | `Map<String,Integer>` |  | 精确错误码到 HTTP 状态码（400-599）的覆写映射，优先级最高； YAML 中包含大写与下划线的键名建议使用方括号包裹（如 `"[ORDER_STAGE_FORBIDDEN]": 409`）。 |  | `chaos-web` |
 | `chaos.web.error-status.prefixes` | `List<String>` |  | 归属本服务的业务错误码前缀列表（例如 `COMMON_`、`REPORT_`）；未匹配前缀的错误码交由框架默认规则处理。 |  | `chaos-web` |
 | `chaos.web.error-status.suffix-statuses` | `Map<String,Integer>` |  | 自定义错误码后缀到 HTTP 状态码（400-599）的覆写映射，优先于内置后缀约定（按后缀长度降序匹配）； YAML 中包含前导下划线的键名建议使用方括号包裹（如 `"[_LIMIT_EXCEEDED]": 413`）。 |  | `chaos-web` |
-| `chaos.web.fail-on-null-for-primitives` | `Boolean` |  | 是否在 JSON 反序列化时拒绝缺失或 `null` 的 Java 原生类型字段（`boolean`/`int`/`long`）。 Jackson 3 将 `FAIL_ON_NULL_FOR_PRIMITIVES` 默认值由 Jackson 2 的 `false` 改为 `true`， 会导致未显式传递可选原始字段的既有 HTTP JSON 契约反序列化失败。Chaos 默认将其关闭（`false`）以保持兼容； 若需严格模式可显式配置 `chaos.web.fail-on-null-for-primitives=true` 或 `spring.jackson.deserialization.fail-on-null-for-primitives=true`。 @since 4.3.0 |  | `chaos-web` |
+| `chaos.web.fail-on-null-for-primitives` | `Boolean` |  | 是否在 JSON 反序列化时拒绝缺失或 `null` 的 Java 原生类型字段（`boolean`/`int`/`long`）。 Jackson 3 将 `FAIL_ON_NULL_FOR_PRIMITIVES` 默认值由 Jackson 2 的 `false` 改为 `true`， 会导致未显式传递可选原始字段的既有 HTTP JSON 契约反序列化失败。Chaos 默认将其关闭（`false`）以保持兼容； 若需严格模式可显式配置 `chaos.web.fail-on-null-for-primitives=true` 或 `spring.jackson.deserialization.fail-on-null-for-primitives=true`。 @since 1.0.0 |  | `chaos-web` |
 | `chaos.web.forwarding.trust-baggage-headers` | `Boolean` | `false` | 是否无条件接受入站 tracestate / baggage 请求头。默认 false：只接受 trusted-proxies 中的对端传入的值， 其余来源的值丢弃后不再向下游转发。服务间直连且没有配置 trusted-proxies 时，按需开启或把对端网段加入 trusted-proxies。 |  | `chaos-web` |
 | `chaos.web.forwarding.trust-gray-header` | `Boolean` | `false` | 是否无条件信任入站 `X-Gray-Tag` 灰度请求头（即使直连对端未配置在 `#trustedProxies` 中）。 默认 `false`：默认仅当请求来自 `#trustedProxies` 中的可信代理时才采纳灰度头； 内网直连调试或全链路灰度联调时可显式开启。 |  | `chaos-web` |
 | `chaos.web.forwarding.trust-identity-headers` | `Boolean` | `false` | 是否信任可信代理透传的 `X-User-Id`/`X-Tenant-Id` 身份请求头。 默认 `false`。开启后仍要求直连对端命中 `#trustedProxies`， 且上游网关必须先删除外部请求携带的同名请求头。 |  | `chaos-web` |
@@ -702,14 +702,14 @@ python3 scripts/generate-configuration-reference.py
 | `chaos.web.rate-limit.default-permits-per-second` | `Integer` | `100` | 默认每秒许可数，在 `@RateLimit` 未指定阈值或 `mode=GLOBAL` 时生效。 |  | `chaos-web` |
 | `chaos.web.rate-limit.enabled` | `Boolean` | `true` | 是否启用限流拦截器。 |  | `chaos-web` |
 | `chaos.web.rate-limit.exclude-paths` | `List<String>` |  | 不参与 Web 限流拦截的路径模式（Ant 风格），例如健康检查、OpenAPI 与错误页。 |  | `chaos-web` |
-| `chaos.web.rate-limit.fail-open` | `Boolean` | `false` | 底层限流存储（如 Redis）异常时是否降级放行。默认拒绝（返回 429）：放行意味着打挂 Redis 就能关掉防刷。 4.4.0 之前默认放行；只读接口可以用 @RateLimit(onError = ALLOW) 单独放行。 |  | `chaos-web` |
+| `chaos.web.rate-limit.fail-open` | `Boolean` | `false` | 底层限流存储（如 Redis）异常时是否降级放行。默认拒绝（返回 429）：放行意味着打挂 Redis 就能关掉防刷。 只读接口可以用 @RateLimit(onError = ALLOW) 单独放行。 |  | `chaos-web` |
 | `chaos.web.rate-limit.key-prefix` | `String` | `chaos:web-reactive:rate-limit:` | WebFlux 栈原生 Reactive Redis 限流器的 key 前缀（Servlet 栈的限流 key 由 chaos-redis 限流器决定）。 |  | `chaos-web-reactive` |
 | `chaos.web.rate-limit.max-local-keys` | `Integer` | `10000` | 默认内存限流器最多保留的 key 数。 |  | `chaos-web` |
 | `chaos.web.rate-limit.mode` | `RateLimitMode` | `annotation-only` | 限流生效模式（仅 Servlet 栈）：ANNOTATION_ONLY 只对标注 `@RateLimit` 的方法/类限流；GLOBAL 对所有未排除路径 应用默认阈值。WebFlux 栈没有 `@RateLimit` 注解，始终按 GLOBAL 方式对未排除路径限流。 |  | `chaos-web` |
 | `chaos.web.request-timing-enabled` | `Boolean` | `true` | 是否输出结构化访问与耗时日志；Servlet、WebFlux 与网关共用。 |  | `chaos-autoconfigure` |
 | `chaos.web.response-wrap-enabled` | `Boolean` | `true` | 是否启用统一响应包装。 |  | `chaos-web` |
 | `chaos.web.response-wrap-exclude-paths` | `List<String>` |  | 跳过统一响应自动包装的请求路径模式（Ant 风格）。 |  | `chaos-web` |
-| `chaos.web.safe-long-serialization` | `Boolean` |  | 是否把超过 JavaScript 安全整数范围（`±(2^53 - 1)`）的 Long 序列化为字符串，避免前端精度丢失。 默认开启（Servlet 与 WebFlux 一致，自 4.2.0 起）：雪花 ID 等大整数以字符串输出，范围内的数值仍是数字。 需要保持旧 JSON 契约（大 Long 输出为数字）时显式配置 `false`。 |  | `chaos-web` |
+| `chaos.web.safe-long-serialization` | `Boolean` |  | 是否把超过 JavaScript 安全整数范围（`±(2^53 - 1)`）的 Long 序列化为字符串，避免前端精度丢失。 默认开启（Servlet 与 WebFlux 一致）：雪花 ID 等大整数以字符串输出，范围内的数值仍是数字。 需要把大 Long 输出为数字时显式配置 `false`。 |  | `chaos-web` |
 | `chaos.web.trace-enabled` | `Boolean` | `true` | 是否启用 trace 过滤器。 |  | `chaos-web` |
 | `chaos.web.xss-enabled` | `Boolean` |  | 是否启用输入端 XSS 处理（处理策略见 `xss-mode`；WebFlux 栈同时输出基础安全响应头）。 未配置时按运行栈取默认值：Servlet 为 `false`（输入端转义会污染入库数据且无法覆盖 JSON 请求体， 推荐在输出端按上下文编码），WebFlux 为 `true`（拒绝模式只拦截可疑查询参数，不改写数据）。 |  | `chaos-web` |
 | `chaos.web.xss-exclude-paths` | `List<String>` |  | XSS 过滤排除路径（Ant 风格），匹配的路径不做 XSS 转义。 |  | `chaos-web` |

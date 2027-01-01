@@ -30,7 +30,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * 只有客户端声明 email_code 或开启发码接口时才检查前置条件。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 class ChaosAuthorizationEmailAutoConfigurationTest {
 

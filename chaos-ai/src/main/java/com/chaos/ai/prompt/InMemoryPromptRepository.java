@@ -9,7 +9,7 @@ import java.util.Optional;
  * 启动时确定内容的只读提示词存储，用于随代码或配置中心发布的提示词。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class InMemoryPromptRepository implements PromptRepository {
 

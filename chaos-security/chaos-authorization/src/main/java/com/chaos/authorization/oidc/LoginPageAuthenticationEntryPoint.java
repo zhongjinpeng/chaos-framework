@@ -18,7 +18,7 @@ import org.springframework.security.web.AuthenticationEntryPoint;
  * 由授权端点按协议向应用返回 {@code login_required}。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class LoginPageAuthenticationEntryPoint implements AuthenticationEntryPoint {
 

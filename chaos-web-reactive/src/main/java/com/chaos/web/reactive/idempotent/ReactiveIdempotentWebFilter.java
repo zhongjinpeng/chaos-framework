@@ -188,7 +188,7 @@ public class ReactiveIdempotentWebFilter implements WebFilter, Ordered {
      * 并且不再受 {@code chaos.web.idempotent.methods} 限制。</p>
      *
      * @param handlerMethodResolver 控制器方法解析器，可为 {@code null}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public void setHandlerMethodResolver(Function<ServerWebExchange, Mono<HandlerMethod>> handlerMethodResolver) {
         this.handlerMethodResolver = handlerMethodResolver;

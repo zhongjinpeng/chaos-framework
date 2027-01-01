@@ -10,7 +10,7 @@ import java.math.BigDecimal;
  * 需要可被 JSON 序列化：保留无参构造与 getter/setter。</p>
  *
  * @author Michael
- * @since 3.0.0
+ * @since 1.0.0
  */
 public class CheckoutSagaContext {
 

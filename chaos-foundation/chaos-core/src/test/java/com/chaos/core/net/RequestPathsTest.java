@@ -11,7 +11,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  * {@link RequestPaths} 路径歧义判断测试。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 class RequestPathsTest {
 

@@ -41,7 +41,7 @@ import java.util.function.Function;
  * <p>实例线程安全。不支持带工具的请求。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @Beta
 public final class StructuredChat {

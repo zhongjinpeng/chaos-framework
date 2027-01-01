@@ -6,7 +6,7 @@ package com.chaos.web.xss;
  * <p>Servlet 栈只实现 {@link #ESCAPE}；{@link #REJECT} 由 WebFlux 栈实现，两个栈共用同一个配置键。</p>
  *
  * @author Michael
- * @since 2.0.0
+ * @since 1.0.0
  */
 public enum XssMode {
 

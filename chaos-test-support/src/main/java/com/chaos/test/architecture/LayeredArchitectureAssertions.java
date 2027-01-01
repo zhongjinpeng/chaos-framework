@@ -115,7 +115,7 @@ public final class LayeredArchitectureAssertions {
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 业务模块根包，例如 {@code com.example.crm.ticket}
      * @param externalApiPackages 外部契约包前缀，例如 {@code List.of("com.example.order.api")}
-     * @since 1.0.1
+     * @since 1.0.0
      */
     public static void assertExternalApiConfinedToClientImplementations(
             Path javaSourceRoot, String basePackage, List<String> externalApiPackages) {
@@ -146,7 +146,7 @@ public final class LayeredArchitectureAssertions {
      *
      * @param javaSourceRoot Maven 主源码目录
      * @param basePackage 业务模块根包
-     * @since 1.0.1
+     * @since 1.0.0
      */
     public static void assertRemoteClientsSelectedByProperty(Path javaSourceRoot, String basePackage) {
         Path client = javaSourceRoot.resolve(basePackage.replace('.', '/')).resolve("client");

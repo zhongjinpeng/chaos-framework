@@ -14,7 +14,7 @@ import java.util.Set;
  * @param readers    允许检索的标识，与文档一致
  * @param metadata   自定义属性，与文档一致
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record KnowledgeChunk(String documentId, int index, String title, String content, String source,
                              Set<String> readers, Map<String, String> metadata) {

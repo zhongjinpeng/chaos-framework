@@ -234,7 +234,7 @@ public class ChaosDynamicRoutingDataSource extends AbstractRoutingDataSource imp
      *
      * @param tenantId 租户 ID
      * @return 存在缓存并已淘汰时返回 {@code true}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public boolean evictTenantDataSource(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
@@ -254,7 +254,7 @@ public class ChaosDynamicRoutingDataSource extends AbstractRoutingDataSource imp
      * 淘汰全部已缓存的动态租户数据源，语义同 {@link #evictTenantDataSource(String)}。
      *
      * @return 被淘汰的数据源数量
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public int evictAllTenantDataSources() {
         int evicted = 0;
@@ -270,7 +270,7 @@ public class ChaosDynamicRoutingDataSource extends AbstractRoutingDataSource imp
      * 当前已缓存动态数据源的租户 ID 快照，供运维端点或指标使用。
      *
      * @return 租户 ID 集合
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public java.util.Set<String> cachedTenantIds() {
         return java.util.Set.copyOf(dynamicTenantDataSources.keySet());
@@ -285,7 +285,7 @@ public class ChaosDynamicRoutingDataSource extends AbstractRoutingDataSource imp
      *
      * @param idleFor 空闲时长，为 {@code null}、零或负数时不淘汰
      * @return 本次淘汰的数据源个数
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public int evictIdleTenantDataSources(java.time.Duration idleFor) {
         java.util.List<DataSource> toClose;

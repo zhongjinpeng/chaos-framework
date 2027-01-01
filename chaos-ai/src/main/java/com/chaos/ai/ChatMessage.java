@@ -15,7 +15,7 @@ import java.util.Objects;
  * @param providerPayload 厂商原始内容，仅助手消息可能携带，见 {@link ProviderPayload}
  * @param parts           多模态内容片段，仅用户消息可能携带；为空表示纯文本消息
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record ChatMessage(Role role, String content, List<ToolCall> toolCalls, String toolCallId,
                           ProviderPayload providerPayload, List<ContentPart> parts) {

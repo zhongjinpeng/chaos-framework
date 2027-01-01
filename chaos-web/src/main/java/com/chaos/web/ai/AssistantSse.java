@@ -40,7 +40,7 @@ import java.util.function.Function;
  * <p>客户端断开或超时时取消模型调用。必须在请求线程上调用，以便带上当前用户与租户。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class AssistantSse {
 
@@ -60,7 +60,7 @@ public final class AssistantSse {
     /**
      * 发送多模态用户消息并以 SSE 返回。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static SseEmitter stream(ChatAssistant assistant, String conversationId, List<ContentPart> parts) {
         return emit(DEFAULT_TIMEOUT, listener -> assistant.stream(conversationId, parts, listener));
@@ -69,7 +69,7 @@ public final class AssistantSse {
     /**
      * 发送带可选前缀文本的多模态用户消息并以 SSE 返回。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static SseEmitter stream(ChatAssistant assistant, String conversationId, String message,
                                     List<ContentPart> parts) {

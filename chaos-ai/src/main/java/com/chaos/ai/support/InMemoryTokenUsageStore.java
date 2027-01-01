@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 进程内 token 计数，只适用于单实例开发环境：多实例时各自计数，配额会被放大；重启后清零。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class InMemoryTokenUsageStore implements TokenUsageStore {
 

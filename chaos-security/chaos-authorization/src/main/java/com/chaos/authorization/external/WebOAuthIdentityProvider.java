@@ -6,7 +6,12 @@ import java.util.Map;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.authentication.BadCredentialsException;
 
-/** 微信开放平台与飞书网站授权。只用应用范围内的 Open ID 查找预先绑定的账号。 */
+/**
+ * 微信开放平台与飞书网站授权。只用应用范围内的 Open ID 查找预先绑定的账号。
+ *
+ * @author Michael
+ * @since 1.0.0
+ */
 public final class WebOAuthIdentityProvider implements ExternalIdentityProvider {
 
     private final String name;

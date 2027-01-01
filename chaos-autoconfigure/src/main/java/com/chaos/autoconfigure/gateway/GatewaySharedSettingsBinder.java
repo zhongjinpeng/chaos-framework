@@ -15,7 +15,7 @@ import org.springframework.core.env.Environment;
  * {@code chaos.web.forwarding.trusted-proxies}，与 Servlet / WebFlux 资源服务保持一致。</p>
  *
  * @author Michael
- * @since 2.0.0
+ * @since 1.0.0
  */
 final class GatewaySharedSettingsBinder {
 

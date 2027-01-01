@@ -9,7 +9,7 @@ import java.util.Set;
  * 按名称查找配置好的助手（{@code chaos.ai.assistants.*}）。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class ChatAssistants {
 

@@ -15,7 +15,7 @@ import java.util.Map;
  * @param tenantId 调用方租户，未知时为空串
  * @param details 操作参数与结果，按写入顺序保存；值为 {@code null} 的条目被丢弃
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record OpsAuditEvent(
         String endpoint,

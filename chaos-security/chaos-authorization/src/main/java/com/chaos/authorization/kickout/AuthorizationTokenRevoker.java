@@ -35,7 +35,7 @@ public final class AuthorizationTokenRevoker {
      *
      * @param revocationService JWT 撤销服务
      * @param clock 计算黑名单保留时长使用的时钟，为 {@code null} 时使用系统 UTC 时钟
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public AuthorizationTokenRevoker(JwtRevocationService revocationService, Clock clock) {
         this.revocationService = revocationService;

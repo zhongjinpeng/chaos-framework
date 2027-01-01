@@ -9,7 +9,7 @@ import java.util.Objects;
  * @param amount   金额
  * @param currency 币种（ISO 4217）
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record AiCost(BigDecimal amount, String currency) {
 

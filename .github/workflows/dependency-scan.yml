@@ -50,11 +50,14 @@ jobs:
       # 文件名必须是 bom.json / *.cdx.json，OSV-Scanner 才会按 CycloneDX 解析。
       # 只统计 compile / runtime 依赖：测试依赖不会进入下游的运行时。
       - name: Generate aggregate SBOM
-        run: >-
-          ./mvnw -B ${CHAOS_MAVEN_SETTINGS}
-          org.cyclonedx:cyclonedx-maven-plugin:${CYCLONEDX_VERSION}:makeAggregateBom
-          -DoutputName=bom -DoutputFormat=json -DincludeTestScope=false -DskipNotDeployed=false
-          -pl '!chaos-docs,!chaos-architecture-tests,!chaos-benchmarks'
+        # pom 里固定了 outputName，命令行参数改不了，因此生成后再改名。
+        run: |
+          set -euo pipefail
+          ./mvnw -B ${CHAOS_MAVEN_SETTINGS} \
+            org.cyclonedx:cyclonedx-maven-plugin:${CYCLONEDX_VERSION}:makeAggregateBom \
+            -DoutputFormat=json -DincludeTestScope=false -DskipNotDeployed=false \
+            -pl '!chaos-docs,!chaos-architecture-tests,!chaos-benchmarks'
+          cp target/chaos-parent-*-cyclonedx.json target/bom.json
 
       - name: Install OSV-Scanner
         run: |

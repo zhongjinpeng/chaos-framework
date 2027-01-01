@@ -12,7 +12,7 @@ import java.util.Objects;
  * @param jsonSchema JSON Schema 文本，根类型必须是 object
  * @param strict     Schema 是否满足严格模式（所有字段必填、禁止额外字段），满足时厂商可以在解码阶段强制约束
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record ResponseFormat(String name, String jsonSchema, boolean strict) {
 

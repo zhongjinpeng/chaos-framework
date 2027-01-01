@@ -9,7 +9,7 @@ import java.util.List;
  * @param nextCursor 下一页游标；没有更多对象时为 {@code null}。游标对调用方不透明，原样传回
  *                   {@link ObjectStorageClient#list(String, String, String, int)}
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record ObjectListing(List<ObjectStat> objects, String nextCursor) {
 

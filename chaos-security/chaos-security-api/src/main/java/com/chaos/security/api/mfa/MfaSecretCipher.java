@@ -16,7 +16,7 @@ import javax.crypto.spec.SecretKeySpec;
  * 未配置密钥时不加密，只适合本地开发，生产环境必须配置。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class MfaSecretCipher {
 

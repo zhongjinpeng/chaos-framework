@@ -15,7 +15,7 @@ import javax.crypto.spec.SecretKeySpec;
  * <p>{@code X-Timestamp} 为毫秒时间戳，{@code X-Signature = Base64(HMAC-SHA256(secret, timestamp + "\n" + body))}。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class WebhookSignature {
 

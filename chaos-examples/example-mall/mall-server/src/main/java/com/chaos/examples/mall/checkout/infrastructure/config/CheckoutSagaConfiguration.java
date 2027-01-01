@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Configuration;
  * 上下文用 JSON 编码保存。</p>
  *
  * @author Michael
- * @since 3.0.0
+ * @since 1.0.0
  */
 @Configuration(proxyBeanMethods = false)
 public class CheckoutSagaConfiguration {

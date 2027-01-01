@@ -78,7 +78,7 @@ public final class JwtTokenIds {
      * 被踢下线或已登出的 token 在过期后的偏差窗口内又能通过校验。余量取 2 分钟，覆盖默认偏差并留有余地；
      * 资源服务器把 {@code clock-skew} 调到 2 分钟以上时不在保护范围内。</p>
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final Duration REVOCATION_CLOCK_SKEW_ALLOWANCE = Duration.ofMinutes(2);
 

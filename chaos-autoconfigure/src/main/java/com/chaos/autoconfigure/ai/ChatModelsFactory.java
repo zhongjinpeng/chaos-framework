@@ -10,7 +10,7 @@ import com.chaos.ai.ChatModels;
  * {@link ChatModels#close()} 会中断进行中的请求，替换时应等旧请求结束后再关闭。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface ChatModelsFactory {

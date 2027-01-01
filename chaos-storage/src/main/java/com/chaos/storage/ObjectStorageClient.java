@@ -21,7 +21,7 @@ import java.util.Map;
  *     <li>后端不支持的可选操作：{@link UnsupportedOperationException}。</li>
  * </ul>
  *
- * <p>4.4.0 新增的方法都带默认实现（抛出 {@link UnsupportedOperationException}），已有的自定义实现无需修改即可编译。</p>
+ * <p>除基本读写外的方法都带默认实现（抛出 {@link UnsupportedOperationException}），自定义实现只需覆盖用到的方法。</p>
  *
  * @author Michael
  * @since 1.0.0
@@ -31,7 +31,7 @@ public interface ObjectStorageClient {
     /**
      * {@link #list(String, String, String, int)} 单页条数上限。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     int MAX_LIST_LIMIT = 1000;
 
@@ -56,7 +56,7 @@ public interface ObjectStorageClient {
      *                     为空时等价于 {@link #put(String, String, InputStream, long, String)}
      * @return 对象元数据，{@code size} 为实际写入的字节数
      * @throws UnsupportedOperationException 实现不支持用户元数据且 {@code userMetadata} 非空
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default FileObject put(String bucket, String objectKey, InputStream inputStream, long size, String contentType,
             Map<String, String> userMetadata) {
@@ -92,7 +92,7 @@ public interface ObjectStorageClient {
      * @param objectKey 对象 key
      * @return 后端记录的对象元数据
      * @throws ObjectStorageException 对象不存在（{@code NOT_FOUND}）或后端错误
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default ObjectStat stat(String bucket, String objectKey) {
         throw unsupported("stat");
@@ -105,7 +105,7 @@ public interface ObjectStorageClient {
      * @param objectKey 对象 key
      * @return 对象存在返回 {@code true}；对象或存储桶不存在返回 {@code false}
      * @throws ObjectStorageException 除不存在以外的后端错误
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default boolean exists(String bucket, String objectKey) {
         try {
@@ -127,7 +127,7 @@ public interface ObjectStorageClient {
      * @param cursor 上一页返回的 {@link ObjectListing#nextCursor()}，第一页传 {@code null}
      * @param limit 单页条数，1 到 {@link #MAX_LIST_LIMIT}
      * @return 一页对象；存储桶为空或不存在时返回空页
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default ObjectListing list(String bucket, String prefix, String cursor, int limit) {
         throw unsupported("list");
@@ -142,7 +142,7 @@ public interface ObjectStorageClient {
      * @param targetKey 目标对象 key
      * @return 目标对象元数据
      * @throws ObjectStorageException 源对象不存在（{@code NOT_FOUND}）或后端错误
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default FileObject copy(String sourceBucket, String sourceKey, String targetBucket, String targetKey) {
         throw unsupported("copy");
@@ -161,7 +161,7 @@ public interface ObjectStorageClient {
      * @param contentType 客户端上传时使用的内容类型，可为空
      * @return 预签名 PUT 地址
      * @throws UnsupportedOperationException 后端没有可公开访问的地址（如本地卷）
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default URL presignedPutUrl(String bucket, String objectKey, Duration ttl, String contentType) {
         throw unsupported("presigned PUT url");
@@ -178,7 +178,7 @@ public interface ObjectStorageClient {
      * @param objectKey 最终对象 key
      * @param contentType 最终对象的内容类型，可为空
      * @return 分片上传 ID
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default String initiateMultipartUpload(String bucket, String objectKey, String contentType) {
         throw unsupported("multipart upload");
@@ -195,7 +195,7 @@ public interface ObjectStorageClient {
      * @param size 分片大小；未知时传 {@code -1}（实现会先缓冲整片，请控制分片大小）
      * @return 已上传分片，完成时原样传回
      * @throws ObjectStorageException 分片上传不存在（{@code NOT_FOUND}）或后端错误
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default UploadedPart uploadPart(String bucket, String objectKey, String uploadId, int partNumber,
             InputStream inputStream, long size) {
@@ -211,7 +211,7 @@ public interface ObjectStorageClient {
      * @param parts 要合并的分片，不能为空；实现按分片号升序合并
      * @return 最终对象元数据，{@code size} 为合并后的实际字节数
      * @throws ObjectStorageException 分片上传不存在（{@code NOT_FOUND}）、分片缺失或过小（{@code INVALID_ARGUMENT}）或后端错误
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default FileObject completeMultipartUpload(String bucket, String objectKey, String uploadId,
             List<UploadedPart> parts) {
@@ -224,7 +224,7 @@ public interface ObjectStorageClient {
      * @param bucket 存储桶
      * @param objectKey 最终对象 key
      * @param uploadId 分片上传 ID
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default void abortMultipartUpload(String bucket, String objectKey, String uploadId) {
         throw unsupported("multipart upload");

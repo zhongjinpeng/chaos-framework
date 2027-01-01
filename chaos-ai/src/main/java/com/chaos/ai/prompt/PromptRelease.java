@@ -9,7 +9,7 @@ import java.util.Objects;
  * @param candidateVersion 灰度版本，没有时为 {@code null}
  * @param candidatePercent 灰度比例，0 到 100
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public record PromptRelease(String activeVersion, String candidateVersion, int candidatePercent) {
 

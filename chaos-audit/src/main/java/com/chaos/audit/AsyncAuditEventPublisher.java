@@ -78,7 +78,7 @@ public class AsyncAuditEventPublisher implements AuditEventPublisher, AutoClosea
      * @param metrics 治理指标上报端口，可为 {@code null}
      * @param overflowFallback 队列满（或已停止）时在调用线程同步接收被丢弃事件的发布器，通常是日志发布器；
      *                         为 {@code null} 时直接丢弃。它必须足够轻量且不能阻塞
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public AsyncAuditEventPublisher(AuditEventPublisher delegate, int queueCapacity, ChaosMetrics metrics,
             AuditEventPublisher overflowFallback) {

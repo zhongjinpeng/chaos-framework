@@ -6,7 +6,7 @@
 
 | 类型 | 说明 |
 | --- | --- |
-| `ObjectStorageClient` | 对象存储端口：put（可带用户元数据）/ get / delete / presignedGetUrl；4.4.0 起补齐 stat / exists / list / copy / presignedPutUrl / 分片上传 |
+| `ObjectStorageClient` | 对象存储端口：put（可带用户元数据）/ get / delete / presignedGetUrl / stat / exists / list / copy / presignedPutUrl / 分片上传 |
 | `FileObject` | 写入结果，`size` 为实际写入的字节数（三个后端一致） |
 | `ObjectStat` / `ObjectListing` / `UploadedPart` | 后端记录的对象元数据、一页列表、已上传分片 |
 | `ObjectStorageException` | 统一运行期异常，按 `category()` 区分 `NOT_FOUND` / `ACCESS_DENIED` / `INVALID_ARGUMENT` / `UNAVAILABLE` / `UNKNOWN` |
@@ -180,8 +180,7 @@ try (InputStream in = objectStorageClient.get(bucket, key)) {
 }
 ```
 
-4.4.0 之前三个后端的异常各不相同（MinIO `IllegalStateException`、OSS 原样的 `OSSException`、Local `UncheckedIOException`），
-按这些类型捕获的代码需要改为捕获 `ObjectStorageException`。
+三个后端的底层异常（MinIO、OSS SDK、本地 IO）都包装成 `ObjectStorageException`，业务只需捕获这一种。
 
 ## 注意事项
 

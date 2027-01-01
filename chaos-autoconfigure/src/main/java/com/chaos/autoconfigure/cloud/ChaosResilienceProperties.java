@@ -19,7 +19,7 @@ import org.springframework.validation.annotation.Validated;
  * {@code chaos.gateway.resilience.rules.<路由 ID>.*}。</p>
  *
  * @author Michael
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Validated
 @ConfigurationProperties(prefix = "chaos.resilience")

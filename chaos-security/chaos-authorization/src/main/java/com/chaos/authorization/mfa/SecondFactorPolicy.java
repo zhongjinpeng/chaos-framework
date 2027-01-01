@@ -6,7 +6,7 @@ import com.chaos.security.api.auth.LoginUser;
  * 决定一次登录是否需要第二步验证。业务可以按角色、租户或来源网络提供自己的实现。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface SecondFactorPolicy {

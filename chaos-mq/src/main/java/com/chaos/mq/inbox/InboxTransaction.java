@@ -6,7 +6,7 @@ import java.util.function.BooleanSupplier;
  * Inbox 使用的本地事务端口：在一个事务内执行动作，动作抛出异常时回滚。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface InboxTransaction {

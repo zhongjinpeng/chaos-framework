@@ -9,7 +9,7 @@ import com.chaos.core.exception.ChaosException;
  * 厂商返回的原始错误放在 {@link #providerDetail()}，只用于日志排查。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public class AiException extends ChaosException {
 

@@ -9,7 +9,7 @@ import java.util.Set;
  * 按逻辑名称查找向量模型。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class EmbeddingModels implements AutoCloseable {
 

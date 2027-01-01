@@ -11,7 +11,7 @@ import java.util.Objects;
  * 基于 Redisson 原子计数的 token 用量存储，多实例共享配额。
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public final class RedisTokenUsageStore implements TokenUsageStore {
 

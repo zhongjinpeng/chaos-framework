@@ -31,7 +31,7 @@ class ServiceTokenAutoConfigurationTest {
     private final ReactiveWebApplicationContextRunner reactive = new ReactiveWebApplicationContextRunner()
             .withClassLoader(new FilteredClassLoader("org.springframework.cloud.gateway"))
             .withConfiguration(AutoConfigurations.of(ChaosWebReactiveAutoConfiguration.class))
-            // 2.0.0 起 chaos.security.enabled 默认开启，未配置 JWK 的用例显式关闭资源服务器鉴权
+            // chaos.security.enabled 默认开启，未配置 JWK 的用例显式关闭资源服务器鉴权
             .withPropertyValues("chaos.security.enabled=false");
 
     @Test

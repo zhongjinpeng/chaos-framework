@@ -22,7 +22,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
  * 短信发码接口的客户端认证：带凭据时按客户端发码，匿名请求由 allow-anonymous-send 决定。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 class SmsCodeControllerClientAuthTest {
 

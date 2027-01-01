@@ -8,7 +8,7 @@ package com.chaos.ai.assistant;
  * @param argumentsJson 模型生成的参数
  * @param description   工具说明
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record PendingToolCall(String id, String name, String argumentsJson, String description) {
 }

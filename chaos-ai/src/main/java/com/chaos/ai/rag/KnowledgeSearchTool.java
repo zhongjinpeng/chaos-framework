@@ -16,7 +16,7 @@ import java.util.Objects;
  * 把知识库作为工具提供给模型，由模型决定何时检索、用什么关键词。检索范围取自当前访问者，模型无法扩大。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class KnowledgeSearchTool implements ToolCallback {
 

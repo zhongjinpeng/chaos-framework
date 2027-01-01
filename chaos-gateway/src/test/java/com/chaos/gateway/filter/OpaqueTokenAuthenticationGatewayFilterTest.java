@@ -80,13 +80,15 @@ class OpaqueTokenAuthenticationGatewayFilterTest {
         ChaosGatewayProperties properties = new ChaosGatewayProperties();
         properties.shared().setTokenType(GatewaySharedSettings.TokenType.OPAQUE);
         OpaqueTokenAuthenticationGatewayFilter filter = new OpaqueTokenAuthenticationGatewayFilter(
-                properties, token -> Mono.just(new DefaultOAuth2AuthenticatedPrincipal(Map.of("sub", "1001"), null)));
+                properties, token -> Mono.just(new DefaultOAuth2AuthenticatedPrincipal(
+                        Map.of("sub", "1001", "clientId", "shop-web"), null)));
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/orders")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer access-token")
                 .header("X-User-Id", "1"));
 
         StepVerifier.create(filter.filter(exchange, next -> {
             assertThat(next.getRequest().getHeaders().containsHeader("X-User-Id")).isFalse();
+            assertThat(GatewayExchangeAttributes.authenticatedClientId(next)).isEqualTo("shop-web");
             return Mono.empty();
         })).verifyComplete();
     }

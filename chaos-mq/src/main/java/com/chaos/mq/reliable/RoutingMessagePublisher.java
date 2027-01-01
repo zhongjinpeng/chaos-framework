@@ -9,7 +9,7 @@ import java.util.List;
  * 先匹配本地路由，未命中的消息交给真实的消息发布器。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class RoutingMessagePublisher implements MessagePublisher {
 

@@ -12,7 +12,7 @@ import java.util.OptionalLong;
  * 动态口令。同一用户的同一时间步只接受一次，防止口令被旁观者重复使用。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class TotpSecondFactor implements SecondFactor {
 

@@ -14,7 +14,7 @@ import org.springframework.security.authentication.BadCredentialsException;
  * <p>任何钉钉用户都能完成授权，是否允许登录取决于本系统的账号绑定。前端必须生成并核对 {@code state}。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class DingTalkIdentityProvider implements ExternalIdentityProvider {
 

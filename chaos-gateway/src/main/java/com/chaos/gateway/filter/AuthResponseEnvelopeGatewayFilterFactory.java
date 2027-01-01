@@ -24,7 +24,7 @@ import tools.jackson.databind.node.ObjectNode;
  * 使前端调用体验与业务微服务 {@code Result<T>} 保持一致；非 2xx 错误响应原样透传。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 public class AuthResponseEnvelopeGatewayFilterFactory
         extends AbstractGatewayFilterFactory<AuthResponseEnvelopeGatewayFilterFactory.Config> {

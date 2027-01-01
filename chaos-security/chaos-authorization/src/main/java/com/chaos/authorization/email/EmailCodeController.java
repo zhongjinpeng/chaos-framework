@@ -26,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 或 {@code rate_limited}（429）。</p>
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 @RestController
 public class EmailCodeController {

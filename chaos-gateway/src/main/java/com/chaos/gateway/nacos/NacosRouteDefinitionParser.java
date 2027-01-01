@@ -27,7 +27,7 @@ public class NacosRouteDefinitionParser {
     /**
      * 默认允许的路由目标协议：服务发现与 HTTP / WebSocket。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public static final Set<String> DEFAULT_ALLOWED_SCHEMES = Set.of("lb", "http", "https", "ws", "wss");
 
@@ -50,7 +50,7 @@ public class NacosRouteDefinitionParser {
      *
      * @param allowedSchemes 允许的 URI 协议，忽略大小写；为空时使用 {@link #DEFAULT_ALLOWED_SCHEMES}
      * @param allowedHosts 直连目标允许的主机名，忽略大小写，以 {@code .} 开头表示域名后缀；为空时不限制
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public NacosRouteDefinitionParser(Collection<String> allowedSchemes, Collection<String> allowedHosts) {
         this(YAMLMapper.builder()

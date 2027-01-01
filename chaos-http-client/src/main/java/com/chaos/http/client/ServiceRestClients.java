@@ -134,7 +134,7 @@ public final class ServiceRestClients {
      *
      * @param identityHeaderTargets 目标规则，为 {@code null} 时恢复默认
      * @return 当前工厂
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public ServiceRestClients setIdentityHeaderTargets(IdentityHeaderTargets identityHeaderTargets) {
         this.identityHeaderTargets =

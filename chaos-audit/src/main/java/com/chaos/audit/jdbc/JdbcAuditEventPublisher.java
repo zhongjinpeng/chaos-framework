@@ -274,7 +274,7 @@ public class JdbcAuditEventPublisher implements AuditEventPublisher {
      * 设置后失败的事件完整地交给降级发布器，{@code fail-fast=true} 时不降级（异常直接抛给调用方）。</p>
      *
      * @param failureFallback 降级发布器，可为 {@code null}
-     * @since 4.4.0
+     * @since 1.0.0
      */
     public void setFailureFallback(AuditEventPublisher failureFallback) {
         this.failureFallback = failureFallback;

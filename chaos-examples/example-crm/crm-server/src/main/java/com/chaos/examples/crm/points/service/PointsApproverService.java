@@ -9,7 +9,7 @@ import java.util.List;
  * 示例实现读取配置 {@code example.points-approval.directors}；真实业务应对接组织架构。</p>
  *
  * @author Michael
- * @since 3.0.0
+ * @since 1.0.0
  */
 public interface PointsApproverService {
 

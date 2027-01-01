@@ -8,7 +8,7 @@ import java.util.Set;
  * 按名称获取知识库。
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public final class KnowledgeBases {
 

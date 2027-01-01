@@ -29,7 +29,7 @@ import org.apache.rocketmq.common.message.MessageQueue;
  * 两者都没有的消息无法确定去向，重放在该消息处失败。</p>
  *
  * @author Michael
- * @since 4.4.0
+ * @since 1.0.0
  */
 public class RocketMqDeadLetterReplayer {
 

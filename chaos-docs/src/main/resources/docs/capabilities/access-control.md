@@ -54,7 +54,7 @@
 chaos:
   security:
     access:
-      admin-roles: [admin]            # 命中即放行；默认 platform:super-admin（4.4.0 起不再默认 admin）
+      admin-roles: [admin]            # 命中即放行；默认 platform:super-admin，不用 admin
       wildcard-permission-enabled: true  # order:* 覆盖 order:read、order:read:self
       role-hierarchy:
         admin: [manager]

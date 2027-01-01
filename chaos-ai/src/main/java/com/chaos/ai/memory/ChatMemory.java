@@ -11,7 +11,7 @@ import java.util.List;
  * 只适用于单实例开发环境。</p>
  *
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public interface ChatMemory {
 
@@ -37,7 +37,7 @@ public interface ChatMemory {
      * 并给认领设置过期时间。</p>
      *
      * @return {@code false} 表示已被其他请求认领，或此前执行后结果没有写入历史
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default boolean claimToolCall(String key, String toolCallId) {
         return true;
@@ -46,7 +46,7 @@ public interface ChatMemory {
     /**
      * 释放认领。只在工具没有执行，或执行结果已经写入历史之后调用。
      *
-     * @since 4.4.0
+     * @since 1.0.0
      */
     default void releaseToolCall(String key, String toolCallId) {
     }

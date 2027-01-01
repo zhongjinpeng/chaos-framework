@@ -4,7 +4,7 @@ package com.chaos.authorization.email;
  * 邮箱验证码核验 SPI，供 {@code grant_type=email_code} 使用。
  *
  * @author Michael
- * @since 4.3.0
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface EmailCodeVerifier {

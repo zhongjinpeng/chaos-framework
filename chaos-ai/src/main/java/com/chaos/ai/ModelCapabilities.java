@@ -12,7 +12,7 @@ package com.chaos.ai;
  * @param contextWindow 上下文窗口（token 数），0 表示未声明
  * @param structuredOutput 结构化输出方式
  * @author Michael
- * @since 4.1.0
+ * @since 1.0.0
  */
 public record ModelCapabilities(boolean tools, boolean streaming, boolean vision, int contextWindow,
                                 StructuredOutputMode structuredOutput) {
