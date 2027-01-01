@@ -196,8 +196,24 @@ class ChaosStorageAutoConfigurationTest {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure())
                             .isInstanceOf(ChaosDiagnosticException.class)
-                            .hasStackTraceContaining("LocalObjectStorageClient");
+                            .hasStackTraceContaining("LocalObjectStorageClient")
+                            .hasStackTraceContaining("放行名称：local-object-storage-client");
                 });
+    }
+
+    /** 单副本部署可以具名放行本机存储；放行其他名称不起作用。 */
+    @Test
+    void shouldAllowLocalProviderInProductionOnlyWhenNamed() {
+        ApplicationContextRunner production = contextRunner.withPropertyValues(
+                "chaos.storage.provider=local",
+                "chaos.storage.local-root-path=" + tempDir,
+                "chaos.production-safety.production-mode=true");
+
+        production.withPropertyValues(
+                        "chaos.production-safety.allowed-unsafe-defaults=local-object-storage-client")
+                .run(context -> assertThat(context).hasNotFailed());
+        production.withPropertyValues("chaos.production-safety.allowed-unsafe-defaults=local-job-runner")
+                .run(context -> assertThat(context).hasFailed());
     }
 
     @Test

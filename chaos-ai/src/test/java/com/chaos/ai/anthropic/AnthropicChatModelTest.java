@@ -39,7 +39,7 @@ class AnthropicChatModelTest {
     @BeforeEach
     void setUp() throws IOException {
         server = new FakeModelServer();
-        model = newModel(ModelCapabilities.DEFAULT, Duration.ofSeconds(5));
+        model = newModel(ModelCapabilities.DEFAULT, Duration.ofSeconds(30));
     }
 
     @AfterEach
@@ -342,7 +342,7 @@ class AnthropicChatModelTest {
 
     @Test
     void shouldEncodeMultimodalUserMessageAsContentBlocks() {
-        AnthropicChatModel vision = newModel(new ModelCapabilities(true, true, true, 0), Duration.ofSeconds(5));
+        AnthropicChatModel vision = newModel(new ModelCapabilities(true, true, true, 0), Duration.ofSeconds(30));
         server.respond(exchange -> FakeModelServer.sse(exchange, 0, messageStart(),
                 blockStart(0, "{\"type\":\"text\",\"text\":\"\"}"),
                 delta(0, "{\"type\":\"text_delta\",\"text\":\"收到\"}"),

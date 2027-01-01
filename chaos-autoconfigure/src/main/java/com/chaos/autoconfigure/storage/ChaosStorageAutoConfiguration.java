@@ -246,7 +246,10 @@ public class ChaosStorageAutoConfiguration {
                 if (beanFactory.getBeanNamesForType(ProductionSafetyEnforcer.class, true, false).length == 0) {
                     new ProductionSafetyEnforcer(environment, beanFactory).afterSingletonsInstantiated();
                 }
-                if (!ProductionSafety.isProductionEnvironment(environment)) {
+                // 包装后的本机存储要单独检查，放行名单与统一检查一致
+                if (!ProductionSafety.isProductionEnvironment(environment)
+                        || ProductionSafety.isAllowed(environment, ProductionSafety.unsafeDefaultName(
+                                com.chaos.storage.local.LocalObjectStorageClient.class))) {
                     return;
                 }
                 List<String> wrappedLocalBeans = new ArrayList<>();
@@ -259,9 +262,10 @@ public class ChaosStorageAutoConfiguration {
                     }
                 }
                 if (!wrappedLocalBeans.isEmpty()) {
-                    ProductionSafety.report(environment, List.of(ProductionSafety.withBeanNames(
-                            LocalConfiguration.UNSAFE_LOCAL_STORAGE_MESSAGE,
-                            wrappedLocalBeans.toArray(String[]::new))));
+                    ProductionSafety.report(environment, List.of(ProductionSafety.withAllowName(
+                            ProductionSafety.withBeanNames(LocalConfiguration.UNSAFE_LOCAL_STORAGE_MESSAGE,
+                                    wrappedLocalBeans.toArray(String[]::new)),
+                            com.chaos.storage.local.LocalObjectStorageClient.class)));
                 }
             };
         }
